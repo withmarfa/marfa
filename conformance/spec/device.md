@@ -2896,7 +2896,7 @@ While a write a device queued to an item's fields, state, tags or rows waits, a 
 
 **Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers. A blocked or dead write still waits, to be released. A write to an edge or an extension moves nothing on the server, and an undo changes nothing in the copy until its answer.
 
-**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`.
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `› shows no time from a waiting edge write, extension write or undo, and the time of a waiting tag or state write, though the device clock runs ahead`.
 
 ### `device/last-activity-settled`
 

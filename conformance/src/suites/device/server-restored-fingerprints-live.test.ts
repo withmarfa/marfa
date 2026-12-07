@@ -2,7 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
 import type { CliDevice } from "../../device/cli-adapter.js";
-import { asStoreBeforeFingerprints } from "./harness.js";
+import {
+  asStoreBeforeFingerprints,
+  lastEventPrint,
+  withoutLastEventFingerprint,
+} from "./harness.js";
 import {
   ageLogPast,
   expired,
@@ -1297,10 +1301,20 @@ describe("a copy that holds no fingerprint is judged by number and time alone", 
     const w = await world(label);
     value(await w.device.catchUp());
     const image = await w.original.image();
-    // The upgrade owes a fill in place, which the copy takes before it reads the event the restore will move behind.
-    if (!withFingerprints) await upgraded(w.device);
     await note(w.client(), "taken by the copy");
     expect(value(await w.device.catchUp()).applied).toBe(1);
+    const taken = lastEventPrint(w.device.store);
+    // The witness: the event the copy took last is held with its fingerprint.
+    expect(taken.split(" ").at(-1)).toMatch(/^1:/);
+    if (!withFingerprints) {
+      const kept = withoutLastEventFingerprint(w.device.store);
+      expect(kept, "the print lost only its fingerprint").toBe(
+        taken.split(" ").slice(0, -1).join(" "),
+      );
+      expect(lastEventPrint(w.device.store).split(" ")).toHaveLength(
+        taken.split(" ").length - 1,
+      );
+    }
     if (!otherEvent) {
       // The backup holds the event the copy took last.
       await w.restore(await w.original.image());

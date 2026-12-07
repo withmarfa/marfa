@@ -1718,3 +1718,71 @@ fn a_folders_complete_copy_upgraded_from_schema_20_owes_no_refill() {
     assert_eq!(refill(&conn).unwrap(), None);
     assert_eq!(last_activity(&conn)[0].2, "2026-01-02T00:00:00.000Z");
 }
+
+const COUNTED: [&str; 10] = [
+    "create_item",
+    "update_item",
+    "delete_item",
+    "trash_named_item",
+    "restore_item",
+    "transition_item",
+    "replace_tags",
+    "add_tag",
+    "remove_tag",
+    "write_rows",
+];
+const UNCOUNTED: [&str; 7] = [
+    "create_edge",
+    "update_edge",
+    "delete_edge",
+    "write_extension",
+    "delete_extension",
+    "upload_blob",
+    "undo_rows",
+];
+
+#[test]
+fn a_waiting_write_shows_its_time_only_for_the_kinds_and_verdicts_that_count() {
+    let conn = conn();
+    let held = "2026-01-01T00:00:00.000Z";
+    let queued = "2026-06-01T00:00:00.000Z";
+    let mut item = wire_item("a", "core.note", "active", held, serde_json::json!({}));
+    item.last_activity_at = held.into();
+    upsert_item(&conn, &item, None, &Default::default()).unwrap();
+    let shown = |conn: &Connection| -> String {
+        conn.query_row(
+            "SELECT last_activity_at FROM items WHERE id = 'a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let mut at = 0;
+    for kind in COUNTED.iter().chain(UNCOUNTED.iter()) {
+        let counted = COUNTED.contains(kind);
+        for (verdict, waits) in [
+            (None, true),
+            (Some("blocked"), true),
+            (Some("dead"), true),
+            (Some("accepted"), false),
+            (Some("refused"), false),
+        ] {
+            at += 1;
+            conn.execute(
+                "INSERT INTO queue (id, kind, item_id, idempotency_key, payload, queued_at, verdict)
+                 VALUES (?1, ?2, 'a', ?1, '{}', ?3, ?4)",
+                rusqlite::params![format!("w{at}"), kind, queued, verdict],
+            )
+            .unwrap();
+            let expected = if counted && waits { queued } else { held };
+            assert_eq!(
+                shown(&conn),
+                expected,
+                "{kind} with verdict {verdict:?} should show {expected}"
+            );
+            conn.execute("DELETE FROM queue WHERE id = ?1", [format!("w{at}")])
+                .unwrap();
+            assert_eq!(shown(&conn), held, "{kind} gone leaves the server's time");
+        }
+    }
+}

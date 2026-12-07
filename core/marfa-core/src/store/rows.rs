@@ -43,7 +43,7 @@ macro_rules! upsert_item_sql {
     };
 }
 
-/// For an item this device lays or makes: the server's `last_activity_at` held for it stays as it was.
+/// For an item this device lays or makes: an item held keeps the server's `last_activity_at`; a new one takes the given item's.
 pub fn upsert_item(
     conn: &Connection,
     item: &WireItem,

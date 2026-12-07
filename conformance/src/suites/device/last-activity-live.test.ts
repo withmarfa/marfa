@@ -315,3 +315,88 @@ it("holds the server's last_activity_at on a copy upgraded from before it held i
   expect(refill.in_place).toBe(true);
   expect(value(await copy.get(id)).last_activity_at).toBe(lastActivityAt);
 });
+
+// A failed try leaves writes queued, which the retry would start from.
+it(
+  "shows no time from a waiting edge write, extension write or undo, and the time of a waiting tag or state write, though the device clock runs ahead",
+  { retry: 0 },
+  async () => {
+    const note = ids.note!;
+    const mine = ids.mine!;
+    const rows = await other.writeRows(mine, "lines", {
+      operations: [{ op: "put", id: uuidv7(), values: { note: "to undo" } }],
+    });
+    expect(rows.status, JSON.stringify(rows.error)).toBe(200);
+    const batch = (rows.data as unknown as { batch: string }).batch;
+    value(await device.catchUp());
+    const before = await held();
+    expect(before).toEqual(await servedTimes());
+
+    const waits = async (write: () => Promise<{ queuedAt: string }>) => {
+      await device.fault(AHEAD);
+      try {
+        return (await write()).queuedAt;
+      } finally {
+        await device.fault(null);
+      }
+    };
+    const undoneAt = await waits(async () =>
+      value(
+        await device.call<{ queuedAt: string }>(
+          "undoRows",
+          mine,
+          "lines",
+          batch,
+        ),
+      ),
+    );
+    const linkedAt = await waits(async () =>
+      value(
+        await device.call<{ queuedAt: string }>("createEdge", {
+          fromId: note,
+          toId: ids.book!,
+          edgeType: "references",
+        }),
+      ),
+    );
+    const extendedAt = await waits(async () =>
+      value(
+        await device.call<{ queuedAt: string }>(
+          "writeExtension",
+          note,
+          "app.activity",
+          { v: 1 },
+        ),
+      ),
+    );
+    // The witness: each of the three was queued after the time the copy shows, so a copy that counted one would show it.
+    for (const at of [undoneAt, linkedAt, extendedAt]) {
+      expect(before[note]! < at).toBe(true);
+    }
+    expect(await held()).toEqual(before);
+
+    const taggedAt = await waits(async () =>
+      value(
+        await device.call<{ queuedAt: string }>("addTag", note, "activity"),
+      ),
+    );
+    expect((await held())[note]).toBe(taggedAt);
+    const movedAt = await waits(async () =>
+      value(
+        await device.call<{ queuedAt: string }>(
+          "transitionItem",
+          note,
+          "archived",
+          null,
+        ),
+      ),
+    );
+    expect(taggedAt < movedAt).toBe(true);
+    // An archived item is out of a default listing, so it is read by its ID.
+    expect(value(await device.get(note))!.lastActivityAt).toBe(movedAt);
+
+    value(await device.drain());
+    value(await device.catchUp());
+    expect(await held()).toEqual(await servedTimes());
+  },
+);
