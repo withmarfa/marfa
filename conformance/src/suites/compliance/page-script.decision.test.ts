@@ -160,3 +160,49 @@ describe("the page script's focus after a page drawn in place", () => {
     expect(focused?.tagName).toBe("H1");
   });
 });
+
+describe("the page script's parts, on a page with a menu that is not a passkey's", () => {
+  const menu = `<main><h1>Things</h1>
+<ul><li><button type="button" class="more" popovertarget="more-1" hidden data-js>More</button><div id="more-1" class="menu" popover role="menu"><button type="button" role="menuitem" data-thing>Open</button></div></li></ul>
+<div class="code"><input id="code" class="in" name="code" maxlength="16"><span class="cells"><span class="cell"></span><span class="cell"></span><span class="cell"></span><span class="cell"></span></span></div></main>`;
+
+  it("still draws the code field, and the menu opens", async () => {
+    const page = openPageWithScript(menu, SCRIPT, async () => answer(200));
+    const input = page.document.getElementById(
+      "code",
+    ) as unknown as HTMLInputElement;
+    input.value = "ab12";
+    input.dispatchEvent(new page.window.Event("input"));
+    const cells = [...page.document.querySelectorAll(".cell")].map(
+      (cell) => cell.textContent,
+    );
+    expect(cells).toEqual(["A", "B", "1", "2"]);
+    const more = page.document.querySelector(".more") as unknown as HTMLElement;
+    expect(more.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("runs the other parts when one of them fails", async () => {
+    const faults: unknown[] = [];
+    const page = openPageWithScript(
+      `<main><h1>Broken</h1><form id="owner-form"></form>${menu.slice(menu.indexOf('<div class="code"'))}`,
+      SCRIPT,
+      async () => answer(200),
+    );
+    page.window.addEventListener("error", (event) => {
+      faults.push(event.error);
+      event.preventDefault();
+    });
+    const input = page.document.getElementById(
+      "code",
+    ) as unknown as HTMLInputElement;
+    input.value = "ab12";
+    input.dispatchEvent(new page.window.Event("input"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(
+      [...page.document.querySelectorAll(".cell")].map(
+        (cell) => cell.textContent,
+      ),
+    ).toEqual(["A", "B", "1", "2"]);
+    expect(faults).toHaveLength(1);
+  });
+});

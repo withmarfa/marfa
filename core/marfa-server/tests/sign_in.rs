@@ -916,17 +916,18 @@ async fn the_passkeys_page_shows_what_a_form_password_change_got() {
     };
     let plain = page("").await;
     assert_eq!(plain.status, StatusCode::OK);
-    let shown = "data-password-changed>Your password has been changed.";
-    assert!(plain.text.contains("data-password-changed hidden>"));
-    assert!(!plain.text.contains(shown));
+    let words = r#"data-message="Your password has been changed.">"#;
+    let shown = format!("{words}Your password has been changed.</p>");
+    assert!(plain.text.contains(&format!("{words}</p>")));
+    assert!(!plain.text.contains(&shown));
     assert!(!plain.text.contains(r#"class="err" id="current-note""#));
     let changed = page("?changed=1").await;
-    assert!(changed.text.contains(shown), "{}", changed.text);
+    assert!(changed.text.contains(&shown), "{}", changed.text);
     let wrong = page("?problem=current_not_right").await;
     assert!(
         wrong
             .text
-            .contains(r#"class="err" id="current-note" aria-live="polite" data-note data-hint="">That password isn’t right."#),
+            .contains(r#"class="err" id="current-note" role="alert" data-note data-hint="">That password isn’t right."#),
         "{}",
         wrong.text
     );
@@ -1225,6 +1226,34 @@ async fn a_recovery_form_is_judged_for_its_owner_and_its_proof_before_its_passwo
         assert!(page.contains("recovery session ended"), "{page}");
     }
     assert!(instance.sign_in(PASSWORD).await.cookie().is_some());
+}
+
+#[tokio::test]
+async fn a_claim_form_sent_empty_shows_the_pages_own_problem_lines() {
+    let dir = TempDir::new().unwrap();
+    let app = boot(&dir).await;
+    let (router, private) = (public(app.clone()), control(app.clone()));
+    let setup = setup_session(&router, &private).await;
+    for (username, line) in [("", "profile-note"), (USERNAME, "password-note")] {
+        let empty = post_form(
+            "/setup/claim",
+            &[
+                ("username", username),
+                ("name", ""),
+                ("password", ""),
+                ("confirm_password", ""),
+            ],
+            &setup,
+        );
+        let (status, page) = page_of(router.clone(), empty).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(page.contains("id=\"owner-form\""), "{page}");
+        assert!(
+            page.contains(&format!("<p class=\"err\" id=\"{line}\"")),
+            "{line}: {page}"
+        );
+        assert!(!claim::is_claimed(&app).await.unwrap());
+    }
 }
 
 #[tokio::test]

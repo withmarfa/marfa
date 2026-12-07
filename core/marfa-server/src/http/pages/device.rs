@@ -10,6 +10,8 @@ pub enum DeviceProblem {
     /// Unknown, or expired and already removed: the page cannot tell which.
     InvalidCode,
     ExpiredCode,
+    /// The form was sent with nothing in the field.
+    MissingCode,
     TooManyAttempts(Option<Wait>),
     Other,
 }
@@ -20,6 +22,7 @@ impl DeviceProblem {
             "" => return None,
             "invalid_code" => DeviceProblem::InvalidCode,
             "expired_code" => DeviceProblem::ExpiredCode,
+            "missing_code" => DeviceProblem::MissingCode,
             "too_many_attempts" => DeviceProblem::TooManyAttempts(Wait::from_query(retry_after)),
             _ => DeviceProblem::Other,
         })
@@ -33,6 +36,7 @@ impl DeviceProblem {
             DeviceProblem::ExpiredCode => {
                 "That code has expired. Start again on your device.".into()
             }
+            DeviceProblem::MissingCode => "Enter the code.".into(),
             DeviceProblem::TooManyAttempts(wait) => format!(
                 "Too many codes. {}.",
                 wait::try_again(wait.as_ref().map(|wait| wait as &dyn std::fmt::Display))
@@ -62,7 +66,11 @@ pub fn device_entry(view: &DeviceEntry) -> Result<Page> {
         problem_message: view.problem.map(DeviceProblem::message),
         invalid_code: matches!(
             view.problem,
-            Some(DeviceProblem::InvalidCode | DeviceProblem::ExpiredCode)
+            Some(
+                DeviceProblem::InvalidCode
+                    | DeviceProblem::ExpiredCode
+                    | DeviceProblem::MissingCode
+            )
         ),
     })?;
     document("Enter the code", &body, Needs::default())

@@ -374,6 +374,10 @@ fn the_device_page_says_why_a_code_failed_and_how_long_codes_last() {
             .contains("That code has expired. Start again on your device.")
     );
     assert!(!without_code(&expired).contains("isn’t right"));
+    let missing = page(DeviceProblem::from_query(Some("missing_code"), None));
+    assert!(missing.html().contains("Enter the code."));
+    assert!(missing.html().contains("class=\"code bad\""));
+    assert!(!without_code(&missing).contains("went wrong"));
     let locked = page(DeviceProblem::from_query(
         Some("too_many_attempts"),
         Some("61"),

@@ -1061,7 +1061,7 @@
         addEventListener("scroll", hide, { passive: true, signal: leave.signal });
         addEventListener("resize", () => placeMenu(menu, button), { signal: leave.signal });
         placeMenu(menu, button);
-        items[0].focus();
+        items[0]?.focus();
       });
       menu.addEventListener("keydown", (event) => {
         const at = items.indexOf(document.activeElement);
@@ -1074,13 +1074,13 @@
         if (event.key === "Tab") menu.hidePopover();
         if (to === undefined) return;
         event.preventDefault();
-        items[to].focus();
+        items[to]?.focus();
       });
-      menu.querySelector("[data-passkey-rename]").addEventListener("click", () => {
+      menu.querySelector("[data-passkey-rename]")?.addEventListener("click", () => {
         menu.hidePopover();
         openRename(row, button);
       });
-      menu.querySelector("[data-passkey-remove]").addEventListener("click", () => {
+      menu.querySelector("[data-passkey-remove]")?.addEventListener("click", () => {
         menu.hidePopover();
         void removePasskey(row, button);
       });
@@ -1188,23 +1188,35 @@
     }
   }
 
-  // Everything a page needs, run on the first page and again on each page swapped in.
+  // Everything a page needs, run on the first page and again on each page swapped in. A part that
+  // throws is reported and the rest still run.
   function watchPage() {
-    watchChoices();
-    watchChoose();
-    watchChanges();
-    watchRepeatedPasswords();
-    watchForms();
-    watchFocusBack();
-    watchDialog();
-    reveal("[data-js]:not(.more)", true);
-    watchPasskeys();
-    watchMenus();
-    watchAddDialog();
-    watchRenameDialog();
-    watchChangePassword();
-    watchCodes();
-    focusFirstField();
+    const parts = [
+      watchChoices,
+      watchChoose,
+      watchChanges,
+      watchRepeatedPasswords,
+      watchForms,
+      watchFocusBack,
+      watchDialog,
+      () => reveal("[data-js]:not(.more)", true),
+      watchPasskeys,
+      watchMenus,
+      watchAddDialog,
+      watchRenameDialog,
+      watchChangePassword,
+      watchCodes,
+      focusFirstField,
+    ];
+    for (const part of parts) {
+      try {
+        part();
+      } catch (fault) {
+        setTimeout(() => {
+          throw fault;
+        });
+      }
+    }
   }
 
   exchangeHandoff();

@@ -54,7 +54,7 @@ const PROFILE_DONT_ALLOW: &str = r#"pick("Your profile", "Don’t Allow");"#;
 const ADMIN_READ_ONLY: &str = r#"pick("Settings, keys and more", "Read Only");"#;
 const ADMIN_NONE: &str = r#"pick("Settings, keys and more", "No Access");"#;
 const ADMIN_CUSTOM: &str = r#"pick("Settings, keys and more", "Custom…");"#;
-const BOARD_TYPES: [&str; 28] = [
+const CORE_TYPES: [&str; 28] = [
     "Album",
     "Article",
     "Audio",
@@ -84,11 +84,10 @@ const BOARD_TYPES: [&str; 28] = [
     "Video",
     "Web Page",
 ];
-const BOARD_TYPE_LEVELS: &str = r#"for (const [title, word] of [["Conversation", "No Access"], ["Message", "No Access"], ["Game", "No Access"], ["Song", "No Access"], ["Album", "No Access"], ["Film", "Read Only"], ["Series", "Read Only"], ["Episode", "Read Only"], ["Person", "Read Only"], ["Place", "Read Only"]]) pick(title, word);"#;
-const BOARD_POWERS: &str = r#"const allowed = ["See server health", "Manage files", "Read the activity log", "Back up and restore"]; for (const title of ["Make keys", "Manage every key", "Disconnect other apps", "Change settings", "See server health", "Run housekeeping and updates", "Replace or remove types", "Manage files", "Manage webhooks", "Manage connectors", "Read the activity log", "Empty the trash", "Back up and restore", "Manage sign-ins and passkeys"]) pick(title, allowed.includes(title) ? "Allow" : "Don’t Allow");"#;
+const MIXED_TYPE_LEVELS: &str = r#"for (const [title, word] of [["Conversation", "No Access"], ["Message", "No Access"], ["Game", "No Access"], ["Song", "No Access"], ["Album", "No Access"], ["Film", "Read Only"], ["Series", "Read Only"], ["Episode", "Read Only"], ["Person", "Read Only"], ["Place", "Read Only"]]) pick(title, word);"#;
+const MIXED_POWERS: &str = r#"const allowed = ["See server health", "Manage files", "Read the activity log", "Back up and restore"]; for (const title of ["Make keys", "Manage every key", "Disconnect other apps", "Change settings", "See server health", "Run housekeeping and updates", "Replace or remove types", "Manage files", "Manage webhooks", "Manage connectors", "Read the activity log", "Empty the trash", "Back up and restore", "Manage sign-ins and passkeys"]) pick(title, allowed.includes(title) ? "Allow" : "Don’t Allow");"#;
 
 struct State {
-    board: Option<&'static str>,
     slug: &'static str,
     title: &'static str,
     page: Page,
@@ -101,14 +100,8 @@ struct State {
 }
 
 impl State {
-    fn new(
-        board: Option<&'static str>,
-        slug: &'static str,
-        title: &'static str,
-        page: Result<Page>,
-    ) -> State {
+    fn new(slug: &'static str, title: &'static str, page: Result<Page>) -> State {
         State {
-            board,
             slug,
             title,
             page: page.expect("a preview state did not render"),
@@ -140,10 +133,7 @@ impl State {
     }
 
     fn file(&self) -> String {
-        match self.board {
-            Some(board) => format!("{board}-{}.html", self.slug),
-            None => format!("{}.html", self.slug),
-        }
+        format!("{}.html", self.slug)
     }
 
     /// The page as the server sends it, with only what a browser needs to show it from a file:
@@ -269,14 +259,14 @@ fn all_data_with(types: &[(&str, &str)]) -> LevelRow {
     row
 }
 
-fn all_data_of_the_board() -> LevelRow {
-    let ids: Vec<String> = BOARD_TYPES
+fn all_data_of_every_type() -> LevelRow {
+    let ids: Vec<String> = CORE_TYPES
         .iter()
         .map(|label| format!("core.{}", label.to_lowercase().replace(' ', "-")))
         .collect();
     let types: Vec<(&str, &str)> = ids
         .iter()
-        .zip(BOARD_TYPES)
+        .zip(CORE_TYPES)
         .map(|(id, label)| (id.as_str(), label))
         .collect();
     all_data_with(&types)
@@ -698,9 +688,8 @@ fn states() -> Vec<State> {
     let wait = Wait::from_query(Some("900"));
     let long_wait = Some(Wait::from_query(Some("61")).expect("a wait"));
     let mut states = vec![
-        State::new(Some("U1"), "sign-in", "Sign in", sign_in(&sign_in_view())),
+        State::new("sign-in", "Sign in", sign_in(&sign_in_view())),
         State::new(
-            Some("U2"),
             "sign-in-for-an-app",
             "Sign in, on the way to an app",
             sign_in(&SignIn {
@@ -711,7 +700,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-for-a-web-app",
             "Sign in, on the way to a web app, which names where it is",
             sign_in(&SignIn {
@@ -723,7 +711,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U3"),
             "sign-in-too-many",
             "Sign in, too many attempts",
             sign_in(&SignIn {
@@ -732,7 +719,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U32"),
             "sign-in-recovered",
             "Sign in, after recovering",
             sign_in(&SignIn {
@@ -741,7 +727,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-no-passkey",
             "Sign in, an owner with no passkey that signs in here",
             sign_in(&SignIn {
@@ -750,14 +735,12 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-without-javascript",
             "Sign in, without JavaScript, where a passkey button stays hidden",
             sign_in(&sign_in_view()),
         )
         .without_javascript(),
         State::new(
-            None,
             "sign-in-wrong-without-javascript",
             "Sign in, a wrong password, without JavaScript",
             sign_in(&SignIn {
@@ -768,7 +751,6 @@ fn states() -> Vec<State> {
         )
         .without_javascript(),
         State::new(
-            None,
             "sign-in-too-many-without-javascript",
             "Sign in, too many attempts, without JavaScript",
             sign_in(&SignIn {
@@ -778,7 +760,6 @@ fn states() -> Vec<State> {
         )
         .without_javascript(),
         State::new(
-            Some("U31"),
             "sign-in-wrong",
             "Sign in, a wrong password",
             sign_in(&SignIn {
@@ -788,7 +769,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-empty-field",
             "Sign in, a field left empty",
             sign_in(&SignIn {
@@ -800,7 +780,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-empty-password",
             "Sign in, a password left empty",
             sign_in(&SignIn {
@@ -813,7 +792,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-failed",
             "Sign in, something went wrong",
             sign_in(&SignIn {
@@ -822,7 +800,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-too-many-no-wait",
             "Sign in, too many attempts with no wait given",
             sign_in(&SignIn {
@@ -831,7 +808,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "sign-in-long-names",
             "Sign in, an app with a 100-character name and a right-to-left username",
             sign_in(&SignIn {
@@ -841,13 +817,11 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U5"),
             "forgot-password",
             "Forgot your password?",
             forgot_password(),
         ),
         State::new(
-            None,
             "sign-in-wrong-long-username",
             "Sign in, a wrong password for a long username",
             sign_in(&SignIn {
@@ -859,7 +833,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U4"),
             "signed-in",
             "Signed in already, or just after claiming",
             signed_in(&SignedIn {
@@ -868,7 +841,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U25"),
             "its-address-signed-in",
             "Its address in a browser, signed in",
             running(&Running {
@@ -876,7 +848,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "signed-in-long-username",
             "Signed in as a long, right-to-left username",
             signed_in(&SignedIn {
@@ -887,7 +858,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "its-address-long-username",
             "Its address in a browser, signed in as a long, right-to-left username",
             running(&Running {
@@ -897,13 +867,11 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U26"),
             "recover-code",
             "Recover: the recovery code",
             recovery_code(&RecoveryCode { problem: None }),
         ),
         State::new(
-            None,
             "recover-code-wrong",
             "Recover: a wrong recovery code",
             recovery_code(&RecoveryCode {
@@ -911,7 +879,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "recover-code-none",
             "Recover: nothing typed",
             recovery_code(&RecoveryCode {
@@ -919,7 +886,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "recover-code-session-ended",
             "Recover: the session ended",
             recovery_code(&RecoveryCode {
@@ -927,7 +893,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "recover-code-too-many",
             "Recover: too many attempts",
             recovery_code(&RecoveryCode {
@@ -935,14 +900,12 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "recover-code-without-javascript",
             "Recover: the recovery code, without JavaScript",
             recovery_code(&RecoveryCode { problem: None }),
         )
         .without_javascript(),
         State::new(
-            None,
             "recover-new-password-hint",
             "Recover: a new password, nothing typed",
             recover_password(&RecoverPassword {
@@ -951,7 +914,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U27"),
             "recover-new-password",
             "Recover: a new password, and the two don't match",
             recover_password(&RecoverPassword {
@@ -961,7 +923,6 @@ fn states() -> Vec<State> {
         )
         .after(&[MISMATCH_BY_SCRIPT]),
         State::new(
-            None,
             "recover-new-password-mismatch-without-javascript",
             "Recover: the two passwords don't match, as the server answers, both empty",
             recover_password(&RecoverPassword {
@@ -971,7 +932,6 @@ fn states() -> Vec<State> {
         )
         .without_javascript(),
         State::new(
-            None,
             "recover-new-password-failed",
             "Recover: something went wrong",
             recover_password(&RecoverPassword {
@@ -980,7 +940,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "recover-new-password-short",
             "Recover: a password the server refuses",
             recover_password(&RecoverPassword {
@@ -988,20 +947,13 @@ fn states() -> Vec<State> {
                 notice: None,
             }),
         ),
+        State::new("claim", "Claim, the setup code", setup_code(&claim_view())),
         State::new(
-            Some("U33"),
-            "claim",
-            "Claim, the setup code",
-            setup_code(&claim_view()),
-        ),
-        State::new(
-            Some("U6"),
             "claim-for-an-app",
             "Claim, on the way to an app",
             setup_code(&claim_for_an_app()),
         ),
         State::new(
-            Some("U7"),
             "claim-wrong-code",
             "Claim, a wrong setup code",
             setup_code(&SetupCode {
@@ -1010,21 +962,18 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U34"),
             "claim-help",
             "Claim, Can’t find it? opened",
             setup_code(&claim_view()),
         )
         .after(&[OPEN_DETAILS]),
         State::new(
-            None,
             "claim-without-javascript",
             "Claim without JavaScript. Open Can’t find it?",
             setup_code(&claim_view()),
         )
         .without_javascript(),
         State::new(
-            None,
             "claim-for-an-app-long-names",
             "Claim, on the way to an app with a long, right-to-left name",
             setup_code(&SetupCode {
@@ -1036,21 +985,18 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U35"),
             "claim-link-expired",
             "Claim, a setup link that expired or was used",
             setup_code(&claim_view()),
         )
         .after(&[SHOW_HANDOFF_FAILED]),
         State::new(
-            None,
             "claim-checking-link",
             "Claim, checking a setup link",
             setup_code(&claim_view()),
         )
         .after(&[SHOW_HANDOFF_WORKING]),
         State::new(
-            None,
             "claim-no-code",
             "Claim, nothing typed",
             setup_code(&SetupCode {
@@ -1059,7 +1005,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "claim-session-ended",
             "Claim, the setup session ended",
             setup_code(&SetupCode {
@@ -1068,7 +1013,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "claim-too-many",
             "Claim, too many attempts",
             setup_code(&SetupCode {
@@ -1077,20 +1021,17 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U8"),
             "create-account",
             "Create your account",
             setup_details(&details_view()),
         ),
         State::new(
-            None,
             "create-account-without-javascript",
             "Create your account, without JavaScript",
             setup_details(&details_view()),
         )
         .without_javascript(),
         State::new(
-            None,
             "create-account-passwords-differ",
             "Create your account, the two passwords differ (checked by the page)",
             setup_details(&SetupDetails {
@@ -1101,7 +1042,6 @@ fn states() -> Vec<State> {
         )
         .after(&[MISMATCH_BY_SCRIPT]),
         State::new(
-            None,
             "create-account-mismatch-without-javascript",
             "Create your account, the two passwords differ, as the server answers, both empty",
             setup_details(&SetupDetails {
@@ -1116,7 +1056,6 @@ fn states() -> Vec<State> {
         )
         .without_javascript(),
         State::new(
-            None,
             "create-account-long-names",
             "Create your account, a long, right-to-left name and a long username problem",
             setup_details(&SetupDetails {
@@ -1134,7 +1073,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "create-account-password-problem",
             "Create your account, a password the server refuses",
             setup_details(&SetupDetails {
@@ -1148,7 +1086,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U9"),
             "create-account-username-problem",
             "Create your account, a username Marfa can't use",
             setup_details(&SetupDetails {
@@ -1164,7 +1101,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "create-account-every-problem",
             "Create your account, a problem in every group and a notice",
             setup_details(&SetupDetails {
@@ -1182,13 +1118,11 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U36"),
             "device-enter-code",
             "A device, typing its code",
             device_entry(&device_view(None)),
         ),
         State::new(
-            Some("U18"),
             "device-wrong-code",
             "A device, a wrong code",
             device_entry(&DeviceEntry {
@@ -1197,7 +1131,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "device-code-without-javascript",
             "A device, typing its code without JavaScript",
             device_entry(&DeviceEntry {
@@ -1207,7 +1140,6 @@ fn states() -> Vec<State> {
         )
         .without_javascript(),
         State::new(
-            Some("U17"),
             "device-check-code",
             "A device, checking its code",
             device_check(&DeviceCheck {
@@ -1216,13 +1148,16 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "device-expired-code",
             "A device, a code known to have expired",
             device_entry(&device_view(Some(DeviceProblem::ExpiredCode))),
         ),
         State::new(
-            None,
+            "device-missing-code",
+            "A device, the code left empty",
+            device_entry(&device_view(Some(DeviceProblem::MissingCode))),
+        ),
+        State::new(
             "device-too-many",
             "A device, too many codes",
             device_entry(&device_view(Some(DeviceProblem::TooManyAttempts(
@@ -1230,13 +1165,11 @@ fn states() -> Vec<State> {
             )))),
         ),
         State::new(
-            None,
             "device-failed",
             "A device, something went wrong",
             device_entry(&device_view(Some(DeviceProblem::Other))),
         ),
         State::new(
-            Some("U19"),
             "device-allow",
             "A device, allowing it",
             device_consent_page(Offer {
@@ -1247,45 +1180,39 @@ fn states() -> Vec<State> {
                 ..offer()
             }),
         ),
-        State::new(Some("U10"), "allow", "Allow an app", consent_page(offer())),
+        State::new("allow", "Allow an app", consent_page(offer())),
         State::new(
-            Some("U11"),
             "allow-choosing",
             "Allow an app, choosing",
             consent_page(offer()),
         )
         .after(&[OPEN_CHOOSE]),
         State::new(
-            Some("U12"),
             "allow-each-type",
             "Allow an app, choosing a level for each type",
             consent_page(Offer {
-                data: vec![all_data_of_the_board()],
+                data: vec![all_data_of_every_type()],
                 ..offer()
             }),
         )
-        .after(&[PICK, OPEN_CHOOSE, ITEMS_EACH_TYPE, BOARD_TYPE_LEVELS]),
+        .after(&[PICK, OPEN_CHOOSE, ITEMS_EACH_TYPE, MIXED_TYPE_LEVELS]),
         State::new(
-            Some("U13"),
             "allow-admin-custom",
             "Allow an app, choosing: every power",
             consent_page(offer()),
         )
-        .after(&[PICK, OPEN_CHOOSE, ADMIN_CUSTOM, BOARD_POWERS]),
+        .after(&[PICK, OPEN_CHOOSE, ADMIN_CUSTOM, MIXED_POWERS]),
         State::new(
-            Some("U14"),
             "allow-less",
             "A web app asking for only some things",
             consent_page(only_some_things()),
         ),
         State::new(
-            Some("U15"),
             "allow-more",
             "An app asking for more than it has",
             consent_page(asking_for_more()),
         ),
         State::new(
-            Some("U16"),
             "allow-confirm",
             "Allowing admin access more than 15 minutes after signing in",
             consent_page(Offer {
@@ -1295,57 +1222,48 @@ fn states() -> Vec<State> {
         )
         .after(&[OPEN_CONFIRM_DIALOG, WRONG_PASSWORD, SHOW_PASSKEY_LINK]),
         State::new(
-            Some("U42"),
             "allow-addresses",
             "A web app with more than one address",
             consent_page(several_addresses()),
         ),
         State::new(
-            None,
             "allow-one-thing",
             "An app asking for one thing",
             consent_page(one_thing()),
         ),
         State::new(
-            None,
             "allow-vendors",
             "An app asking for a vendor with nothing kept yet, and for other apps' data",
             consent_page(asking_for_vendors()),
         ),
         State::new(
-            None,
             "allow-everything",
             "An app asking for everything",
             consent_page(everything()),
         ),
         State::new(
-            None,
             "allow-everything-choosing",
             "An app asking for everything, choosing",
             consent_page(everything()),
         )
         .after(&[OPEN_CHOOSE]),
         State::new(
-            None,
             "allow-more-items",
             "An app asking for more items and one more power",
             consent_page(asking_for_more_items()),
         ),
         State::new(
-            None,
             "allow-more-choosing",
             "An app asking for more than it has, choosing",
             consent_page(asking_for_more_items()),
         )
         .after(&[OPEN_CHOOSE]),
         State::new(
-            None,
             "allow-nothing-new",
             "An app returning with nothing new to allow",
             consent_page(nothing_new()),
         ),
         State::new(
-            None,
             "allow-one-address",
             "A web app with one address, asking for one thing",
             consent_page(Offer {
@@ -1354,7 +1272,6 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "allow-changed",
             "Allow an app, drawn again after its access changed",
             consent(&Consent {
@@ -1372,35 +1289,30 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            None,
             "allow-level-read-only",
             "Allow an app, items at Read Only",
             consent_page(offer()),
         )
         .after(&[PICK, OPEN_CHOOSE, ITEMS_READ_ONLY]),
         State::new(
-            None,
             "allow-level-no-access",
             "Allow an app, items at No Access and the profile at Don't Allow",
             consent_page(offer()),
         )
         .after(&[PICK, OPEN_CHOOSE, ITEMS_NO_ACCESS, PROFILE_DONT_ALLOW]),
         State::new(
-            None,
             "allow-admin-read-only",
             "Allow an app, admin access at Read Only",
             consent_page(offer()),
         )
         .after(&[PICK, OPEN_CHOOSE, ADMIN_READ_ONLY]),
         State::new(
-            None,
             "allow-admin-none",
             "Allow an app, admin access at No Access",
             consent_page(offer()),
         )
         .after(&[PICK, OPEN_CHOOSE, ADMIN_NONE]),
         State::new(
-            None,
             "allow-long-names",
             "Allow an app with a 100-character name, and a right-to-left one",
             consent_page(Offer {
@@ -1416,14 +1328,12 @@ fn states() -> Vec<State> {
         )
         .after(&[PICK, OPEN_CHOOSE, ITEMS_EACH_TYPE]),
         State::new(
-            None,
             "allow-without-javascript",
             "Allow an app, without JavaScript",
             consent_page(offer()),
         )
         .without_javascript(),
         State::new(
-            None,
             "allow-choosing-without-javascript",
             "Allow an app, choosing, without JavaScript",
             consent_page(offer()),
@@ -1431,19 +1341,16 @@ fn states() -> Vec<State> {
         .without_javascript()
         .choose_open(),
         State::new(
-            Some("U21"),
             "passkeys-none",
             "Passkeys and password, no passkey yet",
             passkeys_page(Vec::new()),
         ),
         State::new(
-            None,
             "passkeys-list",
             "Passkeys and password, two passkeys",
             passkeys_page(passkey_rows()),
         ),
         State::new(
-            Some("U22"),
             "passkeys-menu",
             "Passkeys and password, a passkey's menu and one made for another address",
             passkeys_page({
@@ -1454,13 +1361,11 @@ fn states() -> Vec<State> {
         )
         .after(&[OPEN_FIRST_MENU]),
         State::new(
-            None,
             "passkeys-many",
             "Passkeys and password, eight passkeys",
             passkeys_page(many_passkeys()),
         ),
         State::new(
-            None,
             "passkeys-long-names",
             "Passkeys and password, a 100-character name and a right-to-left one",
             passkeys_page(vec![
@@ -1469,7 +1374,6 @@ fn states() -> Vec<State> {
             ]),
         ),
         State::new(
-            None,
             "passkeys-long-name-menu",
             "Passkeys and password, a long name's menu",
             passkeys_page(vec![
@@ -1479,63 +1383,54 @@ fn states() -> Vec<State> {
         )
         .after(&[OPEN_FIRST_MENU]),
         State::new(
-            Some("U37"),
             "passkeys-address",
             "Passkeys and password, where passkeys don't work",
             passkeys_page(passkey_rows()),
         )
         .before(&[NOT_A_SECURE_ADDRESS]),
         State::new(
-            None,
             "passkeys-no-browser-support",
             "Passkeys and password, a browser that can't make passkeys",
             passkeys_page(passkey_rows()),
         )
         .before(&[NO_PASSKEY_SUPPORT]),
         State::new(
-            None,
             "passkeys-none-address",
             "Passkeys and password, no passkey where passkeys don't work",
             passkeys_page(Vec::new()),
         )
         .before(&[NOT_A_SECURE_ADDRESS]),
         State::new(
-            Some("U23"),
             "change-password",
             "Changing the password",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_CHANGE]),
         State::new(
-            Some("U41"),
             "change-password-wrong",
             "Changing the password, the current one isn't right",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_CHANGE, FILL_NEW_PASSWORDS, WRONG_CURRENT_PASSWORD]),
         State::new(
-            None,
             "change-password-differ",
             "Changing the password, the two new ones differ",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_CHANGE, PASSWORDS_DIFFER]),
         State::new(
-            None,
             "change-password-short",
             "Changing the password, the new one is too short",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_CHANGE, NEW_PASSWORD_TOO_SHORT]),
         State::new(
-            None,
             "change-password-too-many",
             "Changing the password, too many attempts",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_CHANGE, FILL_NEW_PASSWORDS, TOO_MANY_PASSWORD_ATTEMPTS]),
         State::new(
-            Some("U43"),
             "password-changed",
             "The password, changed",
             owner_passkeys(&OwnerPasskeys {
@@ -1544,91 +1439,78 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
-            Some("U38"),
             "passkey-add",
             "Adding a passkey, before the browser asks",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_ADD]),
         State::new(
-            None,
             "passkey-add-device-has-one",
             "Adding a passkey, this device already has one",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_ADD, DEVICE_HAS_PASSKEY]),
         State::new(
-            Some("U39"),
             "passkey-rename",
             "Renaming a passkey",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_RENAME]),
         State::new(
-            None,
             "passkey-rename-empty",
             "Renaming a passkey, no name",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_RENAME, NAME_THE_PASSKEY]),
         State::new(
-            None,
             "passkey-rename-long-name",
             "Renaming a passkey with a 100-character name",
             passkeys_page(vec![passkey("a2", LONG_NAME, "Oct 21, 2026", None, None)]),
         )
         .after(&[OPEN_RENAME]),
         State::new(
-            Some("U40"),
             "passkey-remove-recent",
             "Removing a passkey within 15 minutes of signing in",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_REMOVE]),
         State::new(
-            None,
             "passkey-remove-long-name",
             "Removing a passkey with a 100-character name",
             passkeys_page(vec![passkey("a2", LONG_NAME, "Oct 21, 2026", None, None)]),
         )
         .after(&[OPEN_REMOVE]),
         State::new(
-            None,
             "passkey-remove-failed",
             "Removing a passkey, something went wrong",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_REMOVE, REMOVE_FAILED]),
         State::new(
-            Some("U24"),
             "passkey-remove",
             "Removing a passkey, confirm it's you",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_REMOVE, ASK_PASSWORD_TO_REMOVE]),
         State::new(
-            None,
             "passkey-remove-wrong-password",
             "Removing a passkey, a wrong password",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_REMOVE, ASK_PASSWORD_TO_REMOVE, WRONG_PASSWORD]),
         State::new(
-            None,
             "passkeys-without-javascript",
             "Passkeys and password, without JavaScript",
             passkeys_page(passkey_rows()),
         )
         .without_javascript(),
         State::new(
-            None,
             "passkeys-none-without-javascript",
             "Passkeys and password, no passkey, without JavaScript",
             passkeys_page(Vec::new()),
         )
         .without_javascript(),
         State::new(
-            None,
             "password-changed-without-javascript",
             "The password, changed, without JavaScript",
             owner_passkeys(&OwnerPasskeys {
@@ -1638,28 +1520,24 @@ fn states() -> Vec<State> {
         )
         .without_javascript(),
         State::new(
-            None,
             "password-wrong-without-javascript",
             "Changing the password, the current one isn't right, without JavaScript",
             password_problem_page(PasswordProblem::CurrentNotRight),
         )
         .without_javascript(),
         State::new(
-            None,
             "password-short-without-javascript",
             "Changing the password, the new one is too short, without JavaScript",
             password_problem_page(PasswordProblem::NewTooShort),
         )
         .without_javascript(),
         State::new(
-            None,
             "password-differ-without-javascript",
             "Changing the password, the two new ones differ, without JavaScript",
             password_problem_page(PasswordProblem::NotTheSame),
         )
         .without_javascript(),
         State::new(
-            None,
             "password-too-many-without-javascript",
             "Changing the password, too many attempts, without JavaScript",
             password_problem_page(PasswordProblem::TooManyAttempts(Wait::from_query(Some(
@@ -1669,47 +1547,38 @@ fn states() -> Vec<State> {
         .without_javascript(),
     ];
 
-    // Notices: the first fifteen are the ones drawn on U28.
-    let board = Some("U28");
-    let notices: Vec<(Option<&'static str>, &'static str, &'static str, Notice)> = vec![
+    let notices: Vec<(&'static str, &'static str, Notice)> = vec![
         (
-            board,
             "notice-running",
             "A running Marfa, signed out",
             Notice::running(),
         ),
         (
-            board,
             "notice-device-not-connected",
             "A device that was not allowed",
             Notice::device_denied(),
         ),
         (
-            board,
             "notice-request-expired",
             "An app's request that expired",
             Notice::expired_request(),
         ),
         (
-            board,
             "notice-request-unverified",
             "An app's request that could not be checked",
             Notice::unverified_request(),
         ),
         (
-            board,
             "notice-connector-signed-in",
             "A connector's sign-in that finished",
             Notice::connector_signed_in(),
         ),
         (
-            board,
             "notice-sign-in-unfinished",
             "A connector's sign-in that did not finish",
             Notice::connector_sign_in_unfinished(None),
         ),
         (
-            board,
             "notice-opening-item",
             "An item link, opening in an app",
             Notice::opening_item(
@@ -1717,73 +1586,57 @@ fn states() -> Vec<State> {
             ),
         ),
         (
-            board,
             "notice-not-an-item-link",
             "An item link that is not a Marfa link",
             Notice::not_an_item_link(),
         ),
+        ("notice-signed-out", "Signed out", Notice::signed_out()),
         (
-            board,
-            "notice-signed-out",
-            "Signed out",
-            Notice::signed_out(),
-        ),
-        (
-            board,
             "notice-already-claimed",
             "A Marfa that already has an owner",
             Notice::already_claimed("/"),
         ),
         (
-            board,
             "notice-nothing-here",
             "A page that does not exist",
             Notice::missing_page(),
         ),
         (
-            board,
             "notice-something-went-wrong",
             "A server fault",
             Notice::fault(),
         ),
         (
-            Some("U20"),
             "device-connected",
             "A device, connected",
             Notice::device_approved(),
         ),
         (
-            None,
             "notice-sign-in-to-allow",
             "An approval posted without script after the sign-in aged",
             Notice::sign_in_to_allow("/auth/sign-in"),
         ),
         (
-            None,
             "notice-sign-in-failed",
             "A connector's sign-in the service refused",
             Notice::connector_sign_in_failed(&Failure::TokenError("invalid_grant")),
         ),
         (
-            None,
             "notice-sign-in-unfinished-reason",
             "A connector's sign-in that did not finish, with a reason",
             Notice::connector_sign_in_unfinished(Some(&Failure::Timeout)),
         ),
         (
-            None,
             "notice-sign-in-needed",
             "A refusal that needs a sign-in",
             Notice::refusal(StatusCode::UNAUTHORIZED, "Sign in to continue."),
         ),
         (
-            None,
             "notice-not-allowed",
             "A refusal, not allowed",
             Notice::refusal(StatusCode::FORBIDDEN, "This key can't do that."),
         ),
         (
-            None,
             "notice-too-many-requests",
             "A refusal, too many requests",
             Notice::refusal(
@@ -1792,78 +1645,63 @@ fn states() -> Vec<State> {
             ),
         ),
         (
-            None,
             "notice-not-accepted",
             "A refusal, request not accepted",
             Notice::refusal(StatusCode::BAD_REQUEST, "The request wasn't valid."),
         ),
     ];
-    for (board, slug, title, view) in notices {
-        states.push(State::new(board, slug, title, notice(&view)));
+    for (slug, title, view) in notices {
+        states.push(State::new(slug, title, notice(&view)));
     }
 
-    for (board, slug, title, code) in [
+    for (slug, title, code) in [
         (
-            board,
             "notice-app-cant-continue",
             "An app that can't continue: a redirect it did not register",
             AuthErrorCode::InvalidRedirect,
         ),
         (
-            board,
             "notice-unknown-app",
             "An app Marfa does not know",
             AuthErrorCode::InvalidClient,
         ),
         (
-            board,
             "notice-app-needs-approval",
             "An app that needs approval",
             AuthErrorCode::ConsentRequired,
         ),
         (
-            None,
             "notice-app-incomplete-request",
             "An app's request that was incomplete",
             AuthErrorCode::InvalidRequest,
         ),
         (
-            None,
             "notice-app-unsupported-sign-in",
             "An app that asked to sign in a way Marfa does not allow",
             AuthErrorCode::UnauthorizedClient,
         ),
         (
-            None,
             "notice-app-too-much",
             "An app that asked for access Marfa can't give",
             AuthErrorCode::InvalidScope,
         ),
         (
-            None,
             "notice-app-wrong-server",
             "An app that asked for something this Marfa does not serve",
             AuthErrorCode::InvalidTarget,
         ),
         (
-            None,
             "notice-app-needs-sign-in",
             "An app that needs the owner to sign in",
             AuthErrorCode::LoginRequired,
         ),
         (
-            None,
             "notice-app-unknown-error",
             "An app's request that failed for another reason",
             AuthErrorCode::Other,
         ),
     ] {
-        states.push(State::new(
-            board,
-            slug,
-            title,
-            auth_error(&AuthError { code }),
-        ));
+        states.push(State::new(slug, title, auth_error(&AuthError { code })));
     }
     states
 }
@@ -1872,12 +1710,9 @@ fn index(states: &[State]) -> String {
     let mut cards = String::new();
     for state in states {
         let file = state.file();
-        let board = state.board.map_or(String::new(), |board| {
-            format!("<span class=\"board\">{board}</span>")
-        });
         let _ = writeln!(
             cards,
-            "<section id=\"{slug}\"><h2>{board}{title}</h2>\
+            "<section id=\"{slug}\"><h2>{title}</h2>\
              <p><a href=\"{file}\">{file}</a></p>\
              <div class=\"pair\">\
              <div class=\"view desktop\"><iframe src=\"{file}\" title=\"{title}, desktop\" loading=\"lazy\"></iframe></div>\
@@ -1891,12 +1726,8 @@ fn index(states: &[State]) -> String {
     for state in states {
         let _ = write!(
             contents,
-            "<li><a href=\"#{}\">{}{}</a></li>",
-            state.slug,
-            state
-                .board
-                .map_or(String::new(), |board| format!("{board} ")),
-            state.title,
+            "<li><a href=\"#{}\">{}</a></li>",
+            state.slug, state.title,
         );
     }
     format!(
@@ -1905,7 +1736,6 @@ fn index(states: &[State]) -> String {
          <style>\
          body{{margin:0;padding:24px;font:15px/1.4 system-ui,sans-serif;background:#eee;color:#111}}\
          h1{{font-size:22px}}h2{{font-size:17px;margin:32px 0 4px}}\
-         .board{{display:inline-block;margin-right:8px;padding:1px 7px;border-radius:9px;background:#111;color:#fff;font-size:13px}}\
          .pair{{display:flex;gap:24px;align-items:flex-start}}\
          .view{{flex:none;overflow:hidden;background:#fff;box-shadow:0 0 0 1px #0002}}\
          .desktop{{width:calc(1280px * var(--scale));height:calc(800px * var(--scale))}}\
@@ -1916,7 +1746,7 @@ fn index(states: &[State]) -> String {
          </style></head><body>\
          <h1>Marfa pages, every state</h1>\
          <p>Each state at desktop (1280) and phone (390) width, drawn by the server's own page functions. \
-         A badge names the Round 4 board to compare it with. Open a file for the page at full size.</p>\
+         Open a file for the page at full size.</p>\
          <details><summary>{count} states</summary><ul>{contents}</ul></details>\
          {cards}</body></html>\n",
         count = states.len(),
@@ -1942,6 +1772,15 @@ fn every_page_renders_in_every_state_and_is_written_when_asked() {
         let html = state.page.html();
         assert!(html.starts_with("<!doctype html>"), "{}", state.file());
         assert!(html.contains("<main"), "{}", state.file());
+        for form in html.split("<form").skip(1) {
+            let form = form.split("</form>").next().unwrap_or_default();
+            let tag = form.split('>').next().unwrap_or_default();
+            assert!(
+                !form.contains(" required") || tag.contains("novalidate"),
+                "{} has a form with a required field and no novalidate, so an empty field would show the browser's bubble",
+                state.file()
+            );
+        }
     }
     if let Some(folder) = std::env::var_os(FOLDER_VARIABLE) {
         write_preview(Path::new(&folder), &states);
