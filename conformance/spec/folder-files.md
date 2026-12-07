@@ -1840,7 +1840,7 @@ When a folder pull encounters a file at an item’s placement whose bytes it can
 
 When an unbound folder item’s placement already holds exactly its rendered bytes, a device MUST bind the existing file to that item.
 
-**Tests:** `device/folders.test.ts › takes back a file of its own the mapping had lost`, `device/folders-placement.test.ts › takes back the files it holds by placement and bytes when it is added again over them`, `device/folders-placement.test.ts › takes back an empty text file rendered from a missing body`, `device/folders-one-mac-moves.test.ts › adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)`.
+**Tests:** `device/folders.test.ts › takes back a file of its own the mapping had lost`, `device/folders-placement.test.ts › takes back the files it holds by placement and bytes when it is added again over them`, `device/folders-placement.test.ts › takes back an empty text file rendered from a missing body`, `device/folders-one-mac-moves.test.ts › adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/rendered-file-adopted-bytes-unchanged`
 

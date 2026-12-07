@@ -25,6 +25,8 @@ import { requireBinary } from "./harness.js";
 import { value } from "./server-restored.shared.js";
 
 const servers: FreshServer[] = [];
+const TYPES = ["core.note", "core.file"];
+const BYTES = Buffer.from([0x00, 0x01, 0x02, 0xfe, 0xff, 0x0a]);
 
 afterAll(async () => {
   for (const server of servers) await server.stop();
@@ -40,12 +42,16 @@ interface Held {
   tags: string[];
 }
 
-/** Every note the server holds outside the bin, by ID. */
-async function notes(client: MarfaClient): Promise<Map<string, Held>> {
-  const listed = await client.listItems({ type: "core.note", limit: 100 });
-  expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+/** Every note and file item the server holds outside the bin, by ID. */
+async function items(client: MarfaClient): Promise<Map<string, Held>> {
   const held = new Map<string, Held>();
-  for (const { id } of listed.data.data) {
+  const listed = [];
+  for (const type of TYPES) {
+    const page = await client.listItems({ type, limit: 100 });
+    expect(page.ok, JSON.stringify(page.error)).toBe(true);
+    listed.push(...page.data.data);
+  }
+  for (const { id } of listed) {
     const got = await client.getItem(id);
     expect(got.ok, JSON.stringify(got.error)).toBe(true);
     const properties = got.data.item.properties as Record<string, unknown>;
@@ -96,7 +102,7 @@ describe("a directory added back after a backup was restored into another instan
       });
       const made = await before.createFolder({
         title: "Home",
-        query: { types: ["core.note"] },
+        query: { types: TYPES },
       });
       expect(made.ok, JSON.stringify(made.error)).toBe(true);
       const folder = made.data.item.id;
@@ -118,10 +124,19 @@ describe("a directory added back after a backup was restored into another instan
       ] as const) {
         writeFileSync(join(dir, `${name}.md`), note(name, body));
       }
+      // Neither a text note nor a file item holds an ID line.
+      writeFileSync(join(dir, "Shopping.txt"), "eggs\n");
+      writeFileSync(join(dir, "data.bin"), BYTES);
       value(await home.push());
-      const ids = Object.fromEntries(
+      const ids: Record<string, string> = Object.fromEntries(
         Object.entries(files(dir)).map(([name, text]) => [name, idOf(text)]),
       );
+      for (const [id, item] of await items(before)) {
+        if (item.body === "eggs\n") ids["Shopping.txt"] = id;
+        if (item.title === "data.bin") ids["data.bin"] = id;
+      }
+      expect(ids["Shopping.txt"], "the text note was not sent").toBeDefined();
+      expect(ids["data.bin"], "the file item was not sent").toBeDefined();
       const archive = await before.exportArchive();
       expect(archive.ok, JSON.stringify(archive.error)).toBe(true);
 
@@ -132,7 +147,7 @@ describe("a directory added back after a backup was restored into another instan
         await pollUntil(
           "the watch to send the edit made after the backup",
           async () =>
-            (await notes(before)).get(ids["Late.md"]!)?.body ===
+            (await items(before)).get(ids["Late.md"]!)?.body ===
             "sent after the backup\n"
               ? true
               : undefined,
@@ -147,6 +162,7 @@ describe("a directory added back after a backup was restored into another instan
       edited(dir, "Packing list.md", "socks", "socks\nboots");
       edited(dir, "Plan.md", "first", "first\nand second");
       writeFileSync(join(dir, "New idea.md"), note("New idea", "brand new"));
+      writeFileSync(join(dir, "Fresh.txt"), "fresh\n");
       rmSync(join(dir, "Dropped.md"));
       // Moved under its own name, so its text stays the item's.
       mkdirSync(join(dir, "Trips"));
@@ -206,7 +222,10 @@ describe("a directory added back after a backup was restored into another instan
       expect(copiedBack["New idea.md"]).toContain("brand new");
       expect(copiedBack["Trips/Route.md"]).toContain("north");
       expect(copiedBack["Dropped.md"]).toBeUndefined();
-      const held = await notes(after);
+      expect(readFileSync(join(dir, "Shopping.txt"), "utf8")).toBe("eggs\n");
+      expect(readFileSync(join(dir, "data.bin"))).toEqual(BYTES);
+      expect(readFileSync(join(dir, "Fresh.txt"), "utf8")).toBe("fresh\n");
+      const held = await items(after);
       expect(held.get(ids["Late.md"]!)?.body).toBe(
         "theirs on the new instance",
       );
@@ -219,24 +238,31 @@ describe("a directory added back after a backup was restored into another instan
         now = await pollUntil(
           "the watch to keep every text the new instance lacks",
           async () => {
-            const listed = await notes(after);
+            const listed = await items(after);
             const bodies = [...listed.values()].map((item) => item.body);
             return [
               "socks\nboots\n",
               "first\nand second\n",
               "sent after the backup\n",
               "brand new\n",
+              "fresh\n",
             ].every((body) => bodies.includes(body))
               ? listed
               : undefined;
           },
           context.signal,
         );
+        const written = [
+          ids["Dropped.md"]!,
+          ...[...now]
+            .filter(([, item]) => item.tags.includes("conflicted-copy"))
+            .map(([id]) => id),
+        ];
         await pollUntil(
-          "the watch to write each copy into the directory",
+          "the watch to write each copy, and the deleted file's item, into the directory",
           () => {
             const texts = Object.values(files(dir));
-            return [...now.keys()].every((id) =>
+            return written.every((id) =>
               texts.some((text) => idOf(text) === id),
             )
               ? true
@@ -271,14 +297,21 @@ describe("a directory added back after a backup was restored into another instan
           .sort(),
       ).toEqual(
         [
+          ["Fresh", "fresh\n", false],
           ["Late", "sent after the backup\n", true],
           ["New idea", "brand new\n", false],
           ["Packing list", "socks\nboots\n", true],
           ["Plan", "first\nand second\n", true],
         ].sort(),
       );
-      // The file only moved, the file the instance holds the same, and the file behind it are adopted: no copy of them.
-      for (const title of ["Route", "Unchanged", "Behind"]) {
+      // The file only moved, the file the instance holds the same, the file behind it, and the text note and file item matched by their bytes and path are adopted: no copy or second item of them.
+      for (const title of [
+        "Route",
+        "Unchanged",
+        "Behind",
+        now.get(ids["Shopping.txt"]!)!.title,
+        "data.bin",
+      ]) {
         expect(
           [...now.values()].filter((item) => item.title === title),
           `${title} was copied`,
