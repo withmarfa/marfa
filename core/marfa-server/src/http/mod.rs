@@ -130,14 +130,12 @@ fn webhook_doors(app: Arc<App>) -> Routes {
         .admitting(app, Admission::Presented)
 }
 
-/// The owner's session starts and holds a transfer as a key does, so these doors judge the instance header themselves.
 fn transfer_doors() -> Routes {
     Doors::new()
         .route("/transfers", post(transfers::start))
         .route("/transfers/{id}", get(transfers::read))
         .route("/transfers/{id}/confirm", post(transfers::confirm))
         .route("/transfers/{id}/cancel", post(transfers::cancel))
-        .asking(Asks::Session)
 }
 
 fn schema_doors() -> Routes {

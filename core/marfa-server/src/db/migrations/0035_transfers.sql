@@ -2,9 +2,9 @@
 -- The file's blob is held by `blob_hash` while the transfer is open.
 CREATE TABLE IF NOT EXISTS transfers (
     id TEXT PRIMARY KEY NOT NULL,
-    -- Who started it: a key, an app grant, an owner session or the local socket, which has no ID.
-    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'grant', 'session', 'local')),
-    holder_id TEXT,
+    -- Who started it: a key or an app grant, the credentials the item API accepts.
+    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'grant')),
+    holder_id TEXT NOT NULL,
     phase TEXT NOT NULL
         CHECK (phase IN ('queued', 'reading', 'previewed', 'writing', 'completed', 'failed', 'canceled', 'expired')),
     request TEXT NOT NULL CHECK (json_valid(request)),
@@ -24,8 +24,7 @@ CREATE TABLE IF NOT EXISTS transfers (
     error TEXT CHECK (error IS NULL OR json_valid(error)),
     created_at TEXT NOT NULL,
     touched_at TEXT NOT NULL,
-    finished_at TEXT,
-    CHECK ((holder_kind = 'local') = (holder_id IS NULL))
+    finished_at TEXT
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS transfers_open ON transfers (phase, created_at)

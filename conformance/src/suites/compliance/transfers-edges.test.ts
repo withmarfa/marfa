@@ -116,69 +116,49 @@ describe("who may use a transfer", () => {
     await other.cancelTransfer(read.id);
   });
 
-  it("lets the owner's session and the local control socket start a transfer, and only each of them read it", async ({
-    signal,
-  }) => {
+  it("refuses a transfer to the owner's session and the local control socket as it refuses their item writes", async () => {
+    const write = {
+      items: [{ type: book, source: "import:session-write", properties: {} }],
+    };
     const sent = {
       import: { ...items(name("owner")), content: BOOKS, format: "csv" },
     };
-    const owned = await fetch(`${server.apiUrl}/transfers`, {
-      method: "POST",
-      headers: {
-        cookie: server.ownerCookie,
-        origin: server.apiUrl,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(sent),
-    });
-    expect(owned.status, await owned.clone().text()).toBe(202);
-    const transfer = (await owned.json()) as { id: string };
-    const seen = await fetch(`${server.apiUrl}/transfers/${transfer.id}`, {
-      headers: { cookie: server.ownerCookie },
-    });
-    expect(seen.status).toBe(200);
-    expect((await client.getTransfer(transfer.id)).status).toBe(404);
-    // A session holds no permission on the data plane, so the API refuses what the transfer reads, and the transfer ends with that refusal.
-    let ended:
-      { phase: string; error?: { code: string; message: string } } | undefined;
-    for (let tries = 0; tries < 100; tries += 1) {
-      const polled = await fetch(`${server.apiUrl}/transfers/${transfer.id}`, {
-        headers: { cookie: server.ownerCookie },
+    const asSession = (path: string, body: unknown) =>
+      fetch(`${server.apiUrl}${path}`, {
+        method: "POST",
+        headers: {
+          cookie: server.ownerCookie,
+          origin: server.apiUrl,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
       });
-      ended = (await polled.json()) as typeof ended;
-      if (ended?.phase === "failed") break;
-      await new Promise((again) => setTimeout(again, 50));
-    }
-    expect(ended?.phase).toBe("failed");
-    expect(ended?.error?.code).toBe("transfer_failed");
-    expect(ended?.error?.message).toContain("No access to type");
 
+    // The witness: the item API itself answers each of them with this refusal.
+    const itemWrite = await asSession("/items/bulk", write);
+    expect(itemWrite.status).toBe(401);
+    const refusal = (await itemWrite.json()) as {
+      error: { code: string; message: string };
+    };
+    expect(refusal.error.code).toBe("unauthorized");
+
+    const owned = await asSession("/transfers", sent);
+    expect(owned.status).toBe(401);
+    expect(await owned.json()).toEqual(refusal);
+
+    const localWrite = await controlRequest(
+      server.controlSocket,
+      "/items/bulk",
+      { method: "POST", body: write },
+    );
+    expect(localWrite.status).toBe(401);
+    expect(localWrite.body).toEqual(refusal);
     const local = await controlRequest(server.controlSocket, "/transfers", {
       method: "POST",
-      body: {
-        import: {
-          ...items(name("local")),
-          content: BOOKS,
-          format: "csv",
-          confirm: true,
-        },
-      },
+      body: { import: { ...sent.import, confirm: true } },
     });
-    expect(local.status, JSON.stringify(local.body)).toBe(202);
-    let done: Record<string, unknown> = local.body;
-    for (let tries = 0; tries < 200 && done.phase !== "failed"; tries += 1) {
-      await new Promise((again) => setTimeout(again, 50));
-      done = (
-        await controlRequest(
-          server.controlSocket,
-          `/transfers/${String(local.body.id)}`,
-        )
-      ).body;
-    }
-    // The local command holds no type map, so the data plane refuses what the transfer reads, as it refuses the command itself.
-    expect(done.phase).toBe("failed");
-    expect(done.error).toMatchObject({ code: "transfer_failed" });
-    expect((await client.getTransfer(String(local.body.id))).status).toBe(404);
+    expect(local.status).toBe(401);
+    expect(local.body).toEqual(refusal);
   });
 });
 

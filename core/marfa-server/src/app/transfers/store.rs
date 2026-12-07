@@ -53,12 +53,10 @@ fn json_at(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Value>> {
         .transpose()
 }
 
-fn holder_of(kind: &str, id: Option<String>) -> rusqlite::Result<Holder> {
+fn holder_of(kind: &str, id: String) -> rusqlite::Result<Holder> {
     match (kind, id) {
-        ("key", Some(id)) => Ok(Holder::Key(id)),
-        ("grant", Some(id)) => Ok(Holder::Grant(id)),
-        ("session", Some(id)) => Ok(Holder::Session(id)),
-        ("local", None) => Ok(Holder::Local),
+        ("key", id) => Ok(Holder::Key(id)),
+        ("grant", id) => Ok(Holder::Grant(id)),
         _ => Err(rusqlite::Error::InvalidColumnType(
             2,
             "holder_kind".into(),
@@ -87,12 +85,10 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     })
 }
 
-fn holder_columns(holder: &Holder) -> (&'static str, Option<&str>) {
+fn holder_columns(holder: &Holder) -> (&'static str, &str) {
     match holder {
-        Holder::Key(id) => ("key", Some(id)),
-        Holder::Grant(id) => ("grant", Some(id)),
-        Holder::Session(id) => ("session", Some(id)),
-        Holder::Local => ("local", None),
+        Holder::Key(id) => ("key", id),
+        Holder::Grant(id) => ("grant", id),
     }
 }
 
@@ -373,8 +369,8 @@ mod tests {
 
     fn row(conn: &Connection, id: &str, phase: &str, request: &str) {
         conn.execute(
-            "INSERT INTO transfers (id, holder_kind, phase, request, confirm, file_bytes, created_at, touched_at) \
-             VALUES (?1, 'local', ?2, ?3, 0, 0, 't', 't')",
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
+             VALUES (?1, 'key', 'k', ?2, ?3, 0, 0, 't', 't')",
             params![id, phase, request],
         )
         .unwrap();

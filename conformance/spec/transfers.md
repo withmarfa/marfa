@@ -168,6 +168,8 @@ When the caller cancels a transfer while the server reads its file, the server M
 
 ## Who may use a transfer
 
+Only the credentials the item API accepts, an API key or an app's access token, may hold a transfer. The owner's browser session and the local control socket cannot: the API refuses their item and row writes, so a transfer they started would fail.
+
 ### `transfers/starter-only`
 
 If a credential other than the one that started a transfer reads, confirms or cancels it, then the server MUST answer `404`.
@@ -176,11 +178,13 @@ If a credential other than the one that started a transfer reads, confirms or ca
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
 
-### `transfers/session-and-socket`
+### `transfers/credential-only`
 
-Where the owner's session or the local control socket starts a transfer, the server MUST let only that session or that socket read, confirm and cancel it.
+If the owner's browser session or the local control socket starts a transfer, then the server MUST refuse it with the status, code and message that `POST /items/bulk` answers the same caller.
 
-**Tests:** `compliance/transfers-edges.test.ts › lets the owner's session and the local control socket start a transfer, and only each of them read it`.
+**Reason:** a transfer sends its writes through the API as the credential that started it, so a caller whose own item writes are refused would only start a transfer that fails.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses a transfer to the owner's session and the local control socket as it refuses their item writes`.
 
 ### `transfers/maintainer-cancels`
 
