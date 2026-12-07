@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::super::backups;
 use super::super::blobs::upkeep;
-use super::super::{attention, enrichment, inbound, items, jobs, tables, updates};
+use super::super::{attention, enrichment, inbound, items, jobs, tables, transfers, updates};
 use super::{Job, cleanups, heartbeat};
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
 
@@ -65,6 +65,10 @@ pub(super) const JOBS: &[Job] = &[
     .deleting(),
     Job::new("bulk-action-gc", HOUR_MS, 30_000, HOUR, |app, run| {
         Box::pin(jobs::gc(app, run))
+    })
+    .deleting(),
+    Job::new("transfer-cleanup", HOUR_MS, 30_000, HOUR, |app, run| {
+        Box::pin(transfers::cleanup(app, run))
     })
     .deleting(),
     Job::new("table-row-cleanup", HOUR_MS, 30_000, HOUR, |app, run| {

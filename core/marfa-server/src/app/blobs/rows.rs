@@ -859,7 +859,8 @@ pub fn verified(
 fn kept(hash: &str) -> String {
     format!(
         "(EXISTS (SELECT 1 FROM blob_references r WHERE r.hash = {hash}) \
-         OR EXISTS (SELECT 1 FROM blob_job_holds j WHERE j.hash = {hash}))"
+         OR EXISTS (SELECT 1 FROM blob_job_holds j WHERE j.hash = {hash}) \
+         OR EXISTS (SELECT 1 FROM transfers t WHERE t.blob_hash = {hash}))"
     )
 }
 
@@ -869,6 +870,13 @@ pub fn hold_for_job(tx: &Transaction<'_>, job_id: &str, hash: &str) -> Result<()
          ON CONFLICT (hash, job_id) DO NOTHING",
     )?
     .execute(params![hash, job_id])?;
+    tx.prepare_cached("DELETE FROM blob_orphans WHERE hash = ?1")?
+        .execute([hash])?;
+    Ok(())
+}
+
+/// A transfer's file stays while the transfer is open, which its own row says, so a hold takes only the hash out of the orphans' list.
+pub fn hold_for_transfer(tx: &Transaction<'_>, hash: &str) -> Result<()> {
     tx.prepare_cached("DELETE FROM blob_orphans WHERE hash = ?1")?
         .execute([hash])?;
     Ok(())

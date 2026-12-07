@@ -52,6 +52,7 @@ marfa-acl.workspace = true
 marfa-allocator.workspace = true
 marfa-enrichment.workspace = true
 marfa-rules.workspace = true
+marfa-transfer.workspace = true
 marfa-telemetry.workspace = true
 matchit = "0.8"
 object_store = { version = "0.14", default-features = false, features = ["aws"] }

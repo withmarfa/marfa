@@ -73,3 +73,63 @@ export function longParagraph(characters: number): Buffer {
 export function manyParagraphs(count: number): Buffer {
   return Buffer.from("<w:p><w:r><w:t>word</w:t></w:r></w:p>".repeat(count));
 }
+
+export const XLSX_MIME =
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+function cell(reference: string, value: string | number): string {
+  return typeof value === "number"
+    ? `<c r="${reference}"><v>${String(value)}</v></c>`
+    : `<c r="${reference}" t="inlineStr"><is><t>${value}</t></is></c>`;
+}
+
+/** A workbook of the named sheets, each a list of rows of text or numbers. */
+export function workbook(
+  sheets: Record<string, (string | number)[][]>,
+): Buffer {
+  const names = Object.keys(sheets);
+  const text = (value: string) => Buffer.from(value);
+  const files: Record<string, Buffer> = {
+    "[Content_Types].xml": text(
+      `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${names
+        .map(
+          (_, at) =>
+            `<Override PartName="/xl/worksheets/sheet${String(at + 1)}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+        )
+        .join("")}</Types>`,
+    ),
+    "_rels/.rels": text(
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    ),
+    "xl/workbook.xml": text(
+      `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names
+        .map(
+          (name, at) =>
+            `<sheet name="${name}" sheetId="${String(at + 1)}" r:id="rId${String(at + 1)}"/>`,
+        )
+        .join("")}</sheets></workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": text(
+      `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names
+        .map(
+          (_, at) =>
+            `<Relationship Id="rId${String(at + 1)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${String(at + 1)}.xml"/>`,
+        )
+        .join("")}</Relationships>`,
+    ),
+  };
+  names.forEach((name, at) => {
+    const rows = sheets[name]!.map(
+      (row, y) =>
+        `<row r="${String(y + 1)}">${row
+          .map((value, x) =>
+            cell(`${String.fromCharCode(65 + x)}${String(y + 1)}`, value),
+          )
+          .join("")}</row>`,
+    ).join("");
+    files[`xl/worksheets/sheet${String(at + 1)}.xml`] = text(
+      `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`,
+    );
+  });
+  return zip(files);
+}

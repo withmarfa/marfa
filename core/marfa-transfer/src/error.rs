@@ -89,3 +89,34 @@ impl Refusal {
         Refusal::Malformed(format!("At {position}: {message}"))
     }
 }
+
+impl Refusal {
+    /// A stable word for the kind of refusal, for a driver that reports it as data.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Refusal::FileTooLarge { .. } => "file_too_large",
+            Refusal::TooManyRecords { .. } => "too_many_records",
+            Refusal::NoHeader => "no_header",
+            Refusal::UnknownEncoding(_) => "unknown_encoding",
+            Refusal::EncodingMismatch { .. } => "encoding_mismatch",
+            Refusal::InvalidText { .. } => "invalid_text",
+            Refusal::Malformed(_) => "malformed_file",
+            Refusal::EmptyHeader { .. } => "empty_header",
+            Refusal::RepeatedHeader { .. } => "repeated_header",
+            Refusal::NotRecords(_) => "not_records",
+            Refusal::WorkbookTooBig { .. } => "workbook_too_big",
+            Refusal::WorkbookTooManyParts { .. } => "workbook_too_many_parts",
+            Refusal::TooManyCells { .. } => "too_many_cells",
+            Refusal::TooMuchText { .. } => "too_much_text",
+            Refusal::Encrypted => "encrypted_workbook",
+            Refusal::SheetNeeded { .. } => "sheet_needed",
+            Refusal::NoSuchSheet { .. } => "no_such_sheet",
+            Refusal::NoSheets => "no_sheets",
+            Refusal::ReaderFault => "unreadable_file",
+            Refusal::UnknownTimeZone(_) => "unknown_time_zone",
+            Refusal::DateFormat { .. } => "invalid_date_format",
+            Refusal::Choice(_) => "invalid_choice",
+            Refusal::Export(_) => "export_failed",
+        }
+    }
+}

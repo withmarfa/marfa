@@ -11,7 +11,9 @@ use tokio::task::JoinSet;
 
 use crate::app::auth::claim;
 use crate::app::instance::VERSION;
-use crate::app::{App, blocking, cloud, housekeeping, jobs, take_files, updates, webhooks};
+use crate::app::{
+    App, blocking, cloud, housekeeping, jobs, take_files, transfers, updates, webhooks,
+};
 use crate::control_socket::Claim;
 use crate::failure::Failure;
 use crate::http;
@@ -177,6 +179,9 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
         .telemetry
         .start(&app.instance_id, &app.settings, app.faults.clone());
     let mut signals = Signals::install()?;
+    transfers::recover(&app)
+        .await
+        .map_err(|refusal| Failure::start(refusal.message.to_string()))?;
 
     let public = if app.settings.start.control_only {
         None
@@ -202,6 +207,8 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
         housekeeping::start(&app);
         webhooks::start(&app);
         jobs::start(&app);
+        app.transfers.attach(http::transfer_door(app.clone()));
+        transfers::start(&app);
         cloud::follow(&app);
     }
     tracing::info!("Private control socket listening");
@@ -233,20 +240,23 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     app.housekeeping.stop();
     app.webhooks.stop();
     app.jobs.stop();
+    app.transfers.stop();
     app.cloud.stop();
     #[cfg(feature = "test-hooks")]
     app.faults.clear(None);
     app.begin_stop();
-    let (closed, (), (), (), ()) = tokio::join!(
+    let (closed, (), (), (), (), ()) = tokio::join!(
         tokio::time::timeout(STOP_WAIT, servers.join_all()),
         app.housekeeping.settle(STOP_WAIT),
         app.webhooks.settle(STOP_WAIT),
         app.jobs.settle(STOP_WAIT),
+        app.transfers.settle(STOP_WAIT),
         app.cloud.settle(STOP_WAIT),
     );
     if closed.is_err() {
         tracing::error!("A request was still open when the stop's wait ended");
     }
+    app.transfers.detach();
     app.close().await;
     telemetry.stop(
         FLUSH_WITHIN.min((STOP_WAIT + FLUSH_AFTER_WAIT).saturating_sub(stopping_at.elapsed())),

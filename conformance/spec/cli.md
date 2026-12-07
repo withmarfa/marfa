@@ -4032,6 +4032,24 @@ If the items a view or a filter selects are of more than one type, then the CLI 
 
 **Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
+## Transfers on the server
+
+`marfa transfers start`, `show`, `confirm` and `cancel` are the command line's reach to the server's transfers, whose contract is in "Transfers". Each prints the transfer as the API answers it.
+
+### `cli/transfers-start-confirm-report`
+
+When a caller runs `marfa transfers start` with a request body, then `show`, `confirm` and `show` again with the transfer's id, the CLI MUST send `POST /transfers`, `GET /transfers/{id}`, `POST /transfers/{id}/confirm` and `GET /transfers/{id}` and print each answer.
+
+**Reason:** every app and agent reaches an import through the server, so the command line has no import of its own to keep in step.
+
+**Tests:** `cli/transfers.test.ts › starts an import with a body, shows its preview, confirms it and reads its report`.
+
+### `cli/transfers-cancel`
+
+When a caller runs `marfa transfers cancel` with the id of a previewed transfer, the CLI MUST send `POST /transfers/{id}/cancel` and print the transfer.
+
+**Tests:** `cli/transfers.test.ts › cancels a previewed import and saves nothing`.
+
 ## Linking imported items
 
 `marfa items import --link HEADER=EDGE_TYPE:TARGET` links each record's item to the item the record's cell under `HEADER` names, with an edge of `EDGE_TYPE` from the first to the second. `TARGET` is `TYPE`, `TYPE/FIELD` or `import:TYPE/NAME`. The import's source is `import:TYPE/NAME` of `--type` and `--as`.

@@ -663,6 +663,9 @@ async fn every_cleanup_keeps_a_row_whose_stored_time_does_not_read_and_finishes(
              state, created_at) VALUES ('kept', 'kept', 'kept', 0, 'complete', '0'); \
              INSERT INTO bulk_jobs (id, action, input, key_id, status, matched, created_at, \
              finished_at) VALUES ('kept', 'trash', '{{}}', '{key}', 'completed', 0, '{at}', '0'); \
+             INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, \
+             created_at, touched_at, finished_at) \
+             VALUES ('kept', 'key', '{key}', 'completed', '{{}}', 0, 0, '{at}', '{at}', '0'); \
              INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) \
              VALUES ('{blob}', 'text/plain', 1, '{at}'); \
              INSERT INTO blob_orphans (hash, reported_at) VALUES ('{blob}', '0');"
@@ -677,6 +680,7 @@ async fn every_cleanup_keeps_a_row_whose_stored_time_does_not_read_and_finishes(
         ("event-log-cleanup", 1),
         ("inbound-delivery-cleanup", 0),
         ("bulk-action-gc", 1),
+        ("transfer-cleanup", 1),
         ("credential-cleanup", 1),
         ("blob-orphans", 1),
         ("table-row-cleanup", 1),
@@ -691,6 +695,7 @@ async fn every_cleanup_keeps_a_row_whose_stored_time_does_not_read_and_finishes(
         ("audit_log", "created_at"),
         ("idempotency_records", "created_at"),
         ("bulk_jobs", "finished_at"),
+        ("transfers", "finished_at"),
         ("blob_orphans", "reported_at"),
         ("row_batches", "at"),
     ] {

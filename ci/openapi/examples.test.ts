@@ -220,6 +220,11 @@ const NOT_A_UUID: {
     reason: "A type or an edge type is named, as in `acme.deal`, not numbered.",
   },
   {
+    field: /^match_id$/,
+    value: /^[A-Za-z][\w ]*$/,
+    reason: "A transfer's `match_id` names a header of the file, not an ID.",
+  },
+  {
     field: /^(source_id|software_id)$/,
     reason: "A source or an app names its own software, in its own words.",
   },

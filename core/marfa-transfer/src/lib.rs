@@ -6,8 +6,10 @@ mod convert;
 mod error;
 mod export;
 mod import;
+pub mod json;
 mod link;
 pub mod read;
+mod resolve;
 mod run;
 mod sheet;
 #[cfg(any(test, feature = "testing"))]
@@ -19,6 +21,9 @@ pub use error::Refusal;
 pub use export::{Exporter, Written};
 pub use import::{Change, Counts, Import, Outcome, Preview, Previewed, Reason, SAMPLES, Sample};
 pub use link::{LINK_MARK, Link, LinkAction, LinkBy, LinkChange, LinkCounts};
+pub use resolve::{
+    LinkSpec, Registry, item_type, link_specs, resolve_links, table_columns, type_fields,
+};
 pub use run::{
     Answer, IdSource, ItemVersions, MAX_ITEM_PAGE, MAX_ITEM_PAGE_BYTES, MAX_ROW_BATCH_BYTES,
     Machine, Mark, Method, MovedLink, Rejected, RemovedLink, Report, Request, Step, Undo, Uuids,

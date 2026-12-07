@@ -2965,6 +2965,7 @@ dependencies = [
  "marfa-rules",
  "marfa-server",
  "marfa-telemetry",
+ "marfa-transfer",
  "matchit",
  "object_store",
  "opentelemetry",

@@ -759,6 +759,124 @@ export interface BulkActionJob {
   result?: BulkActionResponse;
 }
 
+export type TransferPhase =
+  | "queued"
+  | "reading"
+  | "previewed"
+  | "writing"
+  | "completed"
+  | "failed"
+  | "canceled"
+  | "expired";
+
+export interface TransferImport {
+  blob?: string;
+  content?: string;
+  format?: string;
+  sheet?: string;
+  encoding?: string;
+  type?: string;
+  name?: string;
+  item?: string;
+  table?: string;
+  new_table?: string;
+  map?: Record<string, string>;
+  skip?: string[];
+  match_key?: string;
+  match_id?: string;
+  kinds?: Record<string, string>;
+  blanks?: "keep" | "clear";
+  date_formats?: Record<string, string>;
+  time_zone?: string;
+  links?: string[];
+  confirm?: boolean;
+}
+
+export interface TransferMark {
+  position: string;
+  key: string | null;
+  note: string;
+}
+
+export interface TransferReport {
+  saved: boolean;
+  complete: boolean;
+  created: number;
+  updated: number;
+  unchanged: number;
+  refused: { position: string; reasons: string[] }[];
+  changed_since_preview: TransferMark[];
+  failed: TransferMark[];
+  unsettled: TransferMark[];
+  links_not_written: TransferMark[];
+  not_attempted: number;
+  stopped: string | null;
+  table: string | null;
+  table_maybe: string | null;
+  undo: {
+    row_batches: string[];
+    created_items: string[];
+    changed_items: {
+      id: string;
+      version_before: number;
+      version_after: number;
+    }[];
+    added_links: string[];
+    moved_links: unknown[];
+    removed_links: unknown[];
+  };
+  totals: Record<string, number>;
+}
+
+export interface TransferPreview {
+  counts: { new: number; changed: number; unchanged: number; refused: number };
+  columns: { header: string; to: string | null }[];
+  new_table: { title: string; columns: string[] } | null;
+  column_hints: { header: string; column: string; date_layouts: string[] }[];
+  samples: { position: string; key: string | null; values: unknown }[];
+  records: {
+    position: string;
+    key: string | null;
+    outcome: "new" | "changed" | "unchanged" | "refused";
+    changes?: { field: string; in_marfa?: unknown; from_file?: unknown }[];
+    reasons?: string[];
+    links?: unknown[];
+  }[];
+  records_total: number;
+  records_listed: boolean;
+  link_counts?: { add: number; move: number; remove: number };
+}
+
+export interface Transfer {
+  id: string;
+  phase: TransferPhase;
+  target: {
+    kind: "items" | "rows" | "new_table";
+    type?: string;
+    name?: string;
+    item?: string;
+    table?: string;
+    title?: string;
+  };
+  confirm: boolean;
+  created_at: string;
+  updated_at: string;
+  finished_at?: string;
+  expires_at?: string;
+  progress: {
+    records: number | null;
+    sent: number;
+    created: number;
+    updated: number;
+    unchanged: number;
+    refused: number;
+    failed: number;
+  };
+  preview?: TransferPreview;
+  report?: TransferReport;
+  error?: { code: string; message: string };
+}
+
 export interface RestoreArchiveResponse {
   imported: number;
   duplicates: number;

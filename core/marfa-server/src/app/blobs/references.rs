@@ -137,3 +137,8 @@ pub fn archived(properties: &Map<String, Value>, lending: &BTreeSet<String>) -> 
         named,
     }
 }
+
+/// Keeps an open transfer's file out of the orphans' list.
+pub fn hold_for_transfer(tx: &Transaction<'_>, hash: &str) -> Result<()> {
+    rows::hold_for_transfer(tx, hash)
+}

@@ -496,6 +496,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a transfer
+         * @description Reads a spreadsheet and previews what importing it would write, or writes at once with `confirm: true`. Returns the transfer while it runs, as Marfa does the work.
+         */
+        post: operations["createTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a transfer
+         * @description Returns a transfer's phase, progress, preview and report. Reading a preview keeps it from expiring.
+         */
+        get: operations["getTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a transfer
+         * @description Writes what a previewed transfer's preview shows. Marfa writes it for your credential as it stands.
+         */
+        post: operations["confirmTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a transfer
+         * @description Stops a transfer from sending anything more. The credential that created it, or one with `instance.maintain`, can cancel it.
+         */
+        post: operations["cancelTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/items/{id}/tags": {
         parameters: {
             query?: never;
@@ -11559,6 +11639,579 @@ export interface components {
             /** @description The key's own source. */
             source: string;
         };
+        /** @description An error response. */
+        TransferNotFoundRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "transfer_not_found";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        TransferLimitReachedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "transfer_limit_reached";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        TransferNotPreviewedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "transfer_not_previewed";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /**
+         * @description Where the transfer is: `queued` waits its turn, `reading` reads the file, `previewed` holds a preview for you to confirm, `writing` saves the records, `completed` ended with a report, `failed` ended early with a report, `canceled` was canceled, and `expired` was a preview nobody confirmed.
+         * @enum {string}
+         */
+        TransferPhase: "queued" | "reading" | "previewed" | "writing" | "completed" | "failed" | "canceled" | "expired";
+        /** @description Where the file's records are written. */
+        TransferTarget: {
+            /**
+             * @description What the transfer writes: items of one type, the rows of a table, or the rows of a table Marfa makes from the file.
+             * @enum {string}
+             */
+            kind: "items" | "rows" | "new_table";
+            /**
+             * @description The ID of the type the items have. Present for `items`.
+             * @example acme.deal
+             */
+            type?: string;
+            /**
+             * @description The import's name, which keeps the items it saved apart from other imports. Present for `items`.
+             * @example deals-2026
+             */
+            name?: string;
+            /**
+             * @description The ID of the item that holds the table. Present for `rows`.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            item?: string;
+            /**
+             * @description The name of the table. Present for `rows`.
+             * @example lines
+             */
+            table?: string;
+            /**
+             * @description The title of the new table's item. Present for `new_table`.
+             * @example Deals
+             */
+            title?: string;
+        };
+        /** @description How far the transfer has got. */
+        TransferProgress: {
+            /** @description How many records the file holds, or `null` until Marfa has read the file. */
+            records: number | null;
+            /** @description How many writes Marfa has sent so far. */
+            sent: number;
+            /** @description How many records have been saved as new so far. */
+            created: number;
+            /** @description How many records have changed an existing item or row so far. */
+            updated: number;
+            /** @description How many records already held what the file says. */
+            unchanged: number;
+            /** @description How many records cannot be written, with the reasons in the preview or the report. */
+            refused: number;
+            /** @description How many records Marfa refused when it sent them. */
+            failed: number;
+        };
+        /** @description A record the import did not save, or saved only in part. */
+        TransferMark: {
+            /**
+             * @description Where the record is in the file, such as `row 7` or `sheet Deals, row 7`.
+             * @example row 7
+             */
+            position: string;
+            /**
+             * @description The record's match key, or `null` when the import has none.
+             * @example D-1007
+             */
+            key: string | null;
+            /**
+             * @description Why the record is listed.
+             * @example The value for amount is not a number.
+             */
+            note: string;
+        };
+        /** @description A record the file holds that cannot be written. */
+        TransferRefused: {
+            /**
+             * @description Where the record is in the file.
+             * @example row 7
+             */
+            position: string;
+            /**
+             * @description Why the record cannot be written.
+             * @example [
+             *       "The value for amount is not a number."
+             *     ]
+             */
+            reasons: string[];
+        };
+        /** @description What the import would write, shown before anything is saved. */
+        TransferPreview: {
+            /** @description How many records fall in each outcome. They cover every record in the file. */
+            counts: {
+                /** @description Records that would be saved as new. */
+                new: number;
+                /** @description Records that would change an existing item or row. */
+                changed: number;
+                /** @description Records that already hold what the file says. */
+                unchanged: number;
+                /** @description Records that cannot be written. */
+                refused: number;
+            };
+            /** @description Where each header of the file goes. */
+            columns: {
+                /**
+                 * @description A header of the file.
+                 * @example Amount
+                 */
+                header: string;
+                /**
+                 * @description The field or column the header goes to, or `null` when it is left out.
+                 * @example amount
+                 */
+                to: string | null;
+            }[];
+            /** @description The table Marfa would make, or `null` when the transfer writes into one that exists. */
+            new_table: {
+                /**
+                 * @description The title of the table Marfa would make.
+                 * @example Deals
+                 */
+                title?: string;
+                /**
+                 * @description The columns it would have, each with its kind in parentheses.
+                 * @example [
+                 *       "amount (number)"
+                 *     ]
+                 */
+                columns?: string[];
+            } | null;
+            /** @description Columns where the file's dates are ambiguous. Name a layout in `date_formats` to settle each. */
+            column_hints: {
+                /**
+                 * @description A header of the file.
+                 * @example Closed
+                 */
+                header: string;
+                /**
+                 * @description The column the header goes to.
+                 * @example closed
+                 */
+                column: string;
+                /**
+                 * @description The date layouts the values could be read in, when Marfa could not tell them apart.
+                 * @example [
+                 *       "day first",
+                 *       "month first"
+                 *     ]
+                 */
+                date_layouts: string[];
+            }[];
+            /** @description The first new records, up to 5, with their values. */
+            samples: {
+                /**
+                 * @description Where the record is in the file.
+                 * @example row 2
+                 */
+                position: string;
+                /**
+                 * @description The record's match key, or `null`.
+                 * @example D-1001
+                 */
+                key: string | null;
+                /** @description The values the new record would hold. */
+                values: {
+                    [key: string]: unknown;
+                };
+            }[];
+            /** @description What would happen to each record, in the file's order, up to the first 1,000. */
+            records: {
+                /**
+                 * @description Where the record is in the file.
+                 * @example row 2
+                 */
+                position: string;
+                /**
+                 * @description The record's match key, or `null`.
+                 * @example D-1001
+                 */
+                key: string | null;
+                /**
+                 * @description What would happen to the record.
+                 * @enum {string}
+                 */
+                outcome: "new" | "changed" | "unchanged" | "refused";
+                /** @description What would change. Present when `outcome` is `changed`. */
+                changes?: {
+                    /**
+                     * @description The field that would change.
+                     * @example amount
+                     */
+                    field: string;
+                    /** @description The value Marfa holds now. */
+                    in_marfa?: unknown;
+                    /** @description The value the file gives. */
+                    from_file?: unknown;
+                }[];
+                /**
+                 * @description Why the record cannot be written. Present when `outcome` is `refused`.
+                 * @example [
+                 *       "The value for amount is not a number."
+                 *     ]
+                 */
+                reasons?: string[];
+                /** @description What would happen to the record's links. Present when the import has links. */
+                links?: {
+                    [key: string]: unknown;
+                }[];
+            }[];
+            /** @description How many records the file holds, which `records` may list only in part. */
+            records_total: number;
+            /** @description `true` if `records` lists every record, `false` if it stops at 1,000. */
+            records_listed: boolean;
+            /** @description How many links would change. Present when the import has links. */
+            link_counts?: {
+                /** @description Links that would be added. */
+                add: number;
+                /** @description Links that would move to another item. */
+                move: number;
+                /** @description Links that would be removed. */
+                remove: number;
+            };
+        };
+        /** @description What you need to take back what the import saved. It is always whole, whatever the lists in the report omit. */
+        TransferUndo: {
+            /**
+             * @description The IDs of the row batches written, which `POST /items/{id}/tables/{name}/batches/{batch_id}/undo` takes back.
+             * @example [
+             *       "01a10123-8ec2-756e-a756-a708a7aea702"
+             *     ]
+             */
+            row_batches: string[];
+            /**
+             * @description The IDs of the items created.
+             * @example [
+             *       "01a10123-8ec2-756e-a756-a708a7aea702"
+             *     ]
+             */
+            created_items: string[];
+            /** @description The items changed, with the versions to restore. */
+            changed_items: {
+                /**
+                 * @description The ID of the item.
+                 * @example 01a10123-8ec2-756e-a756-a708a7aea702
+                 */
+                id: string;
+                /** @description The item's version before the import changed it. */
+                version_before: number;
+                /** @description The item's version after. */
+                version_after: number;
+            }[];
+            /**
+             * @description The IDs of the links added.
+             * @example [
+             *       "01a10123-8ec2-756e-a756-a708a7aea702"
+             *     ]
+             */
+            added_links: string[];
+            /** @description The links moved. */
+            moved_links: {
+                /**
+                 * @description The ID of the link.
+                 * @example 01a10123-8ec2-756e-a756-a708a7aea702
+                 */
+                edge_id: string;
+                /**
+                 * @description The ID of the item the link pointed to before.
+                 * @example 01a10123-8ec2-756e-a756-a708a7aea702
+                 */
+                from_to_id: string;
+                /**
+                 * @description The ID of the item it points to now.
+                 * @example 01a10123-8ec2-756e-a756-a708a7aea702
+                 */
+                to_id: string;
+            }[];
+            /** @description The links removed. */
+            removed_links: {
+                /**
+                 * @description The edge type of the link.
+                 * @example core.related
+                 */
+                edge_type: string;
+                /**
+                 * @description The ID of the item the link came from.
+                 * @example 01a10123-8ec2-756e-a756-a708a7aea702
+                 */
+                from_id: string;
+                /**
+                 * @description The ID of the item it pointed to.
+                 * @example 01a10123-8ec2-756e-a756-a708a7aea702
+                 */
+                to_id: string;
+            }[];
+        };
+        /** @description What the import did, true at any point it ended: every record is in exactly one place. */
+        TransferReport: {
+            /** @description `true` if the transfer wrote what it was asked to, `false` if it ended before it wrote. */
+            saved: boolean;
+            /** @description `true` if every record was written or already held what the file says. */
+            complete: boolean;
+            /** @description How many records were saved as new. */
+            created: number;
+            /** @description How many records changed an existing item or row. */
+            updated: number;
+            /** @description How many records already held what the file says. */
+            unchanged: number;
+            /** @description Records the file holds that cannot be written, up to the first 1,000. */
+            refused: components["schemas"]["TransferRefused"][];
+            /** @description Records whose item or row changed after the preview, so Marfa left them as they were, up to the first 1,000. */
+            changed_since_preview: components["schemas"]["TransferMark"][];
+            /** @description Records Marfa refused when it sent them, up to the first 1,000. */
+            failed: components["schemas"]["TransferMark"][];
+            /** @description Records sent whose outcome is not known, because no answer came and Marfa could not read to find out, up to the first 1,000. */
+            unsettled: components["schemas"]["TransferMark"][];
+            /** @description Links not written, or not known to be, for records counted as saved, up to the first 1,000. */
+            links_not_written: components["schemas"]["TransferMark"][];
+            /** @description How many records Marfa never sent, because the transfer stopped. */
+            not_attempted: number;
+            /**
+             * @description Why the transfer ended before the end of the file, or `null`.
+             * @example Canceled. What was saved before then stands, and the rest was not sent.
+             */
+            stopped: string | null;
+            /**
+             * @description The ID of the table item Marfa made for the file, or `null`.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            table: string | null;
+            /**
+             * @description The ID of a table item Marfa tried to make, where no answer says whether it exists, or `null`.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            table_maybe: string | null;
+            undo: components["schemas"]["TransferUndo"] & unknown;
+            /** @description How many records each list holds in all, which a list may show only in part. */
+            totals: {
+                /** @description How many records are in `refused`. */
+                refused: number;
+                /** @description How many records are in `changed_since_preview`. */
+                changed_since_preview: number;
+                /** @description How many records are in `failed`. */
+                failed: number;
+                /** @description How many records are in `unsettled`. */
+                unsettled: number;
+                /** @description How many records are in `links_not_written`. */
+                links_not_written: number;
+            };
+        };
+        /** @description Why a transfer failed. Present only when `phase` is `failed`. */
+        TransferError: {
+            /**
+             * @description A machine-readable code for why the transfer failed, such as `file_too_large`, `sheet_needed`, `credential_revoked` or `server_stopped`.
+             * @example sheet_needed
+             */
+            code: string;
+            /**
+             * @description Why the transfer failed, for a person to read.
+             * @example The workbook has several sheets. Name one.
+             */
+            message: string;
+        };
+        /** @description A spreadsheet import Marfa runs, with its preview, its progress and its report. */
+        Transfer: {
+            /**
+             * @description Unique identifier for the transfer.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            id: string;
+            phase: components["schemas"]["TransferPhase"] & unknown;
+            target: components["schemas"]["TransferTarget"] & unknown;
+            /** @description `true` if the transfer writes without waiting for a confirm. */
+            confirm: boolean;
+            /**
+             * @description When the transfer was created, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            created_at: string;
+            /**
+             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            updated_at: string;
+            /**
+             * @description When the transfer ended, in UTC. Absent until then.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            finished_at?: string;
+            /**
+             * @description When a preview that is not read or confirmed expires, in UTC. Present only while `phase` is `previewed`.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            expires_at?: string;
+            progress: components["schemas"]["TransferProgress"] & unknown;
+            preview?: components["schemas"]["TransferPreview"] & unknown;
+            report?: components["schemas"]["TransferReport"] & unknown;
+            error?: components["schemas"]["TransferError"] & unknown;
+        };
+        /** @description The file to import, where its records go, and how to read them. */
+        TransferImport: {
+            /**
+             * @description The hash of the file, as `POST /blobs` returned it. Send this or `content`, not both.
+             * @example e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+             */
+            blob?: string;
+            /**
+             * @description The file's text, for a file in a text format that fits in the request body. Send this or `blob`, not both.
+             * @example Name,Amount
+             *     Acme,100
+             */
+            content?: string;
+            /**
+             * @description The file's format.
+             * @enum {string}
+             */
+            format: "csv" | "tsv" | "json" | "jsonl" | "xlsx";
+            /**
+             * @description The sheet of a workbook to read. A workbook with several sheets needs it.
+             * @example Deals
+             */
+            sheet?: string;
+            /**
+             * @description The text encoding of a text file, such as `windows-1252`. Defaults to UTF-8, or to what a byte order mark says.
+             * @example windows-1252
+             */
+            encoding?: string;
+            /**
+             * @description The ID of the type the items have. Name `type` and `name` to import items.
+             * @example acme.deal
+             */
+            type?: string;
+            /**
+             * @description The import's name, which keeps the items it saves apart from other imports. Needed with `type`.
+             * @example deals-2026
+             */
+            name?: string;
+            /**
+             * @description The ID of the item that holds the table. Name `item` and `table` to import into a table.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            item?: string;
+            /**
+             * @description The name of the table. Needed with `item`.
+             * @example lines
+             */
+            table?: string;
+            /**
+             * @description The title of a new table item Marfa makes from the file. Name it to import into a new table.
+             * @example Deals
+             */
+            new_table?: string;
+            /**
+             * @description Where a header of the file goes, as header and field or column name. Defaults to matching a header to the field or column of the same name.
+             * @example {
+             *       "Amount": "amount"
+             *     }
+             */
+            map?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Headers of the file to leave out.
+             * @example [
+             *       "Notes"
+             *     ]
+             */
+            skip?: string[];
+            /**
+             * @description The header whose value identifies a record, so that running the import again changes nothing already saved.
+             * @example Deal ID
+             */
+            match_key?: string;
+            /**
+             * @description The header whose value is the ID of the item or row to write. Names existing items or rows.
+             * @example id
+             */
+            match_id?: string;
+            /**
+             * @description The kind of each column of a new table, as header and kind. Marfa guesses a kind for a header not named. Only `new_table` takes it.
+             * @example {
+             *       "Amount": "number"
+             *     }
+             */
+            kinds?: {
+                [key: string]: string;
+            };
+            /**
+             * @description What a blank cell does: `keep` leaves the value Marfa holds, `clear` removes it.
+             * @default keep
+             * @enum {string}
+             */
+            blanks: "keep" | "clear";
+            /**
+             * @description The date layout of a header, as header and layout, such as `%d/%m/%Y`. Settles a header the preview lists in `column_hints`.
+             * @example {
+             *       "Closed": "%d/%m/%Y"
+             *     }
+             */
+            date_formats?: {
+                [key: string]: string;
+            };
+            /**
+             * @description The time zone for dates and times without one, as an IANA name. Defaults to UTC.
+             * @example Europe/London
+             */
+            time_zone?: string;
+            /**
+             * @description A link to write from each item, as `HEADER=EDGE_TYPE:TARGET`. Only an import of items takes it.
+             * @example [
+             *       "Customer=core.related:acme.customer.name"
+             *     ]
+             */
+            links?: string[];
+            /**
+             * @description `true` to write as soon as the file is read. Otherwise the transfer stops at `previewed`, saves nothing, and waits for `POST /transfers/{id}/confirm`.
+             * @default false
+             */
+            confirm: boolean;
+        };
+        /** @description What to transfer. */
+        TransferRequest: {
+            import: components["schemas"]["TransferImport"] & unknown;
+        };
     };
     responses: never;
     parameters: never;
@@ -17468,6 +18121,1023 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BulkJobNotFoundRefusal"];
+                };
+            };
+            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address. */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    createTransfer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
+                "Idempotency-Key"?: string;
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "import": {
+                 *         "blob": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                 *         "format": "csv",
+                 *         "type": "acme.deal",
+                 *         "name": "deals-2026"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["TransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. The transfer acts for your credential as it stands, and a revoked credential ends it `failed`. */
+            202: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *       "phase": "previewed",
+                     *       "target": {
+                     *         "kind": "items",
+                     *         "type": "acme.deal",
+                     *         "name": "deals-2026"
+                     *       },
+                     *       "confirm": false,
+                     *       "created_at": "2026-10-03T09:30:00.000Z",
+                     *       "updated_at": "2026-10-03T09:30:00.000Z",
+                     *       "expires_at": "2026-10-03T10:00:00.000Z",
+                     *       "progress": {
+                     *         "records": 2,
+                     *         "sent": 0,
+                     *         "created": 0,
+                     *         "updated": 0,
+                     *         "unchanged": 0,
+                     *         "refused": 0,
+                     *         "failed": 0
+                     *       },
+                     *       "preview": {
+                     *         "counts": {
+                     *           "new": 2,
+                     *           "changed": 0,
+                     *           "unchanged": 0,
+                     *           "refused": 0
+                     *         },
+                     *         "columns": [
+                     *           {
+                     *             "header": "Name",
+                     *             "to": "name"
+                     *           },
+                     *           {
+                     *             "header": "Amount",
+                     *             "to": "amount"
+                     *           }
+                     *         ],
+                     *         "new_table": null,
+                     *         "column_hints": [],
+                     *         "samples": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "values": {
+                     *               "name": "Acme",
+                     *               "amount": 100
+                     *             }
+                     *           }
+                     *         ],
+                     *         "records": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           },
+                     *           {
+                     *             "position": "row 3",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           }
+                     *         ],
+                     *         "records_total": 2,
+                     *         "records_listed": true
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /**
+             * @description - `validation_error`: the body is malformed, has an undeclared field, names no target or more than one, or names both `blob` and `content`.
+             *     - `missing_required_field`: `import`, `format` or a field a target needs is missing.
+             */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /**
+             * @description - `forbidden`: your credential can't read files.
+             *     - `type_not_permitted`: the caller is the owner's browser session or the local control socket, which hold no write on any type, so the transfer would only fail. Start it with an API key or an app's access token.
+             */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenOrTypeNotPermittedRefusal"];
+                };
+            };
+            /** @description `blob_not_found`: no file you uploaded or can read has this hash. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlobNotFoundRefusal"];
+                };
+            };
+            /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
+            408: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTimeoutRefusal"];
+                };
+            };
+            /**
+             * @description - `transfer_limit_reached`: 4 transfers are already open, or the files of the open transfers and this one would pass 128 MiB. Confirm or cancel one, or wait for a preview to expire.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
+             */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferLimitReachedRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /**
+             * @description - `idempotency_contract_changed`: the first response was made under another contract version, so Marfa can't replay it. The write isn't repeated.
+             *     - `idempotency_key_reused`: the key was first used for a different request. Nothing is written.
+             *     - `idempotency_result_not_retained`: the first response was too large to keep, so Marfa can't replay it. The write isn't repeated.
+             */
+            422: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdempotencyContractChangedOrIdempotencyKeyReusedOrIdempotencyResultNotRetainedRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    getTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the transfer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the credential that created it can read it. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *       "phase": "completed",
+                     *       "target": {
+                     *         "kind": "items",
+                     *         "type": "acme.deal",
+                     *         "name": "deals-2026"
+                     *       },
+                     *       "confirm": false,
+                     *       "created_at": "2026-10-03T09:30:00.000Z",
+                     *       "updated_at": "2026-10-03T09:30:00.000Z",
+                     *       "progress": {
+                     *         "records": 2,
+                     *         "sent": 1,
+                     *         "created": 2,
+                     *         "updated": 0,
+                     *         "unchanged": 0,
+                     *         "refused": 0,
+                     *         "failed": 0
+                     *       },
+                     *       "preview": {
+                     *         "counts": {
+                     *           "new": 2,
+                     *           "changed": 0,
+                     *           "unchanged": 0,
+                     *           "refused": 0
+                     *         },
+                     *         "columns": [
+                     *           {
+                     *             "header": "Name",
+                     *             "to": "name"
+                     *           },
+                     *           {
+                     *             "header": "Amount",
+                     *             "to": "amount"
+                     *           }
+                     *         ],
+                     *         "new_table": null,
+                     *         "column_hints": [],
+                     *         "samples": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "values": {
+                     *               "name": "Acme",
+                     *               "amount": 100
+                     *             }
+                     *           }
+                     *         ],
+                     *         "records": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           },
+                     *           {
+                     *             "position": "row 3",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           }
+                     *         ],
+                     *         "records_total": 2,
+                     *         "records_listed": true
+                     *       },
+                     *       "finished_at": "2026-10-03T09:31:00.000Z",
+                     *       "report": {
+                     *         "saved": true,
+                     *         "complete": true,
+                     *         "created": 2,
+                     *         "updated": 0,
+                     *         "unchanged": 0,
+                     *         "refused": [],
+                     *         "changed_since_preview": [],
+                     *         "failed": [],
+                     *         "unsettled": [],
+                     *         "links_not_written": [],
+                     *         "not_attempted": 0,
+                     *         "stopped": null,
+                     *         "table": null,
+                     *         "table_maybe": null,
+                     *         "undo": {
+                     *           "row_batches": [],
+                     *           "created_items": [
+                     *             "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *             "01a10123-8ec2-7561-a756-a708a7aea703"
+                     *           ],
+                     *           "changed_items": [],
+                     *           "added_links": [],
+                     *           "moved_links": [],
+                     *           "removed_links": []
+                     *         },
+                     *         "totals": {
+                     *           "refused": 0,
+                     *           "changed_since_preview": 0,
+                     *           "failed": 0,
+                     *           "unsettled": 0,
+                     *           "links_not_written": 0
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `forbidden`: another credential queued the job, and yours lacks `instance.read`. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /** @description `transfer_not_found`: no transfer you created has this ID. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferNotFoundRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    confirmTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the transfer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the transfer, queued to write what the preview shows. */
+            202: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *       "phase": "queued",
+                     *       "target": {
+                     *         "kind": "items",
+                     *         "type": "acme.deal",
+                     *         "name": "deals-2026"
+                     *       },
+                     *       "confirm": false,
+                     *       "created_at": "2026-10-03T09:30:00.000Z",
+                     *       "updated_at": "2026-10-03T09:30:00.000Z",
+                     *       "expires_at": "2026-10-03T10:00:00.000Z",
+                     *       "progress": {
+                     *         "records": 2,
+                     *         "sent": 0,
+                     *         "created": 0,
+                     *         "updated": 0,
+                     *         "unchanged": 0,
+                     *         "refused": 0,
+                     *         "failed": 0
+                     *       },
+                     *       "preview": {
+                     *         "counts": {
+                     *           "new": 2,
+                     *           "changed": 0,
+                     *           "unchanged": 0,
+                     *           "refused": 0
+                     *         },
+                     *         "columns": [
+                     *           {
+                     *             "header": "Name",
+                     *             "to": "name"
+                     *           },
+                     *           {
+                     *             "header": "Amount",
+                     *             "to": "amount"
+                     *           }
+                     *         ],
+                     *         "new_table": null,
+                     *         "column_hints": [],
+                     *         "samples": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "values": {
+                     *               "name": "Acme",
+                     *               "amount": 100
+                     *             }
+                     *           }
+                     *         ],
+                     *         "records": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           },
+                     *           {
+                     *             "position": "row 3",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           }
+                     *         ],
+                     *         "records_total": 2,
+                     *         "records_listed": true
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `forbidden`: another credential queued the job, and yours lacks `instance.maintain`. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /** @description `transfer_not_found`: no transfer you created has this ID. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferNotFoundRefusal"];
+                };
+            };
+            /**
+             * @description - `transfer_not_previewed`: the transfer is not `previewed`. `details.phase` says where it is.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
+             */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferNotPreviewedRefusal"] | components["schemas"]["InstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    cancelTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the transfer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands, and the report says what was not attempted. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *       "phase": "canceled",
+                     *       "target": {
+                     *         "kind": "items",
+                     *         "type": "acme.deal",
+                     *         "name": "deals-2026"
+                     *       },
+                     *       "confirm": false,
+                     *       "created_at": "2026-10-03T09:30:00.000Z",
+                     *       "updated_at": "2026-10-03T09:30:00.000Z",
+                     *       "progress": {
+                     *         "records": 2,
+                     *         "sent": 1,
+                     *         "created": 2,
+                     *         "updated": 0,
+                     *         "unchanged": 0,
+                     *         "refused": 0,
+                     *         "failed": 0
+                     *       },
+                     *       "preview": {
+                     *         "counts": {
+                     *           "new": 2,
+                     *           "changed": 0,
+                     *           "unchanged": 0,
+                     *           "refused": 0
+                     *         },
+                     *         "columns": [
+                     *           {
+                     *             "header": "Name",
+                     *             "to": "name"
+                     *           },
+                     *           {
+                     *             "header": "Amount",
+                     *             "to": "amount"
+                     *           }
+                     *         ],
+                     *         "new_table": null,
+                     *         "column_hints": [],
+                     *         "samples": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "values": {
+                     *               "name": "Acme",
+                     *               "amount": 100
+                     *             }
+                     *           }
+                     *         ],
+                     *         "records": [
+                     *           {
+                     *             "position": "row 2",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           },
+                     *           {
+                     *             "position": "row 3",
+                     *             "key": null,
+                     *             "outcome": "new"
+                     *           }
+                     *         ],
+                     *         "records_total": 2,
+                     *         "records_listed": true
+                     *       },
+                     *       "finished_at": "2026-10-03T09:31:00.000Z",
+                     *       "report": {
+                     *         "saved": true,
+                     *         "complete": true,
+                     *         "created": 2,
+                     *         "updated": 0,
+                     *         "unchanged": 0,
+                     *         "refused": [],
+                     *         "changed_since_preview": [],
+                     *         "failed": [],
+                     *         "unsettled": [],
+                     *         "links_not_written": [],
+                     *         "not_attempted": 0,
+                     *         "stopped": null,
+                     *         "table": null,
+                     *         "table_maybe": null,
+                     *         "undo": {
+                     *           "row_batches": [],
+                     *           "created_items": [
+                     *             "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *             "01a10123-8ec2-7561-a756-a708a7aea703"
+                     *           ],
+                     *           "changed_items": [],
+                     *           "added_links": [],
+                     *           "moved_links": [],
+                     *           "removed_links": []
+                     *         },
+                     *         "totals": {
+                     *           "refused": 0,
+                     *           "changed_since_preview": 0,
+                     *           "failed": 0,
+                     *           "unsettled": 0,
+                     *           "links_not_written": 0
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Transfer"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description `forbidden`: your credential is not the one that created the transfer. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /** @description `transfer_not_found`: no transfer has this ID, or another credential created it and yours lacks `instance.maintain`. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferNotFoundRefusal"];
                 };
             };
             /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address. */

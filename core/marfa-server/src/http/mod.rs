@@ -60,6 +60,7 @@ mod tables;
 mod test_hooks;
 #[cfg(test)]
 mod test_instance;
+mod transfers;
 mod trash;
 mod types;
 mod updates;
@@ -127,6 +128,14 @@ fn webhook_doors(app: Arc<App>) -> Routes {
         .route("/items/bulk-actions/jobs/{id}", get(jobs::read))
         .route("/items/bulk-actions/jobs/{id}/cancel", post(jobs::cancel))
         .admitting(app, Admission::Presented)
+}
+
+fn transfer_doors() -> Routes {
+    Doors::new()
+        .route("/transfers", post(transfers::start))
+        .route("/transfers/{id}", get(transfers::read))
+        .route("/transfers/{id}/confirm", post(transfers::confirm))
+        .route("/transfers/{id}/cancel", post(transfers::cancel))
 }
 
 fn schema_doors() -> Routes {
@@ -501,6 +510,7 @@ fn shared(app: Arc<App>) -> Routes {
         .merge(count_doors(app))
         .merge(owner_item_doors())
         .merge(vendor_doors())
+        .merge(transfer_doors())
         .merge(auth::owner_doors())
         .merge(profile_doors())
         .merge(config_doors())
@@ -538,6 +548,17 @@ fn finished(routes: Routes, app: Arc<App>, listener: Declaration) -> Router {
         .layer(from_fn_with_state(observed, observe_request))
         .with_state(app);
     compression::gzip_json(router)
+}
+
+/// The server's own API for what it runs for a caller, such as a transfer's writes.
+pub fn internal(app: Arc<App>) -> Router {
+    let routes = shared(app.clone());
+    finished(routes, app, Declaration::internal())
+}
+
+/// What a transfer's runner sends its requests through.
+pub fn transfer_door(app: Arc<App>) -> Arc<dyn crate::app::transfers::Door> {
+    Arc::new(transfers::Internal(internal(app)))
 }
 
 pub fn public(app: Arc<App>) -> Router {

@@ -1,0 +1,578 @@
+//! Spreadsheet imports the server runs: a file is read, previewed and written through the server's own API, as the credential that asked.
+
+mod run;
+mod store;
+
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use marfa_transfer::{Answer, Machine, Request};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use tokio::sync::{Notify, watch};
+use uuid::Uuid;
+
+use super::App;
+use super::access::Caller;
+use super::clock::Stamp;
+use super::housekeeping::{DAY_MS, Report, Run};
+use super::idempotency::{self, Claim, Need};
+use super::refusal::{Code, Refusal, Result};
+use crate::db::Write;
+
+pub use run::start;
+
+/// How long a preview is held with nobody asking after it.
+pub const IDLE_MINUTES: i64 = 30;
+/// How many transfers may be open at once, queued ones included.
+pub const MOST_OPEN: i64 = 4;
+/// The most bytes of files open transfers may hold between them.
+pub const MOST_FILE_BYTES: i64 = 128 * 1024 * 1024;
+const KEPT_DAYS: i64 = 7;
+const GC_BATCH: i64 = 500;
+const MINUTE_MS: i64 = 60_000;
+const CANCEL_WAIT: Duration = Duration::from_secs(15);
+const CANCEL_POLL: Duration = Duration::from_millis(25);
+const MIB: i64 = 1024 * 1024;
+/// Each list of records in a preview or report is cut here; its counts are whole.
+pub const LISTED: usize = 1000;
+
+pub const STOPPED_BY_RESTART: &str = "The server stopped while this transfer was writing. What was saved before then stands. Records of the request that was being sent may or may not be saved, and are listed as unsettled.";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum File {
+    Blob { hash: String },
+    Content { text: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Place {
+    Items { type_id: String, name: String },
+    Rows { item: String, table: String },
+    NewTable { title: String },
+}
+
+/// What a transfer was asked to do, as the API took it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Ask {
+    pub file: File,
+    pub format: String,
+    pub sheet: Option<String>,
+    pub encoding: Option<String>,
+    pub target: Place,
+    pub map: BTreeMap<String, String>,
+    pub skip: Vec<String>,
+    pub match_key: Option<String>,
+    pub match_id: Option<String>,
+    pub kinds: BTreeMap<String, String>,
+    pub clear: bool,
+    pub date_formats: BTreeMap<String, String>,
+    pub time_zone: Option<String>,
+    pub links: Vec<String>,
+    pub confirm: bool,
+}
+
+pub type Replying<'a> = Pin<Box<dyn Future<Output = Answer> + Send + 'a>>;
+
+/// The server's own API, reached in process. A request goes through the layers an outside one does, as the caller it names.
+pub trait Door: Send + Sync {
+    fn send<'a>(&'a self, caller: Caller, request: &'a Request) -> Replying<'a>;
+}
+
+struct Held {
+    machine: Machine,
+}
+
+type HeldMachines = Arc<Mutex<HashMap<String, Held>>>;
+
+fn holds(held: &HeldMachines, id: &str) -> bool {
+    held.lock().is_ok_and(|held| held.contains_key(id))
+}
+
+/// The report of a transfer that ends before it sends anything, built of the machine held for it.
+fn unsent_report(held: &HeldMachines, id: &str, message: &str) -> Value {
+    let mut held = held.lock().ok();
+    let machine = held
+        .as_mut()
+        .and_then(|held| held.get_mut(id))
+        .map(|held| &mut held.machine);
+    run::unsent_report(machine, message)
+}
+
+pub struct Transfers {
+    wake: Notify,
+    expiry: Notify,
+    stopping: AtomicBool,
+    running: watch::Sender<bool>,
+    held: Arc<Mutex<HashMap<String, Held>>>,
+    unsaved: Mutex<Option<run::Unsaved>>,
+    door: RwLock<Option<Arc<dyn Door>>>,
+}
+
+impl std::fmt::Debug for Transfers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Transfers")
+    }
+}
+
+impl Default for Transfers {
+    fn default() -> Transfers {
+        Transfers {
+            wake: Notify::new(),
+            expiry: Notify::new(),
+            stopping: AtomicBool::new(false),
+            running: watch::Sender::new(false),
+            held: Arc::new(Mutex::new(HashMap::new())),
+            unsaved: Mutex::new(None),
+            door: RwLock::new(None),
+        }
+    }
+}
+
+impl Transfers {
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.wake.notify_one();
+        self.expiry.notify_one();
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    /// Joins the API to the runner. The runner sends nothing until it is joined.
+    pub fn attach(&self, door: Arc<dyn Door>) {
+        if let Ok(mut held) = self.door.write() {
+            *held = Some(door);
+        }
+        self.wake();
+    }
+
+    /// Lets go of the API, which holds the app, so the app can end.
+    pub fn detach(&self) {
+        if let Ok(mut held) = self.door.write() {
+            *held = None;
+        }
+    }
+
+    fn door(&self) -> Option<Arc<dyn Door>> {
+        self.door.read().ok().and_then(|door| door.clone())
+    }
+
+    fn hold(&self, id: &str, machine: Machine) {
+        if let Ok(mut held) = self.held.lock() {
+            held.insert(id.to_string(), Held { machine });
+        }
+    }
+
+    fn take_held(&self, id: &str) -> Option<Machine> {
+        self.held
+            .lock()
+            .ok()
+            .and_then(|mut held| held.remove(id))
+            .map(|held| held.machine)
+    }
+
+    fn has_unsaved(&self) -> bool {
+        self.unsaved.lock().is_ok_and(|unsaved| unsaved.is_some())
+    }
+
+    fn take_unsaved(&self) -> Option<run::Unsaved> {
+        self.unsaved
+            .lock()
+            .ok()
+            .and_then(|mut unsaved| unsaved.take())
+    }
+
+    fn keep_unsaved(&self, unsaved: run::Unsaved) {
+        if let Ok(mut held) = self.unsaved.lock() {
+            *held = Some(unsaved);
+        }
+    }
+
+    fn forget_held(&self, ids: &[String]) {
+        if let Ok(mut held) = self.held.lock() {
+            for id in ids {
+                held.remove(id);
+            }
+        }
+    }
+
+    /// Tells the expiry watcher a preview now waits, so it counts to that preview's end.
+    fn watch_expiry(&self) {
+        self.expiry.notify_one();
+    }
+
+    /// A transfer still running when the server stops is left as its last saved step says.
+    pub async fn settle(&self, budget: Duration) {
+        let mut running = self.running.subscribe();
+        let _ = tokio::time::timeout(budget, running.wait_for(|running| !*running)).await;
+    }
+}
+
+fn not_found() -> Refusal {
+    Refusal::new(Code::TransferNotFound, "No transfer has this ID.")
+}
+
+fn number(value: &Value, path: &str) -> i64 {
+    value.pointer(path).and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn place_json(place: &Place) -> Value {
+    match place {
+        Place::Items { type_id, name } => json!({ "kind": "items", "type": type_id, "name": name }),
+        Place::Rows { item, table } => json!({ "kind": "rows", "item": item, "table": table }),
+        Place::NewTable { title } => json!({ "kind": "new_table", "title": title }),
+    }
+}
+
+fn answer(transfer: &store::Transfer) -> Value {
+    let report = transfer.report.as_ref();
+    let counts = |field: &str| report.map_or(0, |held| number(held, &format!("/{field}")));
+    let listed = |field: &str| {
+        report.map_or(0, |held| {
+            number(held, &format!("/totals/{field}")).max(
+                held.get(field)
+                    .and_then(Value::as_array)
+                    .map_or(0, |list| list.len() as i64),
+            )
+        })
+    };
+    let refused = match (report, &transfer.preview) {
+        (Some(_), _) => listed("refused"),
+        (None, Some(preview)) => number(preview, "/counts/refused"),
+        _ => 0,
+    };
+    let mut out = Map::new();
+    out.insert("id".into(), json!(transfer.id));
+    out.insert("phase".into(), json!(transfer.phase));
+    out.insert("target".into(), place_json(&transfer.ask.target));
+    out.insert("confirm".into(), json!(transfer.ask.confirm));
+    out.insert("created_at".into(), json!(transfer.created_at));
+    out.insert("updated_at".into(), json!(transfer.touched_at));
+    if let Some(finished) = &transfer.finished_at {
+        out.insert("finished_at".into(), json!(finished));
+    }
+    if transfer.phase == store::PREVIEWED
+        && let Some(at) = Stamp::parsed(&transfer.touched_at)
+            .and_then(|stamp| stamp.plus_ms(IDLE_MINUTES * MINUTE_MS).ok())
+    {
+        out.insert("expires_at".into(), json!(at.text()));
+    }
+    out.insert(
+        "progress".into(),
+        json!({
+            "records": transfer.records,
+            "sent": transfer.sent,
+            "created": counts("created"),
+            "updated": counts("updated"),
+            "unchanged": counts("unchanged"),
+            "refused": refused,
+            "failed": listed("failed"),
+        }),
+    );
+    if let Some(preview) = &transfer.preview {
+        out.insert("preview".into(), preview.clone());
+    }
+    if !transfer.is_open()
+        && let Some(report) = &transfer.report
+    {
+        out.insert("report".into(), report.clone());
+    }
+    if let Some(error) = &transfer.error {
+        out.insert("error".into(), error.clone());
+    }
+    Value::Object(out)
+}
+
+fn limit_reached() -> Refusal {
+    Refusal::new(
+        Code::TransferLimitReached,
+        format!(
+            "{MOST_OPEN} transfers are already open, and each holds its file in memory. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after."
+        ),
+    )
+    .with_detail("limit", MOST_OPEN)
+}
+
+fn bytes_limit_reached() -> Refusal {
+    Refusal::new(
+        Code::TransferLimitReached,
+        format!(
+            "Open transfers hold {} MiB of files in memory between them, which is the most, and this file would pass it. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after.",
+            MOST_FILE_BYTES / MIB
+        ),
+    )
+    .with_detail("limit_bytes", MOST_FILE_BYTES)
+}
+
+fn not_previewed(phase: &str) -> Refusal {
+    Refusal::new(
+        Code::TransferNotPreviewed,
+        format!("Only a previewed transfer is confirmed, and this one is {phase}."),
+    )
+    .with_detail("phase", phase.to_string())
+}
+
+/// Frees the previews nobody asked after, which a clock judged now decides. Returns how many it freed.
+async fn expire_idle(app: &App) -> Result<usize> {
+    let Some(before) = super::housekeeping::ago(app, IDLE_MINUTES, MINUTE_MS) else {
+        return Ok(0);
+    };
+    let at = app.clock.stamp();
+    let ended = app
+        .db
+        .write(Write::own(), move |tx| store::expire_idle(tx, &before, &at))
+        .await?;
+    app.transfers.forget_held(&ended);
+    Ok(ended.len())
+}
+
+pub async fn queue(
+    app: &App,
+    caller: &Caller,
+    ask: Ask,
+    claim: Option<Claim>,
+) -> Result<(u16, String)> {
+    let holder = caller.transfer_holder()?;
+    caller.require_reach()?;
+    let hash = match &ask.file {
+        File::Blob { hash } => Some(super::blobs::Hash::parse(hash)?),
+        File::Content { .. } => None,
+    };
+    expire_idle(app).await?;
+    let id = Uuid::now_v7().to_string();
+    let answered = app
+        .write(caller, "transfers.start", move |unit| {
+            let tx = unit.tx();
+            let (blob, file_bytes) = match (&hash, &ask.file) {
+                (Some(hash), _) => {
+                    let found = App::proved_in(tx, &unit.caller, hash)?;
+                    (
+                        Some(found.blob.hash.as_str().to_string()),
+                        i64::try_from(found.blob.size_bytes).unwrap_or(i64::MAX),
+                    )
+                }
+                (None, File::Content { text }) => {
+                    (None, i64::try_from(text.len()).unwrap_or(i64::MAX))
+                }
+                (None, File::Blob { .. }) => (None, 0),
+            };
+            if store::open_count(tx)? >= MOST_OPEN {
+                return Err(limit_reached());
+            }
+            if store::open_bytes(tx)?.saturating_add(file_bytes) > MOST_FILE_BYTES {
+                return Err(bytes_limit_reached());
+            }
+            store::insert(
+                tx,
+                &id,
+                &ask,
+                &holder,
+                blob.as_deref(),
+                file_bytes,
+                &unit.at,
+            )?;
+            unit.audit(
+                "transfer",
+                &id,
+                Some(json!({ "transfer_id": id, "confirm": ask.confirm })),
+            )?;
+            let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            let body = answer(&made).to_string();
+            if let Some(claim) = &claim {
+                claim.note(Need::Reach);
+                match &ask.target {
+                    Place::Items { type_id, .. } => claim.note(Need::Type {
+                        name: type_id.clone(),
+                        write: true,
+                        under: None,
+                    }),
+                    Place::Rows { item, .. } => {
+                        claim.note(match super::items::type_and_source_of(unit.tx(), item)? {
+                            Some((type_id, _)) => Need::Item {
+                                id: item.clone(),
+                                type_id,
+                                write: true,
+                            },
+                            None => Need::ItemRef { id: item.clone() },
+                        })
+                    }
+                    Place::NewTable { .. } => {}
+                }
+                idempotency::complete(unit, claim, 202, body.as_bytes())?;
+            }
+            Ok(body)
+        })
+        .await?;
+    app.transfers.wake();
+    Ok((202, answered))
+}
+
+/// Reads a transfer the caller started, or is told it is none.
+async fn find(
+    app: &App,
+    caller: &Caller,
+    id: String,
+    may_end_any: bool,
+) -> Result<store::Transfer> {
+    let caller = caller.clone();
+    let clock = app.clock.clone();
+    app.db
+        .read(move |tx| {
+            let caller = caller.current(tx, &clock.stamp())?;
+            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            if !caller.may_use_transfer(&held.holder, may_end_any) {
+                return Err(not_found());
+            }
+            Ok(held)
+        })
+        .await
+}
+
+pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
+    expire_idle(app).await?;
+    let held = find(app, caller, id.clone(), false).await?;
+    if held.phase == store::PREVIEWED {
+        let at = app.clock.stamp();
+        app.db
+            .write(Write::own(), move |tx| store::touch(tx, &id, &at))
+            .await?;
+    }
+    Ok(answer(&held))
+}
+
+pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
+    expire_idle(app).await?;
+    let confirmed = app
+        .write(caller, "transfers.confirm", move |unit| {
+            let tx = unit.tx();
+            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            if !unit.caller.may_use_transfer(&held.holder, false) {
+                return Err(not_found());
+            }
+            if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
+                return Err(not_previewed(&held.phase));
+            }
+            unit.audit("transfer", &id, Some(json!({ "transfer_id": id })))?;
+            store::by_id(tx, &id)?.ok_or_else(not_found)
+        })
+        .await?;
+    app.transfers.wake();
+    Ok(answer(&confirmed))
+}
+
+pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
+    let asked = id.clone();
+    let machines = app.transfers.held.clone();
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let marked = interrupted.clone();
+    let decided = app
+        .write(caller, "transfers.cancel", move |unit| {
+            let tx = unit.tx();
+            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
+            if !unit.caller.may_use_transfer(&held.holder, true) {
+                return Err(not_found());
+            }
+            unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
+            match held.phase.as_str() {
+                store::QUEUED | store::PREVIEWED => {
+                    let message = if held.phase == store::QUEUED
+                        && !held.confirmed
+                        && !holds(&machines, &asked)
+                    {
+                        "Canceled before it started. Nothing was saved."
+                    } else {
+                        "Canceled before it was confirmed. Nothing was saved."
+                    };
+                    marked.store(true, Ordering::Release);
+                    let report = unsent_report(&machines, &asked, message);
+                    store::end(tx, &asked, store::CANCELED, &unit.at, Some(&report), None)?;
+                }
+                store::READING | store::WRITING => {
+                    store::ask_cancel(tx, &asked)?;
+                }
+                _ => {}
+            }
+            store::by_id(tx, &asked)?.ok_or_else(not_found)
+        })
+        .await;
+    let decided = match decided {
+        Ok(decided) => decided,
+        Err(refusal) => {
+            // The held machine was told to stop before the save failed, so it can no longer write.
+            if interrupted.load(Ordering::Acquire) {
+                app.transfers.take_held(&id);
+            }
+            return Err(refusal);
+        }
+    };
+    if !decided.is_open() {
+        app.transfers.take_held(&id);
+        return Ok(answer(&decided));
+    }
+    if !matches!(decided.phase.as_str(), store::READING | store::WRITING) {
+        return Ok(answer(&decided));
+    }
+    let until = tokio::time::Instant::now() + CANCEL_WAIT;
+    loop {
+        tokio::time::sleep(CANCEL_POLL).await;
+        let now = find(app, caller, id.clone(), true).await?;
+        if !now.is_open() || tokio::time::Instant::now() >= until {
+            return Ok(answer(&now));
+        }
+    }
+}
+
+/// Runs before the API serves anything.
+pub async fn recover(app: &App) -> Result<()> {
+    let at = app.clock.stamp();
+    let ended = app
+        .db
+        .write(Write::own(), move |tx| {
+            store::recover(tx, &at, STOPPED_BY_RESTART)
+        })
+        .await?;
+    if !ended.is_empty() {
+        tracing::warn!(
+            count = ended.len(),
+            "Transfers a stopped server left open were ended"
+        );
+    }
+    Ok(())
+}
+
+pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
+    expire_idle(&app).await?;
+    let (removed, done) = super::housekeeping::drain(&run, GC_BATCH, || {
+        let before = super::housekeeping::ago(&app, KEPT_DAYS, DAY_MS);
+        app.db.write(Write::own(), move |tx| match before {
+            Some(before) => store::remove_ended(tx, &before, GC_BATCH),
+            None => Ok(0),
+        })
+    })
+    .await?;
+    if done && super::housekeeping::ago(&app, KEPT_DAYS, DAY_MS).is_some() {
+        let job = run.job;
+        let kept = app
+            .db
+            .read(move |tx| store::UNREAD_ENDED.report(tx, job, []))
+            .await?;
+        run.kept_unread(kept);
+    }
+    Ok(Report {
+        result: json!({ "removed": removed }),
+        again: !done,
+        failure: None,
+    })
+}

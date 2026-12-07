@@ -272,7 +272,8 @@ const IN_FLIGHT: &str = "The request that carried it had no answer yet when the 
 #[derive(Debug, Clone)]
 struct Dispatch {
     id: String,
-    op: Value,
+    /// The written size of the operation, which is built again whenever a request carries it.
+    size: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1436,15 +1437,17 @@ impl Machine {
                 _ => false,
             };
             if writes {
-                let send = self.send_for(index);
-                if number::to_vec(&send.op).is_ok_and(|bytes| bytes.len() > self.byte_limit()) {
+                let id = self.id_for(index);
+                let size =
+                    number::to_vec(&self.operation(index, &id)).map_or(0, |bytes| bytes.len());
+                if size > self.byte_limit() {
                     self.fates[index] = Fate::Refused(vec![Reason {
                         header: None,
                         column: None,
                         message: "The record is too large to send.".into(),
                     }]);
                 } else {
-                    self.sends[index] = Some(send);
+                    self.sends[index] = Some(Dispatch { id, size });
                 }
             }
         }
@@ -1477,23 +1480,31 @@ impl Machine {
         }
     }
 
-    fn send_for(&mut self, index: usize) -> Dispatch {
+    fn id_for(&mut self, index: usize) -> String {
         let record = &self.import.records[index];
-        let (id, held) = match (&self.classes[index], self.import.key) {
-            (Class::Changed(held, _), _) => (held.id.clone(), Some(held.clone())),
+        match (&self.classes[index], self.import.key) {
+            (Class::Changed(held, _), _) => held.id.clone(),
             (_, Some(Key::Id { .. })) if record.key.is_some() => {
-                (record.key.clone().unwrap_or_default(), None)
+                record.key.clone().unwrap_or_default()
             }
-            _ => (self.ids.next_id(), None),
-        };
+            _ => self.ids.next_id(),
+        }
+    }
+
+    fn operation(&self, index: usize, id: &str) -> Value {
+        let id = id.to_string();
         let record = &self.import.records[index];
+        let held = match &self.classes[index] {
+            Class::Changed(held, _) => Some(held),
+            _ => None,
+        };
         let present: Map<String, Value> = record
             .values
             .iter()
             .filter(|(_, value)| !value.is_null())
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
-        let op = match (&self.import.target, &self.classes[index]) {
+        match (&self.import.target, &self.classes[index]) {
             (Target::Items { type_id, .. }, class) => {
                 let mut entry = Map::new();
                 entry.insert("id".into(), id.clone().into());
@@ -1581,8 +1592,7 @@ impl Machine {
                 json!({ "op": "patch", "id": id, "values": values, "expect": expect })
             }
             _ => json!({ "op": "put", "id": id, "values": present }),
-        };
-        Dispatch { id, op }
+        }
     }
 
     fn batches(&mut self) -> Vec<Batch> {
@@ -1597,7 +1607,7 @@ impl Machine {
             let Some(send) = &self.sends[index] else {
                 continue;
             };
-            let size = number::to_vec(&send.op).map_or(0, |written| written.len()) + 1;
+            let size = send.size + 1;
             if !indices.is_empty() && (indices.len() == most || bytes + size > bytes_most) {
                 batches.push(Batch {
                     indices: std::mem::take(&mut indices),
@@ -1620,10 +1630,13 @@ impl Machine {
     }
 
     fn batch_request(&self, batch: &Batch) -> Request {
-        let ops: Vec<&Value> = batch
+        let ops: Vec<Value> = batch
             .indices
             .iter()
-            .filter_map(|index| self.sends[*index].as_ref().map(|send| &send.op))
+            .filter_map(|index| {
+                let send = self.sends[*index].as_ref()?;
+                Some(self.operation(*index, &send.id))
+            })
             .collect();
         match &self.import.target {
             Target::Rows { item, table, .. } => Request::post(
@@ -2235,11 +2248,20 @@ impl Machine {
 
     /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.
     pub fn report(&self) -> Report {
+        self.report_with(self.preview.clone())
+    }
+
+    /// As `report`, without the preview, for a driver that saves it at every step and holds the preview elsewhere.
+    pub fn progress(&self) -> Report {
+        self.report_with(None)
+    }
+
+    fn report_with(&self, preview: Option<Preview>) -> Report {
         let mut report = Report {
             stopped: self.stopped.clone(),
             table: self.table.clone(),
             table_maybe: self.maybe_table.clone(),
-            preview: self.preview.clone(),
+            preview,
             ..Report::default()
         };
         if let Pending::Make { id, .. } | Pending::SettleMake { id, .. } = &self.pending {

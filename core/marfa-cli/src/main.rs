@@ -39,7 +39,7 @@ use crate::commands::{
     apps, attention, audit, backups, blobs, cloud, config, connectors, docs, edge_types, edges,
     events, export, extensions, hosts, housekeeping, items, keys, login, logout, metrics,
     operations, overview, owner, plugins, profile, restore, rows, search, sign_ins, sources,
-    status, tables, tags, transfer, types, update, views, webhooks, whoami,
+    status, tables, tags, transfer, transfers, types, update, views, webhooks, whoami,
 };
 use crate::device::DeviceArgs;
 use crate::error::{CliError, DOCS_HINT, Exit, long_help_footer};
@@ -214,6 +214,11 @@ enum Command {
     EdgeTypes {
         #[command(subcommand)]
         command: edge_types::EdgeTypesCommand,
+    },
+    /// Transfers: start a spreadsheet import on the server, read it, confirm what it previewed and cancel it.
+    Transfers {
+        #[command(subcommand)]
+        command: transfers::TransfersCommand,
     },
     /// Connector hosts, the machines that run connectors: make one and print its one-time link, list, read, link again and remove them.
     Hosts {
@@ -729,6 +734,7 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
         Command::Items { command } => items::run(command, &remote()?, &out),
         Command::Edges { command } => edges::run(command, &remote()?, &out),
         Command::EdgeTypes { command } => edge_types::run(command, &remote()?, &out),
+        Command::Transfers { command } => transfers::run(command, &remote()?, &out),
         Command::Types { command } => types::run(command, remote, &out),
         Command::Hosts { command } => hosts::run(command, &remote()?, &out),
         Command::Plugins { command } => plugins::run(command, remote, &out),
