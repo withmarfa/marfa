@@ -1314,3 +1314,90 @@ fn only_the_page_that_opens_an_item_refreshes_to_its_link() {
     let hostile = notice(&Notice::opening_item("\"><img src=x>")).unwrap();
     assert!(!hostile.html().contains("<img"));
 }
+
+fn rust_files(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_other_file_repeats_a_message_that_messages_rs_holds() {
+    let http = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http");
+    let messages_path = http.join("pages/messages.rs");
+    let source = std::fs::read_to_string(&messages_path).unwrap();
+    let constants = source.split("pub fn").next().unwrap();
+    let messages: Vec<&str> = constants
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|text| text.len() > 8)
+        .collect();
+    assert!(messages.len() >= 10, "the constants were not read");
+    let mut files = Vec::new();
+    rust_files(&http, &mut files);
+    assert!(files.len() > 10, "the files were not found");
+    // The preview and the tests write made-up pages and the words a script would show, as plain text.
+    let test_only = |file: &std::path::Path| {
+        file.file_name()
+            .is_some_and(|name| name == "preview.rs" || name == "tests.rs")
+    };
+    for file in files
+        .iter()
+        .filter(|file| **file != messages_path && !test_only(file))
+    {
+        let text = std::fs::read_to_string(file).unwrap();
+        for message in &messages {
+            assert!(
+                !text.contains(&format!("\"{message}\"")),
+                "{} repeats {message:?}: use the constant in messages.rs",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_remove_words_and_each_menu_action_come_from_the_passkeys_page() {
+    let page = owner_passkeys(&OwnerPasskeys {
+        username: "mira".into(),
+        rows: vec![OwnerPasskey {
+            id: "a1".into(),
+            name: "Phone".into(),
+            added: "Oct 21, 2026".into(),
+            last_used: None,
+            made_for: None,
+        }],
+        changed: false,
+        problem: None,
+    })
+    .unwrap();
+    let html = without_code(&page);
+    for words in [
+        "data-more-label=\"More for {name}\"",
+        "data-menu-action=\"rename-passkey\"",
+        "data-menu-action=\"remove-passkey\"",
+        "data-confirm-title=\"Remove {name}?\"",
+        "data-confirm-lede=\"You can’t sign in with it again.\"",
+        "data-confirm-password-lede=\"Enter your password to confirm it’s you.\"",
+        "data-confirm-button=\"Remove\"",
+    ] {
+        assert!(html.contains(words), "the page lacks {words}");
+    }
+    for copy in [
+        "You can’t sign in",
+        "confirm it’s you",
+        "More for ",
+        "Remove ",
+    ] {
+        assert!(
+            !SCRIPT.contains(copy),
+            "the script holds the words {copy:?}"
+        );
+    }
+}

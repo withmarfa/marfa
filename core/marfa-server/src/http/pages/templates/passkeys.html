@@ -2,10 +2,10 @@
 {% call parts::section("passkeys-title", "Passkeys") %}
 {% call parts::box_of_rows(symbols=!rows.is_empty()) %}
 {% if rows.is_empty() %}<li class="quiet">You haven’t added a passkey yet.</li>
-{% else %}{% for row in rows %}<li class="two" data-passkey-row="{{ row.id }}" data-name="{{ row.name }}">
+{% else %}{% for row in rows %}<li class="two" data-passkey-row="{{ row.id }}" data-name="{{ row.name }}" data-more-label="More for {name}">
 {% call parts::icon("key") %}{% endcall %}
 <span class="t"><span class="name"><bdi>{{ row.name }}</bdi></span><span class="m">{% if let Some(host) = row.made_for %}Made for <bdi>{{ host }}</bdi>. Can’t sign in here.{% else if let Some(day) = row.last_used %}Last used {{ day }}.{% else %}Added {{ row.added }}.{% endif %}</span></span>
-{% call parts::menu("more-{}"|format(row.id), "More for {}"|format(row.name)) %}<button type="button" role="menuitem" data-passkey-rename>Rename…</button><button type="button" role="menuitem" class="danger" data-passkey-remove>Remove…</button>{% endcall %}
+{% call parts::menu("more-{}"|format(row.id), "More for {}"|format(row.name)) %}<button type="button" role="menuitem" data-menu-action="rename-passkey">Rename…</button><button type="button" role="menuitem" class="danger" data-menu-action="remove-passkey" data-confirm-title="Remove {name}?" data-confirm-lede="You can’t sign in with it again." data-confirm-password-lede="Enter your password to confirm it’s you." data-confirm-button="Remove">Remove…</button>{% endcall %}
 </li>
 {% endfor %}{% endif %}<li class="act" data-passkey-group hidden><button type="button" class="row-button" data-passkey="add">{% call parts::icon("plus") %}{% endcall %}<span>Add Passkey…</span></button></li>
 {% endcall %}

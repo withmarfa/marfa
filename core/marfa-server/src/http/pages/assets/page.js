@@ -320,7 +320,7 @@
         signInAgain();
         return null;
       } else if (answer?.status === 429) {
-        showConfirmError("locked", answer.retryAfter || 60);
+        showConfirmError("locked", answer.retryAfter);
       } else showConfirmError("other", 0);
       return password;
     });
@@ -407,14 +407,13 @@
         return null;
       }
     })();
-    const failure = form.querySelector("[data-form-error]");
-    if (failure) say(failure, "");
     if (response && response.ok) {
       if (typeof answer?.url === "string") location.assign(answer.url);
       else if (form.dataset.then) location.assign(form.dataset.then);
       else location.reload();
       return;
     }
+    const failure = form.querySelector("[data-form-error]");
     if (failure) {
       const message = answer?.error?.message;
       say(failure, typeof message === "string" ? message : words.somethingWentWrong);
@@ -464,6 +463,8 @@
         if (event.defaultPrevented) return;
         event.preventDefault();
         const buttons = submitsOf(form);
+        // Emptied before the request, so a failure that repeats is a change a screen reader announces.
+        for (const line of form.querySelectorAll("[data-form-error]")) say(line, "");
         const sending = sendChange(form, event.submitter);
         setBusy(buttons, true);
         sending.finally(() => setBusy(buttons, false));
@@ -939,7 +940,7 @@
     row.dataset.name = name;
     row.querySelector(".name bdi").textContent = name;
     for (const labelled of row.querySelectorAll(".more, .menu")) {
-      labelled.setAttribute("aria-label", "More for " + name);
+      labelled.setAttribute("aria-label", row.dataset.moreLabel.replace("{name}", name));
     }
   }
 
@@ -1005,9 +1006,10 @@
     openModal(sheet, from, field);
   }
 
-  async function removePasskey(row, from) {
+  async function removePasskey(row, from, item) {
     const name = document.createElement("bdi");
     name.textContent = row.dataset.name;
+    const [before, after] = item.dataset.confirmTitle.split("{name}");
     const id = row.dataset.passkeyRow;
     const run = async () => {
       const answer = await sendPasskey("DELETE", id);
@@ -1019,10 +1021,10 @@
     };
     const removed = await confirmItsYou(
       {
-        title: ["Remove ", name, "?"],
-        lede: "You can’t sign in with it again.",
-        passwordLede: "Enter your password to confirm it’s you.",
-        button: "Remove",
+        title: [before, name, after],
+        lede: item.dataset.confirmLede,
+        passwordLede: item.dataset.confirmPasswordLede,
+        button: item.dataset.confirmButton,
         danger: true,
         plain: true,
         run,
@@ -1043,6 +1045,17 @@
     menu.style.left = left + "px";
     menu.style.top = top + "px";
   }
+
+  // A row's menu item names its action in `data-menu-action`; a kind of row adds an action here.
+  const menuActions = {
+    "rename-passkey": (row, from) => openRename(row, from),
+    "remove-passkey": (row, from, item) => removePasskey(row, from, item),
+  };
+
+  document.addEventListener("menu-action", (event) => {
+    const { action, row, from, item } = event.detail;
+    void menuActions[action]?.(row, from, item);
+  });
 
   function watchMenus() {
     if (!("popover" in HTMLElement.prototype)) return;
@@ -1076,14 +1089,18 @@
         event.preventDefault();
         items[to]?.focus();
       });
-      menu.querySelector("[data-passkey-rename]")?.addEventListener("click", () => {
-        menu.hidePopover();
-        openRename(row, button);
-      });
-      menu.querySelector("[data-passkey-remove]")?.addEventListener("click", () => {
-        menu.hidePopover();
-        void removePasskey(row, button);
-      });
+      // Any item closes the menu and names its action, for the page that owns the row.
+      for (const item of items) {
+        item.addEventListener("click", () => {
+          menu.hidePopover();
+          item.dispatchEvent(
+            new CustomEvent("menu-action", {
+              bubbles: true,
+              detail: { action: item.dataset.menuAction, row, from: button, item },
+            }),
+          );
+        });
+      }
     }
   }
 

@@ -343,7 +343,7 @@ fn details_page(refusal: &Refusal, typed: Typed, return_to: String) -> Result<Op
         Code::Forbidden => return Ok(None),
         _ => (
             SetupFieldErrors::default(),
-            Some("Something went wrong. Try again.".to_owned()),
+            Some(pages::SOMETHING_WENT_WRONG.to_owned()),
         ),
     };
     let view = SetupDetails {
@@ -380,7 +380,7 @@ fn recover_page(refusal: &Refusal) -> Result<Option<pages::Page>> {
             None => return Ok(None),
         },
         Code::OwnerNotFound | Code::Forbidden => return Ok(None),
-        _ => (None, Some("Something went wrong. Try again.".to_owned())),
+        _ => (None, Some(pages::SOMETHING_WENT_WRONG.to_owned())),
     };
     let view = RecoverPassword { error, notice };
     Ok(Some(pages::recover_password(&view)?))

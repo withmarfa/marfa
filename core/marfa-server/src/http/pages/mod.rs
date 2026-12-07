@@ -18,7 +18,9 @@ use crate::app::refusal::{Refusal, Result};
 
 pub use consent::{Answering, Consent, consent};
 pub use device::{DeviceCheck, DeviceEntry, DeviceProblem, device_check, device_entry};
-pub use messages::ACCESS_CHANGED;
+pub use messages::{
+    ACCESS_CHANGED, CURRENT_PASSWORD_MISSING, PASSWORD_MISSING, SOMETHING_WENT_WRONG,
+};
 pub use notice::{AuthError, AuthErrorCode, Link, Notice, auth_error, notice};
 pub use passkeys::{OwnerPasskey, OwnerPasskeys, PasswordProblem, owner_passkeys};
 pub use setup::{

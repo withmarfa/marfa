@@ -208,3 +208,163 @@ describe("the page script's parts, on a page with a menu that is not a passkey's
     expect(faults).toHaveLength(1);
   });
 });
+
+const CONFIRMING = `<main><h1>Passkeys</h1>
+<ul><li data-passkey-row="a1" data-name="Phone" data-more-label="L more for {name}"><span class="name"><bdi>Phone</bdi></span>
+<button type="button" class="more" popovertarget="more-a1" aria-label="L more for Phone" hidden data-js>More</button>
+<div id="more-a1" class="menu" popover role="menu" aria-label="L more for Phone"><button type="button" role="menuitem" data-menu-action="remove-passkey" data-confirm-title="L remove {name}?" data-confirm-lede="L lede" data-confirm-password-lede="L password lede" data-confirm-button="L remove">Remove</button>
+<button type="button" role="menuitem" data-menu-action="rename-passkey">Rename</button>
+<button type="button" role="menuitem" data-menu-action="open-thing">Open</button></div></li></ul></main>
+<dialog id="rename-dialog"><form method="dialog"><h2>Rename</h2><p id="rename-note" data-note data-hint=""></p><input id="rename-passkey" class="in"><button type="button" data-dialog-cancel>Cancel</button><button type="submit">Rename</button></form></dialog>
+<dialog id="confirm-dialog"><form method="dialog"><h2>Confirm</h2><p id="confirm-text" class="lede">Default lede</p><p id="confirm-problem" data-confirm-problem></p>
+<div data-confirm-fields><p class="hint" id="confirm-note" data-note data-hint=""></p><input id="confirm-password" class="in" type="password"></div>
+<button type="button" data-dialog-cancel>Cancel</button><button type="submit" data-confirm-submit>Confirm</button></form></dialog>
+<script type="application/json" id="page-words">${JSON.stringify(WORDS)}</script>`;
+
+// happy-dom has no popover methods, so a menu opens and closes by an attribute.
+const POPOVER = `Object.assign(HTMLElement.prototype, {
+  showPopover() { this.setAttribute("data-shown", ""); },
+  hidePopover() { this.removeAttribute("data-shown"); },
+});`;
+
+const withMenus = (
+  html: string,
+  request: Parameters<typeof openPageWithScript>[2],
+) => openPageWithScript(html, POPOVER + SCRIPT, request);
+
+describe("the page script's row menu", () => {
+  it("closes on any item and passes its action to the page, so a new kind of row needs no change to the menu", async () => {
+    const page = withMenus(CONFIRMING, async () => answer(200));
+    const menu = page.document.getElementById("more-a1") as unknown as {
+      showPopover(): void;
+      hasAttribute(name: string): boolean;
+    };
+    menu.showPopover();
+    expect(menu.hasAttribute("data-shown")).toBe(true);
+    const seen: unknown[] = [];
+    page.document.addEventListener("menu-action", (event) => {
+      const { action, row } = (
+        event as unknown as {
+          detail: { action: string; row: { dataset: { passkeyRow: string } } };
+        }
+      ).detail;
+      seen.push([action, row.dataset.passkeyRow]);
+    });
+    (
+      page.document.querySelector(
+        '[data-menu-action="open-thing"]',
+      ) as unknown as HTMLElement
+    ).click();
+    expect(seen).toEqual([["open-thing", "a1"]]);
+    expect(menu.hasAttribute("data-shown")).toBe(false);
+  });
+
+  it("takes the words of removing a passkey from the page, with the name set apart", async () => {
+    const page = withMenus(CONFIRMING, async () => answer(200));
+    (
+      page.document.querySelector(
+        '[data-menu-action="remove-passkey"]',
+      ) as unknown as HTMLElement
+    ).click();
+    await page.settled();
+    const dialog = page.document.getElementById("confirm-dialog")!;
+    expect(dialog.querySelector("h2")!.textContent).toBe("L remove Phone?");
+    expect(dialog.querySelector("h2 bdi")!.textContent).toBe("Phone");
+    expect(dialog.querySelector("#confirm-text")!.textContent).toBe("L lede");
+    expect(dialog.querySelector("[data-confirm-submit]")!.textContent).toBe(
+      "L remove",
+    );
+  });
+
+  it("names a renamed row's controls from the page's own words", async () => {
+    const page = withMenus(CONFIRMING, async () => answer(200));
+    (
+      page.document.querySelector(
+        '[data-menu-action="rename-passkey"]',
+      ) as unknown as HTMLElement
+    ).click();
+    const field = page.document.getElementById(
+      "rename-passkey",
+    ) as unknown as HTMLInputElement;
+    field.value = "Laptop";
+    page.document
+      .getElementById("rename-dialog")!
+      .querySelector("form")!
+      .dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+    await page.settled();
+    expect(
+      page.document.querySelector(".more")!.getAttribute("aria-label"),
+    ).toBe("L more for Laptop");
+    expect(
+      page.document.getElementById("more-a1")!.getAttribute("aria-label"),
+    ).toBe("L more for Laptop");
+  });
+});
+
+describe("the page script's words, in the confirm dialog's lockout", () => {
+  async function confirmWith(reply: () => Response) {
+    const page = withMenus(CONFIRMING, async (path) =>
+      path.startsWith("/owner/passkeys/")
+        ? new Response(
+            JSON.stringify({ error: { details: { needs: "recent_sign_in" } } }),
+            { status: 403, headers: { "content-type": "application/json" } },
+          )
+        : reply(),
+    );
+    (
+      page.document.querySelector(
+        '[data-menu-action="remove-passkey"]',
+      ) as unknown as HTMLElement
+    ).click();
+    const form = page.document.querySelector("#confirm-dialog form")!;
+    const submit = () =>
+      form.dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+    submit();
+    await page.settled();
+    (
+      page.document.getElementById(
+        "confirm-password",
+      ) as unknown as HTMLInputElement
+    ).value = "a password";
+    submit();
+    await page.settled();
+    return page.document.getElementById("confirm-note")!.textContent;
+  }
+
+  it("says to try again later when the server gives no wait", async () => {
+    expect(await confirmWith(() => answer(429))).toBe(WORDS.tooManyLater);
+  });
+
+  it("says the wait the server gives, in minutes", async () => {
+    expect(await confirmWith(() => answer(429, { "retry-after": "61" }))).toBe(
+      "W many, in W 2 more.",
+    );
+  });
+});
+
+const FORM_ERROR = `<main><h1>Passkeys</h1><form id="f" method="post" action="/auth/x" data-change><p class="err" role="alert" data-form-error></p><button type="submit">Go</button></form></main>
+<script type="application/json" id="page-words">${JSON.stringify(WORDS)}</script>`;
+
+describe("the page script's problem line after a form is sent", () => {
+  it("empties the line when the form is sent, so a second identical failure is announced again", async () => {
+    const failed = () =>
+      new Response(JSON.stringify({ error: { message: "Same problem." } }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    const page = openPageWithScript(FORM_ERROR, SCRIPT, async () => failed());
+    const line = page.document.querySelector("[data-form-error]")!;
+    const send = () =>
+      page.document
+        .getElementById("f")!
+        .dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+    send();
+    expect(line.textContent).toBe("");
+    await page.settled();
+    expect(line.textContent).toBe("Same problem.");
+    send();
+    expect(line.textContent).toBe("");
+    await page.settled();
+    expect(line.textContent).toBe("Same problem.");
+  });
+});
