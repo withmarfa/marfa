@@ -606,14 +606,14 @@ fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
             Err(Failure::new(
                 text("code").unwrap_or("not_found"),
                 text("message").map_or_else(
-                    || format!("Marfa answered {status} to a read the import needs."),
+                    || format!("Marfa answered {status} to a read the transfer needs."),
                     str::to_string,
                 ),
             ))
         }
         Answer::Lost => Err(Failure::new(
             READ_FAILED,
-            "Marfa could not be reached to read what the import needs.",
+            "Marfa could not be reached to read what the transfer needs.",
         )),
     }
 }

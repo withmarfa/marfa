@@ -396,7 +396,7 @@ fn limit_reached() -> Refusal {
     Refusal::new(
         Code::TransferLimitReached,
         format!(
-            "{MOST_OPEN} transfers are already open, and each holds its file in memory. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after."
+            "{MOST_OPEN} transfers are already open. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after."
         ),
     )
     .with_detail("limit", MOST_OPEN)
