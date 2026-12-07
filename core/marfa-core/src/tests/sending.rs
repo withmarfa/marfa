@@ -374,7 +374,10 @@ fn a_released_delete_goes_on_the_base_each_refusal_carried_and_an_edit_keeps_its
     let base = |id: &str| {
         let conn = core.conn().unwrap();
         (
-            store::queued_write(&conn, id).unwrap().unwrap().base_version,
+            store::queued_write(&conn, id)
+                .unwrap()
+                .unwrap()
+                .base_version,
             store::base_fingerprint(&conn, id).unwrap(),
         )
     };

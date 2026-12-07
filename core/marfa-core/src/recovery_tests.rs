@@ -1320,13 +1320,16 @@ fn an_item_held_archived_that_the_server_holds_in_the_bin_goes_back_as_a_restore
     let (restore, archive) = (&queue[0], &queue[1]);
     assert_eq!(archive.body["state"], "archived");
     assert_eq!(archive.body["from"], "active");
-    assert_eq!(archive.depends_on, [restore.id.clone()]);
+    assert_eq!(archive.depends_on, std::slice::from_ref(&restore.id));
     for write in &queue {
         assert_eq!(write.base_version, Some(1));
         assert_eq!(write.blocked_reason(), Some(BlockedReason::ServerRestored));
     }
     server.on(&format!("{}/restore", door()), vec![moved(1, "active")]);
-    server.on(&format!("{}/transition", door()), vec![moved(1, "archived")]);
+    server.on(
+        &format!("{}/transition", door()),
+        vec![moved(1, "archived")],
+    );
     server.on(
         &door(),
         vec![read(1, "base", "active"), read(1, "base", "archived")],
@@ -1346,7 +1349,10 @@ fn an_item_held_archived_that_the_server_holds_in_the_bin_goes_back_as_a_restore
         .collect();
     assert_eq!(
         order,
-        [format!("{}/restore", door()), format!("{}/transition", door())]
+        [
+            format!("{}/restore", door()),
+            format!("{}/transition", door())
+        ]
     );
     let transitions = sent(&server, "POST", &format!("{}/transition", door()));
     assert_eq!(transitions[0].1["state"], "archived");

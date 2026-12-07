@@ -483,7 +483,10 @@ fn conflict_current(answer: Option<&str>, item: Option<&str>) -> Option<(i64, Op
     if current.get("id")?.as_str()? != item? {
         return None;
     }
-    let version = current.get("version")?.as_i64().filter(|version| *version > 0)?;
+    let version = current
+        .get("version")?
+        .as_i64()
+        .filter(|version| *version > 0)?;
     let fingerprint = match current.get("fingerprint")? {
         serde_json::Value::Null => None,
         serde_json::Value::String(print) => Some(print.clone()),
