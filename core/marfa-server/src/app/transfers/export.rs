@@ -94,10 +94,12 @@ fn not_saved(refusal: &Refusal) -> Failure {
 struct Sink {
     intake: Intake,
     buffer: Vec<u8>,
+    total: usize,
 }
 
 impl Sink {
     async fn write(&mut self, bytes: Vec<u8>) -> std::result::Result<(), Failure> {
+        self.total += bytes.len();
         self.buffer.extend_from_slice(&bytes);
         if self.buffer.len() >= FLUSH_BYTES {
             self.flush().await?;
@@ -589,6 +591,7 @@ async fn make(app: &Arc<App>, acting: &Acting<'_>, pull: &Pull) -> std::result::
     let mut sink = Sink {
         intake,
         buffer: Vec::new(),
+        total: 0,
     };
     let summary = match &pull.selection {
         Selection::Rows { item, table } => {
@@ -603,6 +606,7 @@ async fn make(app: &Arc<App>, acting: &Acting<'_>, pull: &Pull) -> std::result::
             return Err(halt);
         }
     };
+    let empty = sink.total == 0;
     let intake = sink.into_intake().await?;
     if let Some(cut) = cut(app, id).await {
         intake.discard().await;
@@ -610,6 +614,24 @@ async fn make(app: &Arc<App>, acting: &Acting<'_>, pull: &Pull) -> std::result::
     }
     let name = file_name(&summary.base, format);
     let (held, at_id) = (summary, id.to_string());
+    if empty {
+        intake.discard().await;
+        let report = report_of(&held, format, 0, &name);
+        let records = i64::try_from(held.written.records).unwrap_or(i64::MAX);
+        let at = app.clock.stamp();
+        let ended = app
+            .db
+            .write(Write::own(), move |tx| {
+                store::end_export(tx, &at_id, None, records, &report, &at)
+            })
+            .await
+            .map_err(|refusal| not_saved(&refusal))?;
+        return if ended {
+            Ok(())
+        } else {
+            Err(Halt::Cut(Cut::Canceled))
+        };
+    }
     let kept = app
         .keep_upload(
             &Caller::Server,
@@ -623,7 +645,14 @@ async fn make(app: &Arc<App>, acting: &Acting<'_>, pull: &Pull) -> std::result::
                 let blob = recording.record(tx, None, &unit.at)?;
                 let report = report_of(&held, format, blob.size_bytes, &name);
                 let records = i64::try_from(held.written.records).unwrap_or(i64::MAX);
-                store::end_export(tx, &at_id, blob.hash.as_str(), records, &report, &unit.at)
+                store::end_export(
+                    tx,
+                    &at_id,
+                    Some(blob.hash.as_str()),
+                    records,
+                    &report,
+                    &unit.at,
+                )
             },
         )
         .await

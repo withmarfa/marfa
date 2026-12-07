@@ -281,12 +281,16 @@ pub async fn file(
 ) -> Reply {
     query::only(&uri, &[])?;
     let exported = transfers::file(&app, &caller, id).await?;
-    let size = exported.found.blob.size_bytes;
-    let bytes = app.bytes_of(&exported.found, 0, size).await?;
-    let body = if size == 0 {
-        Body::empty()
-    } else {
-        super::blobs::stream(bytes, size, app.blob_read_idle())
+    let (size, body) = match &exported.found {
+        Some(found) => {
+            let size = found.blob.size_bytes;
+            let bytes = app.bytes_of(found, 0, size).await?;
+            (
+                size,
+                super::blobs::stream(bytes, size, app.blob_read_idle()),
+            )
+        }
+        None => (0, Body::empty()),
     };
     let mut response = Response::new(body);
     let headers = response.headers_mut();

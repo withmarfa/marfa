@@ -521,9 +521,9 @@ async fn find(
         .await
 }
 
-/// An export's file, as it is served: the blob, its format and the name it is saved under.
+/// An export's file, as it is served: the blob (none for a file of no bytes), its format and the name it is saved under.
 pub struct Exported {
-    pub found: super::blobs::Found,
+    pub found: Option<super::blobs::Found>,
     pub format: String,
     pub file_name: String,
 }
@@ -546,7 +546,7 @@ pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
             if !caller.may_use_transfer(&held.holder, false) {
                 return Err(not_found());
             }
-            let (Job::Export(pull), Some(hash)) = (&held.job, &held.blob_hash) else {
+            let Job::Export(pull) = &held.job else {
                 return Err(file_not_found());
             };
             if held.phase != store::COMPLETED {
@@ -559,7 +559,10 @@ pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
                 .and_then(Value::as_str)
                 .ok_or_else(file_not_found)?
                 .to_string();
-            let found = App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?;
+            let found = match &held.blob_hash {
+                Some(hash) => Some(App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?),
+                None => None,
+            };
             Ok(Exported {
                 found,
                 format: pull.format.clone(),

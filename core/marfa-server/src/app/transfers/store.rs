@@ -217,7 +217,7 @@ pub fn read_so_far(tx: &Transaction<'_>, id: &str, records: i64, at: &str) -> Re
 pub fn end_export(
     tx: &Transaction<'_>,
     id: &str,
-    hash: &str,
+    hash: Option<&str>,
     records: i64,
     report: &Value,
     at: &str,

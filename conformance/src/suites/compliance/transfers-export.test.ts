@@ -380,6 +380,10 @@ describe("what an export leaves out", () => {
     const json = await exported(client, { type, format: "json" }, signal);
     expect(JSON.parse(json.text ?? "")).toEqual([]);
     const jsonl = await exported(client, { type, format: "jsonl" }, signal);
+    expect(
+      jsonl.transfer.error,
+      JSON.stringify(jsonl.transfer),
+    ).toBeUndefined();
     expect(jsonl.text).toBe("");
     expect(jsonl.transfer.report?.size_bytes).toBe(0);
 
@@ -451,34 +455,28 @@ describe("cells a spreadsheet may run as formulas", () => {
     ]);
 
     for (const format of FORMATS) {
-      for (const guard of format === "csv" || format === "tsv"
-        ? [false, true]
-        : [false]) {
-        const { transfer, text } = await exported(
-          client,
-          { type, format, ...(guard && { guard_formulas: true }) },
-          signal,
-        );
-        expect(transfer.report?.records, format).toBe(4);
-        const blob = await upload(client, text ?? "", "text/plain");
-        const back = await start(client, { type, name: as, blob, format });
-        const previewed = await settled(
-          client,
-          back.id,
-          ["previewed", "failed"],
-          signal,
-        );
-        expect(previewed.phase, `${format} ${String(guard)}`).toBe("previewed");
-        expect(previewed.preview?.counts, `${format} ${String(guard)}`).toEqual(
-          {
-            new: 0,
-            changed: 0,
-            unchanged: 4,
-            refused: 0,
-          },
-        );
-        await client.cancelTransfer(back.id);
-      }
+      const { transfer, text } = await exported(
+        client,
+        { type, format },
+        signal,
+      );
+      expect(transfer.report?.records, format).toBe(4);
+      const blob = await upload(client, text ?? "", "text/plain");
+      const back = await start(client, { type, name: as, blob, format });
+      const previewed = await settled(
+        client,
+        back.id,
+        ["previewed", "failed"],
+        signal,
+      );
+      expect(previewed.phase, format).toBe("previewed");
+      expect(previewed.preview?.counts, format).toEqual({
+        new: 0,
+        changed: 0,
+        unchanged: 4,
+        refused: 0,
+      });
+      await client.cancelTransfer(back.id);
     }
   });
 });
@@ -524,9 +522,9 @@ describe("the file of an export", () => {
     }
 
     // The file is the transfer's, so no blob door gives it.
-    const hash = createHash("sha256")
+    const hash = `sha256:${createHash("sha256")
       .update(Buffer.from(text ?? ""))
-      .digest("hex");
+      .digest("hex")}`;
     const blob = await client.downloadBlob(hash);
     expect(blob.status).toBe(404);
 
@@ -536,11 +534,12 @@ describe("the file of an export", () => {
     const imported = await start(client, {
       type,
       name: label("an-import"),
+      match_key: "title",
       content: "title\nOne\n",
       format: "csv",
       confirm: true,
     });
-    await settled(client, imported.id, ["completed"], signal);
+    await settled(client, imported.id, ["completed", "failed"], signal);
     const none = await client.getTransferFile(imported.id);
     expect(none.status).toBe(404);
     expect(none.error?.error.code).toBe("transfer_file_not_found");

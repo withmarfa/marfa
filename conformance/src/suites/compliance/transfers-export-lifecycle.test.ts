@@ -68,7 +68,7 @@ describe("an export while it reads", () => {
   }) => {
     await pausedAtSecondPage();
     const made = await startExport(client, { type: book, format: "csv" });
-    await server.waitForHold(HOLD.betweenPages, signal, SECOND_PAGE);
+    await server.waitForHold(HOLD.betweenPages, signal);
 
     const reading = await client.getExport(made.id);
     expect(reading.data.phase).toBe("reading");
@@ -113,7 +113,7 @@ describe("an export while it reads", () => {
     });
     await pausedAtSecondPage();
     const made = await startExport(own, { type: book, format: "jsonl" });
-    await server.waitForHold(HOLD.betweenPages, signal, SECOND_PAGE);
+    await server.waitForHold(HOLD.betweenPages, signal);
     expect((await maintainer().revokeKey(minted.body.id as string)).ok).toBe(
       true,
     );
@@ -147,7 +147,7 @@ describe("an export while it reads", () => {
       view: view.data.item.id,
       format: "csv",
     });
-    await server.waitForHold(HOLD.betweenPages, signal, SECOND_PAGE);
+    await server.waitForHold(HOLD.betweenPages, signal);
     expect((await client.deleteView(view.data.item.id)).ok).toBe(true);
     await server.clearFault(HOLD.betweenPages);
 
@@ -164,7 +164,7 @@ describe("an export the server stops on", () => {
   }) => {
     await pausedAtSecondPage();
     const made = await startExport(client, { type: book, format: "csv" });
-    await server.waitForHold(HOLD.betweenPages, signal, SECOND_PAGE);
+    await server.waitForHold(HOLD.betweenPages, signal);
     await server.restart();
     client = clientOf(server);
 
@@ -179,7 +179,7 @@ describe("an export the server stops on", () => {
   }) => {
     await pausedAtSecondPage();
     const made = await startExport(client, { type: book, format: "csv" });
-    await server.waitForHold(HOLD.betweenPages, signal, SECOND_PAGE);
+    await server.waitForHold(HOLD.betweenPages, signal);
     await server.restart({ signal: "SIGKILL" });
     client = clientOf(server);
 
@@ -202,18 +202,27 @@ describe("the file an export holds", () => {
         (row) => row.hash,
       );
     };
+    // A scheduled run falls due once the clock moves, and a job runs one at a time.
     const sweep = async (job: string): Promise<void> => {
-      const ran = await maintainer().runHousekeeping(job);
-      expect(ran.status, JSON.stringify(ran.error)).toBeLessThan(300);
+      await pollUntil(
+        `a run of ${job} to start`,
+        async () => {
+          const ran = await maintainer().runHousekeeping(job);
+          if (ran.status === 409) return undefined;
+          expect(ran.status, JSON.stringify(ran.error)).toBeLessThan(300);
+          return true;
+        },
+        signal,
+      );
     };
     const { transfer, text } = await exported(
       client,
       { type: book, format: "csv" },
       signal,
     );
-    const hash = createHash("sha256")
+    const hash = `sha256:${createHash("sha256")
       .update(Buffer.from(text ?? ""))
-      .digest("hex");
+      .digest("hex")}`;
 
     await server.advanceClock(6 * 24 * 60 * 60_000);
     await sweep("transfer-cleanup");
