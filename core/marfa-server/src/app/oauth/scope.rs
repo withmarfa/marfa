@@ -635,6 +635,14 @@ pub fn covers(held: &ScopeSet, required: &str) -> bool {
 
 /// The literals of either set that the other covers, so it reaches no more than each.
 pub fn common(held: &ScopeSet, other: &ScopeSet) -> ScopeSet {
+    // Coverage is of effective access, so `*:write core.*:read` does not cover its own `*:write`
+    // literal: a set the other covers whole is kept whole, or a literal-by-literal pass drops it.
+    if first_uncovered(held, other).is_none() {
+        return other.clone();
+    }
+    if first_uncovered(other, held).is_none() {
+        return held.clone();
+    }
     let mut set: ScopeSet = held
         .literals()
         .iter()
@@ -784,6 +792,19 @@ mod tests {
         assert_eq!(
             level(&common(&wide, &narrow).to_text(), Axis::Type, "core.note"),
             Level::Read
+        );
+        let lowered = set("*:write core.*:read offline_access");
+        assert!(common(&lowered, &lowered).same_literals(&lowered));
+        let fewer = set("*:write core.*:read");
+        assert!(common(&lowered, &fewer).same_literals(&fewer));
+        assert!(common(&fewer, &lowered).same_literals(&fewer));
+        assert_eq!(
+            level(
+                &common(&lowered, &lowered).to_text(),
+                Axis::Type,
+                "user.recipe"
+            ),
+            Level::Write
         );
     }
 
