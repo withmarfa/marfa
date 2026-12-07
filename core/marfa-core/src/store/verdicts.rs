@@ -473,7 +473,29 @@ pub fn blocked_for(conn: &Connection, id: &str, reason: BlockedReason) -> Result
 /// A spent key is retained so a late answer cannot settle a new attempt.
 #[cfg(test)]
 pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
-    release_tracking_instance_changes(conn, id, &mut HashSet::new())
+    release_by_id(conn, id, &mut HashSet::new())
+}
+
+/// `release_tracking_instance_changes` for one write the caller named, which also moves a delete blocked `conflict_unresolved` onto the item its refusal showed (`queue-and-verdicts/delete-released-current`).
+pub fn release_by_id(
+    conn: &Connection,
+    id: &str,
+    instance_changed: &mut HashSet<String>,
+) -> Result<bool, CoreError> {
+    let current = match queued_write(conn, id)? {
+        Some(write)
+            if write.kind.deletes_item()
+                && write.blocked_reason() == Some(BlockedReason::ConflictUnresolved) =>
+        {
+            conflict_current(write.answer.as_deref(), write.item_id.as_deref())
+        }
+        _ => None,
+    };
+    let released = release_tracking_instance_changes(conn, id, instance_changed)?;
+    if released && let Some((version, fingerprint)) = current {
+        super::laying::rebase_onto(conn, id, version, fingerprint)?;
+    }
+    Ok(released)
 }
 
 /// The version and fingerprint of `item` that a `409 version_conflict` answer carried as `current`.
@@ -500,9 +522,9 @@ pub fn release_tracking_instance_changes(
     id: &str,
     instance_changed: &mut HashSet<String>,
 ) -> Result<bool, CoreError> {
-    let Some((verdict, reason, kind, sent, answer, item_id)) = conn
+    let Some((verdict, reason, kind, sent)) = conn
         .query_row_cached(
-            "SELECT verdict, reason, kind, sent, answer, item_id FROM queue WHERE id = ?1",
+            "SELECT verdict, reason, kind, sent FROM queue WHERE id = ?1",
             [id],
             |row| {
                 Ok((
@@ -510,8 +532,6 @@ pub fn release_tracking_instance_changes(
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)? != 0,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
                 ))
             },
         )
@@ -544,11 +564,6 @@ pub fn release_tracking_instance_changes(
     if refused_by_dependency && waits_for_withdrawn(conn, id)? {
         return Ok(false);
     }
-    let current = (verdict == Some(Verdict::Blocked)
-        && reason.as_deref() == Some(BlockedReason::ConflictUnresolved.as_str())
-        && kind.parse::<WriteKind>()?.deletes_item())
-    .then(|| conflict_current(answer.as_deref(), item_id.as_deref()))
-    .flatten();
     let batch = crate::row_writes::batch_of(conn, id)?;
     for write in &batch {
         refuse_released_while_removing(conn, write)?;
@@ -603,10 +618,6 @@ pub fn release_tracking_instance_changes(
             forget_read_tags(conn, &batch[0])?;
         }
         forget_read_revision(conn, &batch[0])?;
-    }
-    // `queue-and-verdicts/delete-released-current`.
-    if let Some((version, fingerprint)) = current {
-        super::queue::set_base(conn, id, version, fingerprint.as_deref())?;
     }
     if rows {
         for write in &batch {

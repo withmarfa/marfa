@@ -772,11 +772,19 @@ When this device's earlier write of an item is answered `accepted` or `merged` w
 
 ### `queue-and-verdicts/delete-released-current`
 
-When a caller releases a delete or a `trash_named_item` write blocked `conflict_unresolved` whose answer carried as `current` the item the write names, a device MUST send it naming the version `current` gives and the fingerprint `current` gives, or no fingerprint where `current` gives `null`.
+When a caller releases by its ID a delete or a `trash_named_item` write blocked `conflict_unresolved` whose answer carried as `current` the item the write names, a device MUST send it naming the version `current` gives and the fingerprint `current` gives, or no fingerprint where `current` gives `null`.
 
 **Reason:** the version the write named is one the item has left, so the server refuses it the same way on every send, and a release that sent it again could never land. The person released the write after the refusal showed the item as another writer left it, so the release puts that item in the bin, and a change made after the refusal is still refused. An archive or a restore names no version (`queue-and-verdicts/transition-names-from`), so another writer's edit never stops one. `current` gives `null` where the server withholds the fingerprint or has not filled it (`versions/fingerprint-unfilled-null`), and a delete that names none is judged by its version alone. An item someone binned or purged since is refused `404 item_not_found`, as for any delete.
 
 **Tests:** `device/versioned-deletes-live.test.ts › takes the %s another writer's edit raced, a trash once released on the version and fingerprint the refusal carried`.
+
+### `queue-and-verdicts/delete-released-reason-kept`
+
+When a caller releases by reason the writes blocked `conflict_unresolved`, a device MUST send each delete and `trash_named_item` write among them naming the version and fingerprint it named before.
+
+**Reason:** a release by reason takes every write blocked that way, and the person who asks for it has looked at none of the items another writer changed, so a delete is not moved onto content its person never saw. The server refuses it again, and it stays blocked for the person to release by its ID or withdraw.
+
+**Tests:** `device/versioned-deletes-live.test.ts › keeps a %s another writer's edit raced on its own version and fingerprint when it is released by reason`.
 
 ### `queue-and-verdicts/delete-unseen-content-kept`
 
