@@ -344,9 +344,9 @@ fn taking_a_server_item_lays_the_waiting_writes_over_it_unless_the_copy_holds_a_
     server.version = 2;
     server.updated_at = "2026-01-02T00:00:00.000Z".into();
     assert!(take_server_item(&conn, &server, Some(&[]), &catalog).unwrap());
-    let held = item_by_id(&conn, "n1").unwrap().unwrap();
-    assert_eq!(held.properties["title"], "edited");
-    assert_eq!(held.properties["body"], "server body");
+    let taken = item_by_id(&conn, "n1").unwrap().unwrap();
+    assert_eq!(taken.properties["title"], "edited");
+    assert_eq!(taken.properties["body"], "server body");
 
     // Queued after the take, so not laid over the held row: a refused
     // take must leave it so.
@@ -366,6 +366,8 @@ fn taking_a_server_item_lays_the_waiting_writes_over_it_unless_the_copy_holds_a_
         },
     )
     .unwrap();
+    let held = item_by_id(&conn, "n1").unwrap().unwrap();
+    assert_eq!(held.properties, taken.properties);
     let mut older = server.clone();
     older.version = 1;
     older.updated_at = "2026-01-01T00:00:00.000Z".into();

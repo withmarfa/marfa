@@ -267,18 +267,20 @@ fn a_list_sorts_by_last_activity_and_each_item_crosses_with_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite").display().to_string();
     let core = Core::open(path, None, None, None).unwrap();
-    let first = core
+    let made = core
         .create_item(draft("core.note", r#"{"title":"first"}"#))
-        .unwrap()
-        .item_id
         .unwrap();
+    let first = made.item_id.clone().unwrap();
     let second = core
         .create_item(draft("core.note", r#"{"title":"second"}"#))
         .unwrap()
         .item_id
         .unwrap();
-    let made = core.get(first.clone()).unwrap().unwrap();
-    assert_eq!(made.last_activity_at, made.updated_at);
+    assert_eq!(
+        core.get(first.clone()).unwrap().unwrap().last_activity_at,
+        made.queued_at,
+        "a waiting create shows the time it was queued"
+    );
     for (direction, expected) in [
         (SortDirection::Ascending, [first.clone(), second.clone()]),
         (SortDirection::Descending, [second.clone(), first.clone()]),
