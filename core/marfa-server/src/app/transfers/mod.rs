@@ -573,40 +573,57 @@ fn file_not_found() -> Refusal {
 }
 
 pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
-    let (caller, clock, asked) = (caller.clone(), app.clock.clone(), id.clone());
-    let (answer, narrows) = app
+    let (caller, clock) = (caller.clone(), app.clock.clone());
+    // A chain token narrows the transfer even when the file is refused, in the write that decides.
+    if caller.chain_id().is_some() {
+        let decided = app
+            .db
+            .write(Write::own(), move |tx| {
+                let at = clock.stamp();
+                let (answer, narrows) = judge_file(tx, &caller, &id, &at)?;
+                if let Some(scopes) = &narrows {
+                    store::narrow_holder(tx, &id, scopes)?;
+                }
+                Ok(answer)
+            })
+            .await?;
+        return decided;
+    }
+    let answer = app
         .db
         .read(move |tx| {
             let at = clock.stamp();
-            let caller = caller.current(tx, &at)?;
-            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
-            if !caller.may_use_transfer(&held.holder, false) {
-                return Err(not_found());
-            }
-            let narrows = caller.narrows_transfer(&held.holder);
-            let judged = match (&held.holder, &narrows) {
-                (Holder::Chain { id, .. }, Some(scopes)) => Holder::Chain {
-                    id: id.clone(),
-                    scopes: scopes.clone(),
-                },
-                (holder, _) => holder.clone(),
-            };
-            let answer = match standing_transfer_holder(tx, &judged, &at)? {
-                Some(reader) => exported(tx, &reader, &held),
-                None => Err(file_not_found()),
-            };
-            Ok((answer, narrows))
+            let (answer, _) = judge_file(tx, &caller, &id, &at)?;
+            Ok(answer)
         })
         .await?;
-    // A token that is refused the file still narrows the transfer.
-    if let Some(scopes) = narrows {
-        app.db
-            .write(Write::own(), move |tx| {
-                store::narrow_holder(tx, &id, &scopes)
-            })
-            .await?;
-    }
     answer
+}
+
+fn judge_file(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    id: &str,
+    at: &str,
+) -> Result<(Result<Exported>, Option<ScopeSet>)> {
+    let caller = caller.current(tx, at)?;
+    let held = store::by_id(tx, id)?.ok_or_else(not_found)?;
+    if !caller.may_use_transfer(&held.holder, false) {
+        return Err(not_found());
+    }
+    let narrows = caller.narrows_transfer(&held.holder);
+    let judged = match (&held.holder, &narrows) {
+        (Holder::Chain { id, .. }, Some(scopes)) => Holder::Chain {
+            id: id.clone(),
+            scopes: scopes.clone(),
+        },
+        (holder, _) => holder.clone(),
+    };
+    let answer = match standing_transfer_holder(tx, &judged, at)? {
+        Some(reader) => exported(tx, &reader, &held),
+        None => Err(file_not_found()),
+    };
+    Ok((answer, narrows))
 }
 
 fn exported(
@@ -665,20 +682,32 @@ fn narrow_to(
 
 pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    let (held, narrows) = find(app, caller, id.clone(), false).await?;
-    let touches = held.phase == store::PREVIEWED;
-    if touches || narrows.is_some() {
-        let at = app.clock.stamp();
-        app.db
+    // A chain token's read narrows the transfer, so the check and the save commit together.
+    if caller.chain_id().is_some() {
+        let (caller, clock) = (caller.clone(), app.clock.clone());
+        let held = app
+            .db
             .write(Write::own(), move |tx| {
-                if let Some(scopes) = &narrows {
-                    store::narrow_holder(tx, &id, scopes)?;
+                let at = clock.stamp();
+                let caller = caller.current(tx, &at)?;
+                let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+                if !caller.may_use_transfer(&held.holder, false) {
+                    return Err(not_found());
                 }
-                if touches {
+                narrow_to(tx, &caller, &held)?;
+                if held.phase == store::PREVIEWED {
                     store::touch(tx, &id, &at)?;
                 }
-                Ok(())
+                Ok(held)
             })
+            .await?;
+        return Ok(answer(&held));
+    }
+    let (held, _) = find(app, caller, id.clone(), false).await?;
+    if held.phase == store::PREVIEWED {
+        let at = app.clock.stamp();
+        app.db
+            .write(Write::own(), move |tx| store::touch(tx, &id, &at))
             .await?;
     }
     Ok(answer(&held))
