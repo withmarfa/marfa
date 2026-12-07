@@ -82,7 +82,6 @@ pub fn upsert_item(
     attachments_changed(conn, &[&item.id], before)
 }
 
-/// Moves a held item's `last_activity_at` forward to `at`, never back; whether it moved.
 pub(crate) fn move_last_activity(
     conn: &Connection,
     item: &str,
@@ -98,7 +97,7 @@ pub(crate) fn move_last_activity(
     move_shown_last_activity(conn, item, at)
 }
 
-/// Moves only the item the copy shows, for a write of this device the server has yet to answer.
+// Leaves the server's item beneath waiting writes alone: the write is this device's and unanswered.
 pub(crate) fn move_shown_last_activity(
     conn: &Connection,
     item: &str,

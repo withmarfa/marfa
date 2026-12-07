@@ -1,5 +1,3 @@
-//! The time an item or any of its rows last changed, as the copy holds it.
-
 use serde_json::{Value, json};
 
 use crate::scripted::{self, Answer, Then};
@@ -16,7 +14,6 @@ fn row_id(at: usize) -> String {
     format!("019a5b1e-7c41-7d2e-9f3a-{at:012}")
 }
 
-/// A time `hours` from now, as the server writes one.
 fn from_now(hours: i64) -> String {
     marfa_rules::time::written(store::now_millis() + hours * 3_600_000)
 }
@@ -25,7 +22,6 @@ fn last_activity(core: &Core, id: &str) -> String {
     core.get(id).unwrap().unwrap().last_activity_at
 }
 
-/// The items `changes_since` names after `cursor`.
 fn named(core: &Core, cursor: &str) -> Vec<String> {
     let changes = core.changes_since(Some(cursor), 100).unwrap();
     assert!(!changes.everything);
@@ -36,7 +32,6 @@ fn cursor(core: &Core) -> String {
     core.changes_since(None, 100).unwrap().cursor
 }
 
-/// A copy holding `n1` with its `steps` table whole and one row in it.
 fn holding() -> Copy {
     let copy = copy();
     copy.server.on(
