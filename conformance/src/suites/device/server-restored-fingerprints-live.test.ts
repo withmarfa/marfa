@@ -1152,6 +1152,74 @@ describe("a change of state this device made is put back only against the state 
     TIMEOUT,
   );
 
+  it.each([
+    "sent in that order",
+    "held while another client's restore blocks the first",
+  ])(
+    "puts back an archive of an item the restored server holds in the bin as a restore and then an archive that waits on it, %s",
+    async (path) => {
+      const restoredFirst = path !== "sent in that order";
+      const w = await world(`fp-archive-binned-${String(restoredFirst)}`);
+      const held = await note(w.client(), "in the bin before the backup");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      const image = await w.original.image();
+      value(await w.device.restoreItem(held.id));
+      value(await w.device.transitionItem(held.id, "archived"));
+      expect((await sent(w.device)).answered).toBe(2);
+      await w.restore(image);
+      expired(await w.device.catchUp());
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([
+        ["restore_item", held.id],
+        ["transition_item", held.id],
+      ]);
+      const binned = await w.client().getItem(held.id, "trashed");
+      expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
+      if (restoredFirst) {
+        const restored = await w.client().restoreItem(held.id);
+        expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+      }
+
+      w.writes.splice(0);
+      await released(w);
+      const moves = w.writes.filter((write) =>
+        [
+          `POST /items/${held.id}/restore`,
+          `POST /items/${held.id}/transition`,
+        ].includes(write.line),
+      );
+      if (restoredFirst) {
+        expect(
+          moves.map((write) => write.line),
+          "the archive went out behind a restore the server refused",
+        ).toEqual([`POST /items/${held.id}/restore`]);
+        expect(await blocked(w)).toEqual([
+          "restore_item server_restored",
+          "transition_item awaiting_dependency",
+        ]);
+        return;
+      }
+      expect(moves.map((write) => write.line)).toEqual([
+        `POST /items/${held.id}/restore`,
+        `POST /items/${held.id}/transition`,
+      ]);
+      const archive = moves[1];
+      expect(archive?.body).toMatchObject({
+        state: "archived",
+        from: "active",
+      });
+      expect(Object.fromEntries(archive?.query ?? [])).toEqual({
+        version: String(held.version),
+        fingerprint: binned.data.item.fingerprint,
+      });
+      const read = await w.client().getItem(held.id, "any");
+      expect(read.ok && read.data.item.state).toBe("archived");
+    },
+    TIMEOUT,
+  );
+
   it(
     "puts back a trash that named an item alone naming the state, version and fingerprint of the server's item",
     async () => {
