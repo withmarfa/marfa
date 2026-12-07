@@ -26,6 +26,15 @@ import {
   writesTo,
 } from "./server-restored.shared.js";
 
+/** Leaves the store as schema 18 held it, as the build that upgrades it does, and fills it in place as that upgrade owes. */
+async function upgraded(
+  device: CliDevice,
+  types = ["core.note"],
+): Promise<void> {
+  asStoreBeforeFingerprints(device.store);
+  value(await device.hydrate(types, "library"));
+}
+
 interface Receipt {
   write_id: string;
   subject: string;
@@ -1288,15 +1297,14 @@ describe("a copy that holds no fingerprint is judged by number and time alone", 
     const w = await world(label);
     value(await w.device.catchUp());
     const image = await w.original.image();
+    // The upgrade owes a fill in place, which the copy takes before it reads the event the restore will move behind.
+    if (!withFingerprints) await upgraded(w.device);
     await note(w.client(), "taken by the copy");
     expect(value(await w.device.catchUp()).applied).toBe(1);
     if (!otherEvent) {
       // The backup holds the event the copy took last.
-      const level = await w.original.image();
-      if (!withFingerprints) asStoreBeforeFingerprints(w.device.store);
-      await w.restore(level);
+      await w.restore(await w.original.image());
     } else {
-      if (!withFingerprints) asStoreBeforeFingerprints(w.device.store);
       await w.restore(image);
       await note(w.client(), "written after the restore");
     }
@@ -1355,7 +1363,8 @@ describe("row writes kept before the device kept row bases", () => {
       value(await w.device.hydrate([type], "library"));
       value(await w.device.fillTables());
       expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
-      asStoreBeforeFingerprints(w.device.store);
+      await upgraded(w.device, [type]);
+      value(await w.device.fillTables());
       expect(
         (await queue(w.device)).map((write) => [write.kind, write.verdict]),
         "the upgrade kept the write blocked",

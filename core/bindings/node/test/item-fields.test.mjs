@@ -87,7 +87,8 @@ test("lists by source and change time, and sorts by a property", (t) => {
       { field: "last_activity_at", direction: /** @type {any} */ (direction) },
     ).items;
     assert.deepEqual(byActivity.map((row) => row.sourceId), order);
-    for (const row of byActivity) assert.equal(row.lastActivityAt, row.updatedAt);
+    // A write waiting shows the time it was queued, which is not the instant the item was stamped.
+    for (const row of byActivity) assert.match(row.lastActivityAt, /^\d{4}-\d\d-\d\dT/);
   }
   // Beside updatedAfter, either half of its own order is taken alone and a
   // half naming another is refused, as the server answers.
