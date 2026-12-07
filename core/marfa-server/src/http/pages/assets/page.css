@@ -458,15 +458,11 @@ code {
   margin-top: 0;
 }
 
-/* Block, not flex: an empty block lets the margins on either side collapse through it, so it adds no space. */
+/* Block, so an empty line's margins collapse and it adds no space. */
 .err:empty,
 [role="status"]:empty {
   display: block;
   margin: 0 !important;
-}
-
-.err:empty::before {
-  display: none;
 }
 
 .hint {
@@ -474,24 +470,9 @@ code {
   font-size: 0.8125rem;
 }
 
-/* A problem: the icon is drawn here, so text a script sets in place needs no markup. */
 .err {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.375rem;
   color: var(--red);
   font-size: 0.8125rem;
-}
-
-.err::before {
-  content: "";
-  flex: none;
-  width: 0.9375rem;
-  height: 0.9375rem;
-  margin-top: 0.0625rem;
-  background: currentcolor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4.5 20.5 19h-17z'/%3E%3Cpath d='M12 10v4M12 16.6v.01'/%3E%3C/svg%3E")
-    center / contain no-repeat;
 }
 
 /* A short code in cells. Without the script, or in forced colors, a typed code shows in its input instead. */
@@ -1201,7 +1182,6 @@ html:not(.js) .after.whens:not(:has(.always, .without-script)) {
     color: LinkText;
   }
 
-  .err::before,
   .pop::after,
   .row-link::after {
     background: CanvasText;

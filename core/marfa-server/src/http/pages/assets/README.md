@@ -33,7 +33,7 @@ These hold for every page, so a new page gets them by using the parts.
 
 - **No name for the Marfa.** A page never shows the instance's name, and the tab title is the page's own title.
 - **The label sits in the box.** The input comes before its label in the markup, `placeholder=" "` lets the stylesheet tell a filled field from an empty one, and the label lifts when the field is focused, filled or autofilled. Under reduced motion it moves without animation. A field has a real `label for`, a group is named by its `legend`, and the code field and a pop-up have no `label` element, so they carry an `aria-label`.
-- **A problem replaces the hint.** A group shows one line under its box: its hint, or the problem, never both. A problem line starts with an icon the stylesheet draws, so it does not rest on color alone, and the field it names carries `aria-invalid="true"`.
+- **A problem replaces the hint.** A group shows one line under its box: its hint, or the problem, never both. A problem line is red text, and the field it names carries `aria-invalid="true"`.
 - **Focus.** A page puts the cursor in the first empty field, or the first field with a problem, only when the device has a fine pointer, such as a mouse, and a phone waits for a tap so the keyboard does not cover the page. A page the script draws in place of the last one (the answer to a form) has no load for a screen reader to announce, so focus goes to its first problem line, or else to its `h1`, on a mouse and on a phone alike; it is never put in an input on a phone.
 - **Buttons wait while a form sends.** A form's buttons are disabled until the answer arrives, and come back if the browser shows the page again from its cache.
 - **A dialog returns focus** to the control that opened it.
