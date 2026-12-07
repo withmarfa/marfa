@@ -108,13 +108,20 @@ pub enum Selection {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Job {
-    Import(Ask),
+    Import(Box<Ask>),
     Export(Pull),
 }
 
 impl Job {
     pub fn confirm(&self) -> bool {
         matches!(self, Job::Import(ask) if ask.confirm)
+    }
+
+    fn file(&self) -> Option<&File> {
+        match self {
+            Job::Import(ask) => Some(&ask.file),
+            Job::Export(_) => None,
+        }
     }
 }
 
@@ -438,11 +445,8 @@ pub async fn queue(
 ) -> Result<(u16, String)> {
     let holder = caller.transfer_holder()?;
     caller.require_reach()?;
-    let hash = match &job {
-        Job::Import(Ask {
-            file: File::Blob { hash },
-            ..
-        }) => Some(super::blobs::Hash::parse(hash)?),
+    let hash = match job.file() {
+        Some(File::Blob { hash }) => Some(super::blobs::Hash::parse(hash)?),
         _ => None,
     };
     expire_idle(app).await?;
@@ -450,7 +454,7 @@ pub async fn queue(
     let answered = app
         .write(caller, "transfers.start", move |unit| {
             let tx = unit.tx();
-            let (blob, file_bytes) = match (&hash, &job) {
+            let (blob, file_bytes) = match (&hash, job.file()) {
                 (Some(hash), _) => {
                     let found = App::proved_in(tx, &unit.caller, hash)?;
                     (
@@ -458,13 +462,9 @@ pub async fn queue(
                         i64::try_from(found.blob.size_bytes).unwrap_or(i64::MAX),
                     )
                 }
-                (
-                    None,
-                    Job::Import(Ask {
-                        file: File::Content { text },
-                        ..
-                    }),
-                ) => (None, i64::try_from(text.len()).unwrap_or(i64::MAX)),
+                (None, Some(File::Content { text })) => {
+                    (None, i64::try_from(text.len()).unwrap_or(i64::MAX))
+                }
                 (None, _) => (None, 0),
             };
             if store::open_count(tx)? >= MOST_OPEN {

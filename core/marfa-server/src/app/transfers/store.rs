@@ -574,9 +574,9 @@ mod tests {
         ask_cancel(&tx, "canceled").unwrap();
         let report = serde_json::json!({"complete": true});
 
-        assert!(end_export(&tx, "reading", "sha256:h", 3, &report, "t").unwrap());
-        assert!(!end_export(&tx, "canceled", "sha256:h", 3, &report, "t").unwrap());
-        assert!(!end_export(&tx, "reading", "sha256:h", 3, &report, "t").unwrap());
+        assert!(end_export(&tx, "reading", Some("sha256:h"), 3, &report, "t").unwrap());
+        assert!(!end_export(&tx, "canceled", Some("sha256:h"), 3, &report, "t").unwrap());
+        assert!(!end_export(&tx, "reading", Some("sha256:h"), 3, &report, "t").unwrap());
 
         let held: (String, Option<String>) = tx
             .query_row(

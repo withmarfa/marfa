@@ -241,7 +241,7 @@ pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> R
         query::only(&uri, &[])?;
         let top = only_declared(body.object(Bag::Whole)?, &["import", "export"])?;
         let job = match (top.get("import"), top.get("export")) {
-            (Some(Value::Object(import)), None) => Job::Import(ask_of(import)?),
+            (Some(Value::Object(import)), None) => Job::Import(Box::new(ask_of(import)?)),
             (None, Some(Value::Object(export))) => Job::Export(pull_of(export)?),
             (Some(_), None) => return Err(invalid_field("import", "import must be an object.")),
             (None, Some(_)) => return Err(invalid_field("export", "export must be an object.")),
