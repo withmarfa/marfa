@@ -18,10 +18,9 @@ const FOLDER_VARIABLE: &str = "MARFA_WRITE_PAGE_PREVIEW";
 const OPEN_CONFIRM_DIALOG: &str = r#"document.getElementById("confirm-dialog").showModal();"#;
 const OPEN_DETAILS: &str =
     r#"for (const details of document.querySelectorAll("details")) details.open = true;"#;
-const SHOW_HANDOFF_FAILED: &str = r#"document.querySelector("[data-hint]").hidden = true; document.querySelector("[data-late-problem]").hidden = false;"#;
+const SHOW_HANDOFF_FAILED: &str = r#"document.querySelector("[data-hint]").hidden = true; const late = document.querySelector("[data-late-problem]"); late.textContent = late.dataset.message;"#;
 const MISMATCH_BY_SCRIPT: &str = r#"const form = document.querySelector("form[id$=-form]"); form.elements.namedItem("password").value = "harbour-kitchen-lewes"; form.elements.namedItem("confirm_password").value = "harbour-kitchen-leeds"; form.dispatchEvent(new Event("submit", { cancelable: true }));"#;
-const SHOW_HANDOFF_WORKING: &str =
-    r#"document.querySelector("[data-handoff-working]").hidden = false;"#;
+const SHOW_HANDOFF_WORKING: &str = r#"const working = document.querySelector("[data-handoff-working]"); working.textContent = working.dataset.message;"#;
 const OPEN_FIRST_MENU: &str = r#"requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("more-a1").showPopover()));"#;
 const OPEN_CHANGE: &str = r#"document.querySelector("[data-change-password]").click();"#;
 const OPEN_ADD: &str = r#"document.querySelector('[data-passkey="add"]').click();"#;

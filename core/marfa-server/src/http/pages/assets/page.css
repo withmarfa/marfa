@@ -458,8 +458,10 @@ code {
   margin-top: 0;
 }
 
+/* Block, not flex: an empty block lets the margins on either side collapse through it, so it adds no space. */
 .err:empty,
 [role="status"]:empty {
+  display: block;
   margin: 0 !important;
 }
 
