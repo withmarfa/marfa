@@ -392,6 +392,24 @@ pub async fn queue(
             let body = answer(&made).to_string();
             if let Some(claim) = &claim {
                 claim.note(Need::Reach);
+                match &ask.target {
+                    Place::Items { type_id, .. } => claim.note(Need::Type {
+                        name: type_id.clone(),
+                        write: true,
+                        under: None,
+                    }),
+                    Place::Rows { item, .. } => {
+                        claim.note(match super::items::type_and_source_of(unit.tx(), item)? {
+                            Some((type_id, _)) => Need::Item {
+                                id: item.clone(),
+                                type_id,
+                                write: true,
+                            },
+                            None => Need::ItemRef { id: item.clone() },
+                        })
+                    }
+                    Place::NewTable { .. } => {}
+                }
                 idempotency::complete(unit, claim, 202, body.as_bytes())?;
             }
             Ok(body)
