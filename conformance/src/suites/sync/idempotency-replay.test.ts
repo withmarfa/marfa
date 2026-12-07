@@ -906,6 +906,7 @@ const DOORS = [
   "PATCH /views/{id}",
   "DELETE /views/{id}",
   "POST /items/bulk-actions",
+  "POST /transfers",
   "POST /items/{id}/tags",
   "DELETE /items/{id}/tags/{tag}",
   "PUT /items/{id}/tags",
@@ -1051,6 +1052,19 @@ async function prepare(door: string): Promise<Prepared> {
         },
       };
     }
+    case "POST /transfers":
+      return {
+        method,
+        path: template,
+        body: {
+          import: {
+            type: "core.note",
+            name: `replay-door-${randomUUID()}`,
+            content: "body\nImported\n",
+            format: "csv",
+          },
+        },
+      };
     case "POST /items/{id}/tags":
       return {
         method,

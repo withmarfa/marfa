@@ -90273,16 +90273,6 @@
       ]
     },
     {
-      "name": "Transfers",
-      "description": "A spreadsheet or data file read by Marfa and written as items or table rows, with a preview you confirm first.",
-      "x-operation-order": [
-        "createTransfer",
-        "getTransfer",
-        "confirmTransfer",
-        "cancelTransfer"
-      ]
-    },
-    {
       "name": "Metadata",
       "description": "An item's tags and extensions together, and the tags in use.",
       "x-operation-order": [
