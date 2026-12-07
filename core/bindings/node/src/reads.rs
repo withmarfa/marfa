@@ -151,7 +151,9 @@ pub struct ListFilters {
 pub struct Sort {
     /// The server's own names: `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<name>`, the name `a` to `z`, `0` to `9` and `_`.
     /// A property orders numbers and booleans (`false` before `true`) first, then text, and items lacking it last in either direction; ties go by id, oldest first. Left out, `created_at`, or `updated_at` beside `updatedAfter`.
-    #[napi(ts_type = "\"created_at\" | \"updated_at\" | \"occurred_at\" | \"last_activity_at\" | `properties.${string}`")]
+    #[napi(
+        ts_type = "\"created_at\" | \"updated_at\" | \"occurred_at\" | \"last_activity_at\" | `properties.${string}`"
+    )]
     pub field: Option<String>,
     /// Left out, descending, or ascending beside `updatedAfter`.
     pub direction: Option<SortDirection>,
