@@ -252,6 +252,11 @@ describe("pausing and running a connector", () => {
     );
     expect(missingPreview.status).toBe(404);
     expect(missingPreview.error?.error.code).toBe("plugin_connector_not_found");
+    const answered = await owner.answerMappingPreview(`bare-${part}`, fresh(), {
+      result: {},
+    });
+    expect(answered.status).toBe(403);
+    expect(answered.error?.error.code).toBe("forbidden");
   });
 
   it("clears a run request only when the connector's run report names it", async () => {

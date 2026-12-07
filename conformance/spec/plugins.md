@@ -2164,19 +2164,19 @@ The server MUST set a preview's `expires_at` to 10 minutes after its `created_at
 
 ### `plugins/preview-gone`
 
-If a request names a preview the plugin does not hold, or one whose `expires_at` has passed, then the server MUST answer `404 connector_preview_not_found`.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if a `GET`, or from the plugin's connector key or local authority a `POST`, to `/plugins/{name}/connector/previews/{id}` names a preview the plugin does not hold, or one whose `expires_at` has passed, then the server MUST answer `404 connector_preview_not_found`.
 
 **Tests:** `compliance/connector-control.test.ts › answers 404 connector_preview_not_found for a preview once 10 minutes have passed, and lists it no longer`.
 
 ### `plugins/preview-shape`
 
-If `POST /plugins/{name}/connector/previews` sends a body with no `kind`, a `kind` the plugin's `connector` does not name, an `item_id` that is not text, a `mapping` that is not an object, or another member, then the server MUST answer `400 validation_error` with `details.errors` naming each `path`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` sends a body with no `kind`, a `kind` the plugin's `connector` does not name, an `item_id` that is not text, a `mapping` that is not an object, or another member, then the server MUST answer `400 validation_error` with `details.errors` naming each `path`, and store nothing.
 
 **Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
 
 ### `plugins/preview-item`
 
-If `POST /plugins/{name}/connector/previews` names an `item_id` that no item whose `source` is the connector's source holds, then the server MUST answer `400 validation_error` with `details.errors` naming the path `item_id`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` names an `item_id` that no item whose `source` is the connector's source holds, then the server MUST answer `400 validation_error` with `details.errors` naming the path `item_id`, and store nothing.
 
 **Reason:** the connector renders a preview from one of its own items. The answer is the same for an item that does not exist and for one under another source, so it reveals neither.
 
@@ -2184,7 +2184,7 @@ If `POST /plugins/{name}/connector/previews` names an `item_id` that no item who
 
 ### `plugins/preview-draft`
 
-If `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `mapping` in place of `kinds.<kind>`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `mapping` in place of `kinds.<kind>`, and store nothing.
 
 **Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
 
@@ -2284,4 +2284,4 @@ If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends is lon
 
 If a caller other than the plugin's connector key or local authority sends `POST /plugins/{name}/connector/previews/{id}`, then the server MUST answer `403 forbidden` and change nothing.
 
-**Tests:** `compliance/connector-control.test.ts › refuses an answer of the wrong shape, an oversized result and an answer from another key, and changes nothing`.
+**Tests:** `compliance/connector-control.test.ts › refuses an answer of the wrong shape, an oversized result and an answer from another key, and changes nothing`, `› answers 404 for the door of a plugin not installed and of one with no connector`.
