@@ -1,11 +1,11 @@
-import { readFileSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import { refusal } from "../../device/marfa-answers.js";
 import type { DoorItem } from "../../device/folder-door.js";
 import type { FolderHarness } from "./harness.js";
 import { withFault } from "../../utils/device-faults.js";
-import { saveAtomically, sentUpdates } from "./folders.shared.js";
+import { saveAtomically, sentCreates, sentUpdates } from "./folders.shared.js";
 import {
   ID,
   anotherDirectory,
@@ -31,16 +31,20 @@ async function pushed(harness: FolderHarness): Promise<void> {
   expect(result.ok, JSON.stringify(result)).toBe(true);
 }
 
-/** A directory whose file is bound to a conflicted copy the server answers 503 until `stopFailing`, and a second directory of the folder on this Mac. */
+/** A directory whose file is bound to a conflicted copy the server answers 503 until `stopFailing` or refuses after `refuseCopies`, and a second directory of the folder on this Mac. */
 async function pendingCopy(label: string) {
-  let failing = true;
+  let answering: "busy" | "refused" | "open" = "busy";
   let held: Map<string, DoorItem> | undefined;
   const made = await restored(label, lined(2, "mine\n"), {
     creating: (answer, request) => {
       const sent = JSON.parse(request.body) as Record<string, unknown>;
-      if (sent.conflicted_copy_of === undefined || !failing) return answer;
+      if (sent.conflicted_copy_of === undefined || answering === "open")
+        return answer;
+      // The door writes the copy before this answer replaces its own, so the copy is taken back out.
       held?.delete(String(sent.id));
-      return refusal(503, "unavailable", "The fixture's server is busy");
+      return answering === "busy"
+        ? refusal(503, "unavailable", "The fixture's server is busy")
+        : refusal(403, "forbidden", "The fixture refuses the copy");
     },
   });
   held = made.rows;
@@ -58,7 +62,8 @@ async function pendingCopy(label: string) {
     first,
     second,
     copy: String(asked!.id),
-    stopFailing: () => (failing = false),
+    stopFailing: () => (answering = "open"),
+    refuseCopies: () => (answering = "refused"),
   };
 }
 
@@ -71,7 +76,7 @@ function settled(made: Pending) {
     originalEdits: sentUpdates(made.first).filter((update) => update.id === ID),
     removals: made.first.server.requests
       .filter((request) => request.method === "DELETE")
-      .map((request) => `${request.path} ${request.body}`),
+      .map((request) => `${request.pathname} ${request.body}`),
   };
 }
 
@@ -180,6 +185,86 @@ describe("a file bound to a conflicted copy, moved into another directory of the
     expect(made.rows.get(copy)?.properties.body).toBe("mine\n");
     expect(filesIn(second)["Note.md"]).toEqual({ id: copy, body: "mine\n" });
     expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+  });
+});
+
+describe("a file waiting on its conflicted copy, moved into another directory of the folder on this Mac", () => {
+  it("asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move", async () => {
+    const made = await pendingCopy("copy-moved-refused");
+    const { first, second } = made;
+    renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
+    made.refuseCopies();
+    for (const directory of [second, first, second, first]) {
+      await pushed(directory);
+    }
+    const asked = [...copies(first)];
+    expect(
+      asked.length,
+      "the move asked for nothing after the first request",
+    ).toBeGreaterThan(1);
+    expect([...new Set(asked.map((copy) => String(copy.id)))]).toEqual([
+      made.copy,
+    ]);
+    expect(
+      sentCreates(first).filter(
+        (sent) => sent.conflicted_copy_of === undefined,
+      ),
+      "the file was made an item of its own",
+    ).toEqual([]);
+    expect(made.rows.has(made.copy)).toBe(false);
+    expect(filesIn(second)["Note.md"]).toEqual({ id: ID, body: "mine\n" });
+    expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+    expect(settled(made).removals).toEqual([]);
+  });
+
+  it("keeps its copy when moved into a directory below the other directory's root", async () => {
+    const made = await pendingCopy("copy-moved-below");
+    const { first, second } = made;
+    mkdirSync(join(second.dir, "Kept"));
+    renameSync(join(first.dir, "Note.md"), join(second.dir, "Kept", "Note.md"));
+    await pushed(second);
+    await pushed(first);
+    made.stopFailing();
+    for (const directory of [second, first, second]) await pushed(directory);
+    expect(settled(made).copies, "the move asked for another copy").toEqual([
+      made.copy,
+    ]);
+    expect(made.rows.get(made.copy)?.properties.body).toBe("mine\n");
+    expect(readFileSync(join(second.dir, "Kept", "Note.md"), "utf8")).toContain(
+      `marfa_id: ${made.copy}`,
+    );
+    expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+    expect(settled(made).removals).toEqual([]);
+  });
+
+  it("keeps its copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds", async () => {
+    const made = await pendingCopy("copy-moved-taken");
+    const { first, second } = made;
+    saveAtomically(second, "Note.md", "theirs\n");
+    await pushed(second);
+    const [theirs] = sentCreates(first).filter(
+      (sent) => sent.conflicted_copy_of === undefined,
+    );
+    expect(theirs, "the other directory's file was never sent").toBeDefined();
+    renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
+    await pushed(second);
+    await pushed(first);
+    made.stopFailing();
+    for (const directory of [second, first, second, first]) {
+      await pushed(directory);
+    }
+    expect(settled(made).copies, "the move asked for another copy").toEqual([
+      made.copy,
+    ]);
+    expect(made.rows.get(made.copy)?.properties.body).toBe("mine\n");
+    const held = filesIn(second);
+    expect(Object.values(held).filter((file) => file.id === made.copy)).toEqual(
+      [{ id: made.copy, body: "mine\n" }],
+    );
+    expect(held["Note.md"]).toEqual({ id: theirs!.id, body: "theirs\n" });
+    expect(made.rows.get(String(theirs!.id))?.properties.body).toBe("theirs\n");
+    expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+    expect(settled(made).removals, "an item went to the bin").toEqual([]);
   });
 });
 

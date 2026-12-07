@@ -296,7 +296,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 **Reason:** the content is the same, so nothing is lost and nothing is sent, whatever version the file's line names; content that went from A to B and back to A is adopted at the current version. A file's versioned content is what it represents of the item's `type`, `tier`, `occurred_at` and `properties`, read as a scan reads it, apart from the ID line, the version line and the `executable` property; its tags, edge lines, links, placement and state are judged on their own, and those the item lacks are added (`folder-files/unproven-adds-only`). The item compared is the server's, never one a blocked write of the file still shows over it.
 
-**Tests:** `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`, `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`.
+**Tests:** `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`, `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/unproven-behind`
 
@@ -304,7 +304,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 **Reason:** the file is only behind the item, as when a directory is added again after the item was edited elsewhere, so the next pull brings it up to date and no conflicted copy is made of work the server already holds. A snapshot the history leaves out, or one with no fingerprint, matches nothing.
 
-**Tests:** `device/folders-unproven.test.ts › binds a file only behind the item at the version it names, and makes no copy`.
+**Tests:** `device/folders-unproven.test.ts › binds a file only behind the item at the version it names, and makes no copy`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/unproven-different-copy`
 
@@ -312,7 +312,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 **Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and the person compares them. A file whose version line names a version the item never reached, or whose edit the server refused for its base, is judged the same way.
 
-**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `› keeps as a copy a file whose text differs from the item's at its number and now, its number %s than the item's`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`, `device/folders-unproven-copies.test.ts › makes a copy on each of two Macs whose files at one path differ, keeps every file's text, and asks for no third`.
+**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `› keeps as a copy a file whose text differs from the item's at its number and now, its number %s than the item's`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`, `device/folders-unproven-copies.test.ts › makes a copy on each of two Macs whose files at one path differ, keeps every file's text, and asks for no third`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/unproven-copy-bound`
 
@@ -360,7 +360,15 @@ When a program saves a file after the device bound it to a conflicted copy under
 
 **Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the copy nor lost. It is judged against the tags and state the file held when it was bound, so no tag the copy took from the original is removed because the file lacks it.
 
-**Tests:** `device/folders-unproven.test.ts › sends a later save of a file bound to its copy as an edit of the copy`, `device/folders-unproven-restores.test.ts › sends each save of a buffer that never reloads as an edit of the copy, across the copy landing and the pull writing its id`.
+**Tests:** `device/folders-unproven.test.ts › sends a later save of a file bound to its copy as an edit of the copy`, `device/folders-unproven-restores.test.ts › sends each save of a buffer that never reloads as an edit of the copy, across the copy landing and the pull writing its id`, `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`.
+
+### `folder-files/unproven-copy-link-kept`
+
+When a program saves a file bound to a conflicted copy under `folder-files/unproven-copy-bound` from a buffer whose ID line still names the original, a device MUST NOT remove the copy's link to its original (`versions/copy-link`) because the buffer lacks the link's edge line.
+
+**Reason:** the buffer was read before the copy was asked for, so it never showed the link, and its lack is not the person's choice. A save of the file the pull wrote, which names the copy and shows the line, removes the link when the person takes the line out.
+
+**Tests:** `device/folders-unproven-moved.test.ts › keeps the copy's link to its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› removes the copy's link to its original when a save of the file the pull wrote takes its line out`.
 
 ### `folder-files/unproven-copy-original-line`
 
@@ -402,13 +410,21 @@ When a file a device holds under `folder-files/unproven-held` is moved into anot
 
 **Tests:** `device/folders-unproven-copies.test.ts › keeps a held file held when it is moved into another directory of the folder on this Mac, and that directory's pull writes nothing over it`.
 
+### `folder-files/unproven-copy-moved`
+
+When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is moved into another directory of the same folder on the device, a device MUST keep the file bound to that copy in that directory, asking for no other copy, whether the request for the copy is unanswered, refused or answered.
+
+**Reason:** the copy holds the file's content, or will once its request is answered, so a second copy would hold the same text twice. That directory asks for the copy again under the same ID until it holds the copy, and the server answers a repeat with the copy as it stands (`versions/copy-asked-repeat`). The directory the file left keeps a request it has not sent while another directory of the folder holds the file, so the move is not a delete under `folder-files/unproven-copy-deleted`. Where another file holds the path in that directory, no item goes to the bin: the moved file keeps its copy under a free name, and the item whose file it replaced is written back.
+
+**Tests:** `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`, `› keeps the copy asked for and not yet sent when the directory the file left notices the move first`, `› asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move`, `› keeps its copy when moved into a directory below the other directory's root`, `› keeps its copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds`.
+
 ### `folder-files/unproven-adds-only`
 
 When a device binds a file it judged under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-copy-shared`, a device MUST add only the tags, edge lines and links the file holds that the item lacks and a placement where the item has none in this folder, removing no tag, edge or link and moving no placement.
 
 **Reason:** what the file names may be older than the item, so it adds the person's work without taking another writer's away. A later pull writes the file from the item, so a line the file holds that the item lacks would otherwise be lost.
 
-**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-unproven-restores.test.ts › adds the edge lines of a judged file the restored item lacks, when it holds %s, and keeps them in the file`.
+**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-unproven-restores.test.ts › adds the edge lines of a judged file the restored item lacks, when it holds %s, and keeps them in the file`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/unproven-state-kept`
 

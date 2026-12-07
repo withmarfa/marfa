@@ -1554,7 +1554,7 @@ const LOCAL_ADMISSION_REFUSAL: &str = "refused: local item validation: ";
 
 const OVER_LIMIT_SAID: &str = "This file is ";
 
-/// folder-files/unproven-copy-later-save: the edge lines a file's buffer can have read. One that still names the original a copy was asked for never showed the copy's link to it.
+/// folder-files/unproven-copy-link-kept: the edge lines a file's buffer can have read.
 fn lines_read(bound: &state::Bound, file: &Scanned) -> Vec<state::Line> {
     let Some(original) = bound
         .bases
