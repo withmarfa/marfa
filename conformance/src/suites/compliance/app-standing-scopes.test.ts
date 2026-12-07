@@ -1,0 +1,227 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MarfaClient } from "../../client/api.js";
+import { createNote, createTask } from "../../generators/items.js";
+import { HOLD } from "../../utils/bulk-jobs.js";
+import {
+  approvedApp,
+  bootFreshServer,
+  FRESH_SERVER_TIMEOUT_MS,
+  type FreshServer,
+} from "../../utils/fresh-server.js";
+import {
+  startReceiver,
+  type Receiver,
+} from "../../utils/webhook-receiver.js";
+
+let server: FreshServer;
+let working: MarfaClient;
+let receiver: Receiver;
+
+beforeAll(async () => {
+  server = await bootFreshServer("app-standing-scopes");
+  working = new MarfaClient({
+    baseUrl: server.apiUrl,
+    apiKey: server.workingKey,
+  });
+  receiver = await startReceiver();
+}, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+afterAll(async () => {
+  await receiver.close();
+  await server.stop();
+}, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+async function refresh(
+  clientId: string,
+  refreshToken: string,
+  scope?: string,
+): Promise<{ accessToken: string; refreshToken: string; scope: string }> {
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+    client_id: clientId,
+  });
+  if (scope !== undefined) body.set("scope", scope);
+  const response = await fetch(`${server.apiUrl}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  const answered = (await response.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    scope?: string;
+  };
+  if (
+    response.status !== 200 ||
+    answered.access_token === undefined ||
+    answered.refresh_token === undefined
+  ) {
+    throw new Error(
+      `the refresh was refused: ${String(response.status)} ${JSON.stringify(answered)}`,
+    );
+  }
+  return {
+    accessToken: answered.access_token,
+    refreshToken: answered.refresh_token,
+    scope: answered.scope ?? "",
+  };
+}
+
+function clientFor(accessToken: string): MarfaClient {
+  return new MarfaClient({ baseUrl: server.apiUrl, apiKey: accessToken });
+}
+
+describe("an app token and the grant behind it", () => {
+  it("goes on running a job a write token queued after a later token of the grant is read only", async ({
+    signal,
+  }) => {
+    const tag = "standing-later-read";
+    const made = await working.createItem(
+      createNote({ properties: { body: tag }, tags: [tag] }),
+    );
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    const app = await approvedApp(server, ["core.note:write", "offline_access"]);
+    const writer = clientFor(app.token);
+    expect(app.refreshToken).toBeDefined();
+
+    // Held at claim so the later token exists before the job writes. One item
+    // would otherwise finish under the token that queued it.
+    await server.setFault(HOLD.claimed);
+    try {
+      const queued = await writer.bulkAction({
+        action: "update_tags",
+        add: [`${tag}-done`],
+        filter: { tags: [tag] },
+      });
+      expect(queued.status, JSON.stringify(queued.error)).toBe(202);
+      await server.waitForHold(HOLD.claimed, signal);
+      const narrowed = await refresh(
+        app.clientId,
+        app.refreshToken!,
+        "core.note:read",
+      );
+      expect(narrowed.scope.split(" ")).toContain("core.note:read");
+      expect(narrowed.scope.split(" ")).not.toContain("core.note:write");
+      const reader = clientFor(narrowed.accessToken);
+      const direct = await reader.addTags(made.data.item.id, [`${tag}-direct`]);
+      expect(direct.status).toBe(403);
+
+      await server.clearFault();
+      const ended = await reader.pollBulkActionToTerminal(queued.data.id, signal);
+      expect(ended.status).toBe("completed");
+      expect(ended.succeeded).toBe(1);
+      const after = await working.getItem(made.data.item.id);
+      expect(after.data.metadata.tags).toContain(`${tag}-done`);
+    } finally {
+      await server.clearFault();
+    }
+  }, 180_000);
+
+  it("does not write through a bulk job queued by a token that can only read", async ({
+    signal,
+  }) => {
+    const tag = "standing-read-queues";
+    const made = await working.createItem(
+      createNote({ properties: { body: tag }, tags: [tag] }),
+    );
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    const app = await approvedApp(server, ["core.note:write", "offline_access"]);
+    expect(app.refreshToken).toBeDefined();
+    const narrowed = await refresh(
+      app.clientId,
+      app.refreshToken!,
+      "core.note:read",
+    );
+    expect(narrowed.scope.split(" ")).toEqual(["core.note:read"]);
+    const reader = clientFor(narrowed.accessToken);
+    const direct = await reader.addTags(made.data.item.id, [`${tag}-direct`]);
+    expect(direct.status, JSON.stringify(direct.error)).toBe(403);
+    expect(direct.error?.error.code, JSON.stringify(direct.error)).toBe(
+      "type_not_permitted",
+    );
+
+    // A bulk action only selects types this token can write, so a read token
+    // queues a job that matches nothing and changes nothing.
+    const marker = `${tag}-by-job`;
+    const queued = await reader.bulkAction({
+      action: "update_tags",
+      add: [marker],
+      filter: { tags: [tag] },
+    });
+    expect(queued.status, JSON.stringify(queued.error)).toBe(202);
+    const ended = await reader.pollBulkActionToTerminal(queued.data.id, signal);
+    expect(ended).toMatchObject({
+      status: "completed",
+      matched: 0,
+      succeeded: 0,
+      errored: 0,
+    });
+    const after = await working.getItem(made.data.item.id);
+    expect(after.data.metadata.tags).not.toContain(marker);
+  }, 180_000);
+
+  it("delivers a webhook only the types the registering token can read", async ({
+    signal,
+  }) => {
+    const hidden = await working.createItem(
+      createTask({ properties: { title: "standing-hidden-task" } }),
+    );
+    expect(hidden.ok, JSON.stringify(hidden.error)).toBe(true);
+    const app = await approvedApp(server, [
+      "core.note:read",
+      "core.task:read",
+      "webhooks.manage",
+      "offline_access",
+    ]);
+    expect(app.refreshToken).toBeDefined();
+    const narrowed = await refresh(
+      app.clientId,
+      app.refreshToken!,
+      "core.note:read webhooks.manage",
+    );
+    expect(narrowed.scope.split(" ")).toContain("core.note:read");
+    expect(narrowed.scope.split(" ")).toContain("webhooks.manage");
+    expect(narrowed.scope.split(" ")).not.toContain("core.task:read");
+    const reader = clientFor(narrowed.accessToken);
+    const listed = await reader.listItems({ type: "core.task", limit: 50 });
+    if (listed.status === 200) {
+      expect(listed.data.data.map((item) => item.id)).not.toContain(
+        hidden.data.item.id,
+      );
+    } else {
+      expect(listed.status).toBe(403);
+    }
+
+    const path = "standing-types";
+    const created = await reader.createWebhook({
+      url: receiver.hookUrl(path),
+      events: ["item.created"],
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+
+    // The task first, then the note. The note arriving says the task was not
+    // merely still on its way.
+    const task = await working.createItem(
+      createTask({ properties: { title: "standing-later-task" } }),
+    );
+    const note = await working.createItem(
+      createNote({ properties: { body: "standing-visible-note" } }),
+    );
+    expect(task.ok, JSON.stringify(task.error)).toBe(true);
+    expect(note.ok, JSON.stringify(note.error)).toBe(true);
+
+    await receiver.waitFor(
+      (delivery) =>
+        delivery.path === `/hook/${path}` &&
+        delivery.body.includes(note.data.item.id),
+      signal,
+    );
+    const sent = receiver.received.filter(
+      (delivery) => delivery.path === `/hook/${path}`,
+    );
+    expect(sent.some((delivery) => delivery.body.includes(task.data.item.id))).toBe(
+      false,
+    );
+  }, 180_000);
+});
