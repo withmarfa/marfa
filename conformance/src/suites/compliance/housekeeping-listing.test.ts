@@ -24,6 +24,7 @@ const EVERY_INSTANCE = [
   "feed-expiry",
   "inbound-delivery-cleanup",
   "table-row-cleanup",
+  "transfer-cleanup",
   "trash-purge",
   "version-thinning",
 ];

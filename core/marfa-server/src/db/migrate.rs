@@ -278,6 +278,12 @@ pub const MIGRATIONS: &[Migration] = &[
         done: None,
         fill: None,
     },
+    Migration {
+        version: 35,
+        sql: include_str!("migrations/0035_transfers.sql"),
+        done: None,
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

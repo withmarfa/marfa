@@ -34,6 +34,7 @@ const HELD_JOBS = [
   "event-log-cleanup",
   "inbound-delivery-cleanup",
   "bulk-action-gc",
+  "transfer-cleanup",
   "table-row-cleanup",
   "credential-cleanup",
   "blob-orphans",

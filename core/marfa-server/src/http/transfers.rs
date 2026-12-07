@@ -1,0 +1,309 @@
+//! Spreadsheet imports run by the server: the door a client starts, reads, confirms and cancels them at, and the
+//! in-process door the runner sends its own requests through.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
+use marfa_transfer::{Answer, Method as Verb, Request as Asked};
+use serde_json::{Map, Value};
+use tower::ServiceExt;
+
+use super::answer::{Answer as Reply, json_answer};
+use super::body::{Bag, only_declared};
+use super::caller;
+use super::items::{Sent, invalid_field, keyed, text_of};
+use super::query;
+use crate::app::App;
+use crate::app::access::Caller;
+use crate::app::items::write::Done;
+use crate::app::refusal::{Refusal, Result};
+use crate::app::transfers::{self, Ask, Door, File, Place, Replying};
+use crate::app::types::missing_field;
+
+const IMPORT_FIELDS: [&str; 17] = [
+    "blob",
+    "content",
+    "format",
+    "sheet",
+    "encoding",
+    "type",
+    "name",
+    "item",
+    "table",
+    "new_table",
+    "map",
+    "skip",
+    "match_key",
+    "match_id",
+    "kinds",
+    "blanks",
+    "confirm",
+];
+const MORE_FIELDS: [&str; 3] = ["date_formats", "time_zone", "links"];
+/// A reply of the server's own API is read whole, up to what a page of its answers may hold.
+const REPLY_LIMIT: usize = 64 * 1024 * 1024;
+
+fn names(sent: &Map<String, Value>, field: &str) -> Result<BTreeMap<String, String>> {
+    match sent.get(field) {
+        None => Ok(BTreeMap::new()),
+        Some(Value::Object(pairs)) => pairs
+            .iter()
+            .map(|(header, to)| match to {
+                Value::String(to) => Ok((header.clone(), to.clone())),
+                _ => Err(invalid_field(
+                    field,
+                    format!("{field} maps each file header to a string."),
+                )),
+            })
+            .collect(),
+        Some(_) => Err(invalid_field(field, format!("{field} must be an object."))),
+    }
+}
+
+fn list(sent: &Map<String, Value>, field: &str) -> Result<Vec<String>> {
+    let refused = || invalid_field(field, format!("{field} must be a list of strings."));
+    match sent.get(field) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .map(|entry| entry.as_str().map(str::to_string).ok_or_else(refused))
+            .collect(),
+        Some(_) => Err(refused()),
+    }
+}
+
+fn flag(sent: &Map<String, Value>, field: &str) -> Result<bool> {
+    match sent.get(field) {
+        None => Ok(false),
+        Some(Value::Bool(flag)) => Ok(*flag),
+        Some(_) => Err(invalid_field(field, format!("{field} must be a boolean."))),
+    }
+}
+
+fn required(sent: &Map<String, Value>, field: &str) -> Result<String> {
+    text_of(sent, field)?.ok_or_else(|| missing_field(field))
+}
+
+/// The target is one of three shapes, and a field of another is refused, not dropped.
+fn place_of(sent: &Map<String, Value>) -> Result<Place> {
+    let items = ["type", "name"];
+    let rows = ["item", "table"];
+    let named = |fields: &[&str]| fields.iter().any(|field| sent.contains_key(*field));
+    let shapes = [named(&items), named(&rows), sent.contains_key("new_table")];
+    if shapes.iter().filter(|held| **held).count() != 1 {
+        return Err(Refusal::validation(
+            "Name one target: type and name for items, item and table for the rows of a table, or new_table for a table made from the file.",
+        ));
+    }
+    Ok(if shapes[0] {
+        Place::Items {
+            type_id: required(sent, "type")?,
+            name: required(sent, "name")?,
+        }
+    } else if shapes[1] {
+        Place::Rows {
+            item: required(sent, "item")?,
+            table: required(sent, "table")?,
+        }
+    } else {
+        Place::NewTable {
+            title: required(sent, "new_table")?,
+        }
+    })
+}
+
+fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
+    let mut allowed = IMPORT_FIELDS.to_vec();
+    allowed.extend(MORE_FIELDS);
+    let sent = only_declared(sent.clone(), &allowed)?;
+    let file = match (text_of(&sent, "blob")?, text_of(&sent, "content")?) {
+        (Some(hash), None) => File::Blob { hash },
+        (None, Some(text)) => File::Content { text },
+        _ => {
+            return Err(Refusal::validation(
+                "Name the file by blob, a hash from POST /blobs, or send it as content, but not both.",
+            ));
+        }
+    };
+    let blanks = text_of(&sent, "blanks")?;
+    if blanks
+        .as_deref()
+        .is_some_and(|word| word != "clear" && word != "keep")
+    {
+        return Err(invalid_field("blanks", "blanks is clear or keep."));
+    }
+    let target = place_of(&sent)?;
+    let links = list(&sent, "links")?;
+    if !links.is_empty() && !matches!(target, Place::Items { .. }) {
+        return Err(invalid_field("links", "Only an import of items takes links."));
+    }
+    let kinds = names(&sent, "kinds")?;
+    if !kinds.is_empty() && !matches!(target, Place::NewTable { .. }) {
+        return Err(invalid_field(
+            "kinds",
+            "Only an import into a new table takes kinds.",
+        ));
+    }
+    Ok(Ask {
+        file,
+        format: required(&sent, "format")?,
+        sheet: text_of(&sent, "sheet")?,
+        encoding: text_of(&sent, "encoding")?,
+        target,
+        map: names(&sent, "map")?,
+        skip: list(&sent, "skip")?,
+        match_key: text_of(&sent, "match_key")?,
+        match_id: text_of(&sent, "match_id")?,
+        kinds,
+        clear: blanks.as_deref() == Some("clear"),
+        date_formats: names(&sent, "date_formats")?,
+        time_zone: text_of(&sent, "time_zone")?,
+        links,
+        confirm: flag(&sent, "confirm")?,
+    })
+}
+
+pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> Reply {
+    caller.require_reach()?;
+    let (door, who) = (app.clone(), caller.clone());
+    keyed(&app, &caller, sent, |claim, uri, body| async move {
+        query::only(&uri, &[])?;
+        let top = only_declared(body.object(Bag::Whole)?, &["import"])?;
+        let ask = match top.get("import") {
+            Some(Value::Object(import)) => ask_of(import)?,
+            Some(_) => return Err(invalid_field("import", "import must be an object.")),
+            None => return Err(missing_field("import")),
+        };
+        let (status, body) = transfers::queue(&door, &who, ask, claim).await?;
+        Ok(Done { status, body })
+    })
+    .await
+}
+
+pub async fn read(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Reply {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &transfers::read(&app, &caller, id).await?,
+    ))
+}
+
+pub async fn confirm(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Reply {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::ACCEPTED,
+        &transfers::confirm(&app, &caller, id).await?,
+    ))
+}
+
+pub async fn cancel(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Reply {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &transfers::cancel(&app, &caller, id).await?,
+    ))
+}
+
+/// The server's own API for the runner: a request goes through the same layers as one from outside, as the
+/// caller the runner names, which the request carries instead of a key.
+pub struct Internal(pub axum::Router);
+
+const STAND_IN: &str = "Bearer transfer";
+
+fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
+    let method = match asked.method {
+        Verb::Get => Method::GET,
+        Verb::Post => Method::POST,
+        Verb::Patch => Method::PATCH,
+        Verb::Delete => Method::DELETE,
+    };
+    let mut target = asked.path.clone();
+    if !asked.query.is_empty() {
+        let pairs: Vec<String> = asked
+            .query
+            .iter()
+            .map(|(name, value)| format!("{}={}", encoded(name), encoded(value)))
+            .collect();
+        target = format!("{target}?{}", pairs.join("&"));
+    }
+    let body = match &asked.body {
+        Some(body) => Body::from(serde_json::to_vec(body).ok()?),
+        None => Body::empty(),
+    };
+    let mut request = Request::builder()
+        .method(method)
+        .uri(target)
+        .header(header::AUTHORIZATION, HeaderValue::from_static(STAND_IN))
+        .body(body)
+        .ok()?;
+    if asked.body.is_some() {
+        request.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+    }
+    if let Some(key) = &asked.idempotency_key
+        && let Ok(value) = HeaderValue::from_str(key)
+    {
+        request.headers_mut().insert("idempotency-key", value);
+    }
+    caller::vouch(request.extensions_mut(), caller);
+    Some(request)
+}
+
+fn encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(byte));
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+impl Door for Internal {
+    fn send<'a>(&'a self, caller: Caller, asked: &'a Asked) -> Replying<'a> {
+        Box::pin(async move {
+            let Some(request) = request_of(asked, caller) else {
+                return Answer::Lost;
+            };
+            let Ok(response) = self.0.clone().oneshot(request).await;
+            let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok());
+            let Ok(bytes) = axum::body::to_bytes(response.into_body(), REPLY_LIMIT).await else {
+                return Answer::Lost;
+            };
+            let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            Answer::Reply {
+                status,
+                body,
+                retry_after,
+            }
+        })
+    }
+}

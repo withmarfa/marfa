@@ -1,0 +1,31 @@
+-- A spreadsheet import the server runs: what was asked, how far it went and what it reported.
+-- The file's blob is held by `blob_hash` while the transfer is open.
+CREATE TABLE IF NOT EXISTS transfers (
+    id TEXT PRIMARY KEY NOT NULL,
+    key_id TEXT,
+    grant_id TEXT,
+    phase TEXT NOT NULL
+        CHECK (phase IN ('queued', 'reading', 'previewed', 'writing', 'completed', 'failed', 'canceled', 'expired')),
+    request TEXT NOT NULL CHECK (json_valid(request)),
+    -- Whether the import runs on to write without waiting for a confirm.
+    confirm INTEGER NOT NULL CHECK (confirm IN (0, 1)),
+    -- Whether a confirm has asked for the write of a previewed import.
+    confirmed INTEGER NOT NULL DEFAULT 0 CHECK (confirmed IN (0, 1)),
+    blob_hash TEXT,
+    records INTEGER,
+    sent INTEGER NOT NULL DEFAULT 0,
+    preview TEXT CHECK (preview IS NULL OR json_valid(preview)),
+    report TEXT CHECK (report IS NULL OR json_valid(report)),
+    error TEXT,
+    created_at TEXT NOT NULL,
+    touched_at TEXT NOT NULL,
+    finished_at TEXT,
+    CHECK ((key_id IS NULL) <> (grant_id IS NULL))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS transfers_open ON transfers (phase, created_at)
+    WHERE phase IN ('queued', 'reading', 'previewed', 'writing');
+CREATE INDEX IF NOT EXISTS transfers_finished ON transfers (finished_at)
+    WHERE finished_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS transfers_blob ON transfers (blob_hash)
+    WHERE blob_hash IS NOT NULL;

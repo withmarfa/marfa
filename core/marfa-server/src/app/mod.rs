@@ -55,6 +55,7 @@ pub mod sign_in_check;
 pub mod sources;
 pub mod stored;
 pub mod tables;
+pub mod transfers;
 pub mod types;
 pub mod unit;
 pub mod updates;
@@ -121,6 +122,7 @@ pub struct App {
     pub backups: backups::Backups,
     pub webhooks: webhooks::Webhooks,
     pub jobs: jobs::Jobs,
+    pub transfers: transfers::Transfers,
     pub blobs: Blobs,
     pub mcp: mcp::Mcp,
     pub devices: auth::device::Signer,
@@ -296,6 +298,7 @@ impl App {
             backups: backups::Backups::default(),
             webhooks: webhooks::Webhooks::default(),
             jobs: jobs::Jobs::default(),
+            transfers: transfers::Transfers::default(),
             blobs,
             mcp,
             devices,

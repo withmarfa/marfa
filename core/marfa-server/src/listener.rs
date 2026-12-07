@@ -63,6 +63,15 @@ impl Declaration {
         }
     }
 
+    /// The server's own requests to itself: no peer, and nothing to trust about one.
+    pub fn internal() -> Declaration {
+        Declaration {
+            name: "internal",
+            transport: Transport::Http,
+            trust: Trust::Nothing,
+        }
+    }
+
     pub fn control() -> Declaration {
         Declaration {
             name: "control",

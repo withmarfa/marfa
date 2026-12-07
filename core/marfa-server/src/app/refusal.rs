@@ -70,6 +70,7 @@ codes! {
     BlobCopyNotFound = "blob_copy_not_found", 404;
     BlobNotFound = "blob_not_found", 404;
     BulkJobNotFound = "bulk_job_not_found", 404;
+    TransferNotFound = "transfer_not_found", 404;
     ConnectorHostNotFound = "connector_host_not_found", 404;
     ConnectorLinkNotFound = "connector_link_not_found", 404;
     ConnectorNotFound = "connector_not_found", 404;
@@ -141,6 +142,8 @@ codes! {
     TypeInUse = "type_in_use", 409;
     TypeMismatch = "type_mismatch", 409;
     TypeMoveBlocked = "type_move_blocked", 409;
+    TransferLimitReached = "transfer_limit_reached", 409;
+    TransferNotPreviewed = "transfer_not_previewed", 409;
     UndoConflict = "undo_conflict", 409;
     UpdateNotReady = "update_not_ready", 409;
     UpdateUnavailable = "update_unavailable", 409;

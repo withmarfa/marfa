@@ -269,6 +269,11 @@ pub fn forget(parts: &mut Parts) {
     parts.extensions.remove::<Expired>();
 }
 
+/// A request the server makes of itself carries the caller it acts as, which every layer then finds as if a credential had named it.
+pub fn vouch(extensions: &mut axum::http::Extensions, caller: Caller) {
+    extensions.insert(Identified(Ok(Some(caller))));
+}
+
 /// Read once however many layers ask. A credential that does not verify is nobody, on the
 /// control socket too.
 pub async fn identify(parts: &mut Parts, app: &Arc<App>) -> Result<Option<Caller>> {
