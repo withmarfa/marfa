@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TransferExport } from "../../client/types.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
@@ -144,6 +145,17 @@ describe("an export of a type's items", () => {
     }
 
     const csv = await exported(client, { type, format: "csv" }, signal);
+    const made = await client.createExport({ type, format: "csv" });
+    await expectMatchesSchema("POST", "/transfers", 202, made.data);
+    const ended = await endedExport(client, made.data.id, signal);
+    await expectMatchesSchema("GET", "/transfers/{id}", 200, ended);
+    const refused = await client.getTransferFile("no-such-transfer");
+    await expectMatchesSchema(
+      "GET",
+      "/transfers/{id}/file",
+      404,
+      refused.error,
+    );
     expect(lines(csv.text ?? "")[0]).toBe(
       "id,title,author,year,tags,occurred_at",
     );

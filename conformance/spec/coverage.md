@@ -380,6 +380,7 @@ Every other covered operation's success body is validated against the served doc
 - `HEAD /blobs/{hash}`: the headers of that read, with no body.
 - `GET /profile/avatar`: the owner's avatar, `image/png`, `image/jpeg` or `image/webp`.
 - `GET /connectors/{id}/deliveries/{delivery_id}/body`: a delivery's bytes as they arrived, `application/octet-stream`.
+- `GET /transfers/{id}/file`: an export's file, as `text/csv`, `text/tab-separated-values`, `application/json` or `application/x-ndjson`.
 - `GET /export`: newline-delimited JSON, or a gzip archive.
 - `GET /events`: a server-sent event stream.
 - `GET /oauth/authorize`: a redirect, with no body.

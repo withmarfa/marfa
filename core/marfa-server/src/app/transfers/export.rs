@@ -28,7 +28,6 @@ pub(super) const CANCELED_TEXT: &str = "Canceled. No file was kept.";
 pub(super) const STOPPED_TEXT: &str =
     "The server stopped while this export was reading, so no file was kept.";
 
-/// The report of an export that ends with no file.
 pub(super) fn unwritten_report(message: &str) -> Value {
     json!({ "complete": false, "stopped": message, "records": 0, "size_bytes": null })
 }
@@ -66,7 +65,6 @@ fn file_name(base: &str, format: Format) -> String {
     )
 }
 
-/// Why a read stopped: a failure to end the export with, or a cancel or stop.
 enum Halt {
     Failed(Failure),
     Cut(Cut),
@@ -90,7 +88,6 @@ fn not_saved(refusal: &Refusal) -> Failure {
     Failure::new(NOT_SAVED, refusal.message.to_string())
 }
 
-/// The file being written: bytes gather here and go to the blob store in large pieces.
 struct Sink {
     intake: Intake,
     buffer: Vec<u8>,
@@ -129,7 +126,6 @@ impl Sink {
     }
 }
 
-/// Reads a list of records a page at a time, following its cursors.
 struct Pager {
     path: String,
     query: Vec<(String, String)>,
@@ -211,7 +207,6 @@ impl Pager {
     }
 }
 
-/// What an export wrote, for its report.
 struct Summary {
     written: Written,
     base: String,
@@ -330,7 +325,6 @@ async fn rows(
     })
 }
 
-/// Items of a type or a view, written as they arrive. The columns come from the named type, or from the first item.
 struct Items<'a, 'b> {
     acting: &'a Acting<'b>,
     format: Format,
@@ -570,7 +564,6 @@ fn report_of(summary: &Summary, format: Format, size_bytes: u64, name: &str) -> 
     })
 }
 
-/// Reads what the export selects into a file, and keeps the file with the transfer.
 async fn make(app: &Arc<App>, acting: &Acting<'_>, pull: &Pull) -> std::result::Result<(), Halt> {
     let id = acting.held.id.as_str();
     let format = Format::from_name(&pull.format)

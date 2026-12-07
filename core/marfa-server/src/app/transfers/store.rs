@@ -204,7 +204,6 @@ pub fn previewed(
     Ok(saved > 0)
 }
 
-/// How many records an export has read so far.
 pub fn read_so_far(tx: &Transaction<'_>, id: &str, records: i64, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE transfers SET records = ?2, touched_at = ?3 WHERE id = ?1 AND phase = 'reading'",
@@ -213,7 +212,6 @@ pub fn read_so_far(tx: &Transaction<'_>, id: &str, records: i64, at: &str) -> Re
     Ok(())
 }
 
-/// Ends an export as completed and holds its file for as long as the transfer is kept. False when a cancel was asked or the transfer ended, in which case nothing was saved.
 pub fn end_export(
     tx: &Transaction<'_>,
     id: &str,
@@ -331,7 +329,6 @@ pub fn end(
     Ok(())
 }
 
-/// Ends what a stopped server left open. A transfer whose cancel was recorded ends canceled; an import that was only reading and had no cancel is queued again, and an export that was reading fails. Returns each id it ended.
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0) \

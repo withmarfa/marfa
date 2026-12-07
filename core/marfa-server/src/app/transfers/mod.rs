@@ -80,7 +80,6 @@ pub struct Ask {
     pub confirm: bool,
 }
 
-/// What an export writes: the file's format and which records fill it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pull {
     pub format: String,
@@ -275,7 +274,6 @@ fn number(value: &Value, path: &str) -> i64 {
     value.pointer(path).and_then(Value::as_i64).unwrap_or(0)
 }
 
-/// A path segment or query value, written so that only unreserved characters stand as they are.
 pub fn percent_encoded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -521,7 +519,6 @@ async fn find(
         .await
 }
 
-/// An export's file, as it is served: the blob (none for a file of no bytes), its format and the name it is saved under.
 pub struct Exported {
     pub found: Option<super::blobs::Found>,
     pub format: String,
@@ -535,7 +532,6 @@ fn file_not_found() -> Refusal {
     )
 }
 
-/// The file of an export the caller started, or none.
 pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
     let caller = caller.clone();
     let clock = app.clock.clone();
