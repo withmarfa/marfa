@@ -115,7 +115,7 @@ async fn expire_when_due(app: &Arc<App>) {
                         _ = moves.changed() => {}
                     }
                 }
-                // A preview was asked after since it was read, so its time is read again.
+                // A preview was read again after its time was measured, so measure again.
                 Ok(_) => {}
                 Err(_) if app.transfers.stopping() => return,
                 Err(refusal) => {
