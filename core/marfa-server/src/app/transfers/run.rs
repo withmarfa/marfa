@@ -217,8 +217,7 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
     write(app, &*door, held, machine, step).await
 }
 
-/// Reads the file with the caller's access, builds the import and previews it. Holds the machine for the confirm,
-/// or hands it back when the transfer was started confirmed.
+/// Holds the machine for a confirm, or hands it back when the start said `confirm`.
 async fn read_and_preview(
     app: &Arc<App>,
     door: &dyn super::Door,

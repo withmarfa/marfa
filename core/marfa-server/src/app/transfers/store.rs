@@ -225,9 +225,7 @@ pub fn end(
     Ok(())
 }
 
-/// A server that stopped leaves what it was doing marked, and none of it runs again: a transfer
-/// that was writing failed with its in-flight records unsettled, a previewed one is expired, and
-/// one that had not yet saved anything goes back to the queue. Returns each id it ended.
+/// Ends what a stopped server left open, except a transfer that was only reading, which is queued again. Returns each id it ended.
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut ended = Vec::new();
     let mut statement = tx.prepare(

@@ -1,5 +1,4 @@
-//! Spreadsheet imports run by the server: the door a client starts, reads, confirms and cancels them at, and the
-//! in-process door the runner sends its own requests through.
+//! The transfer doors, and the in-process door the runner sends its requests through.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -225,8 +224,7 @@ pub async fn cancel(
     ))
 }
 
-/// The server's own API for the runner: a request goes through the same layers as one from outside, as the
-/// caller the runner names, which the request carries instead of a key.
+/// Each request carries the runner's caller instead of a key, and passes every layer an outside one does.
 pub struct Internal(pub axum::Router);
 
 const STAND_IN: &str = "Bearer transfer";

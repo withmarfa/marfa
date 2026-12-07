@@ -28,7 +28,7 @@ pub use run::start;
 
 /// How long a preview is held with nobody asking after it.
 pub const IDLE_MINUTES: i64 = 30;
-/// How many transfers may be open at once: each holds its file's records in memory.
+/// How many transfers may be open at once, queued ones included.
 pub const MOST_OPEN: i64 = 4;
 const KEPT_DAYS: i64 = 7;
 const GC_BATCH: i64 = 500;
@@ -349,7 +349,7 @@ async fn find(
         .read(move |tx| {
             let caller = caller.current(tx, &clock.stamp())?;
             let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            if !caller.starts_transfer(&held.holder, may_end_any) {
+            if !caller.may_use_transfer(&held.holder, may_end_any) {
                 return Err(not_found());
             }
             Ok(held)
@@ -451,8 +451,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     }
 }
 
-/// What a stopped server left is settled before anything is served: a transfer that was writing is failed
-/// with its in-flight records unsettled, and a held preview is expired, since its records are gone.
+/// Runs before the API serves anything.
 pub async fn recover(app: &App) -> Result<()> {
     let at = app.clock.stamp();
     let ended = app

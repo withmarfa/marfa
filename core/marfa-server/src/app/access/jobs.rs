@@ -101,9 +101,7 @@ pub fn standing_holder(tx: &Transaction<'_>, holder: &Maker, at: &str) -> Result
 }
 
 impl Caller {
-    /// A transfer is read, confirmed and canceled by the credential that started it. Another credential
-    /// is told there is none, unless it holds `instance.maintain` and cancels it.
-    pub fn starts_transfer(&self, holder: &Maker, maintains: bool) -> bool {
+    pub fn may_use_transfer(&self, holder: &Maker, maintains: bool) -> bool {
         self.holds_job(holder) || (maintains && self.holds(Permission::InstanceMaintain))
     }
 }
