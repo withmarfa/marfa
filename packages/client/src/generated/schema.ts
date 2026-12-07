@@ -18256,7 +18256,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. A key's transfer acts for the key as it stands. An app's acts for the token that started it and the tokens refreshed from it, with no more access than any of them has held. A revoked key, a withdrawn grant or a revoked refresh token ends it `failed`. */
+            /** @description Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. A key's transfer acts for the key as it stands. An app's acts for the token that started it and the tokens refreshed from it, with no more access than the token that started it, the newest of them, or any of them that has read, confirmed or canceled it. A revoked key, a withdrawn grant or a revoked refresh token ends it `failed`. */
             202: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
