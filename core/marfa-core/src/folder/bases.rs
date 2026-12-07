@@ -73,7 +73,7 @@ pub struct Generation {
 pub enum PutBack {
     /// A write from the file not yet answered.
     Waiting,
-    From(Generation),
+    From(Box<Generation>),
     Unknown,
 }
 
@@ -222,7 +222,7 @@ impl Bases {
             return PutBack::Unknown;
         };
         let How::Sent { write, .. } = &base.how else {
-            return PutBack::From(base.clone());
+            return PutBack::From(Box::new(base.clone()));
         };
         match self
             .held
@@ -230,7 +230,7 @@ impl Bases {
             .find(|generation| generation.write() == Some(write.as_str()))
         {
             Some(generation) if generation.is_sent() => PutBack::Waiting,
-            Some(generation) => PutBack::From(generation.clone()),
+            Some(generation) => PutBack::From(Box::new(generation.clone())),
             None => PutBack::Unknown,
         }
     }

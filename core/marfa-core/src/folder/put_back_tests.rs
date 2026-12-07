@@ -88,7 +88,6 @@ fn program_writes(root: &Path, bytes: &[u8]) {
     program.write_all(bytes).unwrap();
 }
 
-#[cfg(debug_assertions)]
 fn pulled_aside(folder: &Folder) {
     let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
     folder.pull().unwrap();
@@ -104,7 +103,6 @@ struct Moved {
 }
 
 /// A `.txt` note answered at version 1, changed elsewhere to version 2, and moved out by the pull that writes version 2.
-#[cfg(debug_assertions)]
 fn text_moved_out() -> Moved {
     let (dir, folder) = answered_notes_in(serde_json::json!({ "query": {} }), &[TEXT]);
     let root = dir.path().canonicalize().unwrap();
@@ -128,7 +126,6 @@ fn text_moved_out() -> Moved {
 }
 
 /// A file item answered at version 1 with bytes A, given bytes B elsewhere at version 2, and moved out by the pull that writes B.
-#[cfg(debug_assertions)]
 fn file_item_moved_out() -> Moved {
     let (dir, folder) = scanned_folder();
     let root = dir.path().canonicalize().unwrap();
@@ -169,7 +166,6 @@ fn file_item_moved_out() -> Moved {
     }
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_file_moved_out_keeps_its_records_generation_apart_from_what_the_pull_records() {
     for (label, moved, path) in [
@@ -194,7 +190,6 @@ fn a_file_moved_out_keeps_its_records_generation_apart_from_what_the_pull_record
     }
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_text_note_put_back_over_a_changed_item_is_sent_as_an_edit_of_its_kept_base() {
     let moved = text_moved_out();
@@ -215,7 +210,6 @@ fn a_text_note_put_back_over_a_changed_item_is_sent_as_an_edit_of_its_kept_base(
     );
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_put_back_whose_kept_base_is_the_items_current_version_is_an_exact_edit_of_it() {
     for (label, moved, path) in [
@@ -243,7 +237,6 @@ fn a_put_back_whose_kept_base_is_the_items_current_version_is_an_exact_edit_of_i
     }
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_file_item_put_back_over_bytes_another_writer_gave_it_is_held_for_judging_and_not_sent() {
     let moved = file_item_moved_out();
@@ -269,7 +262,6 @@ fn a_file_item_put_back_over_bytes_another_writer_gave_it_is_held_for_judging_an
     );
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_put_back_whose_edit_meets_ancestor_unavailable_is_held_and_nothing_is_written_over_it() {
     let moved = text_moved_out();
@@ -324,7 +316,6 @@ fn a_put_back_whose_edit_meets_ancestor_unavailable_is_held_and_nothing_is_writt
     );
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_put_back_stopped_before_its_binding_is_bound_by_the_next_pass_on_its_kept_base() {
     let moved = text_moved_out();
@@ -358,7 +349,6 @@ fn a_put_back_stopped_before_its_binding_is_bound_by_the_next_pass_on_its_kept_b
     drop(moved.dir);
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_file_moved_out_by_a_pull_stopped_after_the_swap_keeps_its_base_once_settled() {
     let (dir, folder) = answered_notes_in(serde_json::json!({ "query": {} }), &[TEXT]);
@@ -387,7 +377,6 @@ fn a_file_moved_out_by_a_pull_stopped_after_the_swap_keeps_its_base_once_settled
     drop(dir);
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn a_put_back_kept_with_no_base_is_held_unless_its_version_line_names_one() {
     let moved = text_moved_out();

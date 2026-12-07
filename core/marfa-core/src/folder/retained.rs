@@ -289,7 +289,7 @@ fn put_back(mut bound: state::Bound, base: Option<&Generation>, put: PutBackRead
         return bound;
     }
     match bound.bases.put_back_from(base) {
-        PutBack::From(base) => bound.bases.add_put_back(base),
+        PutBack::From(base) => bound.bases.add_put_back(*base),
         PutBack::Waiting => {}
         PutBack::Unknown => bound.held = Some(super::judge::unproven_hold()),
     }
