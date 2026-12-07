@@ -1853,15 +1853,21 @@ pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
 }
 
-/// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it.
+/// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it. A `kind` turns the write into one of that kind, which no longer holds what waited on it.
 pub(crate) fn set_next_base(
     conn: &Connection,
     write_id: &str,
     version: i64,
     fingerprint: Option<&str>,
     body: &serde_json::Value,
+    kind: Option<WriteKind>,
 ) -> Result<(), CoreError> {
-    let next = serde_json::json!({ "version": version, "fingerprint": fingerprint, "body": body });
+    let next = serde_json::json!({
+        "version": version,
+        "fingerprint": fingerprint,
+        "body": body,
+        "kind": kind.map(WriteKind::as_str),
+    });
     conn.prepare_cached("UPDATE recoveries SET next_base = ?2 WHERE write_id = ?1")?
         .execute(params![write_id, next.to_string()])?;
     Ok(())
@@ -1882,6 +1888,13 @@ pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), Co
         .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
     super::queue::set_base(conn, write_id, version, next["fingerprint"].as_str())?;
     super::queue::set_payload(conn, write_id, &next["body"].to_string())?;
+    if let Some(kind) = next["kind"].as_str() {
+        conn.execute_cached(
+            "UPDATE queue SET kind = ?2 WHERE id = ?1",
+            params![write_id, kind],
+        )?;
+        super::stop_waiting_on(conn, write_id)?;
+    }
     conn.prepare_cached("UPDATE recoveries SET rebased = 1, next_base = NULL WHERE write_id = ?1")?
         .execute([write_id])?;
     Ok(())
@@ -1895,6 +1908,17 @@ pub(crate) fn rebased(conn: &Connection, write_id: &str) -> Result<bool, CoreErr
         .optional()?
         .is_some()
         || crate::kept_rows::rebased(conn, write_id)?)
+}
+
+/// Whether an archive `device/restored-archive-from-bin` queued waits on this restore.
+pub(crate) fn archive_behind(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(super::queue::read_writes(
+        conn,
+        "WHERE EXISTS (SELECT 1 FROM json_each(queue.depends_on) AS named WHERE named.value = ?1)",
+        [write_id],
+    )?
+    .iter()
+    .any(|row| moved_to(row) == Some(ItemState::Archived.as_str())))
 }
 
 pub(crate) fn forget_recovery(conn: &Connection, write_id: &str) -> Result<(), CoreError> {

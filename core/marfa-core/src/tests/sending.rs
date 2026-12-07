@@ -335,3 +335,120 @@ fn a_release_by_reason_releases_that_reason_and_no_other() {
         None
     );
 }
+
+fn refuse_on(core: &Core, id: &str, current: serde_json::Value) {
+    let answer = serde_json::json!({
+        "error": { "code": "version_conflict", "message": "the item moved" },
+        "current": current,
+    })
+    .to_string();
+    store::record_verdict(
+        &core.conn().unwrap(),
+        id,
+        &store::Answered {
+            verdict: Verdict::Blocked,
+            reason: Some(BlockedReason::ConflictUnresolved.as_str()),
+            answer: Some(&answer),
+            conflicted_copy_id: None,
+        },
+    )
+    .unwrap();
+}
+
+/// The version and fingerprint the write names, and the version its payload carries.
+fn base_of(core: &Core, id: &str) -> (Option<i64>, Option<String>, serde_json::Value) {
+    let conn = core.conn().unwrap();
+    let write = store::queued_write(&conn, id).unwrap().unwrap();
+    (
+        write.base_version,
+        store::base_fingerprint(&conn, id).unwrap(),
+        write.body["version"].clone(),
+    )
+}
+
+#[test]
+fn a_released_delete_goes_on_the_base_each_refusal_carried_and_an_edit_keeps_its_own() {
+    let removals: [fn(&Core) -> QueuedWrite; 2] = [
+        |core| core.delete_item("row").unwrap(),
+        |core| core.trash_named_item("row").unwrap(),
+    ];
+    for remove in removals {
+        let core = held_copy();
+        let edit = core
+            .update_item(
+                "row",
+                &Edit {
+                    properties: serde_json::json!({ "title": "mine" })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    base_version: Some(3),
+                    ..Edit::default()
+                },
+            )
+            .unwrap();
+        let removal = remove(&core);
+        let (version, held_print, _) = base_of(&core, &removal.id);
+        assert_eq!(version, Some(3));
+
+        for (current, expected) in [
+            (
+                serde_json::json!({ "id": "other", "version": 9, "fingerprint": "f9" }),
+                (Some(3), held_print.clone()),
+            ),
+            (
+                serde_json::json!({ "id": "row", "version": 4, "fingerprint": "f4" }),
+                (Some(4), Some("f4".to_string())),
+            ),
+            (
+                serde_json::json!({ "id": "row", "version": 5, "fingerprint": null }),
+                (Some(5), None),
+            ),
+        ] {
+            refuse_on(&core, &removal.id, current);
+            assert!(core.release(&removal.id).unwrap());
+            let (version, print, payload) = base_of(&core, &removal.id);
+            assert_eq!((version, print), expected, "{}", removal.kind);
+            if !payload.is_null() {
+                assert_eq!(payload.as_i64(), version, "{}", removal.kind);
+            }
+        }
+
+        let (version, print, _) = base_of(&core, &edit.id);
+        refuse_on(
+            &core,
+            &edit.id,
+            serde_json::json!({ "id": "row", "version": 6, "fingerprint": "f6" }),
+        );
+        assert!(core.release(&edit.id).unwrap());
+        assert_eq!(
+            (base_of(&core, &edit.id).0, base_of(&core, &edit.id).1),
+            (version, print),
+            "an edit is laid on its own base, and only a delete on the one its refusal carried"
+        );
+    }
+}
+
+#[test]
+fn a_delete_released_by_reason_stays_on_its_own_base() {
+    let core = held_copy();
+    let delete = core.delete_item("row").unwrap();
+    let held = base_of(&core, &delete.id);
+    assert_eq!(held.0, Some(3));
+    refuse_on(
+        &core,
+        &delete.id,
+        serde_json::json!({ "id": "row", "version": 4, "fingerprint": "f4" }),
+    );
+
+    assert_eq!(
+        core.release_reason(BlockedReason::ConflictUnresolved)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        base_of(&core, &delete.id),
+        held,
+        "a release of every blocked write binned an item over another writer's change no one looked at"
+    );
+}

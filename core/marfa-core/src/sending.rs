@@ -115,7 +115,7 @@ impl Core {
             return Ok(ReleaseReport::default());
         }
         let mut instance_changed = HashSet::new();
-        let released = store::release_tracking_instance_changes(&tx, id, &mut instance_changed)?;
+        let released = store::release_by_id(&tx, id, &mut instance_changed)?;
         if released {
             hydrate::lay_queue_over(
                 &tx,

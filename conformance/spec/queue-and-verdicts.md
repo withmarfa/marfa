@@ -756,11 +756,11 @@ When a drain sends a create whose caller named no version, a device MUST send th
 
 ### `queue-and-verdicts/delete-sends-version`
 
-When a drain sends a delete, a device MUST send as its `version` the version of the item the copy held when the delete was queued, or the version a later answer moved it onto under `queue-and-verdicts/delete-follows-answer`.
+When a drain sends a delete, a device MUST send as its `version` the version of the item the copy held when the delete was queued, or the version a later answer moved it onto under `queue-and-verdicts/delete-follows-answer` or a release under `queue-and-verdicts/delete-released-current`.
 
 **Reason:** the server refuses a delete whose version the item has left (`items/delete-version`), so a delete never removes content its person never saw.
 
-**Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `› replays a lost delete answer without deleting a restored newer item`.
+**Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `› replays a lost delete answer without deleting a restored newer item`, `› takes the %s another writer's edit raced, a trash once released on the version and fingerprint the refusal carried`.
 
 ### `queue-and-verdicts/delete-follows-answer`
 
@@ -769,6 +769,22 @@ When this device's earlier write of an item is answered `accepted` or `merged` w
 **Reason:** the content the delete was made against is then exactly what the item holds. The content compared is the properties, type, tier, source, natural key, time and schema version. Of a delete made on this device's own create, the schema version, and the source, tier and time where the create named none, are taken from the answer, since the server chose them and the copy showed only a guess; a time left to the server is the item's creation time (`items/occurred-at-default`), so a time of its own another writer set still differs. A create that names a natural key and no id can land on an item another writer made, which is not a create this device minted, so a delete behind it keeps what it read.
 
 **Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `device/queue.test.ts › refuses unsent a delete behind a keyed create that merged onto another writer's item at version 3, though the item holds the properties the delete read`, `› refuses unsent a delete behind a keyed create that landed unchanged on another writer's item at version 1, though the item holds the properties the delete read`, `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the create named no time or source and the item holds what the delete read`, `› refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own`.
+
+### `queue-and-verdicts/delete-released-current`
+
+When a caller releases by its ID a delete or a `trash_named_item` write blocked `conflict_unresolved` whose answer carried as `current` the item the write names, a device MUST send it naming the version `current` gives and the fingerprint `current` gives, or no fingerprint where `current` gives `null`.
+
+**Reason:** the version the write named is one the item has left, so the server refuses it the same way on every send, and a release that sent it again could never land. The person released the write after the refusal showed the item as another writer left it, so the release puts that item in the bin, and a change made after the refusal is still refused. An archive or a restore names no version (`queue-and-verdicts/transition-names-from`), so another writer's edit never stops one. `current` gives `null` where the server withholds the fingerprint or has not filled it (`versions/fingerprint-unfilled-null`), and a delete that names none is judged by its version alone. An item someone binned or purged since is refused `404 item_not_found`, as for any delete.
+
+**Tests:** `device/versioned-deletes-live.test.ts › takes the %s another writer's edit raced, a trash once released on the version and fingerprint the refusal carried`.
+
+### `queue-and-verdicts/delete-released-reason-kept`
+
+When a caller releases by reason the writes blocked `conflict_unresolved`, a device MUST send each delete and `trash_named_item` write among them naming the version and fingerprint it named before.
+
+**Reason:** a release by reason takes every write blocked that way, and the person who asks for it has looked at none of the items another writer changed, so a delete is not moved onto content its person never saw. The server refuses it again, and it stays blocked for the person to release by its ID or withdraw.
+
+**Tests:** `device/versioned-deletes-live.test.ts › keeps a %s another writer's edit raced on its own version and fingerprint when it is released by reason`.
 
 ### `queue-and-verdicts/delete-unseen-content-kept`
 

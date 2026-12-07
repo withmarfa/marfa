@@ -588,7 +588,7 @@ fn moved_print(
     Ok(Some(found))
 }
 
-fn rebase_onto(
+pub(super) fn rebase_onto(
     conn: &Connection,
     id: &str,
     version: i64,

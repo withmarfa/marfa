@@ -473,7 +473,48 @@ pub fn blocked_for(conn: &Connection, id: &str, reason: BlockedReason) -> Result
 /// A spent key is retained so a late answer cannot settle a new attempt.
 #[cfg(test)]
 pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
-    release_tracking_instance_changes(conn, id, &mut HashSet::new())
+    release_by_id(conn, id, &mut HashSet::new())
+}
+
+/// `release_tracking_instance_changes` for one write the caller named, which also moves a delete blocked `conflict_unresolved` onto the item its refusal showed (`queue-and-verdicts/delete-released-current`).
+pub fn release_by_id(
+    conn: &Connection,
+    id: &str,
+    instance_changed: &mut HashSet<String>,
+) -> Result<bool, CoreError> {
+    let current = match queued_write(conn, id)? {
+        Some(write)
+            if write.kind.deletes_item()
+                && write.blocked_reason() == Some(BlockedReason::ConflictUnresolved) =>
+        {
+            conflict_current(write.answer.as_deref(), write.item_id.as_deref())
+        }
+        _ => None,
+    };
+    let released = release_tracking_instance_changes(conn, id, instance_changed)?;
+    if released && let Some((version, fingerprint)) = current {
+        super::laying::rebase_onto(conn, id, version, fingerprint)?;
+    }
+    Ok(released)
+}
+
+/// The version and fingerprint of `item` that a `409 version_conflict` answer carried as `current`.
+fn conflict_current(answer: Option<&str>, item: Option<&str>) -> Option<(i64, Option<String>)> {
+    let body: serde_json::Value = serde_json::from_str(answer?).ok()?;
+    let current = body.get("current")?;
+    if current.get("id")?.as_str()? != item? {
+        return None;
+    }
+    let version = current
+        .get("version")?
+        .as_i64()
+        .filter(|version| *version > 0)?;
+    let fingerprint = match current.get("fingerprint")? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(print) => Some(print.clone()),
+        _ => return None,
+    };
+    Some((version, fingerprint))
 }
 
 pub fn release_tracking_instance_changes(
