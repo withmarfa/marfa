@@ -73,6 +73,11 @@ impl Walk<'_> {
                 pass.report.answered += 1;
                 return Ok(Err(Flow::Next));
             }
+            crate::recovery::Answered::Met => {
+                self.answers.remove(&row.id);
+                pass.report.answered += 1;
+                return Ok(Err(Flow::Next));
+            }
             crate::recovery::Answered::Ordinary | crate::recovery::Answered::Blocked => {}
         }
         let class = if matches!(recovered, crate::recovery::Answered::Blocked) {

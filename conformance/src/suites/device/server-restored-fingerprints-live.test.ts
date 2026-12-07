@@ -1154,7 +1154,7 @@ describe("a change of state this device made is put back only against the state 
 
   it.each([
     "sent in that order",
-    "held while another client's restore blocks the first",
+    "where another client restored the item before the restore went",
   ])(
     "puts back an archive of an item the restored server holds in the bin as a restore and then an archive that waits on it, %s",
     async (path) => {
@@ -1166,17 +1166,20 @@ describe("a change of state this device made is put back only against the state 
       expect((await sent(w.device)).answered).toBe(1);
       const image = await w.original.image();
       value(await w.device.restoreItem(held.id));
+      value(await w.device.addTag(held.id, "kept"));
       value(await w.device.transitionItem(held.id, "archived"));
-      expect((await sent(w.device)).answered).toBe(2);
+      expect((await sent(w.device)).answered).toBe(3);
       await w.restore(image);
       expired(await w.device.catchUp());
       value(await w.device.hydrate(["core.note"], "library"));
       expect(await keptBlocked(w.device)).toEqual([
+        ["add_tag", held.id],
         ["restore_item", held.id],
         ["transition_item", held.id],
       ]);
       const binned = await w.client().getItem(held.id, "trashed");
       expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
+      expect(binned.ok && binned.data.metadata.tags).toEqual([]);
       if (restoredFirst) {
         const restored = await w.client().restoreItem(held.id);
         expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
@@ -1187,25 +1190,19 @@ describe("a change of state this device made is put back only against the state 
       const moves = w.writes.filter((write) =>
         [
           `POST /items/${held.id}/restore`,
+          `POST /items/${held.id}/tags`,
           `POST /items/${held.id}/transition`,
         ].includes(write.line),
       );
-      if (restoredFirst) {
-        expect(
-          moves.map((write) => write.line),
-          "the archive went out behind a restore the server refused",
-        ).toEqual([`POST /items/${held.id}/restore`]);
-        expect(await blocked(w)).toEqual([
-          "restore_item server_restored",
-          "transition_item awaiting_dependency",
-        ]);
-        return;
-      }
-      expect(moves.map((write) => write.line)).toEqual([
+      expect(
+        moves.map((write) => write.line),
+        "the tag went before the restore, or a restore another client met held the rest",
+      ).toEqual([
         `POST /items/${held.id}/restore`,
+        `POST /items/${held.id}/tags`,
         `POST /items/${held.id}/transition`,
       ]);
-      const archive = moves[1];
+      const archive = moves[2];
       expect(archive?.body).toMatchObject({
         state: "archived",
         from: "active",
@@ -1214,8 +1211,52 @@ describe("a change of state this device made is put back only against the state 
         version: String(held.version),
         fingerprint: binned.data.item.fingerprint,
       });
+      const left = await queue(w.device);
+      expect(
+        left.map((write) => `${write.kind} ${write.verdict ?? ""}`),
+        "the restore another client met stayed queued, or held the rest",
+      ).toEqual([
+        ...(restoredFirst ? [] : ["restore_item accepted"]),
+        "add_tag accepted",
+        "transition_item accepted",
+      ]);
       const read = await w.client().getItem(held.id, "any");
       expect(read.ok && read.data.item.state).toBe("archived");
+      expect(read.ok && read.data.metadata.tags).toEqual(["kept"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "takes out a lone restore another client met, sending it once",
+    async () => {
+      const w = await world("fp-restore-met");
+      const held = await note(w.client(), "in the bin before the backup");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      const image = await w.original.image();
+      value(await w.device.restoreItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      await w.restore(image);
+      expired(await w.device.catchUp());
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["restore_item", held.id]]);
+      const restored = await w.client().restoreItem(held.id);
+      expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+
+      w.writes.splice(0);
+      await released(w);
+      expect(await queue(w.device)).toEqual([]);
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(
+        w.writes
+          .filter((write) => write.line === `POST /items/${held.id}/restore`)
+          .map((write) => write.line),
+        "the restore was sent again after another client met it",
+      ).toEqual([`POST /items/${held.id}/restore`]);
+      expect(value(await w.device.get(held.id)).state).toBe("active");
     },
     TIMEOUT,
   );

@@ -2176,7 +2176,15 @@ When a device puts back under `device/restored-kept` a change of state of this d
 
 When a device puts back under `device/restored-kept` an archive of this device that it keeps, of an item the server held in the bin when the copy was compared, a device MUST queue in one step a restore of the item, sent as `device/restored-restore-guarded` sends a restore, and a transition to `archived` that waits on the restore, sent as `device/restored-own-metadata` sends a change of state but naming `active` as `from`.
 
-**Reason:** the server's graph holds no move from `trashed` to `archived` (`items/transition`), so one transition would be refused `400 invalid_transition` and the archive lost. A restore moves no version and leaves the content (`versions/state-keeps-version`), so the archive names the version and fingerprint the restore names. The archive waits on the restore, so it is held while the restore is blocked (`queue-and-verdicts/held-for-dependency`) and refused unsent where the restore is refused or dead (`queue-and-verdicts/dependency-refused`). Queued in one step, a device that stops between them keeps both or neither.
+**Reason:** the server's graph holds no move from `trashed` to `archived` (`items/transition`), so one transition would be refused `400 invalid_transition` and the archive lost. A restore moves no version and leaves the content (`versions/state-keeps-version`), so the archive names the version and fingerprint the restore names. The archive waits on the restore, so it is held while the restore is blocked (`queue-and-verdicts/held-for-dependency`) and refused unsent where the restore is refused or dead (`queue-and-verdicts/dependency-refused`). Where another writer brought the item out of the bin before the restore went, the restore is taken out (`device/restored-restore-met`) and the archive goes on its own. Queued in one step, a device that stops between them keeps both or neither.
+
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive of an item the restored server holds in the bin as a restore and then an archive that waits on it, %s`.
+
+### `device/restored-tags-after-restore`
+
+When a device puts back under `device/restored-kept` a tag of this device that it keeps, of an item the server held in the bin when the copy was compared, together with a change of state of this device out of the bin, a device MUST queue the tag after the restore that change of state puts back, waiting on it.
+
+**Reason:** the server refuses a tag of an item in the bin (`items/write-in-bin`), so a tag sent first would be refused and lost. Waiting on the restore, the tag is held while the restore is blocked and goes once the restore lands or is taken out (`device/restored-restore-met`). Queued ahead of an archive that waits on the restore too, the tag is not held behind the archive where the archive is blocked. A tag of an item kept with a move into the bin goes first, while the item is still out of the bin.
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive of an item the restored server holds in the bin as a restore and then an archive that waits on it, %s`.
 
@@ -2196,6 +2204,14 @@ When a device puts back under `device/restored-kept` a restore of an item of thi
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › puts back a restore from the bin naming the version and fingerprint of the server's item`.
 
+### `device/restored-restore-met`
+
+If the server answers `400 invalid_transition` to a restore sent under `device/restored-restore-guarded` or `device/restored-archive-from-bin`, and a read of the item after the answer finds it out of the bin, then a device MUST take the restore out of the queue.
+
+**Reason:** another writer already brought the item out of the bin, so what the restore would do holds, and a restore of a live item is refused on every send (`items/restore-live`). Kept blocked, it would hold every write that waits on it, such as the archive `device/restored-archive-from-bin` queues, behind a write that can never land. Taken out, it leaves those writes to go as if it had never been queued, each judged by the server on the state and content it names, so another writer's change since is still refused rather than undone.
+
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive of an item the restored server holds in the bin as a restore and then an archive that waits on it, %s`, `› takes out a lone restore another client met, sending it once`.
+
 ### `device/restored-state-guarded`
 
 When a device puts back under `device/restored-trash-named` a trash of an item, a device MUST name in its entry, as `from`, the state the server's item was in when the copy was compared, and that item's version and fingerprint then, or the state, version and fingerprint `device/restored-lifecycle-changed-base` recorded since.
@@ -2206,7 +2222,7 @@ When a device puts back under `device/restored-trash-named` a trash of an item, 
 
 ### `device/restored-lifecycle-changed`
 
-If the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-archive-from-bin`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, or `400 invalid_transition` to a restore sent under `device/restored-restore-guarded` or `device/restored-archive-from-bin`, then a device MUST keep the write blocked with the reason `server_restored`.
+If the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-archive-from-bin`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, or `400 invalid_transition` to a restore sent under `device/restored-restore-guarded` or `device/restored-archive-from-bin` other than one `device/restored-restore-met` takes out, then a device MUST keep the write blocked with the reason `server_restored`.
 
 **Reason:** another writer changed the item's content or state after the person inspected it, so the person decides again on what the server now holds, and a removal or a move the person made is never refused and dropped.
 
@@ -2214,9 +2230,9 @@ If the server answers `409 version_conflict` or `409 state_conflict` to a write 
 
 ### `device/restored-lifecycle-changed-base`
 
-When the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-archive-from-bin`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, or `400 invalid_transition` to a restore sent under `device/restored-restore-guarded` or `device/restored-archive-from-bin`, a device MUST record as the write's base the state, version and fingerprint of the server's item, as the answer's `current` gives them or, where the answer carries no `current` (as with a `state_conflict` or an `invalid_transition`), as a read of the item after the answer gives them.
+When the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-archive-from-bin`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, or `400 invalid_transition` to a restore sent under `device/restored-restore-guarded` or `device/restored-archive-from-bin` other than one `device/restored-restore-met` takes out, a device MUST record as the write's base the state, version and fingerprint of the server's item, as the answer's `current` gives them or, where the answer carries no `current` (as with a `state_conflict` or an `invalid_transition`), as a read of the item after the answer gives them.
 
-**Reason:** a release that named the old state, version and fingerprint again would be refused the same way on every release. The recorded base is the item the person is shown and decides on, so a release of it lands only on that item. A `state_conflict` carries no item (`items/transition-from-details`, `items/trash-named-from`), so the device reads it. A restore of an item that another writer already brought back out of the bin is refused as a restore of a live item (`items/restore-live`), and the person decides on the item as it now stands.
+**Reason:** a release that named the old state, version and fingerprint again would be refused the same way on every release. The recorded base is the item the person is shown and decides on, so a release of it lands only on that item. A `state_conflict` carries no item (`items/transition-from-details`, `items/trash-named-from`), so the device reads it. A restore refused `invalid_transition` while the read still finds the item in the bin is kept, and the person decides on the item as it now stands.
 
 **Tests:** `device/server-restored-live.test.ts › keeps a removal blocked on the item another writer changed since, leaves it out of a release of every blocked write, and sends it on that item when released alone`.
 

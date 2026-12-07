@@ -1211,11 +1211,24 @@ fn keep_update(
         store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
         kept.push(update);
     }
-    for tag in missing_tags(held, server) {
-        kept.push(queue_tag(tx, held, &tag, &[])?);
-    }
-    if let Some(state) = own_state_lost(tx, held, server)? {
-        kept.extend(queue_state(tx, server, state, false)?);
+    let tags = missing_tags(held, server);
+    match own_state_lost(tx, held, server)? {
+        // `device/restored-tags-after-restore`.
+        Some(state) if server.state == ItemState::Trashed => {
+            kept.extend(queue_state_with(tx, server, state, false, |restore| {
+                tags.iter()
+                    .map(|tag| queue_tag(tx, held, tag, &[restore.to_string()]))
+                    .collect()
+            })?);
+        }
+        state => {
+            for tag in &tags {
+                kept.push(queue_tag(tx, held, tag, &[])?);
+            }
+            if let Some(state) = state {
+                kept.extend(queue_state(tx, server, state, false)?);
+            }
+        }
     }
     Ok(())
 }
@@ -1251,17 +1264,34 @@ fn queue_state(
     state: ItemState,
     alone: bool,
 ) -> Result<Vec<String>> {
+    queue_state_with(tx, server, state, alone, |_| Ok(Vec::new()))
+}
+
+/// `queue_state`, queuing what `after_restore` queues between a restore and the archive behind it.
+fn queue_state_with(
+    tx: &Connection,
+    server: &Item,
+    state: ItemState,
+    alone: bool,
+    after_restore: impl FnOnce(&str) -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
+    if server.state != ItemState::Trashed
+        || !matches!(state, ItemState::Active | ItemState::Archived)
+    {
+        return Ok(vec![queue_step(tx, server, state, alone, None)?]);
+    }
+    let restore = queue_step(tx, server, ItemState::Active, false, None)?;
+    let mut queued = vec![restore.clone()];
+    queued.extend(after_restore(&restore)?);
     // `device/restored-archive-from-bin`: the bin has no transition to archived.
-    if server.state == ItemState::Trashed && state == ItemState::Archived {
-        let restore = queue_step(tx, server, ItemState::Active, false, None)?;
+    if state == ItemState::Archived {
         let restored = Item {
             state: ItemState::Active,
             ..server.clone()
         };
-        let archive = queue_step(tx, &restored, state, false, Some(&restore))?;
-        return Ok(vec![restore, archive]);
+        queued.push(queue_step(tx, &restored, state, false, Some(&restore))?);
     }
-    Ok(vec![queue_step(tx, server, state, alone, None)?])
+    Ok(queued)
 }
 
 fn queue_step(

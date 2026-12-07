@@ -507,6 +507,8 @@ pub(crate) enum Answered {
     Again,
     /// The copy the server wrote, settled here.
     Copied,
+    /// Taken out of the queue: what it would do already holds.
+    Met,
 }
 
 pub(crate) fn answered(
@@ -768,6 +770,24 @@ fn lifecycle_or_edge(
         let item =
             match current.and_then(|current| serde_json::from_value::<WireItem>(current).ok()) {
                 Some(item) => Some(item),
+                None if row.kind == WriteKind::RestoreItem && code == "invalid_transition" => {
+                    let read = crate::drain::read_back(core, row)?;
+                    let found = match &read {
+                        crate::drain::ReadBack::Item {
+                            held: Some(held), ..
+                        } => Some(held.item.clone()),
+                        _ => None,
+                    };
+                    // `device/restored-restore-met`.
+                    if found
+                        .as_ref()
+                        .is_some_and(|item| item.state != ItemState::Trashed.as_str())
+                    {
+                        take_out_met(core, row, read)?;
+                        return Ok(Answered::Met);
+                    }
+                    found
+                }
                 None => match row.item_id.as_deref() {
                     Some(id) => read_item(http, stop, id)?,
                     None => None,
@@ -798,6 +818,21 @@ fn lifecycle_or_edge(
         )?;
     }
     Ok(Answered::Blocked)
+}
+
+// As `Core::withdraw_alone`: the writes waiting on it go on as if it was never queued.
+fn take_out_met(core: &Core, row: &QueuedWrite, read: crate::drain::ReadBack) -> Result<()> {
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    store::restored::forget_recovery(&tx, &row.id)?;
+    store::stop_waiting_on(&tx, &row.id)?;
+    crate::drain::withdraw_read_backs(&tx, row, &[], &[read])?;
+    if let Some(item) = row.item_id.as_deref() {
+        store::refollow(&tx, item, &row.id)?;
+    }
+    crate::row_writes::flush(&tx)?;
+    tx.commit()?;
+    Ok(())
 }
 
 fn rebased_body(row: &QueuedWrite, version: i64, state: Option<&str>) -> serde_json::Value {
