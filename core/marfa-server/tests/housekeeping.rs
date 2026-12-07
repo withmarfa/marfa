@@ -664,8 +664,8 @@ async fn every_cleanup_keeps_a_row_whose_stored_time_does_not_read_and_finishes(
              INSERT INTO bulk_jobs (id, action, input, key_id, status, matched, created_at, \
              finished_at) VALUES ('kept', 'trash', '{{}}', '{key}', 'completed', 0, '{at}', '0'); \
              INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, \
-             created_at, touched_at, finished_at) \
-             VALUES ('kept', 'key', '{key}', 'completed', '{{}}', 0, 0, '{at}', '{at}', '0'); \
+             created_at, touched_at, finished_at) VALUES ('kept', 'key', '{key}', 'completed', \
+             '{{}}', 0, 0, '{at}', '{at}', '0'); \
              INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) \
              VALUES ('{blob}', 'text/plain', 1, '{at}'); \
              INSERT INTO blob_orphans (hash, reported_at) VALUES ('{blob}', '0');"

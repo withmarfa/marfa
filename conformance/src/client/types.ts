@@ -792,6 +792,33 @@ export interface TransferImport {
   confirm?: boolean;
 }
 
+export interface TransferExport {
+  format: "csv" | "tsv" | "json" | "jsonl" | string;
+  type?: string;
+  filter?: string;
+  view?: string;
+  item?: string;
+  table?: string;
+  guard_formulas?: boolean;
+}
+
+export interface TransferExportReport {
+  complete: boolean;
+  stopped: string | null;
+  format?: string;
+  records: number;
+  size_bytes: number | null;
+  file_name?: string;
+  type?: string | null;
+  left_out?: Record<string, number>;
+  in_bin?: number;
+  formula_cells?: number;
+  guarded_cells?: number;
+  undeclared_records?: number;
+  undeclared_names?: string[];
+  withheld_records?: number;
+}
+
 export interface TransferMark {
   position: string;
   key: string | null;
@@ -847,8 +874,22 @@ export interface TransferPreview {
   link_counts?: { add: number; move: number; remove: number };
 }
 
+export interface ExportedTransfer {
+  id: string;
+  kind: "export";
+  phase: TransferPhase;
+  export: TransferExport;
+  created_at: string;
+  updated_at: string;
+  finished_at?: string;
+  progress: Transfer["progress"];
+  report?: TransferExportReport;
+  error?: { code: string; message: string };
+}
+
 export interface Transfer {
   id: string;
+  kind: "import";
   phase: TransferPhase;
   target: {
     kind: "items" | "rows" | "new_table";

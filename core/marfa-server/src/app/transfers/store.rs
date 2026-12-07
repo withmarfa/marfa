@@ -1,7 +1,7 @@
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
-use super::Ask;
+use super::Job;
 use crate::app::access::Holder;
 use crate::app::clock::{Unread, readable};
 use crate::app::oauth::scope::{ScopeSet, common};
@@ -21,7 +21,8 @@ const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 #[derive(Clone, Debug)]
 pub struct Transfer {
     pub id: String,
-    pub ask: Ask,
+    pub job: Job,
+    pub blob_hash: Option<String>,
     pub holder: Holder,
     pub phase: String,
     pub confirmed: bool,
@@ -42,7 +43,8 @@ impl Transfer {
 }
 
 const TRANSFER: &str = "SELECT id, request, holder_kind, holder_id, phase, confirmed, records, \
-     sent, preview, report, error, created_at, touched_at, finished_at, holder_scopes FROM transfers";
+     sent, preview, report, error, created_at, touched_at, finished_at, holder_scopes, blob_hash \
+     FROM transfers";
 
 fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
@@ -74,7 +76,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
-        ask: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
+        job: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
         holder,
         phase: row.get(4)?,
         confirmed: row.get(5)?,
@@ -86,6 +88,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         created_at: row.get(11)?,
         touched_at: row.get(12)?,
         finished_at: row.get(13)?,
+        blob_hash: row.get(15)?,
     })
 }
 
@@ -99,13 +102,13 @@ fn holder_columns(holder: &Holder) -> (&'static str, &str, Option<String>) {
 pub fn insert(
     tx: &Transaction<'_>,
     id: &str,
-    ask: &Ask,
+    job: &Job,
     holder: &Holder,
     blob_hash: Option<&str>,
     file_bytes: i64,
     at: &str,
 ) -> Result<()> {
-    let request = serde_json::to_string(ask)
+    let request = serde_json::to_string(job)
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
     let (kind, holder_id, scopes) = holder_columns(holder);
     tx.execute(
@@ -118,7 +121,7 @@ pub fn insert(
             holder_id,
             scopes,
             request,
-            ask.confirm,
+            job.confirm(),
             blob_hash,
             file_bytes,
             at
@@ -232,6 +235,31 @@ pub fn previewed(
     Ok(saved > 0)
 }
 
+pub fn read_so_far(tx: &Transaction<'_>, id: &str, records: i64, at: &str) -> Result<()> {
+    tx.prepare_cached(
+        "UPDATE transfers SET records = ?2, touched_at = ?3 WHERE id = ?1 AND phase = 'reading'",
+    )?
+    .execute(params![id, records, at])?;
+    Ok(())
+}
+
+pub fn end_export(
+    tx: &Transaction<'_>,
+    id: &str,
+    hash: Option<&str>,
+    records: i64,
+    report: &Value,
+    at: &str,
+) -> Result<bool> {
+    let ended = tx.execute(
+        "UPDATE transfers SET phase = 'completed', finished_at = ?2, touched_at = ?2, \
+         blob_hash = ?3, records = ?4, report = ?5 \
+         WHERE id = ?1 AND phase = 'reading' AND cancel_asked = 0",
+        params![id, at, hash, records, report.to_string()],
+    )?;
+    Ok(ended > 0)
+}
+
 /// Records a cancel of a transfer that is reading or writing, for its runner to end. False when it is in neither.
 pub fn ask_cancel(tx: &Transaction<'_>, id: &str) -> Result<bool> {
     let asked = tx.execute(
@@ -262,7 +290,7 @@ pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -
     let Some(request) = request else {
         return Ok(false);
     };
-    if serde_json::from_str::<Ask>(&request).is_ok() {
+    if serde_json::from_str::<Job>(&request).is_ok() {
         return Ok(false);
     }
     end(tx, id, FAILED, at, None, Some(error))?;
@@ -340,21 +368,39 @@ pub fn end(
     Ok(())
 }
 
-/// Ends what a stopped server left open. A transfer whose cancel was recorded ends canceled; one that was only reading and had no cancel is queued again. Returns each id it ended.
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
-        "SELECT id, phase, report, cancel_asked FROM transfers \
+        "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0) \
+         FROM transfers \
          WHERE phase IN ('writing', 'previewed', 'reading') OR (phase = 'queued' AND confirmed = 1)",
     )?;
-    let rows: Vec<(String, String, Option<String>, bool)> = statement
+    let rows: Vec<(String, String, Option<String>, bool, bool)> = statement
         .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
     let mut ended = Vec::new();
-    for (id, phase, report, canceled) in rows {
+    for (id, phase, report, canceled, export) in rows {
         match (phase.as_str(), canceled) {
+            (READING, true) if export => {
+                let report = super::export::unwritten_report(super::export::CANCELED_TEXT);
+                end(tx, &id, CANCELED, at, Some(&report), None)?;
+            }
+            (READING, false) if export => {
+                let report = super::export::unwritten_report(super::export::STOPPED_TEXT);
+                let error = serde_json::json!({
+                    "code": "server_stopped",
+                    "message": super::export::STOPPED_TEXT
+                });
+                end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
+            }
             (READING, true) => {
                 let report = super::run::unsent_report(None, super::run::CANCELED_UNREAD);
                 end(tx, &id, CANCELED, at, Some(&report), None)?;
@@ -480,7 +526,7 @@ mod tests {
         .unwrap()
     }
 
-    const REQUEST: &str = r#"{"file":{"kind":"content","text":"a"},"format":"csv","sheet":null,"encoding":null,"target":{"kind":"new_table","title":"t"},"map":{},"skip":[],"match_key":null,"match_id":null,"kinds":{},"clear":false,"date_formats":{},"time_zone":null,"links":[],"confirm":true}"#;
+    const REQUEST: &str = r#"{"kind":"import","file":{"kind":"content","text":"a"},"format":"csv","sheet":null,"encoding":null,"target":{"kind":"new_table","title":"t"},"map":{},"skip":[],"match_key":null,"match_id":null,"kinds":{},"clear":false,"date_formats":{},"time_zone":null,"links":[],"confirm":true}"#;
 
     #[test]
     fn a_write_is_not_marked_in_flight_once_a_cancel_is_recorded() {
@@ -503,7 +549,7 @@ mod tests {
     fn a_transfer_is_held_by_a_key_or_a_refresh_chain_whose_scopes_only_narrow() {
         let mut conn = database();
         let tx = conn.transaction().unwrap();
-        let ask: Ask = serde_json::from_str(REQUEST).unwrap();
+        let ask: Job = serde_json::from_str(REQUEST).unwrap();
         let chain = Holder::Chain {
             id: "chain-id".into(),
             scopes: ScopeSet::parse("core.note:write offline_access"),
@@ -589,5 +635,58 @@ mod tests {
         let (phase, _, error) = phase_of(&tx, "write-plain");
         assert_eq!(phase, FAILED);
         assert!(error.unwrap().contains("server_stopped"));
+    }
+
+    const EXPORT: &str = r#"{"kind":"export","format":"csv","selection":{"kind":"items","type_id":"t","filter":null},"guard_formulas":false}"#;
+
+    #[test]
+    fn an_export_that_was_reading_when_the_server_stopped_ends_with_no_file_whatever_the_cancel() {
+        let mut conn = database();
+        row(&conn, "plain", "reading", EXPORT);
+        row(&conn, "canceled", "reading", EXPORT);
+        row(&conn, "waiting", "queued", EXPORT);
+        let tx = conn.transaction().unwrap();
+        ask_cancel(&tx, "canceled").unwrap();
+
+        let mut ended = recover(&tx, "later", "stopped").unwrap();
+        ended.sort();
+        assert_eq!(ended, ["canceled", "plain"]);
+
+        let (phase, _, error) = phase_of(&tx, "plain");
+        assert_eq!(phase, FAILED);
+        assert!(error.unwrap().contains("server_stopped"));
+        assert_eq!(phase_of(&tx, "canceled").0, CANCELED);
+        assert_eq!(phase_of(&tx, "waiting").0, QUEUED);
+    }
+
+    #[test]
+    fn an_export_is_completed_with_its_file_only_while_it_reads_and_no_cancel_was_asked() {
+        let mut conn = database();
+        row(&conn, "reading", "reading", EXPORT);
+        row(&conn, "canceled", "reading", EXPORT);
+        let tx = conn.transaction().unwrap();
+        ask_cancel(&tx, "canceled").unwrap();
+        let report = serde_json::json!({"complete": true});
+
+        assert!(end_export(&tx, "reading", Some("sha256:h"), 3, &report, "t").unwrap());
+        assert!(!end_export(&tx, "canceled", Some("sha256:h"), 3, &report, "t").unwrap());
+        assert!(!end_export(&tx, "reading", Some("sha256:h"), 3, &report, "t").unwrap());
+
+        let held: (String, Option<String>) = tx
+            .query_row(
+                "SELECT phase, blob_hash FROM transfers WHERE id = 'reading'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(held, (COMPLETED.to_string(), Some("sha256:h".to_string())));
+        let none: Option<String> = tx
+            .query_row(
+                "SELECT blob_hash FROM transfers WHERE id = 'canceled'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(none.is_none());
     }
 }

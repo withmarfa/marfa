@@ -1630,6 +1630,22 @@ marfa transfers cancel [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The transfer id. |
 
+### marfa transfers file
+
+Fetch a finished export's file. Only the key that started it reads it.
+
+```text
+marfa transfers file [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+| Option | Description |
+| --- | --- |
+| `--output <PATH>` | Where to write the file. Omitted, it goes to stdout. |
+
 ## hosts
 
 Connector hosts, the machines that run connectors: make one and print its one-time link, list, read, link again and remove them.

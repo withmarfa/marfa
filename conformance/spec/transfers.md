@@ -2,7 +2,7 @@
 
 A transfer is the server's reading of a spreadsheet and its writing of what the file holds, as items or as the rows of a table. It runs on the server so that every app and agent reaches it the same way. A client that parsed the file itself would give no offline import, so Marfa has none: an import needs the server, and a large import replayed later from a queue would no longer match the preview its owner confirmed. A transfer is a resource of its own, started with `POST /transfers`, read with `GET /transfers/{id}`, confirmed with `POST /transfers/{id}/confirm` and canceled with `POST /transfers/{id}/cancel`.
 
-A transfer is in one phase: `queued`, `reading`, `previewed`, `writing`, `completed`, `failed`, `canceled` or `expired`. It carries its target, its progress, its preview once the file is read and its report once it ends. A file problem or a stop ends it as `failed` with an `error` holding a `code` and a `message`.
+A transfer is an import, which reads a file and writes records, or an export, which reads records and writes a file. A transfer is in one phase: `queued`, `reading`, `previewed`, `writing`, `completed`, `failed`, `canceled` or `expired`. It carries its target, its progress, its preview once the file is read and its report once it ends. An export has no target or preview, and is never `previewed` or `writing`. A file problem or a stop ends it as `failed` with an `error` holding a `code` and a `message`.
 
 ## Starting a transfer
 
@@ -140,7 +140,15 @@ If a write answers with a server failure, then the server MUST list the records 
 
 If the server's own request for a transfer is answered `429` with `Retry-After`, then the server MUST wait that long and send it again.
 
-**Tests:** `compliance/transfers-pressure.test.ts › waits out a 429 with Retry-After and saves what it was sent`.
+**Tests:** `compliance/transfers-pressure.test.ts › waits out a 429 with Retry-After and saves what it was sent`, `compliance/transfers-pressure.test.ts › waits out a 429 with Retry-After on a page of an export and writes every record`.
+
+### `transfers/rate-limit-cancel`
+
+When a caller cancels a transfer that is waiting out a `429` with `Retry-After` on a read, the server MUST end it as `canceled` without waiting out the rest of the delay.
+
+**Reason:** a wait of a minute that no cancel can cut short would leave a canceled transfer holding the runner.
+
+**Tests:** `compliance/transfers-pressure.test.ts › ends a canceled export that is waiting out a 429 without waiting out the delay`.
 
 ### `transfers/new-table`
 
@@ -218,7 +226,7 @@ Where a credential holds `instance.maintain`, the server MUST let it cancel a tr
 
 ### `transfers/chain-scopes`
 
-Where an app's access token started a transfer, the server MUST NOT send a request for the transfer that reaches beyond the scopes of the starting token, of any access token of its refresh chain that has read, confirmed or canceled the transfer, or of the chain's newest access token when the request is sent.
+Where an app's access token started a transfer, the server MUST NOT send a request for the transfer that reaches beyond the scopes of the starting token, of any access token of its refresh chain that has read, confirmed or canceled the transfer or asked for its file, or of the chain's newest access token when the request is sent.
 
 **Reason:** a refresh may narrow a token, and a narrowed token must never lead to writes beyond it. The transfer keeps the narrowest scopes it has seen, so a later, wider token of the chain never widens it again.
 
@@ -239,6 +247,242 @@ If the key that started a transfer is revoked or expires, or the refresh chain o
 **Reason:** a transfer may do no more than a request presenting its credential, and a credential that has ended presents nothing the server accepts.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`, `compliance/transfers-credential.test.ts › sends nothing once its grant is withdrawn before it reads, and the same import without the withdrawal writes`, `› sends nothing more once its grant is narrowed below its refresh chain while it writes`, `› sends nothing more once its refresh token is revoked while it writes`, `› is not sent when the key that started the transfer is revoked during the save`, `› is not sent when the grant of the app that started the transfer is withdrawn during the save`.
+
+## Exporting
+
+An export writes a spreadsheet file from what the instance holds. It is started with `POST /transfers` and an `export` in place of an `import`, and it runs through the same queue as an import. It reads records through the same door as an import, as the key or the refresh chain that holds it (`transfers/chain-scopes`). Its file is kept with the transfer and read with `GET /transfers/{id}/file`.
+
+### `transfers/export-starts`
+
+When a caller sends `POST /transfers` with an `export`, the server MUST answer `202` with a transfer of kind `export` that runs without a preview and without a confirm, and ends `completed` with a report.
+
+**Reason:** an export changes nothing, so there is nothing for its owner to confirm.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`.
+
+### `transfers/export-formats`
+
+When an export names the format `csv`, `tsv`, `json` or `jsonl`, the server MUST write the file in that format.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`.
+
+### `transfers/export-invalid`
+
+If a start names both an `import` and an `export`, names neither, names the format `xlsx` or another format that is not listed, names more than one selection, or sets `guard_formulas` with a format that is not CSV or TSV, then the server MUST answer `400` and start no transfer.
+
+**Tests:** `compliance/transfers-export.test.ts › answers 400 to an export with no valid format, selection or guard`.
+
+### `transfers/export-type`
+
+When an export names a type, the server MUST write the items of that type, and when it also names a filter, only the items the filter matches.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`, `compliance/transfers-export.test.ts › writes the items a filter matches, and a saved view's items in the view's order`.
+
+### `transfers/export-view`
+
+When an export names a saved view, the server MUST write the items of the view in the view's order.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items a filter matches, and a saved view's items in the view's order`.
+
+### `transfers/export-view-types`
+
+If the items of a saved view are of more than one type and the export names no type, then the server MUST end the export as `failed` with the error code `invalid_export` naming the types, and keep no file.
+
+**Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`.
+
+### `transfers/export-no-type`
+
+If an export names no type and no item matches its selection, then the server MUST end the export as `failed` with the error code `invalid_export`, and keep no file.
+
+**Reason:** the columns of the file come from a type, and none is known.
+
+**Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`.
+
+### `transfers/export-one-type`
+
+If an export names a type whose name contains `*` or `,`, then the server MUST end the export as `failed` with the error code `invalid_export` and keep no file.
+
+**Reason:** an export names one type, and the filter of a list takes wildcards and lists of types that an export does not.
+
+**Tests:** `compliance/transfers-export.test.ts › fails an export that names a wildcard or a list of types, or a type that is not registered, with no file`.
+
+### `transfers/export-type-unknown`
+
+If an export names a type that is not registered, then the server MUST end the export as `failed` with the error code `type_not_found` and keep no file, whatever characters the type's name holds.
+
+**Tests:** `compliance/transfers-export.test.ts › fails an export that names a wildcard or a list of types, or a type that is not registered, with no file`.
+
+### `transfers/export-rows`
+
+When an export names an item and one of its tables, the server MUST write the rows of that table, the row id first and then the columns in their declared order.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the rows of a table`.
+
+### `transfers/export-archived`
+
+When an export selects items by type or filter, the server MUST write archived items.
+
+**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+
+### `transfers/export-bin-left-out`
+
+When an export selects items by type or filter, the server MUST leave out items in the bin.
+
+**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+
+### `transfers/export-bin-counted`
+
+When an export leaves out items in the bin, the server MUST count them in the report as `in_bin`.
+
+**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+
+### `transfers/export-view-bin`
+
+When an export names a saved view, the server MUST write the items the view lists and report `in_bin` as `0`.
+
+**Reason:** the saved query of a view decides which states it lists, so the export counts no item the view leaves out.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items a view lists, leaves out an item in the bin and reports none in the bin`.
+
+### `transfers/export-subtypes`
+
+When an export of a type selects items of its subtypes, the server MUST leave those items out of the file and count them in the report by type as `left_out`.
+
+**Reason:** the file has the columns of one type.
+
+**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+
+### `transfers/export-empty`
+
+When an export names a type, or an item and a table, and nothing is selected, the server MUST write a file of the header only, or `[]` for JSON, and end the export as `completed` with no records.
+
+**Tests:** `compliance/transfers-export.test.ts › writes only a header, or an empty list, when nothing is selected`.
+
+### `transfers/export-guard`
+
+When an export of CSV or TSV sets `guard_formulas`, the server MUST write a leading apostrophe before each cell that a spreadsheet may run as a formula, and count those cells in the report as `guarded_cells`.
+
+**Tests:** `compliance/transfers-export.test.ts › guards cells that start as formulas when asked and counts them, and writes them as they are when not`.
+
+### `transfers/export-formula-counted`
+
+When an export holds cells that a spreadsheet may run as formulas, the server MUST count them in the report as `formula_cells`, whether or not it guards them.
+
+**Tests:** `compliance/transfers-export.test.ts › guards cells that start as formulas when asked and counts them, and writes them as they are when not`.
+
+### `transfers/export-report`
+
+When an export ends `completed`, the server MUST give a report with the records written, the format, the size of the file in bytes and its file name.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`.
+
+### `transfers/export-progress`
+
+While an export reads, the server MUST give the records read so far as `progress.records`.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › shows the records read while it reads and cancels with no file`.
+
+### `transfers/export-roundtrip`
+
+When a file an export wrote is imported again to the same target, the server MUST find nothing to change, including for values with commas, quotes, line breaks and a leading equals sign.
+
+**Reason:** a person can export, edit in a spreadsheet and import without every record showing as changed.
+
+**Tests:** `compliance/transfers-export.test.ts › reads back as nothing to change, for values with commas, quotes, line breaks and a leading equals sign`.
+
+### `transfers/file-served`
+
+When the key that started a completed export sends `GET /transfers/{id}/file` while it may still read what the file holds, or an access token of the refresh chain whose token started it sends that request while the scopes `transfers/chain-scopes` keeps for that token may still read what the file holds, the server MUST answer the bytes of the file with a `Content-Type` for its format and a `Content-Disposition` that names the file.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`, `compliance/transfers-credential.test.ts › answers its file to the token a refresh issued once the token that started it is revoked`.
+
+### `transfers/file-starter-only`
+
+If a credential sends `GET /transfers/{id}/file` for an export that neither it nor another access token of its refresh chain started, then the server MUST answer `404 transfer_not_found`, even for a credential that may maintain the instance.
+
+**Tests:** `compliance/transfers-export.test.ts › answers the file only to the credential that started the export`, `compliance/transfers-credential.test.ts › answers 404 transfer_not_found to a token of another refresh chain of the same app that asks for its file`.
+
+### `transfers/file-none`
+
+If an export is canceled or fails, or the transfer is an import, or the export is still running, then the server MUST answer `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › shows the records read while it reads and cancels with no file`, `compliance/transfers-export.test.ts › answers the file only to the credential that started the export`.
+
+### `transfers/file-readable`
+
+If the key that started a completed export, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type of the items the file holds, or the item whose table the file holds, then the server MUST answer `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
+
+**Reason:** a file is a copy of records, so it is given only while its holder may still read them, and a token of the chain that asks for it with fewer scopes narrows what the transfer keeps, as a read does.
+
+**Tests:** `compliance/transfers-export.test.ts › answers the file only while the credential that started the export may still read what it holds`, `compliance/transfers-credential.test.ts › answers no file to a token refreshed without the type, nor after to a wider token of its chain`.
+
+### `transfers/file-unreferenced`
+
+When an export's file is not held by an item, the server MUST NOT answer it through `GET /blobs/{hash}`.
+
+**Reason:** `blobs/read-unreferenced` hides a blob that no item holds, and the file belongs to the transfer that wrote it.
+
+**Tests:** `compliance/transfers-export.test.ts › answers the file only to the credential that started the export`.
+
+### `transfers/file-through-transfer`
+
+When an export's file is not held by an item, the server MUST answer it through `GET /transfers/{id}/file`.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`.
+
+### `transfers/file-kept`
+
+While the transfer of a completed export is kept, the server MUST keep the file of the export.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › keeps the file while its transfer is kept and releases it when the transfer is removed`.
+
+### `transfers/file-released`
+
+When the server removes the transfer of an export, the server MUST release the file of the export to the normal clean-up of blobs.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › keeps the file while its transfer is kept and releases it when the transfer is removed`.
+
+### `transfers/export-canceled`
+
+When a caller cancels an export that is reading, the server MUST end it as `canceled` and keep no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › shows the records read while it reads and cancels with no file`.
+
+### `transfers/export-credential-revoked`
+
+If the key that started an export is revoked, or the refresh chain of the access token that started it ends, while it reads, then the server MUST read no more and end the export as `failed` with no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › reads no more once its key is revoked, and keeps no file`, `compliance/transfers-credential.test.ts › reads no more once its grant is withdrawn while it reads, and keeps no file`.
+
+### `transfers/export-source-removed`
+
+If the view an export reads is removed while it reads, then the server MUST end the export as `failed` with no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › fails an export whose view is removed while it reads, with no file`.
+
+### `transfers/export-table-removed`
+
+If the table an export reads is removed while it reads, then the server MUST end the export as `failed` with no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › fails an export whose table is removed while its rows are read, with no file`.
+
+### `transfers/export-stop-failed`
+
+When the server stops while an export reads, the server MUST end the export as `failed` with the error code `server_stopped` and keep no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › is failed with server_stopped when the server stops while it reads`.
+
+### `transfers/export-killed`
+
+When the server is killed while an export reads, the server MUST on its next start end the export as `failed` with no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › is failed with no file when the server is killed while it reads`.
+
+### `transfers/export-queued`
+
+While another transfer runs, the server MUST leave an export `queued`.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › stays queued behind a running transfer and runs once it ends`.
 
 ## How many transfers run and stay open
 

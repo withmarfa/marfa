@@ -1,5 +1,6 @@
-//! Spreadsheet imports the server runs: a file is read, previewed and written through the server's own API, as the credential that asked.
+//! Spreadsheet imports and exports the server runs: records are read and written through the server's own API, as the credential that asked.
 
+mod export;
 mod run;
 mod store;
 
@@ -17,7 +18,7 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use super::App;
-use super::access::Caller;
+use super::access::{Caller, Holder, standing_transfer_holder};
 use super::clock::Stamp;
 use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
@@ -77,6 +78,50 @@ pub struct Ask {
     pub time_zone: Option<String>,
     pub links: Vec<String>,
     pub confirm: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Pull {
+    pub format: String,
+    pub selection: Selection,
+    pub guard_formulas: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Selection {
+    Items {
+        type_id: Option<String>,
+        filter: Option<String>,
+    },
+    View {
+        view: String,
+        type_id: Option<String>,
+    },
+    Rows {
+        item: String,
+        table: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Job {
+    Import(Box<Ask>),
+    Export(Pull),
+}
+
+impl Job {
+    pub fn confirm(&self) -> bool {
+        matches!(self, Job::Import(ask) if ask.confirm)
+    }
+
+    fn file(&self) -> Option<&File> {
+        match self {
+            Job::Import(ask) => Some(&ask.file),
+            Job::Export(_) => None,
+        }
+    }
 }
 
 pub type Replying<'a> = Pin<Box<dyn Future<Output = Answer> + Send + 'a>>;
@@ -229,6 +274,48 @@ fn number(value: &Value, path: &str) -> i64 {
     value.pointer(path).and_then(Value::as_i64).unwrap_or(0)
 }
 
+pub fn percent_encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(byte));
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+fn pull_json(pull: &Pull) -> Value {
+    let mut out = Map::new();
+    out.insert("format".into(), json!(pull.format));
+    match &pull.selection {
+        Selection::Items { type_id, filter } => {
+            if let Some(type_id) = type_id {
+                out.insert("type".into(), json!(type_id));
+            }
+            if let Some(filter) = filter {
+                out.insert("filter".into(), json!(filter));
+            }
+        }
+        Selection::View { view, type_id } => {
+            out.insert("view".into(), json!(view));
+            if let Some(type_id) = type_id {
+                out.insert("type".into(), json!(type_id));
+            }
+        }
+        Selection::Rows { item, table } => {
+            out.insert("item".into(), json!(item));
+            out.insert("table".into(), json!(table));
+        }
+    }
+    if pull.guard_formulas {
+        out.insert("guard_formulas".into(), json!(true));
+    }
+    Value::Object(out)
+}
+
 fn place_json(place: &Place) -> Value {
     match place {
         Place::Items { type_id, name } => json!({ "kind": "items", "type": type_id, "name": name }),
@@ -257,8 +344,17 @@ fn answer(transfer: &store::Transfer) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(transfer.id));
     out.insert("phase".into(), json!(transfer.phase));
-    out.insert("target".into(), place_json(&transfer.ask.target));
-    out.insert("confirm".into(), json!(transfer.ask.confirm));
+    match &transfer.job {
+        Job::Import(ask) => {
+            out.insert("kind".into(), json!("import"));
+            out.insert("target".into(), place_json(&ask.target));
+            out.insert("confirm".into(), json!(ask.confirm));
+        }
+        Job::Export(pull) => {
+            out.insert("kind".into(), json!("export"));
+            out.insert("export".into(), pull_json(pull));
+        }
+    }
     out.insert("created_at".into(), json!(transfer.created_at));
     out.insert("updated_at".into(), json!(transfer.touched_at));
     if let Some(finished) = &transfer.finished_at {
@@ -300,7 +396,7 @@ fn limit_reached() -> Refusal {
     Refusal::new(
         Code::TransferLimitReached,
         format!(
-            "{MOST_OPEN} transfers are already open, and each holds its file in memory. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after."
+            "{MOST_OPEN} transfers are already open. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after."
         ),
     )
     .with_detail("limit", MOST_OPEN)
@@ -342,21 +438,21 @@ async fn expire_idle(app: &App) -> Result<usize> {
 pub async fn queue(
     app: &App,
     caller: &Caller,
-    ask: Ask,
+    job: Job,
     claim: Option<Claim>,
 ) -> Result<(u16, String)> {
     let holder = caller.transfer_holder()?;
     caller.require_reach()?;
-    let hash = match &ask.file {
-        File::Blob { hash } => Some(super::blobs::Hash::parse(hash)?),
-        File::Content { .. } => None,
+    let hash = match job.file() {
+        Some(File::Blob { hash }) => Some(super::blobs::Hash::parse(hash)?),
+        _ => None,
     };
     expire_idle(app).await?;
     let id = Uuid::now_v7().to_string();
     let answered = app
         .write(caller, "transfers.start", move |unit| {
             let tx = unit.tx();
-            let (blob, file_bytes) = match (&hash, &ask.file) {
+            let (blob, file_bytes) = match (&hash, job.file()) {
                 (Some(hash), _) => {
                     let found = App::proved_in(tx, &unit.caller, hash)?;
                     (
@@ -364,10 +460,10 @@ pub async fn queue(
                         i64::try_from(found.blob.size_bytes).unwrap_or(i64::MAX),
                     )
                 }
-                (None, File::Content { text }) => {
+                (None, Some(File::Content { text })) => {
                     (None, i64::try_from(text.len()).unwrap_or(i64::MAX))
                 }
-                (None, File::Blob { .. }) => (None, 0),
+                (None, _) => (None, 0),
             };
             if store::open_count(tx)? >= MOST_OPEN {
                 return Err(limit_reached());
@@ -378,7 +474,7 @@ pub async fn queue(
             store::insert(
                 tx,
                 &id,
-                &ask,
+                &job,
                 &holder,
                 blob.as_deref(),
                 file_bytes,
@@ -387,7 +483,7 @@ pub async fn queue(
             unit.audit(
                 "transfer",
                 &id,
-                Some(json!({ "transfer_id": id, "confirm": ask.confirm })),
+                Some(json!({ "transfer_id": id, "confirm": job.confirm() })),
             )?;
             let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             let body = answer(&made).to_string();
@@ -398,23 +494,39 @@ pub async fn queue(
                     });
                 }
                 claim.note(Need::Reach);
-                match &ask.target {
-                    Place::Items { type_id, .. } => claim.note(Need::Type {
-                        name: type_id.clone(),
-                        write: true,
-                        under: None,
-                    }),
-                    Place::Rows { item, .. } => {
-                        claim.note(match super::items::type_and_source_of(unit.tx(), item)? {
-                            Some((type_id, _)) => Need::Item {
-                                id: item.clone(),
-                                type_id,
-                                write: true,
-                            },
-                            None => Need::ItemRef { id: item.clone() },
-                        })
-                    }
-                    Place::NewTable { .. } => {}
+                match &job {
+                    Job::Import(ask) => match &ask.target {
+                        Place::Items { type_id, .. } => claim.note(Need::Type {
+                            name: type_id.clone(),
+                            write: true,
+                            under: None,
+                        }),
+                        Place::Rows { item, .. } => {
+                            claim.note(match super::items::type_and_source_of(tx, item)? {
+                                Some((type_id, _)) => Need::Item {
+                                    id: item.clone(),
+                                    type_id,
+                                    write: true,
+                                },
+                                None => Need::ItemRef { id: item.clone() },
+                            })
+                        }
+                        Place::NewTable { .. } => {}
+                    },
+                    Job::Export(pull) => match &pull.selection {
+                        Selection::Items {
+                            type_id: Some(type_id),
+                            ..
+                        } => claim.note(Need::Type {
+                            name: type_id.clone(),
+                            write: false,
+                            under: None,
+                        }),
+                        Selection::Rows { item, .. } => {
+                            claim.note(Need::ItemRef { id: item.clone() })
+                        }
+                        Selection::Items { .. } | Selection::View { .. } => {}
+                    },
                 }
                 idempotency::complete(unit, claim, 202, body.as_bytes())?;
             }
@@ -447,6 +559,114 @@ async fn find(
         .await
 }
 
+pub struct Exported {
+    pub found: Option<super::blobs::Found>,
+    pub mime: &'static str,
+    pub file_name: String,
+}
+
+fn file_not_found() -> Refusal {
+    Refusal::new(
+        Code::TransferFileNotFound,
+        "This transfer has no file for you: only a completed export has one, and only while you may still read what it holds.",
+    )
+}
+
+pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
+    let (caller, clock) = (caller.clone(), app.clock.clone());
+    // A chain token narrows the transfer even when the file is refused, in the write that decides.
+    if caller.chain_id().is_some() {
+        let decided = app
+            .db
+            .write(Write::own(), move |tx| {
+                let at = clock.stamp();
+                let (answer, narrows) = judge_file(tx, &caller, &id, &at)?;
+                if let Some(scopes) = &narrows {
+                    store::narrow_holder(tx, &id, scopes)?;
+                }
+                Ok(answer)
+            })
+            .await?;
+        return decided;
+    }
+    app.db
+        .read(move |tx| {
+            let at = clock.stamp();
+            let (answer, _) = judge_file(tx, &caller, &id, &at)?;
+            Ok(answer)
+        })
+        .await?
+}
+
+fn judge_file(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    id: &str,
+    at: &str,
+) -> Result<(Result<Exported>, Option<ScopeSet>)> {
+    let caller = caller.current(tx, at)?;
+    let held = store::by_id(tx, id)?.ok_or_else(not_found)?;
+    if !caller.may_use_transfer(&held.holder, false) {
+        return Err(not_found());
+    }
+    let narrows = caller.narrows_transfer(&held.holder);
+    let judged = match (&held.holder, &narrows) {
+        (Holder::Chain { id, .. }, Some(scopes)) => Holder::Chain {
+            id: id.clone(),
+            scopes: scopes.clone(),
+        },
+        (holder, _) => holder.clone(),
+    };
+    let answer = match standing_transfer_holder(tx, &judged, at)? {
+        Some(reader) => exported(tx, &reader, &held),
+        None => Err(file_not_found()),
+    };
+    Ok((answer, narrows))
+}
+
+fn exported(
+    tx: &rusqlite::Transaction<'_>,
+    reader: &Caller,
+    held: &store::Transfer,
+) -> Result<Exported> {
+    let Job::Export(pull) = &held.job else {
+        return Err(file_not_found());
+    };
+    if held.phase != store::COMPLETED {
+        return Err(file_not_found());
+    }
+    let file_name = held
+        .report
+        .as_ref()
+        .and_then(|report| report.get("file_name"))
+        .and_then(Value::as_str)
+        .ok_or_else(file_not_found)?
+        .to_string();
+    let mime = export::mime_for(&pull.format).ok_or_else(file_not_found)?;
+    let readable = match &pull.selection {
+        Selection::Rows { item, .. } => super::items::type_and_source_of(tx, item)?
+            .is_some_and(|(type_id, source)| reader.may_read_item(&type_id, &source)),
+        _ => held
+            .report
+            .as_ref()
+            .and_then(|report| report.get("type"))
+            .and_then(Value::as_str)
+            .is_some_and(|type_id| reader.may_read_type(type_id)),
+    };
+    if !readable {
+        return Err(file_not_found());
+    }
+    let found = match &held.blob_hash {
+        Some(hash) => Some(App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?),
+        None => None,
+    };
+    Ok(Exported {
+        found,
+        mime,
+        file_name,
+    })
+}
+
 fn narrow_to(
     tx: &rusqlite::Transaction<'_>,
     caller: &Caller,
@@ -460,20 +680,32 @@ fn narrow_to(
 
 pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    let (held, narrows) = find(app, caller, id.clone(), false).await?;
-    let touches = held.phase == store::PREVIEWED;
-    if touches || narrows.is_some() {
-        let at = app.clock.stamp();
-        app.db
+    // A chain token's read narrows the transfer, so the check and the save commit together.
+    if caller.chain_id().is_some() {
+        let (caller, clock) = (caller.clone(), app.clock.clone());
+        let held = app
+            .db
             .write(Write::own(), move |tx| {
-                if let Some(scopes) = &narrows {
-                    store::narrow_holder(tx, &id, scopes)?;
+                let at = clock.stamp();
+                let caller = caller.current(tx, &at)?;
+                let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+                if !caller.may_use_transfer(&held.holder, false) {
+                    return Err(not_found());
                 }
-                if touches {
+                narrow_to(tx, &caller, &held)?;
+                if held.phase == store::PREVIEWED {
                     store::touch(tx, &id, &at)?;
                 }
-                Ok(())
+                Ok(held)
             })
+            .await?;
+        return Ok(answer(&held));
+    }
+    let (held, _) = find(app, caller, id.clone(), false).await?;
+    if held.phase == store::PREVIEWED {
+        let at = app.clock.stamp();
+        app.db
+            .write(Write::own(), move |tx| store::touch(tx, &id, &at))
             .await?;
     }
     Ok(answer(&held))
@@ -525,7 +757,10 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
                         "Canceled before it was confirmed. Nothing was saved."
                     };
                     marked.store(true, Ordering::Release);
-                    let report = unsent_report(&machines, &asked, message);
+                    let report = match held.job {
+                        Job::Export(_) => export::unwritten_report(message),
+                        Job::Import(_) => unsent_report(&machines, &asked, message),
+                    };
                     store::end(tx, &asked, store::CANCELED, &unit.at, Some(&report), None)?;
                 }
                 store::READING | store::WRITING => {

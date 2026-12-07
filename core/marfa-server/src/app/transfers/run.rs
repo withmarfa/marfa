@@ -13,7 +13,7 @@ use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::store;
-use super::{Ask, File, IDLE_MINUTES, LISTED, MINUTE_MS, Place};
+use super::{Ask, File, IDLE_MINUTES, Job, LISTED, MINUTE_MS, Place};
 use crate::app::App;
 use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
@@ -31,7 +31,7 @@ const RETRY: Duration = Duration::from_millis(250);
 const SLICE: Duration = Duration::from_millis(100);
 const MOST_RATE_WAITS: u32 = 5;
 const LONGEST_RATE_WAIT_SECS: u64 = 60;
-const READ_FAILED: &str = "transfer_failed";
+pub(super) const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
 const SERVER_STOPPED: &str = "The server stopped while this transfer was running. What was saved before then stands, and the rest was not sent.";
 const PROGRESS_NOT_SAVED: &str = "This transfer's progress could not be saved before a write, so that write and the rest were not sent. What was saved before then stands.";
@@ -50,20 +50,20 @@ pub(super) struct Unsaved {
 }
 
 /// How a transfer ended, as the transfer's `error` and the log say.
-struct Failure {
-    code: String,
-    message: String,
+pub(super) struct Failure {
+    pub(super) code: String,
+    pub(super) message: String,
 }
 
 impl Failure {
-    fn new(code: &str, message: impl Into<String>) -> Failure {
+    pub(super) fn new(code: &str, message: impl Into<String>) -> Failure {
         Failure {
             code: code.into(),
             message: message.into(),
         }
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         json!({ "code": self.code, "message": self.message })
     }
 }
@@ -72,7 +72,19 @@ fn revoked() -> Failure {
     Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES)
 }
 
-enum Ran {
+/// Why a read for a transfer did not answer: it failed, or a cancel or a stop came while it waited.
+pub(super) enum Halt {
+    Failed(Failure),
+    Cut(Cut),
+}
+
+impl From<Failure> for Halt {
+    fn from(failure: Failure) -> Halt {
+        Halt::Failed(failure)
+    }
+}
+
+pub(super) enum Ran {
     Done,
     Stopped,
 }
@@ -191,7 +203,7 @@ async fn run(app: &Arc<App>) {
 }
 
 /// A write the writer could not take in time is tried again.
-async fn patiently<T, F, W>(app: &App, mut attempt: F) -> Result<T>
+pub(super) async fn patiently<T, F, W>(app: &App, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> W,
     W: std::future::Future<Output = Result<T>>,
@@ -330,14 +342,14 @@ async fn caller_of(app: &App, id: &str) -> std::result::Result<Option<Caller>, F
 }
 
 /// What a transfer sends goes out as the credential that started it, found again for each request.
-struct Acting<'a> {
-    app: &'a App,
-    door: &'a dyn super::Door,
-    held: &'a store::Transfer,
+pub(super) struct Acting<'a> {
+    pub(super) app: &'a App,
+    pub(super) door: &'a dyn super::Door,
+    pub(super) held: &'a store::Transfer,
 }
 
 impl Acting<'_> {
-    async fn caller(&self) -> std::result::Result<Caller, Failure> {
+    pub(super) async fn caller(&self) -> std::result::Result<Caller, Failure> {
         caller_of(self.app, &self.held.id)
             .await?
             .ok_or_else(revoked)
@@ -359,9 +371,13 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
         door: &*door,
         held,
     };
+    let ask = match &held.job {
+        Job::Import(ask) => ask,
+        Job::Export(pull) => return super::export::run(app, &acting, pull).await,
+    };
     let mut machine = match machine {
         Some(machine) => machine,
-        None => match read_and_preview(app, &acting, held).await {
+        None => match read_and_preview(app, &acting, held, ask).await {
             Ok(Some(machine)) => machine,
             Ok(None) => return Ran::Done,
             Err(failure) => {
@@ -379,9 +395,9 @@ async fn read_and_preview(
     app: &Arc<App>,
     acting: &Acting<'_>,
     held: &store::Transfer,
+    ask: &Ask,
 ) -> std::result::Result<Option<Machine>, Failure> {
     let id = held.id.as_str();
-    let ask = &held.ask;
     let bytes = file_bytes(app, &acting.caller().await?, ask).await?;
     let format = Format::from_name(&ask.format).ok_or_else(|| {
         Failure::new(
@@ -392,7 +408,11 @@ async fn read_and_preview(
             ),
         )
     })?;
-    let (target, options, links) = resolve(acting, ask).await?;
+    let (target, options, links) = match resolve(acting, ask).await {
+        Ok(resolved) => resolved,
+        Err(Halt::Failed(failure)) => return Err(failure),
+        Err(Halt::Cut(cut)) => return end_reading(app, id, None, cut).await,
+    };
     let options = Options { links, ..options };
     let sheet_options = ReadOptions {
         encoding: ask.encoding.clone(),
@@ -421,12 +441,12 @@ async fn read_and_preview(
             Step::Done(report) => break *report,
             Step::Send(request) => {
                 if let Some(cut) = cut(app, id).await {
-                    return end_reading(app, id, machine, cut).await;
+                    return end_reading(app, id, Some(machine), cut).await;
                 }
                 if request.delay_secs > 0
                     && let Some(cut) = wait_out(app, id, request.delay_secs).await
                 {
-                    return end_reading(app, id, machine, cut).await;
+                    return end_reading(app, id, Some(machine), cut).await;
                 }
                 let answer = acting.send(&request).await?;
                 let (next, stepped) = feed(machine, answer).await?;
@@ -469,7 +489,7 @@ async fn read_and_preview(
         Ok(false) => {
             let machine = kept.take().or_else(|| app.transfers.take_held(id));
             match machine {
-                Some(machine) => end_reading(app, id, machine, Cut::Canceled).await,
+                Some(machine) => end_reading(app, id, Some(machine), Cut::Canceled).await,
                 None => Ok(None),
             }
         }
@@ -484,7 +504,7 @@ async fn read_and_preview(
 async fn end_reading(
     app: &Arc<App>,
     id: &str,
-    mut machine: Machine,
+    mut machine: Option<Machine>,
     cut: Cut,
 ) -> std::result::Result<Option<Machine>, Failure> {
     let canceled = matches!(cut, Cut::Canceled);
@@ -493,8 +513,7 @@ async fn end_reading(
     } else {
         "The server stopped before this transfer was previewed. Nothing was saved."
     };
-    let report = machine.interrupt_unsent(text.into());
-    let value = report_json(&report, false, Some(LISTED));
+    let value = unsent_report(machine.as_mut(), text);
     let phase = if canceled {
         store::CANCELED
     } else {
@@ -585,7 +604,7 @@ async fn feed(machine: Machine, answer: Answer) -> std::result::Result<(Machine,
     .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))
 }
 
-fn get(path: String, query: Vec<(String, String)>) -> Request {
+pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
     Request {
         method: Method::Get,
         path,
@@ -596,7 +615,10 @@ fn get(path: String, query: Vec<(String, String)>) -> Request {
     }
 }
 
-async fn read_json(acting: &Acting<'_>, request: Request) -> std::result::Result<Value, Failure> {
+pub(super) async fn read_json(
+    acting: &Acting<'_>,
+    request: Request,
+) -> std::result::Result<Value, Halt> {
     let mut waited = 0;
     loop {
         let answer = acting.send(&request).await?;
@@ -608,13 +630,13 @@ async fn read_json(acting: &Acting<'_>, request: Request) -> std::result::Result
             && waited < MOST_RATE_WAITS
         {
             waited += 1;
-            tokio::time::sleep(Duration::from_secs(
-                (*seconds).clamp(1, LONGEST_RATE_WAIT_SECS),
-            ))
-            .await;
+            let seconds = (*seconds).clamp(1, LONGEST_RATE_WAIT_SECS);
+            if let Some(cut) = wait_out(acting.app, &acting.held.id, seconds).await {
+                return Err(Halt::Cut(cut));
+            }
             continue;
         }
-        return read_answer(answer);
+        return read_answer(answer).map_err(Halt::Failed);
     }
 }
 
@@ -633,19 +655,19 @@ fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
             Err(Failure::new(
                 text("code").unwrap_or("not_found"),
                 text("message").map_or_else(
-                    || format!("Marfa answered {status} to a read the import needs."),
+                    || format!("Marfa answered {status} to a read the transfer needs."),
                     str::to_string,
                 ),
             ))
         }
         Answer::Lost => Err(Failure::new(
             READ_FAILED,
-            "Marfa could not be reached to read what the import needs.",
+            "Marfa could not be reached to read what the transfer needs.",
         )),
     }
 }
 
-async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value>, Failure> {
+async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value>, Halt> {
     let page = read_json(acting, get(path.to_string(), Vec::new())).await?;
     Ok(match page.get("data") {
         Some(Value::Array(data)) => data.clone(),
@@ -653,15 +675,19 @@ async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value
     })
 }
 
-async fn definition(acting: &Acting<'_>, type_id: &str) -> std::result::Result<Value, Failure> {
-    read_json(acting, get(format!("/types/{type_id}"), Vec::new())).await
+pub(super) async fn definition(
+    acting: &Acting<'_>,
+    type_id: &str,
+) -> std::result::Result<Value, Halt> {
+    let path = format!("/types/{}", super::percent_encoded(type_id));
+    read_json(acting, get(path, Vec::new())).await
 }
 
 /// The target, the options and the resolved links, read through the server's own API as the credential that started the transfer.
 async fn resolve(
     acting: &Acting<'_>,
     ask: &Ask,
-) -> std::result::Result<(Target, Options, Vec<Link>), Failure> {
+) -> std::result::Result<(Target, Options, Vec<Link>), Halt> {
     let fail = |message: String| Failure::new("invalid_import", message);
     let mut links = Vec::new();
     let target = match &ask.target {
@@ -703,7 +729,14 @@ async fn resolve(
             target
         }
         Place::Rows { item, table } => {
-            let detail = read_json(acting, get(format!("/items/{item}"), Vec::new())).await?;
+            let detail = read_json(
+                acting,
+                get(
+                    format!("/items/{}", super::percent_encoded(item)),
+                    Vec::new(),
+                ),
+            )
+            .await?;
             let type_id = marfa_transfer::item_type(&detail).map_err(fail)?;
             let found = definition(acting, &type_id).await?;
             let columns = marfa_transfer::table_columns(&detail, &found, table).map_err(fail)?;
@@ -772,7 +805,7 @@ async fn save(app: &App, id: &str, sent: i64, report: &Value, before_write: bool
     .await
 }
 
-async fn end(
+pub(super) async fn end(
     app: &App,
     id: &str,
     phase: &'static str,
@@ -837,7 +870,12 @@ async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
     }
 }
 
-async fn finish_failed(app: &App, id: &str, failure: &Failure, machine: Option<Machine>) {
+pub(super) async fn finish_failed(
+    app: &App,
+    id: &str,
+    failure: &Failure,
+    machine: Option<Machine>,
+) {
     let report = machine.map(|mut machine| {
         let report = machine.interrupt_unsent(failure.message.clone());
         report_json(&report, true, Some(LISTED))
@@ -849,7 +887,7 @@ fn is_write(request: &Request) -> bool {
     !request.reads()
 }
 
-enum Cut {
+pub(super) enum Cut {
     Canceled,
     Stopping,
 }
@@ -866,7 +904,7 @@ async fn wait_out(app: &App, id: &str, seconds: u64) -> Option<Cut> {
 }
 
 /// A cancel is read from the transfer's own row, which is where a cancel is recorded.
-async fn cut(app: &App, id: &str) -> Option<Cut> {
+pub(super) async fn cut(app: &App, id: &str) -> Option<Cut> {
     let asked = app
         .db
         .read({

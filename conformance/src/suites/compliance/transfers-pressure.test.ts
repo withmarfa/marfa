@@ -6,6 +6,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { controlRequest } from "../../utils/control-request.js";
 import { pollUntil } from "../../utils/wait.js";
 import {
   bookType,
@@ -98,6 +99,105 @@ describe("a transfer under pressure", () => {
       500,
     );
     expect(saved).toHaveLength(2);
+  });
+
+  it("waits out a 429 with Retry-After on a page of an export and writes every record", async ({
+    signal,
+  }) => {
+    const made = await pollUntil(
+      "an export start the limiter admits",
+      async () => {
+        const answer = await client.createExport({
+          type: book,
+          format: "csv",
+        });
+        if (answer.status === 429) return undefined;
+        expect(answer.status, JSON.stringify(answer.error)).toBe(202);
+        return answer.data;
+      },
+      signal,
+      500,
+    );
+    const ended = await pollUntil(
+      "the export to end",
+      async () => {
+        const seen = await client.getExport(made.id);
+        if (seen.status === 429) return undefined;
+        expect(seen.status).toBe(200);
+        return ["completed", "failed"].includes(seen.data.phase)
+          ? seen.data
+          : undefined;
+      },
+      signal,
+      500,
+    );
+    expect(ended.phase, JSON.stringify(ended.error)).toBe("completed");
+    const file = await pollUntil(
+      "the file the limiter admits",
+      async () => {
+        const got = await client.getTransferFile(made.id);
+        return got.status === 429 ? undefined : got;
+      },
+      signal,
+      500,
+    );
+    expect(file.status).toBe(200);
+    const rows = new TextDecoder().decode(file.data).trim().split(/\r?\n/);
+    expect(rows.length - 1).toBe(ended.report?.records);
+  });
+});
+
+describe("a transfer waiting out a long 429", () => {
+  it("ends a canceled export that is waiting out a 429 without waiting out the delay", async () => {
+    const LIMIT = 40;
+    const slow = await bootFreshServer("transfers-pressure-cancel", {
+      MARFA_RATE_LIMIT_ENABLED: "true",
+      MARFA_RATE_LIMIT_REQUESTS: String(LIMIT),
+      MARFA_RATE_LIMIT_WINDOW_SECONDS: "60",
+    });
+    try {
+      const working = clientOf(slow);
+      const type = await bookType(working, "xfer-pressure-cancel");
+      const minted = await controlRequest(slow.controlSocket, "/keys", {
+        method: "POST",
+        body: {
+          label: "export-limited",
+          source: "export-limited",
+          type_permissions: { [type]: "read" },
+          edge_permissions: {},
+          metadata_permissions: {},
+          permissions: [],
+        },
+      });
+      expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+      const own = new MarfaClient({
+        baseUrl: slow.apiUrl,
+        apiKey: minted.body.key as string,
+      });
+      // The start and the type's definition take the last two requests of the window, so the first page is answered 429 with a Retry-After of about a minute.
+      for (let used = 0; used < LIMIT - 2; used += 1) {
+        expect((await own.getCurrentKey()).status).toBe(200);
+      }
+      const made = await own.createExport({ type, format: "csv" });
+      expect(made.status, JSON.stringify(made.error)).toBe(202);
+      const maintainer = new MarfaClient({
+        baseUrl: slow.apiUrl,
+        apiKey: slow.managementKey,
+      });
+      // The key is spent, so only the clock shows that the export is waiting: give it time to read the definition and meet the 429.
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect((await own.getExport(made.data.id)).status).toBe(429);
+      const asked = Date.now();
+      const canceled = await maintainer.cancelExport(made.data.id);
+      expect(canceled.status, JSON.stringify(canceled.error)).toBe(200);
+      expect(canceled.data.phase).toBe("canceled");
+      expect(Date.now() - asked, "the cancel ended the wait").toBeLessThan(
+        10_000,
+      );
+      expect(canceled.data.report?.stopped).toContain("Canceled");
+    } finally {
+      await slow.stop();
+    }
   });
 });
 

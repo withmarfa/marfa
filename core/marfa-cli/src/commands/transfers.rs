@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use clap::Subcommand;
+use serde_json::json;
 
 use super::BodySource;
 use crate::error::CliError;
@@ -25,6 +28,14 @@ pub enum TransfersCommand {
         /// The transfer id.
         id: String,
     },
+    /// Fetch a finished export's file. Only the key that started it reads it.
+    File {
+        /// The transfer id.
+        id: String,
+        /// Where to write the file. Omitted, it goes to stdout.
+        #[arg(long, value_name = "PATH")]
+        output: Option<PathBuf>,
+    },
 }
 
 pub fn start_request(body: serde_json::Value) -> Request {
@@ -43,12 +54,35 @@ pub fn cancel_request(id: &str) -> Request {
     Request::post(&["transfers", id, "cancel"])
 }
 
+pub fn file_request(id: &str) -> Request {
+    Request::get(&["transfers", id, "file"]).streamed()
+}
+
 pub fn run(command: TransfersCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    if let TransfersCommand::File { id, output } = &command {
+        let (content_type, mut reader) = remote.stream(&file_request(id))?;
+        let written = super::blobs::save(&mut reader, output.as_deref(), None)?;
+        // Bytes to stdout are the answer; a report there would corrupt it.
+        if let Some(path) = output {
+            out.report(
+                &json!({ "id": id, "path": path, "size_bytes": written, "mime_type": content_type }),
+                |_| {
+                    format!(
+                        "{written} byte(s) of {} into {}",
+                        crate::output::printable(&content_type),
+                        path.display()
+                    )
+                },
+            )?;
+        }
+        return Ok(());
+    }
     let request = match &command {
         TransfersCommand::Start(body) => start_request(body.read()?),
         TransfersCommand::Show { id } => show_request(id),
         TransfersCommand::Confirm { id } => confirm_request(id),
         TransfersCommand::Cancel { id } => cancel_request(id),
+        TransfersCommand::File { .. } => unreachable!("the file is streamed above"),
     };
     out.value(&remote.json(&request)?)
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
+use axum::response::Response;
 use marfa_transfer::{Answer, Method as Verb, Request as Asked};
 use serde_json::{Map, Value};
 use tower::ServiceExt;
@@ -19,7 +20,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::Done;
 use crate::app::refusal::{Refusal, Result};
-use crate::app::transfers::{self, Ask, Door, File, Place, Replying};
+use crate::app::transfers::{self, Ask, Door, File, Job, Place, Pull, Replying, Selection};
 use crate::app::types::missing_field;
 
 const IMPORT_FIELDS: [&str; 17] = [
@@ -42,6 +43,15 @@ const IMPORT_FIELDS: [&str; 17] = [
     "confirm",
 ];
 const MORE_FIELDS: [&str; 3] = ["date_formats", "time_zone", "links"];
+const EXPORT_FIELDS: [&str; 7] = [
+    "format",
+    "type",
+    "filter",
+    "view",
+    "item",
+    "table",
+    "guard_formulas",
+];
 /// A reply of the server's own API is read whole, up to what a page of its answers may hold.
 const REPLY_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -168,18 +178,83 @@ fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     })
 }
 
+fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
+    let sent = only_declared(sent.clone(), &EXPORT_FIELDS)?;
+    let format = required(&sent, "format")?;
+    if !["csv", "tsv", "json", "jsonl"].contains(&format.as_str()) {
+        return Err(invalid_field(
+            "format",
+            "format is csv, tsv, json or jsonl. A workbook cannot be written.",
+        ));
+    }
+    let guard_formulas = flag(&sent, "guard_formulas")?;
+    if guard_formulas && !["csv", "tsv"].contains(&format.as_str()) {
+        return Err(invalid_field(
+            "guard_formulas",
+            "guard_formulas is for csv and tsv only; json and jsonl are written as they are.",
+        ));
+    }
+    let named = |fields: &[&str]| fields.iter().any(|field| sent.contains_key(*field));
+    let one = [
+        named(&["filter", "type"]) && !named(&["view"]),
+        named(&["view"]),
+        named(&["item", "table"]),
+    ];
+    if one.iter().filter(|held| **held).count() != 1 || (one[0] && named(&["item", "table"])) {
+        return Err(Refusal::validation(
+            "Name one selection: type with an optional filter, a view with an optional type, or item and table for the rows of a table.",
+        ));
+    }
+    if one[1] && sent.contains_key("filter") {
+        return Err(invalid_field(
+            "filter",
+            "A view is exported as it is; filter is for a selection by type.",
+        ));
+    }
+    let selection = if one[0] {
+        Selection::Items {
+            type_id: text_of(&sent, "type")?,
+            filter: text_of(&sent, "filter")?,
+        }
+    } else if one[1] {
+        Selection::View {
+            view: required(&sent, "view")?,
+            type_id: text_of(&sent, "type")?,
+        }
+    } else {
+        Selection::Rows {
+            item: required(&sent, "item")?,
+            table: required(&sent, "table")?,
+        }
+    };
+    Ok(Pull {
+        format,
+        selection,
+        guard_formulas,
+    })
+}
+
 pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> Reply {
     caller.require_reach()?;
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, body| async move {
         query::only(&uri, &[])?;
-        let top = only_declared(body.object(Bag::Whole)?, &["import"])?;
-        let ask = match top.get("import") {
-            Some(Value::Object(import)) => ask_of(import)?,
-            Some(_) => return Err(invalid_field("import", "import must be an object.")),
-            None => return Err(missing_field("import")),
+        let top = only_declared(body.object(Bag::Whole)?, &["import", "export"])?;
+        let job = match (top.get("import"), top.get("export")) {
+            (Some(Value::Object(import)), None) => Job::Import(Box::new(ask_of(import)?)),
+            (None, Some(Value::Object(export))) => Job::Export(pull_of(export)?),
+            (Some(_), None) => return Err(invalid_field("import", "import must be an object.")),
+            (None, Some(_)) => return Err(invalid_field("export", "export must be an object.")),
+            (Some(_), Some(_)) => {
+                return Err(Refusal::validation(
+                    "Send an import or an export, not both.",
+                ));
+            }
+            (None, None) => {
+                return Err(Refusal::validation("Send an import or an export."));
+            }
         };
-        let (status, body) = transfers::queue(&door, &who, ask, claim).await?;
+        let (status, body) = transfers::queue(&door, &who, job, claim).await?;
         Ok(Done { status, body })
     })
     .await
@@ -196,6 +271,48 @@ pub async fn read(
         StatusCode::OK,
         &transfers::read(&app, &caller, id).await?,
     ))
+}
+
+pub async fn file(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Reply {
+    query::only(&uri, &[])?;
+    let exported = transfers::file(&app, &caller, id).await?;
+    let (size, body) = match &exported.found {
+        Some(found) => {
+            let size = found.blob.size_bytes;
+            let bytes = app.bytes_of(found, 0, size).await?;
+            (
+                size,
+                super::blobs::stream(bytes, size, app.blob_read_idle()),
+            )
+        }
+        None => (0, Body::empty()),
+    };
+    let mut response = Response::new(body);
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(exported.mime),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    if let Ok(disposition) =
+        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", exported.file_name))
+    {
+        headers.insert(header::CONTENT_DISPOSITION, disposition);
+    }
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(super::blobs::SANDBOX),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    Ok(response)
 }
 
 pub async fn confirm(
@@ -241,7 +358,13 @@ fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
         let pairs: Vec<String> = asked
             .query
             .iter()
-            .map(|(name, value)| format!("{}={}", encoded(name), encoded(value)))
+            .map(|(name, value)| {
+                format!(
+                    "{}={}",
+                    transfers::percent_encoded(name),
+                    transfers::percent_encoded(value)
+                )
+            })
             .collect();
         target = format!("{target}?{}", pairs.join("&"));
     }
@@ -268,19 +391,6 @@ fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
     }
     caller::vouch(request.extensions_mut(), caller);
     Some(request)
-}
-
-fn encoded(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(char::from(byte));
-            }
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
 }
 
 impl Door for Internal {

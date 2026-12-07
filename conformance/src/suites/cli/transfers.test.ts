@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { Transfer } from "../../client/types.js";
@@ -93,5 +96,49 @@ describe("marfa transfers", () => {
     const ended = await settled(started.id, ["canceled"], signal);
     expect(ended.report?.created ?? 0).toBe(0);
     expect(await itemsOf(client, book, `import:${book}/${name}`)).toEqual([]);
+  });
+
+  it("starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal", async ({
+    signal,
+  }) => {
+    const started = await cli.json<Transfer>([
+      "transfers",
+      "start",
+      "--body",
+      JSON.stringify({ export: { format: "csv", type: book } }),
+    ]);
+    await settled(started.id, ["completed"], signal);
+
+    const folder = mkdtempSync(join(tmpdir(), "marfa-transfer-file-"));
+    try {
+      const path = join(folder, "books.csv");
+      const written = await cli.json<{ size_bytes: number; path: string }>([
+        "transfers",
+        "file",
+        started.id,
+        "--output",
+        path,
+      ]);
+      const bytes = readFileSync(path, "utf8");
+      expect(bytes.split("\n")[0]).toContain("title");
+      expect(written.size_bytes).toBe(Buffer.byteLength(bytes));
+
+      const streamed = await cli.run(["transfers", "file", started.id]);
+      expect(streamed.code).toBe(0);
+      expect(streamed.stdout).toBe(bytes);
+
+      const missing = join(folder, "missing.csv");
+      const refused = await cli.refused([
+        "transfers",
+        "file",
+        "00000000-0000-7000-8000-000000000000",
+        "--output",
+        missing,
+      ]);
+      expect(refused.envelope.error.server?.status).toBe(404);
+      expect(existsSync(missing)).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

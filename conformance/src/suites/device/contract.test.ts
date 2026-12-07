@@ -1055,6 +1055,7 @@ const invocations: Record<string, () => string[]> = {
   "transfers show": () => [ID],
   "transfers confirm": () => [ID],
   "transfers cancel": () => [ID],
+  "transfers file": () => [ID],
   "items bulk-get": () => [ID],
   "items titles": () => ["Ada"],
   "items blobs": () => [`sha256:${"0".repeat(64)}`],

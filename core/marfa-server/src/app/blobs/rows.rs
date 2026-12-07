@@ -875,7 +875,7 @@ pub fn hold_for_job(tx: &Transaction<'_>, job_id: &str, hash: &str) -> Result<()
     Ok(())
 }
 
-/// A transfer's file stays while the transfer is open, which its own row says, so a hold takes only the hash out of the orphans' list.
+/// A transfer's file stays while the transfer's own row names it, so a hold takes only the hash out of the orphans' list.
 pub fn hold_for_transfer(tx: &Transaction<'_>, hash: &str) -> Result<()> {
     tx.prepare_cached("DELETE FROM blob_orphans WHERE hash = ?1")?
         .execute([hash])?;
