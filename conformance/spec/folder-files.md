@@ -1362,7 +1362,7 @@ When a device moves a `.txt` note or a file item out to a name of the form `.mar
 
 ### `folder-files/write-retained-put-back-kinds`
 
-When a device sends what a program wrote to a `.txt` note or a file item that it moved back from a name of the form `.marfa-kept-<id>.tmp`, a device MUST send it as an edit of the version and fingerprint the folder's record held for the file when the device moved it out, or, where the record then held only the device's own edit still waiting for an answer, as an edit of the version and fingerprint the answer to that edit gave.
+When a device sends what a program wrote to a `.txt` note or a file item that it moved back from a name of the form `.marfa-kept-<id>.tmp`, and none of `folder-files/write-retained-put-back-bytes`, `folder-files/write-retained-put-back-unproven` and `folder-files/write-retained-put-back-no-base` applies, a device MUST send it as an edit of the version and fingerprint the folder's record held for the file when the device moved it out, or, where the record then held only the device's own edit still waiting for an answer, as an edit of the version and fingerprint the answer to that edit gave.
 
 **Reason:** neither carries a `marfa_version` line, so the record is the only mark of the version the program's buffer was made from. An edit another machine made since then meets the program's as any concurrent edit does: the server merges the two, or keeps both texts where both changed the note's body (`versions/auto-keep-both`). A buffer read from the device's own edit is read from the version that edit made, which only the answer names.
 

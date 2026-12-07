@@ -424,6 +424,36 @@ fn a_new_file_on_the_put_backs_device_and_inode_with_another_birth_time_is_held_
 }
 
 #[test]
+fn a_file_the_scan_took_is_not_held_when_its_kept_file_is_deleted() {
+    let moved = text_moved_out();
+    let path = moved.root.join(TEXT);
+    // An editor's safe save: a new inode at the path, with an edit.
+    let saved = moved.root.join("a.txt.saving");
+    std::fs::write(&saved, "changed elsewhere\nthe editor's line\n").unwrap();
+    std::fs::rename(&saved, &path).unwrap();
+    {
+        let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
+        moved.folder.scan().unwrap();
+    }
+    assert_eq!(updates(&moved.folder, &moved.item_id).len(), 1);
+    let kept = kept_names(&moved.root);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    std::fs::remove_file(moved.root.join(&kept[0])).unwrap();
+
+    moved.folder.scan().unwrap();
+
+    let bound = state::bound_at(&moved.folder.core.conn().unwrap(), TEXT)
+        .unwrap()
+        .unwrap();
+    assert!(!bound.unproven(), "{bound:?}");
+    assert!(
+        state::retained(&moved.folder.core.conn().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_file_moved_out_by_a_pull_stopped_after_the_swap_keeps_its_base_once_settled() {
     let (dir, folder) = answered_notes_in(serde_json::json!({ "query": {} }), &[TEXT]);
     let root = dir.path().canonicalize().unwrap();

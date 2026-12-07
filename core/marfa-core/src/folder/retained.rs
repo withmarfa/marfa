@@ -243,8 +243,17 @@ fn settle_vanished(
     };
     // folder-files/write-retained-put-back-unproven: the move-out base goes only with a file proven to be the put-back.
     let tx = conn.unchecked_transaction()?;
+    let found = identity::of(&metadata).map(|found| found.key());
     if let Some(mut bound) = state::bound_at(&tx, &path)? {
-        bound.identity = identity::of(&metadata).map(|found| found.key());
+        // A scan settles retained rows before its walk, so a file it already took cannot be a put-back stopped after its swap.
+        let taken =
+            found.is_some() && bound.identity == found && bound.content_hash != state::UNTAKEN;
+        if taken {
+            state::clear_retained(&tx, &retained.id)?;
+            tx.commit()?;
+            return Ok(false);
+        }
+        bound.identity = found;
         bound.content_hash = state::UNTAKEN.into();
         bound.held = Some(super::judge::unproven_hold());
         state::bind(&tx, &bound)?;
