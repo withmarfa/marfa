@@ -266,6 +266,23 @@ describe("a transfer of items with links", () => {
   });
 });
 
+describe("a transfer whose link names a type nobody registered", () => {
+  it("fails as invalid_import and names the type", async ({ signal }) => {
+    const as = name("unlinked");
+    const made = await start(client, {
+      ...items(as),
+      content: "ID,Title,Sequel\n1,Dune,Dune Messiah\n",
+      format: "csv",
+      links: ["Sequel=about:user.nonesuch"],
+      confirm: true,
+    });
+    const failed = await settled(client, made.id, ["failed"], signal);
+    expect(failed.error?.code).toBe("invalid_import");
+    expect(failed.error?.message).toContain("user.nonesuch");
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+});
+
 describe("the door of a transfer", () => {
   it("answers a replay of the same key with the same transfer and starts no second", async () => {
     const key = `transfer-${name("replay")}`;

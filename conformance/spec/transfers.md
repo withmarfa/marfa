@@ -146,6 +146,12 @@ When a start names links, the server MUST write an edge from each imported item 
 
 **Tests:** `compliance/transfers-edges.test.ts › links each imported item to the item its cell names, and reports them`.
 
+### `transfers/link-type-unregistered`
+
+If a start names a link to a type that is not registered, then the server MUST end the transfer as `failed` with the error code `invalid_import` and a message that names the type, and save no item.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails as invalid_import and names the type`.
+
 ## Canceling
 
 ### `transfers/cancel-writing`
@@ -242,6 +248,14 @@ If the server cannot save a writing transfer's progress before a write, then the
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › stops a writing transfer without sending a write whose progress could not be saved, and says why`.
 
+### `transfers/end-not-saved`
+
+If the server cannot save the end of a transfer, then the server MUST keep that transfer open and take no other transfer until the end is saved.
+
+**Reason:** an ended transfer that still counts as open would hold its place against the limits, and a runner that went on would write while the instance reports a transfer still writing.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › stays open, and no other transfer is taken until its end is saved`.
+
 ## When the server stops
 
 ### `transfers/stop-writing`
@@ -255,3 +269,11 @@ When the server stops while a transfer writes, the server MUST end the transfer 
 When the server is killed while a transfer writes, the server MUST on its next start end the transfer as `failed`, list the records of the request in flight as unsettled, and end a previewed transfer as `expired`.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › is failed with its in-flight records unsettled when the server is killed while it writes, and a previewed one is expired`.
+
+### `transfers/cancel-survives-restart`
+
+When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed and the rest as not attempted.
+
+**Reason:** a caller whose cancel was answered or awaited was told the transfer would send no more.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › ends a transfer canceled while it reads, and one canceled while it writes, as canceled when the server is killed before they end`.

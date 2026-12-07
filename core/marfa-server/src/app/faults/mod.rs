@@ -37,6 +37,7 @@ macro_rules! point_list {
         HOLD_TRANSFER_CLAIMED = Hold "transfer:claimed" None;
         HOLD_TRANSFER_BETWEEN_WRITES = Hold "transfer:between-writes" Nth;
         FAIL_TRANSFER_PROGRESS = Fail "transfer:progress" Nth;
+        FAIL_TRANSFER_END = Fail "transfer:end" Nth;
         HOLD_UPDATE_START = Hold "update-start" None;
         FAIL_STREAM_HEAD = Fail "stream-head" Nth;
         FAIL_STREAM_REPLAY = Fail "stream-replay" Nth;

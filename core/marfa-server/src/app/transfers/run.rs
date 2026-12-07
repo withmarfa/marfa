@@ -18,7 +18,7 @@ use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
-    FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
+    FAIL_TRANSFER_END, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
 };
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
@@ -32,9 +32,18 @@ const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
 const SERVER_STOPPED: &str = "The server stopped while this transfer was running. What was saved before then stands, and the rest was not sent.";
 const PROGRESS_NOT_SAVED: &str = "This transfer's progress could not be saved before a write, so that write and the rest were not sent. What was saved before then stands.";
-const RECHECK: Duration = Duration::from_secs(5);
-const CANCELED_TEXT: &str =
+const UNSAVED_RETRY: Duration = Duration::from_secs(30);
+pub(super) const CANCELED_TEXT: &str =
     "Canceled. What was saved before then stands, and the rest was not sent.";
+pub(super) const CANCELED_UNREAD: &str = "Canceled before it was confirmed. Nothing was saved.";
+
+/// A transfer whose end could not be saved: the runner takes no new work until it is.
+pub(super) struct Unsaved {
+    id: String,
+    phase: &'static str,
+    report: Option<Value>,
+    error: Option<Value>,
+}
 
 /// How a transfer ended, as the transfer's `error` and the log say.
 struct Failure {
@@ -99,11 +108,19 @@ async fn expire_when_due(app: &Arc<App>) {
         match left {
             Some(left) if left <= 0 => match super::expire_idle(app).await {
                 Ok(freed) if freed > 0 => {}
-                _ => {
+                // The clock is not judged, so nothing is due until it is: wait for it to move.
+                Ok(_) if app.clock.judging().is_none() => {
                     tokio::select! {
-                        () = tokio::time::sleep(RECHECK) => {}
                         () = &mut woken => {}
+                        _ = moves.changed() => {}
                     }
+                }
+                // A preview was asked after since it was read, so its time is read again.
+                Ok(_) => {}
+                Err(_) if app.transfers.stopping() => return,
+                Err(refusal) => {
+                    tracing::error!(code = refusal.code.wire(), "Previews could not be expired");
+                    tokio::time::sleep(RETRY).await;
                 }
             },
             Some(left) => {
@@ -132,6 +149,19 @@ async fn run(app: &Arc<App>) {
         let woken = app.transfers.wake.notified();
         tokio::pin!(woken);
         woken.as_mut().enable();
+        if app.transfers.has_unsaved() {
+            // A transfer's end is not saved: nothing new is taken, and the save is tried again on the next wake.
+            tokio::select! {
+                () = &mut woken => {}
+                () = tokio::time::sleep(UNSAVED_RETRY) => {}
+            }
+            if let Some(unsaved) = app.transfers.take_unsaved()
+                && !save_end(app, &unsaved).await
+            {
+                app.transfers.keep_unsaved(unsaved);
+            }
+            continue;
+        }
         let next = if app.transfers.door().is_some() {
             app.db.read(store::next_queued).await
         } else {
@@ -425,7 +455,7 @@ async fn end_reading(
 ) -> std::result::Result<Option<Machine>, Failure> {
     let canceled = matches!(cut, Cut::Canceled);
     let text = if canceled {
-        "Canceled before it was confirmed. Nothing was saved."
+        CANCELED_UNREAD
     } else {
         "The server stopped before this transfer was previewed. Nothing was saved."
     };
@@ -611,6 +641,10 @@ async fn resolve(
             if !specs.is_empty() {
                 let types = pages(acting, "/types").await?;
                 let edge_types = pages(acting, "/edge-types").await?;
+                let listed: std::collections::HashSet<&str> = types
+                    .iter()
+                    .filter_map(|held| held.get("id").and_then(Value::as_str))
+                    .collect();
                 let registry = marfa_transfer::Registry::new(&types, edge_types);
                 let mut fields: std::collections::HashMap<String, Map<String, Value>> =
                     std::collections::HashMap::new();
@@ -618,7 +652,7 @@ async fn resolve(
                     .iter()
                     .filter_map(marfa_transfer::LinkSpec::field_target)
                 {
-                    if !fields.contains_key(name) {
+                    if listed.contains(name) && !fields.contains_key(name) {
                         let held = definition(acting, name).await?;
                         fields.insert(name.to_string(), marfa_transfer::type_fields(&held));
                     }
@@ -683,15 +717,20 @@ async fn resolve(
     Ok((target, options, links))
 }
 
-async fn save(app: &App, id: &str, sent: i64, report: &Value) -> Result<()> {
-    if app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
+/// Saves what a transfer has done. With `before_write`, false when a cancel was recorded, in which case nothing was saved and the write must not go out.
+async fn save(app: &App, id: &str, sent: i64, report: &Value, before_write: bool) -> Result<bool> {
+    if before_write && app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
         return Err(crate::db::io_refusal());
     }
     let (id, report, at) = (id.to_string(), report.clone(), app.clock.stamp());
     patiently(app, || {
         let (id, report, at) = (id.clone(), report.clone(), at.clone());
         app.db.write(Write::own(), move |tx| {
-            store::progress(tx, &id, sent, &report, &at)
+            if before_write {
+                store::mark_in_flight(tx, &id, sent, &report, &at)
+            } else {
+                store::progress(tx, &id, sent, &report, &at).map(|()| true)
+            }
         })
     })
     .await
@@ -704,23 +743,46 @@ async fn end(
     report: Option<Value>,
     error: Option<Value>,
 ) {
-    let ended = patiently(app, || {
-        let (id, report, error, at) = (
-            id.to_string(),
-            report.clone(),
-            error.clone(),
-            app.clock.stamp(),
-        );
-        app.db.write(Write::own(), move |tx| {
-            store::end(tx, &id, phase, &at, report.as_ref(), error.as_ref())
+    let unsaved = Unsaved {
+        id: id.to_string(),
+        phase,
+        report,
+        error,
+    };
+    if !save_end(app, &unsaved).await {
+        app.transfers.keep_unsaved(unsaved);
+    }
+}
+
+/// Saves a transfer's end. False when it could not be saved.
+async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
+    let saved = if app.faults.fail(FAIL_TRANSFER_END, None) {
+        Err(crate::db::io_refusal())
+    } else {
+        patiently(app, || {
+            let (id, report, error, at) = (
+                unsaved.id.clone(),
+                unsaved.report.clone(),
+                unsaved.error.clone(),
+                app.clock.stamp(),
+            );
+            let phase = unsaved.phase;
+            app.db.write(Write::own(), move |tx| {
+                store::end(tx, &id, phase, &at, report.as_ref(), error.as_ref())
+            })
         })
-    })
-    .await;
-    if let Err(refusal) = ended {
-        tracing::error!(
-            code = refusal.code.wire(),
-            "A transfer's end could not be saved"
-        );
+        .await
+    };
+    match saved {
+        Ok(()) => true,
+        Err(refusal) => {
+            tracing::error!(
+                code = refusal.code.wire(),
+                transfer = unsaved.id,
+                "A transfer's end could not be saved, so the runner takes no new work until it is"
+            );
+            false
+        }
     }
 }
 
@@ -821,13 +883,17 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         if writing {
             sent += 1;
             let marked = report_json(&machine.progress(), true, Some(LISTED));
-            if let Err(refusal) = save(app, id, sent, &marked).await {
-                tracing::error!(
-                    code = refusal.code.wire(),
-                    "A transfer's progress could not be saved before a write"
-                );
-                let failure = Failure::new("progress_not_saved", PROGRESS_NOT_SAVED);
-                return stopped_unsent(app, id, machine, &failure).await;
+            match save(app, id, sent, &marked, true).await {
+                Ok(true) => {}
+                Ok(false) => return stopped_by(app, id, machine, Cut::Canceled).await,
+                Err(refusal) => {
+                    tracing::error!(
+                        code = refusal.code.wire(),
+                        "A transfer's progress could not be saved before a write"
+                    );
+                    let failure = Failure::new("progress_not_saved", PROGRESS_NOT_SAVED);
+                    return stopped_unsent(app, id, machine, &failure).await;
+                }
             }
         }
         let answer = acting.door.send(caller, &request).await;
@@ -851,7 +917,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         }
         if writing && let Step::Send(_) = &step {
             let marked = report_json(&machine.progress(), true, Some(LISTED));
-            if let Err(refusal) = save(app, id, sent, &marked).await {
+            if let Err(refusal) = save(app, id, sent, &marked, false).await {
                 tracing::warn!(
                     code = refusal.code.wire(),
                     "A transfer's progress could not be saved after a write, and the next save carries it"

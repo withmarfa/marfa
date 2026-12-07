@@ -91,6 +91,10 @@ struct Held {
 
 type HeldMachines = Arc<Mutex<HashMap<String, Held>>>;
 
+fn holds(held: &HeldMachines, id: &str) -> bool {
+    held.lock().is_ok_and(|held| held.contains_key(id))
+}
+
 /// The report of a transfer that ends before it sends anything, built of the machine held for it.
 fn unsent_report(held: &HeldMachines, id: &str, message: &str) -> Value {
     let mut held = held.lock().ok();
@@ -107,6 +111,7 @@ pub struct Transfers {
     stopping: AtomicBool,
     running: watch::Sender<bool>,
     held: Arc<Mutex<HashMap<String, Held>>>,
+    unsaved: Mutex<Option<run::Unsaved>>,
     door: RwLock<Option<Arc<dyn Door>>>,
 }
 
@@ -124,6 +129,7 @@ impl Default for Transfers {
             stopping: AtomicBool::new(false),
             running: watch::Sender::new(false),
             held: Arc::new(Mutex::new(HashMap::new())),
+            unsaved: Mutex::new(None),
             door: RwLock::new(None),
         }
     }
@@ -175,6 +181,23 @@ impl Transfers {
             .ok()
             .and_then(|mut held| held.remove(id))
             .map(|held| held.machine)
+    }
+
+    fn has_unsaved(&self) -> bool {
+        self.unsaved.lock().is_ok_and(|unsaved| unsaved.is_some())
+    }
+
+    fn take_unsaved(&self) -> Option<run::Unsaved> {
+        self.unsaved
+            .lock()
+            .ok()
+            .and_then(|mut unsaved| unsaved.take())
+    }
+
+    fn keep_unsaved(&self, unsaved: run::Unsaved) {
+        if let Ok(mut held) = self.unsaved.lock() {
+            *held = Some(unsaved);
+        }
     }
 
     fn forget_held(&self, ids: &[String]) {
@@ -446,7 +469,10 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
-                    let message = if held.phase == store::QUEUED {
+                    let message = if held.phase == store::QUEUED
+                        && !held.confirmed
+                        && !holds(&machines, &asked)
+                    {
                         "Canceled before it started. Nothing was saved."
                     } else {
                         "Canceled before it was confirmed. Nothing was saved."

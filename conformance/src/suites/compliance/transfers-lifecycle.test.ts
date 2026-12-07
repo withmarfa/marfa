@@ -91,6 +91,43 @@ describe("a transfer the server stops on", () => {
     expect((await client.confirmTransfer(previewed.id)).status).toBe(409);
   });
 
+  it("ends a transfer canceled while it reads, and one canceled while it writes, as canceled when the server is killed before they end", async ({
+    signal,
+  }) => {
+    const askedWhile = async (
+      hold: string,
+      label: string,
+      confirm: boolean,
+    ): Promise<string> => {
+      await server.setFault(hold);
+      const made = await start(client, {
+        ...items(name(label)),
+        content: many(ROWS),
+        format: "csv",
+        confirm,
+      });
+      await server.waitForHold(hold, signal);
+      client.cancelTransfer(made.id).catch(() => undefined);
+      await new Promise((again) => setTimeout(again, 500));
+      await server.restart({ signal: "SIGKILL" });
+      client = clientOf(server);
+      return made.id;
+    };
+    const reading = await askedWhile(HOLD.claimed, "cancel-kill-read", false);
+    const writing = await askedWhile(
+      HOLD.betweenWrites,
+      "cancel-kill-write",
+      true,
+    );
+    const read = (await client.getTransfer(reading)).data;
+    expect(read.phase).toBe("canceled");
+    expect(read.report?.saved).toBe(false);
+    const wrote = (await client.getTransfer(writing)).data;
+    expect(wrote.phase).toBe("canceled");
+    expect(wrote.error).toBeUndefined();
+    expect(wrote.report?.stopped).toEqual(expect.any(String));
+  });
+
   it("is failed with server_stopped when the server stops while it writes, and what was saved stands", async ({
     signal,
   }) => {
@@ -250,6 +287,32 @@ describe("canceling a transfer", () => {
     expect(ended.error?.code).toBe("progress_not_saved");
     expect(ended.report?.stopped).toEqual(expect.any(String));
     expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+});
+
+describe("a transfer whose end cannot be saved", () => {
+  it("stays open, and no other transfer is taken until its end is saved", async ({
+    signal,
+  }) => {
+    await server.setFault("fail:transfer:end");
+    const first = await start(client, {
+      ...items(name("end")),
+      content: many(2),
+      format: "csv",
+      confirm: true,
+    });
+    await new Promise((again) => setTimeout(again, 1000));
+    expect((await client.getTransfer(first.id)).data.phase).toBe("writing");
+    const behind = await start(client, {
+      ...items(name("end")),
+      content: many(2),
+      format: "csv",
+    });
+    const ended = await settled(client, first.id, ["completed"], signal);
+    expect(ended.finished_at).toEqual(expect.any(String));
+    await settled(client, behind.id, ["previewed"], signal);
+    await client.cancelTransfer(behind.id);
+    await server.clearFault("fail:transfer:end");
   });
 });
 

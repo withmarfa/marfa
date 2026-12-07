@@ -251,13 +251,30 @@ pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     )?)
 }
 
-/// What the import has done so far, saved before a write is sent and after it is answered.
+/// What the import has done so far, saved after a write is answered.
 pub fn progress(tx: &Transaction<'_>, id: &str, sent: i64, report: &Value, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE transfers SET sent = ?2, report = ?3, touched_at = ?4 WHERE id = ?1",
     )?
     .execute(params![id, sent, report.to_string(), at])?;
     Ok(())
+}
+
+/// Marks a write as in flight, saving what the import has done so far. False when a cancel was recorded, so the write must not be sent.
+pub fn mark_in_flight(
+    tx: &Transaction<'_>,
+    id: &str,
+    sent: i64,
+    report: &Value,
+    at: &str,
+) -> Result<bool> {
+    let marked = tx
+        .prepare_cached(
+            "UPDATE transfers SET sent = ?2, report = ?3, touched_at = ?4 \
+             WHERE id = ?1 AND cancel_asked = 0",
+        )?
+        .execute(params![id, sent, report.to_string(), at])?;
+    Ok(marked > 0)
 }
 
 /// Ends a transfer, frees its file for the usual clean-up and drops the text it carried.
@@ -285,39 +302,55 @@ pub fn end(
     Ok(())
 }
 
-/// Ends what a stopped server left open, except a transfer that was only reading, which is queued again. Returns each id it ended.
+/// Ends what a stopped server left open. A transfer whose cancel was recorded ends canceled; one that was only reading and had no cancel is queued again. Returns each id it ended.
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
-        "SELECT id, phase, report FROM transfers WHERE phase IN ('writing', 'previewed') \
-         OR (phase = 'queued' AND confirmed = 1)",
+        "SELECT id, phase, report, cancel_asked FROM transfers \
+         WHERE phase IN ('writing', 'previewed', 'reading') OR (phase = 'queued' AND confirmed = 1)",
     )?;
-    let rows: Vec<(String, String, Option<String>)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+    let rows: Vec<(String, String, Option<String>, bool)> = statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
     let mut ended = Vec::new();
-    for (id, phase, report) in rows {
-        if phase == WRITING {
-            let mut report: Value = report
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_else(|| super::run::unsent_report(None, stopped));
-            if let Some(map) = report.as_object_mut()
-                && map.get("stopped").is_none_or(Value::is_null)
-            {
-                map.insert("stopped".into(), Value::String(stopped.into()));
-                map.insert("complete".into(), Value::Bool(false));
+    for (id, phase, report, canceled) in rows {
+        match (phase.as_str(), canceled) {
+            (READING, true) => {
+                let report = super::run::unsent_report(None, super::run::CANCELED_UNREAD);
+                end(tx, &id, CANCELED, at, Some(&report), None)?;
             }
-            let error = serde_json::json!({"code": "server_stopped", "message": stopped});
-            end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
-        } else {
-            end(tx, &id, EXPIRED, at, None, None)?;
+            (READING, false) => {
+                tx.execute("UPDATE transfers SET phase = 'queued' WHERE id = ?1", [&id])?;
+                continue;
+            }
+            (WRITING, canceled) => {
+                let reason = if canceled {
+                    super::run::CANCELED_TEXT
+                } else {
+                    stopped
+                };
+                let mut report: Value = report
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .unwrap_or_else(|| super::run::unsent_report(None, reason));
+                if let Some(map) = report.as_object_mut()
+                    && map.get("stopped").is_none_or(Value::is_null)
+                {
+                    map.insert("stopped".into(), Value::String(reason.into()));
+                    map.insert("complete".into(), Value::Bool(false));
+                }
+                if canceled {
+                    end(tx, &id, CANCELED, at, Some(&report), None)?;
+                } else {
+                    let error = serde_json::json!({"code": "server_stopped", "message": stopped});
+                    end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
+                }
+            }
+            _ => end(tx, &id, EXPIRED, at, None, None)?,
         }
         ended.push(id);
     }
-    tx.execute(
-        "UPDATE transfers SET phase = 'queued', cancel_asked = 0 WHERE phase = 'reading'",
-        [],
-    )?;
     Ok(ended)
 }
 
@@ -398,5 +431,67 @@ mod tests {
         assert_eq!(failed.0, FAILED);
         assert!(failed.1.contains("transfer_unreadable"));
         assert!(!end_unreadable(&tx, "missing", "later", &error).unwrap());
+    }
+
+    fn phase_of(tx: &Transaction<'_>, id: &str) -> (String, Option<String>, Option<String>) {
+        tx.query_row(
+            "SELECT phase, report, error FROM transfers WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    const REQUEST: &str = r#"{"file":{"kind":"content","text":"a"},"format":"csv","sheet":null,"encoding":null,"target":{"kind":"new_table","title":"t"},"map":{},"skip":[],"match_key":null,"match_id":null,"kinds":{},"clear":false,"date_formats":{},"time_zone":null,"links":[],"confirm":true}"#;
+
+    #[test]
+    fn a_write_is_not_marked_in_flight_once_a_cancel_is_recorded() {
+        let mut conn = database();
+        row(&conn, "w", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        let report = serde_json::json!({"created": 1});
+        assert!(mark_in_flight(&tx, "w", 1, &report, "t1").unwrap());
+        assert!(ask_cancel(&tx, "w").unwrap());
+        assert!(!mark_in_flight(&tx, "w", 2, &serde_json::json!({"created": 2}), "t2").unwrap());
+        let sent: i64 = tx
+            .query_row("SELECT sent FROM transfers WHERE id = 'w'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn a_cancel_asked_while_reading_or_writing_survives_a_restart() {
+        let mut conn = database();
+        row(&conn, "read-canceled", "reading", REQUEST);
+        row(&conn, "read-plain", "reading", REQUEST);
+        row(&conn, "write-canceled", "writing", REQUEST);
+        row(&conn, "write-plain", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "UPDATE transfers SET report = '{\"created\":3}' WHERE id LIKE 'write-%'",
+            [],
+        )
+        .unwrap();
+        ask_cancel(&tx, "read-canceled").unwrap();
+        ask_cancel(&tx, "write-canceled").unwrap();
+
+        let mut ended = recover(&tx, "later", "stopped").unwrap();
+        ended.sort();
+        assert_eq!(ended, ["read-canceled", "write-canceled", "write-plain"]);
+
+        let (phase, report, error) = phase_of(&tx, "read-canceled");
+        assert_eq!(phase, CANCELED);
+        assert!(report.unwrap().contains("Nothing was saved"));
+        assert!(error.is_none());
+        assert_eq!(phase_of(&tx, "read-plain").0, QUEUED);
+        let (phase, report, error) = phase_of(&tx, "write-canceled");
+        assert_eq!(phase, CANCELED);
+        assert!(report.unwrap().contains("\"created\":3"));
+        assert!(error.is_none());
+        let (phase, _, error) = phase_of(&tx, "write-plain");
+        assert_eq!(phase, FAILED);
+        assert!(error.unwrap().contains("server_stopped"));
     }
 }
