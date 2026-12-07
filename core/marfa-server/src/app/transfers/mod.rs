@@ -589,15 +589,13 @@ pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
             .await?;
         return decided;
     }
-    let answer = app
-        .db
+    app.db
         .read(move |tx| {
             let at = clock.stamp();
             let (answer, _) = judge_file(tx, &caller, &id, &at)?;
             Ok(answer)
         })
-        .await?;
-    answer
+        .await?
 }
 
 fn judge_file(
