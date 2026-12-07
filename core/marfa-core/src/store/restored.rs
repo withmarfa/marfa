@@ -9,55 +9,22 @@ use crate::model::{Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
 use crate::wire::EventPayload;
 use rusqlite::{Connection, OptionalExtension, params};
 
-const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
-
 /// `device/receipt-shown-kept`.
-pub(crate) const SHOWN_KEPT_MILLIS: i64 = 30 * DAY_MILLIS;
+const SHOWN_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-/// `device/receipt-span-unsaid`: the server's own default.
-const UNSAID_LOG_DAYS: u64 = 30;
-
-/// The earliest `answered_at` a receipt an event or a read has shown, and one none has, is kept from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Floors {
-    pub(crate) shown: i64,
-    pub(crate) unshown: i64,
+/// The earliest `answered_at` a receipt an event or a read has shown is kept from; one none has shown is kept however old (`device/receipt-unshown-kept`).
+pub(crate) fn shown_floor(now: i64) -> i64 {
+    now.saturating_sub(SHOWN_KEPT_MILLIS)
 }
 
-impl Floors {
-    pub(crate) fn now(conn: &Connection) -> Result<Self, CoreError> {
-        Self::at(conn, now_millis())
-    }
-
-    /// `device/receipt-unshown-kept` and `device/receipt-unshown-unlimited`.
-    pub(crate) fn at(conn: &Connection, now: i64) -> Result<Self, CoreError> {
-        let shown = now.saturating_sub(SHOWN_KEPT_MILLIS);
-        let unshown = match super::event_log_days(conn)?.unwrap_or(UNSAID_LOG_DAYS) {
-            0 => i64::MIN,
-            days => {
-                let span = i64::try_from(days)
-                    .unwrap_or(i64::MAX)
-                    .saturating_add(1)
-                    .saturating_mul(DAY_MILLIS);
-                now.saturating_sub(span.max(SHOWN_KEPT_MILLIS))
-            }
-        };
-        Ok(Self { shown, unshown })
-    }
+/// Whether a receipt of `table` is kept, against [`shown_floor`] bound at `?{shown}`.
+pub(crate) fn kept(table: &str, shown: usize) -> String {
+    format!("({table}.seen = 0 OR {table}.answered_at >= ?{shown})")
 }
 
-/// Whether a receipt of `table` is kept, against [`Floors::shown`] bound at `?{shown}` and [`Floors::unshown`] at `?{unshown}`.
-pub(crate) fn kept(table: &str, shown: usize, unshown: usize) -> String {
-    format!(
-        "({table}.answered_at >= ?{shown} OR ({table}.seen = 0 AND {table}.answered_at >= ?{unshown}))"
-    )
-}
-
-/// What [`kept`] lets go, with the same parameters, written so each side can use an index.
-pub(crate) fn not_kept(table: &str, shown: usize, unshown: usize) -> String {
-    format!(
-        "({table}.answered_at < ?{unshown} OR ({table}.seen = 1 AND {table}.answered_at < ?{shown}))"
-    )
+/// What [`kept`] lets go, with the same parameter.
+pub(crate) fn not_kept(table: &str, shown: usize) -> String {
+    format!("({table}.seen = 1 AND {table}.answered_at < ?{shown})")
 }
 
 /// What a write was made from (`device/receipt-keeps-base`).
@@ -345,12 +312,11 @@ pub(crate) fn receipt_fingerprint(
 }
 
 fn let_go_of_old(conn: &Connection, now: i64) -> Result<(), CoreError> {
-    let floors = Floors::at(conn, now)?;
     conn.prepare_cached(&format!(
         "DELETE FROM answer_receipts WHERE {}",
-        not_kept("answer_receipts", 1, 2)
+        not_kept("answer_receipts", 1)
     ))?
-    .execute([floors.shown, floors.unshown])?;
+    .execute([shown_floor(now)])?;
     Ok(())
 }
 
@@ -657,29 +623,27 @@ pub(crate) fn answer_of(
 
 /// This device's kept answered writes to an item, earliest first, shown by an event or not.
 pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>, CoreError> {
-    let floors = Floors::now(conn)?;
     receipts_where(
         conn,
         &format!(
             "WHERE subject = 'item' AND id = ?1 AND removal = 0 AND {}
               ORDER BY answered_at, write_id",
-            kept("answer_receipts", 2, 3)
+            kept("answer_receipts", 2)
         ),
-        params![id, floors.shown, floors.unshown],
+        params![id, shown_floor(now_millis())],
     )
 }
 
 /// The latest kept receipt of this device's creates and updates of an edge.
 pub(crate) fn edge_answer(conn: &Connection, id: &str) -> Result<Option<Receipt>, CoreError> {
-    let floors = Floors::now(conn)?;
     Ok(receipts_where(
         conn,
         &format!(
             "WHERE subject = 'edge' AND id = ?1 AND removal = 0 AND {}
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
-            kept("answer_receipts", 2, 3)
+            kept("answer_receipts", 2)
         ),
-        params![id, floors.shown, floors.unshown],
+        params![id, shown_floor(now_millis())],
     )?
     .pop())
 }
@@ -687,21 +651,20 @@ pub(crate) fn edge_answer(conn: &Connection, id: &str) -> Result<Option<Receipt>
 pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(
         conn,
-        "WHERE seen = 0 AND answered_at >= ?1 AND answered_at < ?2 ORDER BY answered_at",
-        [Floors::now(conn)?.unshown, before],
+        "WHERE seen = 0 AND answered_at < ?1 ORDER BY answered_at",
+        [before],
     )
 }
 
 pub(crate) fn removal_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
-    let floors = Floors::now(conn)?;
     let mut named: HashSet<(Subject, String)> = HashSet::new();
     Ok(receipts_where(
         conn,
         &format!(
             "WHERE removal = 1 AND {} ORDER BY answered_at DESC",
-            kept("answer_receipts", 1, 2)
+            kept("answer_receipts", 1)
         ),
-        [floors.shown, floors.unshown],
+        [shown_floor(now_millis())],
     )?
     .into_iter()
     .filter(|receipt| named.insert((receipt.subject, receipt.id.clone())))
@@ -859,14 +822,13 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
         return Ok(());
     }
     super::meta_set(conn, META_HELD_AT, &now_millis().to_string())?;
-    let floors = Floors::now(conn)?;
     let trashed = conn
         .prepare_cached(&format!(
             "SELECT 1 FROM answer_receipts
               WHERE subject = 'item' AND removal = 1 AND {} LIMIT 1",
-            kept("answer_receipts", 1, 2)
+            kept("answer_receipts", 1)
         ))?
-        .query_row([floors.shown, floors.unshown], |_| Ok(()))
+        .query_row([shown_floor(now_millis())], |_| Ok(()))
         .optional()?;
     if trashed.is_none() {
         return Ok(());
@@ -921,15 +883,14 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     let taken_at = super::meta_get(conn, META_HELD_AT)?
         .and_then(|at| at.parse::<i64>().ok())
         .unwrap_or(i64::MAX);
-    let floors = Floors::now(conn)?;
     let receipt = receipts_where(
         conn,
         &format!(
             "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND {}
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
-            kept("answer_receipts", 2, 3)
+            kept("answer_receipts", 2)
         ),
-        params![id, floors.shown, floors.unshown],
+        params![id, shown_floor(now_millis())],
     )?
     .pop();
     let whole = if alone {
@@ -1090,7 +1051,6 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
 
 /// Whether this device answered or waits on a write to the item's content, tags, state or extensions: of a read-only item, only these are kept (`device/restored-kept`).
 pub(crate) fn written_here(conn: &Connection, id: &str) -> Result<bool, CoreError> {
-    let floors = Floors::now(conn)?;
     Ok(conn
         .prepare_cached(&format!(
             "SELECT EXISTS (SELECT 1 FROM answer_receipts
@@ -1099,11 +1059,9 @@ pub(crate) fn written_here(conn: &Connection, id: &str) -> Result<bool, CoreErro
                              WHERE item_id = ?1 AND (verdict IS NULL OR verdict IN ('blocked', 'dead'))
                                AND kind NOT IN ('create_edge', 'update_edge', 'delete_edge',
                                                 'write_rows', 'undo_rows'))",
-            kept("answer_receipts", 2, 3)
+            kept("answer_receipts", 2)
         ))?
-        .query_row(params![id, floors.shown, floors.unshown], |row| {
-            row.get(0)
-        })?)
+        .query_row(params![id, shown_floor(now_millis())], |row| row.get(0))?)
 }
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.
@@ -1124,7 +1082,6 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
 /// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill in place replaces it.
 pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
-    let floors = Floors::now(conn)?;
     let last: Vec<(String, i64, String)> = conn
         .prepare_cached(&format!(
             "SELECT id, version, fingerprint FROM (
@@ -1134,9 +1091,11 @@ pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
                 WHERE subject = 'item' AND removal = 0 AND {}
                   AND version IS NOT NULL AND fingerprint IS NOT NULL)
               WHERE n = 1",
-            kept("answer_receipts", 1, 2)
+            kept("answer_receipts", 1)
         ))?
-        .query_map([floors.shown, floors.unshown], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .query_map([shown_floor(now_millis())], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
         .collect::<Result<_, _>>()?;
     let mut ids = Vec::new();
     for (id, version, print) in last {
@@ -1610,42 +1569,38 @@ mod tests {
         assert!(store::edge_by_id(&conn, "made").unwrap().is_some());
     }
 
+    const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
     fn kept_count(conn: &Connection) -> i64 {
         conn.query_row("SELECT count(*) FROM answer_receipts", [], |row| row.get(0))
             .unwrap()
     }
 
-    /// Keeps an update of `id` answered `age` ago, shown or not, then keeps a fresh one, which lets go of what has aged out.
-    fn aged(conn: &Connection, id: &str, age: i64, seen: bool) {
-        let update = queued(conn, WriteKind::UpdateItem, id, Some(1));
-        let answer = format!(r#"{{"item":{{"id":"{id}","version":2}}}}"#);
-        keep_receipt(conn, &update, Some(&answer)).unwrap();
+    /// Keeps an update of `a` and a delete of `b`, both answered `age` ago and shown or not.
+    fn aged_pair(conn: &Connection, age: i64, seen: bool) {
+        let update = queued(conn, WriteKind::UpdateItem, "a", Some(1));
+        keep_receipt(conn, &update, Some(r#"{"item":{"id":"a","version":2}}"#)).unwrap();
+        let delete = queued(conn, WriteKind::DeleteItem, "b", Some(4));
+        keep_receipt(conn, &delete, None).unwrap();
         conn.execute(
-            "UPDATE answer_receipts SET answered_at = ?1, seen = ?2 WHERE id = ?3",
-            params![now_millis() - age, seen, id],
+            "UPDATE answer_receipts SET answered_at = ?1, seen = ?2",
+            params![now_millis() - age, seen],
         )
         .unwrap();
     }
 
-    fn let_go(conn: &Connection) {
-        let_go_of_old(conn, now_millis()).unwrap();
+    fn keep_next(conn: &Connection) {
+        let next = queued(conn, WriteKind::UpdateItem, "c", Some(1));
+        keep_receipt(conn, &next, Some(r#"{"item":{"id":"c","version":2}}"#)).unwrap();
     }
 
     #[test]
-    fn a_receipt_older_than_its_span_is_neither_read_nor_kept() {
+    fn a_shown_receipt_older_than_thirty_days_is_neither_read_nor_kept() {
         let conn = testing::conn();
-        let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
-        keep_receipt(&conn, &update, Some(r#"{"item":{"id":"a","version":2}}"#)).unwrap();
-        let delete = queued(&conn, WriteKind::DeleteItem, "b", Some(4));
-        keep_receipt(&conn, &delete, None).unwrap();
-        let old = now_millis() - 31 * DAY_MILLIS - 1;
-        conn.execute("UPDATE answer_receipts SET answered_at = ?1", [old])
-            .unwrap();
-        assert_eq!(unseen(&conn), vec![]);
+        aged_pair(&conn, 30 * DAY_MILLIS + 60_000, true);
+        assert!(item_receipts(&conn, "a").unwrap().is_empty());
         assert!(removal_receipts(&conn).unwrap().is_empty());
-
-        let next = queued(&conn, WriteKind::UpdateItem, "c", Some(1));
-        keep_receipt(&conn, &next, Some(r#"{"item":{"id":"c","version":2}}"#)).unwrap();
+        keep_next(&conn);
         assert_eq!(
             kept_count(&conn),
             1,
@@ -1654,60 +1609,23 @@ mod tests {
     }
 
     #[test]
-    fn with_no_word_from_the_server_an_unshown_receipt_is_kept_a_day_past_thirty() {
+    fn an_unshown_receipt_is_kept_and_read_however_old() {
         let conn = testing::conn();
-        aged(&conn, "unshown", 30 * DAY_MILLIS + 60_000, false);
-        aged(&conn, "shown", 30 * DAY_MILLIS + 60_000, true);
-        let_go(&conn);
-        assert_eq!(unseen(&conn), vec![("unshown".into(), Some(2), false)]);
-        assert_eq!(item_receipts(&conn, "unshown").unwrap().len(), 1);
-        assert!(
-            item_receipts(&conn, "shown").unwrap().is_empty(),
-            "a shown receipt past thirty days was still read"
+        aged_pair(&conn, 3_650 * DAY_MILLIS, false);
+        keep_next(&conn);
+        let mut unseen = unseen(&conn);
+        unseen.sort();
+        assert_eq!(
+            unseen,
+            vec![
+                ("a".into(), Some(2), false),
+                ("b".into(), Some(4), true),
+                ("c".into(), Some(2), false),
+            ]
         );
-        assert_eq!(kept_count(&conn), 1);
-
-        aged(&conn, "past", 31 * DAY_MILLIS + 60_000, false);
-        let_go(&conn);
-        assert!(item_receipts(&conn, "past").unwrap().is_empty());
-        assert_eq!(kept_count(&conn), 1);
-    }
-
-    #[test]
-    fn an_unshown_receipt_is_kept_as_long_as_the_server_says_its_log_keeps_events() {
-        let conn = testing::conn();
-        store::note_event_log_days(&conn, Some(90)).unwrap();
-        aged(&conn, "sixty", 60 * DAY_MILLIS, false);
-        aged(&conn, "shown", 31 * DAY_MILLIS, true);
-        aged(&conn, "past", 91 * DAY_MILLIS + 60_000, false);
-        let_go(&conn);
-        assert_eq!(unseen(&conn), vec![("sixty".into(), Some(2), false)]);
-        assert!(item_receipts(&conn, "shown").unwrap().is_empty());
-        assert_eq!(kept_count(&conn), 1);
-        // The witness: at the default span the same receipt is let go.
-        store::note_event_log_days(&conn, None).unwrap();
-        let_go(&conn);
-        assert_eq!(kept_count(&conn), 0);
-    }
-
-    #[test]
-    fn an_unshown_receipt_is_kept_without_limit_where_the_log_keeps_every_event() {
-        let conn = testing::conn();
-        store::note_event_log_days(&conn, Some(0)).unwrap();
-        aged(&conn, "old", 3_650 * DAY_MILLIS, false);
-        aged(&conn, "shown", 31 * DAY_MILLIS, true);
-        let_go(&conn);
-        assert_eq!(unseen(&conn), vec![("old".into(), Some(2), false)]);
-        assert_eq!(kept_count(&conn), 1);
-    }
-
-    #[test]
-    fn a_short_log_keeps_an_unshown_receipt_no_shorter_than_a_shown_one() {
-        let conn = testing::conn();
-        store::note_event_log_days(&conn, Some(1)).unwrap();
-        aged(&conn, "unshown", 29 * DAY_MILLIS, false);
-        let_go(&conn);
-        assert_eq!(unseen(&conn), vec![("unshown".into(), Some(2), false)]);
+        assert_eq!(item_receipts(&conn, "a").unwrap().len(), 1);
+        assert_eq!(removal_receipts(&conn).unwrap().len(), 1);
+        assert_eq!(kept_count(&conn), 3);
     }
 
     #[test]
@@ -1803,16 +1721,15 @@ pub(crate) fn own_state_change(
     conn: &Connection,
     id: &str,
 ) -> Result<Option<(ItemState, String)>, CoreError> {
-    let floors = Floors::now(conn)?;
     let found: Option<(String, Option<String>, Option<String>)> = conn
         .prepare_cached(&format!(
             "SELECT kind, body, updated_at FROM answer_receipts
               WHERE subject = 'item' AND id = ?1 AND removal = 0 AND {}
                 AND kind IN ('restore_item', 'transition_item')
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
-            kept("answer_receipts", 2, 3)
+            kept("answer_receipts", 2)
         ))?
-        .query_row(params![id, floors.shown, floors.unshown], |row| {
+        .query_row(params![id, shown_floor(now_millis())], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .optional()?;
