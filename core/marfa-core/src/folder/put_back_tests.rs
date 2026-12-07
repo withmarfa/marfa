@@ -349,6 +349,80 @@ fn a_put_back_stopped_before_its_binding_is_bound_by_the_next_pass_on_its_kept_b
     drop(moved.dir);
 }
 
+/// A put-back cut off before its binding, then written again as a new file at its path before the next pass.
+fn stopped_put_back_rewritten() -> (Moved, std::fs::Metadata) {
+    use std::os::unix::fs::MetadataExt;
+    let moved = text_moved_out();
+    program_writes(&moved.root, b"the program's line\n");
+    {
+        let _stop = crate::fault::fail_on_this_thread("crash-after-put-back");
+        let stopped =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| moved.folder.scan()));
+        assert!(stopped.is_err(), "it did not stop");
+    }
+    let path = moved.root.join(TEXT);
+    let put_back = std::fs::metadata(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let rewritten = std::fs::metadata(&path).unwrap();
+    assert_ne!(put_back.ino(), rewritten.ino(), "the file kept its inode");
+    (moved, rewritten)
+}
+
+fn held_unsent(folder: &Folder, root: &Path, item_id: &str) {
+    assert!(
+        updates(folder, item_id).is_empty(),
+        "a put-back the folder cannot prove was sent: {:?}",
+        updates(folder, item_id)
+    );
+    let bound = state::bound_at(&folder.core.conn().unwrap(), TEXT)
+        .unwrap()
+        .unwrap();
+    assert!(bound.unproven(), "{bound:?}");
+    assert!(
+        std::fs::read_to_string(root.join(TEXT))
+            .unwrap()
+            .contains("the program's line")
+    );
+    assert!(
+        state::retained(&folder.core.conn().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_put_back_stopped_before_its_binding_and_written_again_as_a_new_file_is_held_not_sent_on_the_pull()
+ {
+    let (moved, _) = stopped_put_back_rewritten();
+    drop(moved.folder);
+
+    let folder = Folder::open(&moved.root, None).unwrap();
+    folder.scan().unwrap();
+
+    held_unsent(&folder, &moved.root, &moved.item_id);
+    drop(moved.dir);
+}
+
+#[test]
+fn a_new_file_on_the_put_backs_device_and_inode_with_another_birth_time_is_held_not_bound_as_it() {
+    use std::os::unix::fs::MetadataExt;
+    let (moved, rewritten) = stopped_put_back_rewritten();
+    drop(moved.folder);
+    let folder = Folder::open(&moved.root, None).unwrap();
+    // As a new file that took the freed inode of the put-back would show.
+    let mut row = retained_row(&folder);
+    row.retained.read.device = rewritten.dev();
+    row.retained.read.inode = rewritten.ino();
+    state::set_retained(&folder.core.conn().unwrap(), &row).unwrap();
+
+    folder.scan().unwrap();
+
+    held_unsent(&folder, &moved.root, &moved.item_id);
+    drop(moved.dir);
+}
+
 #[test]
 fn a_file_moved_out_by_a_pull_stopped_after_the_swap_keeps_its_base_once_settled() {
     let (dir, folder) = answered_notes_in(serde_json::json!({ "query": {} }), &[TEXT]);

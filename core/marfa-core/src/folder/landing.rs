@@ -349,6 +349,8 @@ pub(crate) struct Object {
     pub(crate) modified: Option<(u64, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) born: Option<u128>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +395,7 @@ impl Held {
             length: None,
             modified: None,
             hash: Some(crate::folder::state::hash(&self.bytes)),
+            born: super::identity::born(&self.metadata),
         }
     }
 
@@ -499,6 +502,7 @@ fn written_object(written: &Metadata) -> Object {
         length: Some(written.len()),
         modified: written.modified().ok().and_then(modified),
         hash: None,
+        born: super::identity::born(written),
     }
 }
 
@@ -644,6 +648,7 @@ fn let_go(
             length: Some(metadata.len()),
             modified: metadata.modified().ok().and_then(modified),
             hash: displacement.read.hash.clone(),
+            born: super::identity::born(&metadata),
         },
         changed: changed_at(&metadata),
         since: seconds(crate::clock::system_time()),

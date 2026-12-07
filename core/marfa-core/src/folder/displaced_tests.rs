@@ -12,6 +12,7 @@ fn object_of(path: &Path) -> Object {
         length: None,
         modified: None,
         hash: Some(state::hash(&std::fs::read(path).unwrap())),
+        born: identity::born(&metadata),
     }
 }
 

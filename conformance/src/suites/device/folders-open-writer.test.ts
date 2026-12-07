@@ -5,7 +5,10 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  rmSync,
+  statSync,
   utimesSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -495,6 +498,41 @@ describe("a file a program holds open for writing", () => {
       expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
     },
   );
+
+  it("holds what a program wrote to a .txt note it moved back and then found as a new file after a stop, and keeps it as a copy rather than send it on the pull's version", async () => {
+    const { harness, door, noteId, editElsewhere } =
+      await textNoteEditedElsewhere("folder-open-writer-text-rewritten");
+    const before = sentUpdates(harness).length;
+    holdOpen(harness, "Note.txt");
+    editElsewhere("their edit\n");
+    await pullAside(harness);
+    write("the program's line\n");
+    close();
+    await expect(
+      withFault("crash-after-put-back=Note.txt", () => harness.folder.push()),
+    ).rejects.toThrow(/could not be run/);
+    const path = join(harness.dir, "Note.txt");
+    const putBack = statSync(path).ino;
+    const bytes = readFileSync(path);
+    expect(bytes.toString()).toBe("as read\nthe program's line\n");
+    // Saved again as a new file, as an editor's safe save does, before the next pass.
+    rmSync(path);
+    writeFileSync(path, bytes);
+    expect(statSync(path).ino).not.toBe(putBack);
+
+    await push(harness);
+    await push(harness);
+
+    expect(
+      sentUpdates(harness)
+        .slice(before)
+        .map((update) => update.body.version),
+      "the file at the path was sent as an edit of version 2, replacing the other machine's edit",
+    ).not.toContain(2);
+    expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+    // The witness: the program's text reached the server, in the copy.
+    expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+  });
 
   it("holds what a program wrote to a .txt note set aside under a record an earlier release kept with no base, and keeps it as a copy", async () => {
     const { harness, door, noteId, editElsewhere } =

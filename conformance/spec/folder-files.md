@@ -1376,6 +1376,14 @@ If a program wrote to a file item that a device moved out to a name of the form 
 
 **Tests:** `device/folders-open-writer.test.ts › keeps what a program wrote to a file item it set aside as a conflicted copy, where another machine changed its bytes meanwhile`.
 
+### `folder-files/write-retained-put-back-unproven`
+
+If a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` leaves that name before the device records moving it back, as a stop after the move leaves it, and the path it came from holds a file the device cannot prove is either the kept file or the file the device wrote there, then a device MUST hold the file at the path as `folder-files/unproven-held` holds a file whose base is unproven.
+
+**Reason:** a file saved again in place of the one moved back, as an editor's safe save does, or a new file that takes the freed inode, may hold what the program wrote, and sending it on the version the pull wrote would replace another writer's edit. The device proves the file by its device, inode and birth time together, because an inode is reused once its file is deleted.
+
+**Tests:** `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note it moved back and then found as a new file after a stop, and keeps it as a copy rather than send it on the pull's version`.
+
 ### `folder-files/write-retained-put-back-no-base`
 
 If a device moves a `.txt` note or a file item back from a name of the form `.marfa-kept-<id>.tmp` under a record that holds no version the file was moved out at, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.

@@ -182,10 +182,9 @@ fn settle_retained_row(
             Ok(RowSettled::Beside(joined(&row.dir, &at.to_string_lossy())))
         }
         landing::Settled::Gone => {
-            if finish_put_back(conn, row, dir, &retained)? {
+            if settle_vanished(conn, row, dir, &retained)? {
                 return Ok(RowSettled::Back);
             }
-            state::clear_retained(conn, &retained.id)?;
             Ok(RowSettled::Gone)
         }
     }
@@ -219,34 +218,70 @@ fn bind_put_back(
     Ok(())
 }
 
-/// Binds a put-back a stop cut off after the kept file reached its path: the path then holds the file the row set aside.
-fn finish_put_back(
+// A row whose kept file left its name, as a stop between a put-back and its binding leaves it. Answers whether the path's binding changed.
+fn settle_vanished(
     conn: &rusqlite::Connection,
     row: &state::Retained,
     dir: &Directory,
     retained: &landing::Retained,
 ) -> Result<bool> {
-    if retained.ours.is_none() {
-        return Ok(false);
+    let path = joined(&row.dir, &retained.target);
+    let metadata = match retained
+        .ours
+        .as_ref()
+        .map(|ours| at_target(dir, retained, ours))
+    {
+        Some(At::PutBack(file, metadata)) => {
+            bind_put_back(conn, row, &path, &file, &metadata)?;
+            return Ok(true);
+        }
+        Some(At::Other(metadata)) => metadata,
+        Some(At::Ours | At::Nothing) | None => {
+            state::clear_retained(conn, &retained.id)?;
+            return Ok(false);
+        }
+    };
+    // folder-files/write-retained-put-back-unproven: the move-out base goes only with a file proven to be the put-back.
+    let tx = conn.unchecked_transaction()?;
+    if let Some(mut bound) = state::bound_at(&tx, &path)? {
+        bound.identity = identity::of(&metadata).map(|found| found.key());
+        bound.content_hash = state::UNTAKEN.into();
+        bound.held = Some(super::judge::unproven_hold());
+        state::bind(&tx, &bound)?;
     }
-    let target = Path::new(&retained.target);
-    let Ok(file) = dir.open_file(target, OFlags::RDONLY, Mode::empty()) else {
-        return Ok(false);
+    state::forget_stat(&tx, &path)?;
+    state::clear_retained(&tx, &retained.id)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+enum At {
+    PutBack(std::fs::File, std::fs::Metadata),
+    Ours,
+    Other(std::fs::Metadata),
+    Nothing,
+}
+
+fn at_target(dir: &Directory, retained: &landing::Retained, ours: &landing::Object) -> At {
+    let Ok(file) = dir.open_file(Path::new(&retained.target), OFlags::RDONLY, Mode::empty()) else {
+        return At::Nothing;
     };
     let Ok(metadata) = file.metadata() else {
-        return Ok(false);
+        return At::Nothing;
     };
-    if landing::identity(&metadata) != (retained.read.device, retained.read.inode) {
-        return Ok(false);
+    // A new file can land on a freed inode, so the birth time must match too.
+    let is = |object: &landing::Object| {
+        landing::identity(&metadata) == (object.device, object.inode)
+            && object.born.is_some()
+            && identity::born(&metadata) == object.born
+    };
+    if is(&retained.read) {
+        At::PutBack(file, metadata)
+    } else if is(ours) {
+        At::Ours
+    } else {
+        At::Other(metadata)
     }
-    bind_put_back(
-        conn,
-        row,
-        &joined(&row.dir, &retained.target),
-        &file,
-        &metadata,
-    )?;
-    Ok(true)
 }
 
 /// What a file moved back holds: its bytes' hash, and its version line where it is a document that carries one.
@@ -631,10 +666,8 @@ impl Folder {
                 ) =>
             {
                 let remounted = remounted_retained(row, &dir, device(&self.root_dir));
-                if finish_put_back(conn, row, &dir, &remounted)? {
+                if settle_vanished(conn, row, &dir, &remounted)? {
                     self.forget_inventory();
-                } else {
-                    state::clear_retained(conn, &retained.id)?;
                 }
                 Ok(None)
             }
