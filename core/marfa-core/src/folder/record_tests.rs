@@ -322,32 +322,25 @@ fn an_upgraded_note_with_no_version_line_is_seeded_where_it_shows_the_copy() {
 }
 
 #[test]
-fn an_upgraded_note_read_at_a_version_is_seeded_on_it_only_where_its_fingerprint_is_known() {
-    for moved in [false, true] {
-        let (_dir, folder, item_id) = pulled_note();
-        let at_2 = fingerprint(&folder, &item_id);
-        folder
-            .core
-            .conn()
-            .unwrap()
-            .execute("UPDATE folder_files SET content_hash = 'read@2'", [])
-            .unwrap();
-        unseeded(&folder);
-        if moved {
-            changed_elsewhere(&folder, &item_id, "from c\n");
-        }
+fn an_upgraded_note_an_older_release_marked_read_at_a_version_is_seeded_from_the_copy_alone() {
+    let (_dir, folder, item_id) = pulled_note();
+    let at_2 = fingerprint(&folder, &item_id);
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("UPDATE folder_files SET content_hash = 'read@1'", [])
+        .unwrap();
+    unseeded(&folder);
 
-        folder.seed_unseeded().unwrap();
-        let seeded = bound(&folder, "a.md").bases;
-        if moved {
-            assert!(seeded.held.is_empty(), "{seeded:?}");
-            continue;
-        }
-        let Mapped::Identified(generation) = seeded.for_line(2) else {
-            panic!("{seeded:?}");
-        };
-        assert_eq!((generation.version, &generation.fingerprint), (2, &at_2));
-    }
+    folder.seed_unseeded().unwrap();
+    let seeded = bound(&folder, "a.md").bases;
+    assert_eq!(seeded.for_line(1), Mapped::Unknown, "{seeded:?}");
+    // The witness: the copy's own version is seeded.
+    let Mapped::Identified(generation) = seeded.for_line(2) else {
+        panic!("{seeded:?}");
+    };
+    assert_eq!((generation.version, &generation.fingerprint), (2, &at_2));
 }
 
 #[test]

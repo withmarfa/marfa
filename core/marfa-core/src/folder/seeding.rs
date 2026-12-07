@@ -42,30 +42,16 @@ impl Folder {
     ) -> Result<Bases> {
         let mut bases = Bases::fresh();
         let document = carries_frontmatter(Path::new(&bound.path));
-        let (held, read, waits) = {
+        let (held, waits) = {
             let conn = self.core.conn()?;
             let held = crate::store::item_by_id(&conn, &bound.item_id)?;
-            let read = match state::untaken_read_version(&bound.content_hash) {
-                Some(read) => Some((read, bases::print_at(&conn, &bound.item_id, read)?)),
-                None => None,
-            };
             let waits = match &held {
                 Some(held) => crate::store::item_waits(&conn, &held.id)?,
                 None => false,
             };
-            (held, read, waits)
+            (held, waits)
         };
-        if let Some((read, print)) = read {
-            if print.is_some() {
-                bases.add_written(
-                    Generation {
-                        read_back: true,
-                        ..Generation::written(read, print, document.then_some(read))
-                    },
-                    Since::Nothing,
-                );
-            }
-        } else if let Some(held) = &held
+        if let Some(held) = &held
             && !waits
         {
             let print = bases::print_at(&*self.core.conn()?, &held.id, held.version)?;

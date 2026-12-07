@@ -501,6 +501,13 @@ stays because that thing is what it checks.
   owner discards it, where its record %s" and "lists through a binding a file
   kept under a record it cannot read, and discards it only %s as set aside"
   also use an unreadable record. No operation or fault produces one.
+- In the same file, "holds what a program wrote to a .txt note set aside under
+  a record an earlier release kept with no base, and keeps it as a copy" and
+  "sends what a program wrote to a document set aside under a record an
+  earlier release kept with no base as an edit of the version its line names"
+  remove the base a folder's store keeps with a kept file, as a store an
+  earlier release wrote holds none. This release keeps a base with every kept
+  file, so no operation makes such a record.
 - `compliance/mcp-sign-in-acts.test.ts`, "refuses a confirmation once a new
   approval added a destination since the preview, with a new preview", adds a
   redirect URI to an app's stored registration while the server runs. Only a

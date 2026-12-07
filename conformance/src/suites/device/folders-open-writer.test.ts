@@ -3,8 +3,12 @@ import {
   chmodSync,
   closeSync,
   openSync,
+  readFileSync,
   readdirSync,
+  renameSync,
+  statSync,
   utimesSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -13,7 +17,13 @@ import { copyLiveReplay } from "../../device/marfa-answers.js";
 import type { PushReport } from "../../device/cli-adapter.js";
 import type { FolderDoor } from "../../device/folder-door.js";
 import { openBindingFolder } from "./binding-folders.shared.js";
-import { folderHarness, type FolderHarness } from "./harness.js";
+import {
+  acceptUploads,
+  folderHarness,
+  hashOf,
+  scriptBlob,
+  type FolderHarness,
+} from "./harness.js";
 import {
   EdgeDoor,
   idIn,
@@ -92,9 +102,113 @@ async function noteFolderEditedElsewhere(name: string): Promise<{
   return { harness, door: () => door!, editElsewhere };
 }
 
-function holdOpen(harness: FolderHarness): void {
-  program = openSync(join(harness.dir, "Note.md"), "a");
+/** A `.txt` note the device made, at version 1 on the scripted server. */
+async function textNoteEditedElsewhere(name: string): Promise<{
+  harness: FolderHarness;
+  door: () => FolderDoor;
+  noteId: string;
+  editElsewhere: (body: string) => void;
+}> {
+  const edges = new EdgeDoor();
+  harness = await folderHarness(name, { events: [edges.stream()] });
+  let door: FolderDoor | undefined;
+  scriptFolderWrites(harness, { edges, door: (made) => (door = made) });
+  put(harness, "Note.txt", "as read\n");
+  await push(harness);
+  const noteId = String(sentCreates(harness)[0]?.id);
+  expect(door!.rows.get(noteId)?.version).toBe(1);
+  const editElsewhere = (body: string) => {
+    const version = door!.rows.get(noteId)!.version;
+    edges.logItem(
+      "item.updated",
+      door!.update(noteId, { properties: { body }, version }),
+    );
+  };
+  return { harness, door: () => door!, noteId, editElsewhere };
 }
+
+const fileId = "01a00000-0000-7000-8000-0000000000c2";
+const bytesA = Buffer.from("bytes the program read\n");
+const bytesB = Buffer.from("bytes another machine wrote\n");
+
+/** A file item at version 1 holding `bytesA`, pulled into the directory. */
+async function fileItemEditedElsewhere(name: string): Promise<{
+  harness: FolderHarness;
+  door: () => FolderDoor;
+  editElsewhere: (bytes: Buffer) => void;
+}> {
+  const edges = new EdgeDoor();
+  harness = await folderHarness(name, {
+    items: {
+      "core.file": [
+        {
+          item: {
+            id: fileId,
+            type: "core.file",
+            version: 1,
+            properties: {
+              title: "photo.bin",
+              blob_ref: hashOf(bytesA),
+              mime_type: "application/octet-stream",
+            },
+          },
+        },
+      ],
+    },
+    events: [edges.stream()],
+    settings: { query: { types: ["core.file"] } },
+  });
+  scriptBlob(harness.server, bytesA);
+  acceptUploads(harness.server);
+  let door: FolderDoor | undefined;
+  scriptFolderWrites(harness, { edges, door: (made) => (door = made) });
+  expect((await harness.folder.pull()).ok).toBe(true);
+  expect(readFileSync(join(harness.dir, "photo.bin"))).toEqual(bytesA);
+  const editElsewhere = (bytes: Buffer) => {
+    scriptBlob(harness!.server, bytes);
+    const version = door!.rows.get(fileId)!.version;
+    edges.logItem(
+      "item.updated",
+      door!.update(fileId, {
+        properties: { blob_ref: hashOf(bytes) },
+        version,
+      }),
+    );
+  };
+  return { harness, door: () => door!, editElsewhere };
+}
+
+function holdOpen(harness: FolderHarness, name = "Note.md"): void {
+  program = openSync(join(harness.dir, name), "a");
+}
+
+/** Pulls another machine's edit while it cannot tell whether a program writes to the file, so the file is kept aside. */
+async function pullAside(harness: FolderHarness): Promise<void> {
+  expect((await harness.folder.device().catchUp()).ok).toBe(true);
+  const pulled = await withFault("writers-unknown", () =>
+    harness.folder.pull(),
+  );
+  expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+  expect(keptNames(harness)).toHaveLength(1);
+}
+
+/** Removes the base a folder keeps with a kept file, as a store an earlier release wrote holds none. */
+function keptWithNoBase(harness: FolderHarness): void {
+  const db = new DatabaseSync(harness.folder.store);
+  try {
+    const changed = db
+      .prepare(
+        "UPDATE meta SET value = json_remove(value, '$.base') WHERE key LIKE 'folder_retained:%' AND json_extract(value, '$.base') IS NOT NULL",
+      )
+      .run();
+    expect(changed.changes, "the kept file's record held no base").toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+const copiedBodies = (door: FolderDoor) =>
+  door.conflictedCopies().map(([, copy]) => copy.properties.body);
 
 function write(text: string): void {
   writeSync(program!, text);
@@ -249,6 +363,217 @@ describe("a file a program holds open for writing", () => {
     );
     expect(bodies).toHaveLength(2);
     expect(keptNames(harness)).toEqual([]);
+  });
+
+  it("sends what a program wrote to a .txt note it set aside as an edit of the version and fingerprint the folder held, so another machine's edit meanwhile is kept", async () => {
+    const { harness, door, noteId, editElsewhere } =
+      await textNoteEditedElsewhere("folder-open-writer-text");
+    const before = sentUpdates(harness).length;
+    holdOpen(harness, "Note.txt");
+    editElsewhere("their edit\n");
+    await pullAside(harness);
+    expect(read(harness, "Note.txt")).toBe("their edit\n");
+
+    write("the program's line\n");
+    close();
+    await push(harness);
+
+    const sent = sentUpdates(harness).slice(before);
+    expect(
+      sent.map((update) => update.body.version),
+      "what a program wrote over version 1 was sent as an edit of version 2, replacing the other machine's edit",
+    ).toEqual([1]);
+    expect(sent[0]?.body.fingerprint).toEqual(expect.any(String));
+    // The witness: the program's text reached the server, in the copy.
+    expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+    expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+    expect(keptNames(harness)).toEqual([]);
+  });
+
+  it("keeps what a program wrote to a file item it set aside as a conflicted copy, where another machine changed its bytes meanwhile", async () => {
+    const { harness, door, editElsewhere } = await fileItemEditedElsewhere(
+      "folder-open-writer-file-item",
+    );
+    holdOpen(harness, "photo.bin");
+    editElsewhere(bytesB);
+    await pullAside(harness);
+    expect(readFileSync(join(harness.dir, "photo.bin"))).toEqual(bytesB);
+
+    write("the program's line\n");
+    close();
+    await push(harness);
+    await push(harness);
+
+    const programs = Buffer.concat([
+      bytesA,
+      Buffer.from("the program's line\n"),
+    ]);
+    expect(
+      door().rows.get(fileId)?.properties.blob_ref,
+      "what a program wrote over the first bytes replaced the other machine's bytes",
+    ).toBe(hashOf(bytesB));
+    expect(
+      sentUpdates(harness).filter((update) => update.id === fileId),
+      "the put-back was sent as an edit, which last-writer-wins settles over the other machine's bytes",
+    ).toEqual([]);
+    // The witness: the program's bytes reached the server, in the copy.
+    expect(
+      door()
+        .conflictedCopies()
+        .map(([, copy]) => copy.properties.blob_ref),
+    ).toEqual([hashOf(programs)]);
+    expect(keptNames(harness)).toEqual([]);
+  });
+
+  it("holds what a program wrote to a .txt note it set aside whose version the server no longer holds, and keeps it as a copy rather than send it on another version", async () => {
+    const { harness, door, noteId, editElsewhere } =
+      await textNoteEditedElsewhere("folder-open-writer-text-thinned");
+    const before = sentUpdates(harness).length;
+    holdOpen(harness, "Note.txt");
+    editElsewhere("their edit\n");
+    await pullAside(harness);
+    door().thin(noteId, 1);
+
+    write("the program's line\n");
+    close();
+    await push(harness);
+    await push(harness);
+
+    const sent = sentUpdates(harness).slice(before);
+    expect(
+      sent.map((update) => update.body.version),
+      "the put-back was sent again on the version the copy holds",
+    ).toEqual([1]);
+    expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+    // The witness: the program's text reached the server, in the copy.
+    expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+  });
+
+  it.each([
+    ["a pull stopped after moving the note out", "out"],
+    ["the device stopped after moving the note back", "back"],
+  ] as const)(
+    "sends what a program wrote to a .txt note it set aside on the version the folder held, where %s",
+    async (_, stopped) => {
+      const { harness, door, noteId, editElsewhere } =
+        await textNoteEditedElsewhere("folder-open-writer-text-stopped");
+      const before = sentUpdates(harness).length;
+      holdOpen(harness, "Note.txt");
+      editElsewhere("their edit\n");
+      if (stopped === "out") {
+        expect((await harness.folder.device().catchUp()).ok).toBe(true);
+        await expect(
+          withFault("writers-unknown,crash-after-exchange=Note.txt", () =>
+            harness.folder.pull(),
+          ),
+        ).rejects.toThrow(/could not be run/);
+        // The next pass settles what the stopped pull moved out.
+        await setAsideUnknown(harness);
+        expect(keptNames(harness)).toHaveLength(1);
+      } else {
+        await pullAside(harness);
+      }
+
+      write("the program's line\n");
+      close();
+      if (stopped === "back") {
+        await expect(
+          withFault("crash-after-put-back=Note.txt", () =>
+            harness.folder.push(),
+          ),
+        ).rejects.toThrow(/could not be run/);
+        expect(read(harness, "Note.txt")).toContain("the program's line\n");
+        expect(keptNames(harness)).toEqual([]);
+      }
+      await push(harness);
+
+      expect(
+        sentUpdates(harness)
+          .slice(before)
+          .map((update) => update.body.version),
+        "what a program wrote over version 1 was sent as an edit of version 2",
+      ).toEqual([1]);
+      expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+      // The witness: the program's text reached the server, in the copy.
+      expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+    },
+  );
+
+  it("holds what a program wrote to a .txt note it moved back and then found as a new file after a stop, and keeps it as a copy rather than send it on the pull's version", async () => {
+    const { harness, door, noteId, editElsewhere } =
+      await textNoteEditedElsewhere("folder-open-writer-text-rewritten");
+    const before = sentUpdates(harness).length;
+    holdOpen(harness, "Note.txt");
+    editElsewhere("their edit\n");
+    await pullAside(harness);
+    write("the program's line\n");
+    close();
+    await expect(
+      withFault("crash-after-put-back=Note.txt", () => harness.folder.push()),
+    ).rejects.toThrow(/could not be run/);
+    const path = join(harness.dir, "Note.txt");
+    const putBack = statSync(path).ino;
+    const bytes = readFileSync(path);
+    expect(bytes.toString()).toBe("as read\nthe program's line\n");
+    // Saved again as a new file, as an editor's safe save does, before the next pass. Both files exist at once, so the new one cannot take the freed inode, as Linux would after a delete.
+    const saving = join(harness.dir, "Note.txt.saving");
+    writeFileSync(saving, bytes);
+    renameSync(saving, path);
+    expect(statSync(path).ino).not.toBe(putBack);
+
+    await push(harness);
+    await push(harness);
+
+    expect(
+      sentUpdates(harness)
+        .slice(before)
+        .map((update) => update.body.version),
+      "the file at the path was sent as an edit of version 2, replacing the other machine's edit",
+    ).not.toContain(2);
+    expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+    // The witness: the program's text reached the server, in the copy.
+    expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+  });
+
+  it("holds what a program wrote to a .txt note set aside under a record an earlier release kept with no base, and keeps it as a copy", async () => {
+    const { harness, door, noteId, editElsewhere } =
+      await textNoteEditedElsewhere("folder-open-writer-text-no-base");
+    const before = sentUpdates(harness).length;
+    holdOpen(harness, "Note.txt");
+    editElsewhere("their edit\n");
+    await pullAside(harness);
+    keptWithNoBase(harness);
+
+    write("the program's line\n");
+    close();
+    await push(harness);
+    await push(harness);
+
+    expect(
+      sentUpdates(harness).slice(before),
+      "a put-back with no base was sent as an edit",
+    ).toEqual([]);
+    expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+    // The witness: the program's text reached the server, in the copy.
+    expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+  });
+
+  it("sends what a program wrote to a document set aside under a record an earlier release kept with no base as an edit of the version its line names", async () => {
+    const { harness, door, editElsewhere } = await noteFolderEditedElsewhere(
+      "folder-open-writer-document-no-base",
+    );
+    holdOpen(harness);
+    editElsewhere("their edit\n");
+    await pullAside(harness);
+    keptWithNoBase(harness);
+
+    write("the program's line\n");
+    close();
+    await push(harness);
+
+    expect(sentUpdates(harness).at(-1)?.body.version).toBe(1);
+    expect(door().rows.get(id)?.properties.body).toBe("their edit\n");
+    expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
   });
 
   it("keeps what a program wrote to a file it set aside beside the path, where a person saved over the path meanwhile", async () => {

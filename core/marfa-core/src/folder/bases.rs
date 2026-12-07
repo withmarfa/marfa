@@ -63,6 +63,18 @@ pub struct Generation {
     /// The `seq` of the generation a send was based on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<i64>,
+    /// folder-files/write-retained-put-back-kinds: the file holds what a program wrote to a file moved out at this generation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub put_back: bool,
+}
+
+/// What a file a device moved back holds the buffer of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PutBack {
+    /// A write from the file not yet answered.
+    Waiting,
+    From(Box<Generation>),
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +137,7 @@ impl Generation {
             kept: None,
             own: None,
             on: None,
+            put_back: false,
         }
     }
 
@@ -195,6 +208,71 @@ impl Bases {
         self.held.iter().any(Generation::is_sent)
     }
 
+    /// The latest generation whose bytes hash to `hash`.
+    pub fn read_as(&self, hash: &str) -> Option<&Generation> {
+        self.held
+            .iter()
+            .filter(|generation| generation.bytes.as_deref() == Some(hash))
+            .max_by_key(|generation| generation.seq)
+    }
+
+    /// What a file moved out at `base` holds now, by what became of `base`'s write since.
+    pub fn put_back_from(&self, base: Option<&Generation>) -> PutBack {
+        let Some(base) = base else {
+            return PutBack::Unknown;
+        };
+        let How::Sent { write, .. } = &base.how else {
+            return PutBack::From(Box::new(base.clone()));
+        };
+        match self
+            .held
+            .iter()
+            .find(|generation| generation.write() == Some(write.as_str()))
+        {
+            Some(generation) if generation.is_sent() => PutBack::Waiting,
+            Some(generation) => PutBack::From(Box::new(generation.clone())),
+            None => PutBack::Unknown,
+        }
+    }
+
+    /// folder-files/write-retained-put-back-kinds: records `base` as the generation the file's buffer was read from, after what a pull wrote in its place.
+    pub fn add_put_back(&mut self, base: Generation) {
+        self.add_written(
+            Generation {
+                how: How::Written,
+                read_back: true,
+                lifted: false,
+                since: Since::Nothing,
+                on: None,
+                put_back: true,
+                ..base
+            },
+            Since::Content,
+        );
+    }
+
+    /// folder-files/write-retained-put-back-bytes: whether a put-back file item's bytes meet bytes another writer gave the item since `base`, which its last-writer-wins policy would drop.
+    pub fn put_back_collides(&self, base: &Generation, version: i64, print: Option<&str>) -> bool {
+        if !base.put_back {
+            return false;
+        }
+        let mut pulled = self.held.iter().filter(|generation| {
+            generation.how == How::Written
+                && !generation.put_back
+                && generation.version == version
+                && print.is_some()
+                && generation.fingerprint.as_deref() == print
+                && generation.bytes.is_some()
+        });
+        if let Some(first) = pulled.next() {
+            return std::iter::once(first)
+                .chain(pulled)
+                .all(|generation| generation.bytes != base.bytes);
+        }
+        // An answer that merged another change does not prove the item kept the bytes the edit sent.
+        !(base.kept.is_none() && base.version == version && base.fingerprint.as_deref() == print)
+    }
+
     /// The generation a buffer carrying `line` was read from.
     pub fn for_line(&self, line: i64) -> Mapped<'_> {
         self.for_line_among(line, true)
@@ -236,6 +314,20 @@ impl Bases {
 
     /// folder-documents/version-unknown-base: the last generation, for a buffer with no line.
     pub fn for_no_line(&self) -> Mapped<'_> {
+        let last = self
+            .held
+            .iter()
+            .filter(|generation| !generation.is_sent())
+            .max_by_key(|generation| generation.seq);
+        // folder-files/write-retained-put-back-kinds: a buffer moved back after every waiting send holds none of them.
+        if let Some(put_back) = last.filter(|generation| generation.put_back)
+            && self
+                .held
+                .iter()
+                .all(|generation| !generation.is_sent() || generation.seq < put_back.seq)
+        {
+            return Mapped::Identified(put_back);
+        }
         if self
             .held
             .iter()
@@ -243,12 +335,7 @@ impl Bases {
         {
             return Mapped::Waiting;
         }
-        match self
-            .held
-            .iter()
-            .filter(|generation| !generation.is_sent())
-            .max_by_key(|generation| generation.seq)
-        {
+        match last {
             Some(generation) if generation.read_back => Mapped::Identified(generation),
             _ => Mapped::Unknown,
         }

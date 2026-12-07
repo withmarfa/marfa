@@ -3073,11 +3073,13 @@ mod backoff_tests {
                         length: Some(metadata.len()),
                         modified: None,
                         hash: Some(super::super::state::hash(b"as set aside\n")),
+                        born: None,
                     },
                     changed: None,
                     since: landing::seconds(crate::clock::system_time()),
                     writers: None,
                 },
+                base: None,
             },
         )
         .unwrap();
