@@ -100,10 +100,16 @@ pub struct SearchFilters {
     /// One tier; unset answers both.
     pub tier: Option<Tier>,
     pub tags: Option<Vec<String>>,
+    /// Only the items stamped with exactly this source; a blank one is refused `validation_error`.
+    pub source: Option<String>,
     /// Exclusive lower bound on the item's own time. Either end alone works.
     pub occurred_after: Option<String>,
     /// Exclusive upper bound on the item's own time.
     pub occurred_before: Option<String>,
+    /// Inclusive lower bound on the time the item was last changed. Either end alone works, and the hits stay in the order of their rank.
+    pub updated_after: Option<String>,
+    /// Exclusive upper bound on the time the item was last changed.
+    pub updated_before: Option<String>,
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     pub filter: Option<String>,
@@ -292,8 +298,11 @@ impl From<SearchFilters> for marfa_core::SearchFilters {
             types: filters.types,
             tier: filters.tier.map(Into::into),
             tags: filters.tags.unwrap_or_default(),
+            source: filters.source,
             occurred_after: filters.occurred_after,
             occurred_before: filters.occurred_before,
+            updated_after: filters.updated_after,
+            updated_before: filters.updated_before,
             filter: filters.filter,
             beneath: filters.beneath,
         }

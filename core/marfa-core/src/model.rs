@@ -319,9 +319,15 @@ pub struct SearchFilters {
     pub all_states: bool,
     pub tier: Option<Tier>,
     pub tags: Vec<String>,
+    /// Only items stamped with exactly this source; a blank one is refused `validation`.
+    pub source: Option<String>,
     /// Both ends of the own-time range are exclusive.
     pub occurred_after: Option<String>,
     pub occurred_before: Option<String>,
+    /// Only items changed at or after this time, inclusive. A search stays in the order of its rank.
+    pub updated_after: Option<String>,
+    /// Only items changed before this time, exclusive.
+    pub updated_before: Option<String>,
     pub filter: Option<String>,
     pub beneath: Option<String>,
 }

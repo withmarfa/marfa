@@ -207,6 +207,16 @@ pub fn check_states(states: &[impl AsRef<str>]) -> std::result::Result<(), State
     }
 }
 
+/// A `source` holding no value, or only blanks and commas, is refused; any other is matched whole.
+pub fn refuse_blank_source(source: &str) -> Result<()> {
+    if source.split(',').all(|entry| entry.trim().is_empty()) {
+        return Err(RuleError::validation(
+            "The source filter names no source. Name a source, or leave the filter out.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn refuse_states(named: Option<usize>, all_states: bool) -> Result<()> {
     match named {
         Some(0) => Err(RuleError::validation(

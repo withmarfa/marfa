@@ -194,12 +194,21 @@ pub struct SearchFilters {
     pub tier: Option<Tier>,
     #[uniffi(default = [])]
     pub tags: Vec<String>,
+    /// Only the items stamped with exactly this source; a blank one is refused `validation_error`.
+    #[uniffi(default = None)]
+    pub source: Option<String>,
     /// Exclusive lower bound on the item's own time. Either end alone works.
     #[uniffi(default = None)]
     pub occurred_after: Option<String>,
     /// Exclusive upper bound on the item's own time.
     #[uniffi(default = None)]
     pub occurred_before: Option<String>,
+    /// Inclusive lower bound on the time the item was last changed. Either end alone works, and the hits stay in the order of their rank.
+    #[uniffi(default = None)]
+    pub updated_after: Option<String>,
+    /// Exclusive upper bound on the time the item was last changed.
+    #[uniffi(default = None)]
+    pub updated_before: Option<String>,
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]

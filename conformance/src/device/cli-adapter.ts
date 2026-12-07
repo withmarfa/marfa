@@ -457,6 +457,11 @@ export class CliDevice implements DeviceUnderTest {
       args.push("--occurred-after", filters.occurredAfter);
     if (filters.occurredBefore !== undefined)
       args.push("--occurred-before", filters.occurredBefore);
+    if (filters.source !== undefined) args.push("--source", filters.source);
+    if (filters.updatedAfter !== undefined)
+      args.push("--updated-after", filters.updatedAfter);
+    if (filters.updatedBefore !== undefined)
+      args.push("--updated-before", filters.updatedBefore);
     for (const tag of filters.tags ?? []) args.push("--tag", tag);
     if (filters.filter !== undefined) args.push("--filter", filters.filter);
     if (filters.beneath !== undefined) args.push("--beneath", filters.beneath);

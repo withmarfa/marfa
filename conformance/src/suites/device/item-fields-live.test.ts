@@ -5,7 +5,11 @@ import { dirname } from "node:path";
 import type { TestContext } from "../../client/types.js";
 import { MarfaClient } from "../../client/api.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
-import type { ListFilters, Outcome } from "../../device/protocol.js";
+import type {
+  ListFilters,
+  Outcome,
+  SearchFilters,
+} from "../../device/protocol.js";
 import {
   cleanup,
   createSecondClient,
@@ -59,6 +63,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
 const dated: { id: string; at: string; updated: string }[] = [];
 let fed: string;
 let foreign: string;
+let foreignUpdated: string;
 beforeAll(async () => {
   const context = await createTestContext("device", "item-fields");
   ({ client, ctx, apiUrl } = context);
@@ -72,7 +77,9 @@ beforeAll(async () => {
   fed = (await make({ tier: "feed", occurred_at: "2026-03-05T00:00:00.000Z" }))
     .id;
   await pause();
-  foreign = (await make({}, await createSecondClient(ctx, "other"))).id;
+  const stranger = await make({}, await createSecondClient(ctx, "other"));
+  foreign = stranger.id;
+  foreignUpdated = stranger.updated_at;
   expect(new Set(dated.map((row) => row.updated)).size).toBe(4);
   store = newStore("item-fields");
   device = new CliDevice({
@@ -230,6 +237,119 @@ it("narrows a list and a search by a range of own time from either end, leaving 
     expect(mine(local.map((hit) => hit.item.id)).sort(), name).toEqual(
       [...expected].sort(),
     );
+  }
+});
+
+/** The same instant, written with a +01:00 offset. */
+function spelledAtPlusOne(instant: string): string {
+  const shifted = new Date(Date.parse(instant) + 3_600_000)
+    .toISOString()
+    .replace("Z", "+01:00");
+  return shifted;
+}
+
+async function searched(filters: SearchFilters) {
+  const { source, updatedAfter, updatedBefore, tier } = filters;
+  const served = await client.search(ctx.runId, {
+    state: "active",
+    tier: tier ?? "all",
+    limit: 100,
+    ...(source !== undefined ? { source } : {}),
+    ...(updatedAfter ? { updated_after: updatedAfter } : {}),
+    ...(updatedBefore ? { updated_before: updatedBefore } : {}),
+  });
+  expect(served.ok, JSON.stringify(served.error)).toBe(true);
+  const local = value(await device.search(ctx.runId, filters, 100));
+  return {
+    served: served.data.data.map((hit) => hit.item.id),
+    local: local.map((hit) => hit.item.id),
+  };
+}
+
+it("searches by source as the server does", async () => {
+  const cases: [string, SearchFilters, string[]][] = [
+    ["another source", { source: otherSource }, [foreign]],
+    ["a source matching nothing", { source: `${ctx.source}-none` }, []],
+    ["a source in another case", { source: ctx.source.toUpperCase() }, []],
+    ["with a tier", { source: ctx.source, tier: "feed" }, [fed]],
+  ];
+  for (const [name, filters, expected] of cases) {
+    const answers = await searched(filters);
+    expect(answers.served, name).toEqual(expected);
+    expect(answers.local, name).toEqual(expected);
+  }
+  const own = await searched({ source: ctx.source });
+  // The witness: the foreign item is held and matches the words, and this source leaves it out.
+  expect(own.served).not.toContain(foreign);
+  expect(own.served).toHaveLength(5);
+  expect(own.local).toEqual(own.served);
+});
+
+it("searches by a change-time range as the server does, leaving the order of the rank", async () => {
+  const [first, second, third, fourth] = dated;
+  const cases: [string, SearchFilters][] = [
+    ["after alone, on an item's time", { updatedAfter: second.updated }],
+    ["before alone, on an item's time", { updatedBefore: third.updated }],
+    [
+      "both, on an item's time",
+      { updatedAfter: second.updated, updatedBefore: fourth.updated },
+    ],
+    [
+      "an instant spelled in another offset",
+      { updatedAfter: spelledAtPlusOne(second.updated) },
+    ],
+    ["after the last", { updatedAfter: foreignUpdated }],
+    ["before the first", { updatedBefore: first.updated }],
+    [
+      "beside a source and a tier",
+      { updatedAfter: second.updated, source: ctx.source, tier: "library" },
+    ],
+  ];
+  for (const [name, filters] of cases) {
+    const answers = await searched(filters);
+    expect(answers.local, name).toEqual(answers.served);
+  }
+  const after = await searched({ updatedAfter: second.updated });
+  // The witness: the bound on the second item keeps it, and the item before it is left out.
+  expect(after.served).toContain(second.id);
+  expect(after.served).not.toContain(first.id);
+  expect(after.served).toHaveLength(5);
+  const offset = await searched({
+    updatedAfter: spelledAtPlusOne(second.updated),
+  });
+  expect(offset.served.sort()).toEqual([...after.served].sort());
+  const before = await searched({ updatedBefore: third.updated });
+  expect(before.served.sort()).toEqual([first.id, second.id].sort());
+  expect((await searched({ updatedAfter: foreignUpdated })).served).toEqual([
+    foreign,
+  ]);
+  expect((await searched({ updatedBefore: first.updated })).served).toEqual([]);
+});
+
+it("refuses a search by a bad change time or a blank source as the server does", async () => {
+  const cases: [string, SearchFilters, Record<string, string>][] = [
+    [
+      "a bad updated_after",
+      { updatedAfter: "yesterday" },
+      { updated_after: "yesterday" },
+    ],
+    [
+      "a bad updated_before",
+      { updatedBefore: "2026-13-01" },
+      { updated_before: "2026-13-01" },
+    ],
+    ["a blank source", { source: "" }, { source: "" }],
+  ];
+  for (const [name, filters, query] of cases) {
+    const served = await client.search(ctx.runId, query);
+    expect(served.ok, name).toBe(false);
+    const local = await device.search(ctx.runId, filters, 100);
+    expect(local.ok, name).toBe(false);
+    if (!local.ok) {
+      expect(local.refusal.raw, name).toContain(
+        `(${served.error?.error.code})`,
+      );
+    }
   }
 });
 

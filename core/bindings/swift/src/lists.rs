@@ -96,8 +96,11 @@ impl From<SearchFilters> for marfa_core::SearchFilters {
             types: filters.types,
             tier: filters.tier.map(Into::into),
             tags: filters.tags,
+            source: filters.source,
             occurred_after: filters.occurred_after,
             occurred_before: filters.occurred_before,
+            updated_after: filters.updated_after,
+            updated_before: filters.updated_before,
             filter: filters.filter,
             beneath: filters.beneath,
         }
