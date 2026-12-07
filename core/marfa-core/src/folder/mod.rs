@@ -1765,6 +1765,8 @@ mod open_tests;
 #[cfg(test)]
 mod pull_write_tests;
 #[cfg(test)]
+mod put_back_tests;
+#[cfg(test)]
 mod quiet_watch_tests;
 #[cfg(test)]
 mod reclaim_tests;

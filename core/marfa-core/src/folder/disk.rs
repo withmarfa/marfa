@@ -1,5 +1,6 @@
 use std::io::Read;
 
+use super::bases::Generation;
 use super::{
     CoreError, Directory, Flagged, Folder, HashMap, HashSet, Mode, OFlags, Path, Result, STATE_DIR,
     WalkRoute, device, identity, is_loop, landing, retained, state, swap_root, writers,
@@ -105,8 +106,30 @@ fn follow_binding(
     }
 }
 
+impl Rows<'_> {
+    /// folder-files/write-retained-base-apart: read from the record as it stood before a pull bound its own write over it.
+    fn base_of(&self, displacement: &landing::Displacement) -> Result<Option<Generation>> {
+        let Some(read) = displacement.read.hash.as_deref() else {
+            return Ok(None);
+        };
+        let Some(bound) = state::bound_at(self.conn, &joined(&self.dir, &displacement.target))?
+        else {
+            return Ok(None);
+        };
+        let bases = match bound.writes.landing {
+            Some(landing) => match landing.before {
+                Some(before) => before.bases,
+                None => return Ok(None),
+            },
+            None => bound.bases,
+        };
+        Ok(bases.read_as(read).cloned())
+    }
+}
+
 impl landing::Ledger for Rows<'_> {
     fn record(&self, displacement: &landing::Displacement) -> std::io::Result<()> {
+        let io = |error: CoreError| std::io::Error::other(error.to_string());
         state::set_displaced(
             self.conn,
             &state::Displaced {
@@ -115,9 +138,10 @@ impl landing::Ledger for Rows<'_> {
                 aside: self.aside.clone(),
                 aside_at: self.aside_at,
                 displacement: displacement.clone(),
+                base: self.base_of(displacement).map_err(io)?,
             },
         )
-        .map_err(|error| std::io::Error::other(error.to_string()))
+        .map_err(io)
     }
 
     fn clear(&self, displacement: &landing::Displacement) {
@@ -128,6 +152,7 @@ impl landing::Ledger for Rows<'_> {
     }
 
     fn retain(&self, retained: &landing::Retained) -> std::io::Result<()> {
+        let io = |error: CoreError| std::io::Error::other(error.to_string());
         state::set_retained(
             self.conn,
             &state::Retained {
@@ -136,9 +161,10 @@ impl landing::Ledger for Rows<'_> {
                 aside: self.aside.clone(),
                 aside_at: self.aside_at,
                 retained: retained.clone(),
+                base: state::displaced_base(self.conn, &retained.id).map_err(io)?,
             },
         )
-        .map_err(|error| std::io::Error::other(error.to_string()))
+        .map_err(io)
     }
 
     fn discarding(

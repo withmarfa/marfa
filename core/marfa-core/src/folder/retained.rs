@@ -1,4 +1,4 @@
-use super::fields::VERSION_FIELD;
+use super::bases::{Generation, PutBack};
 use super::{
     Directory, Folder, Rows, carries_frontmatter, device, document, identity, in_state, joined,
     landing, line_of, state, writers,
@@ -160,24 +160,10 @@ fn settle_retained_row(
             Ok(RowSettled::Kept)
         }
         landing::Settled::Left => Ok(RowSettled::Kept),
-        landing::Settled::PutBack { metadata, replaced } => {
+        landing::Settled::PutBack { metadata } => {
             let path = joined(&row.dir, &retained.target);
-            let read_at = put_back_read_at(&path, file, &replaced, &retained.read);
-            let tx = conn.unchecked_transaction()?;
-            if let Some(bound) = state::bound_at(&tx, &path)? {
-                state::bind(
-                    &tx,
-                    &state::Bound {
-                        identity: identity::of(&metadata).map(|found| found.key()),
-                        content_hash: read_at
-                            .map_or(bound.content_hash.clone(), state::untaken_read_at),
-                        ..bound
-                    },
-                )?;
-            }
-            state::forget_stat(&tx, &path)?;
-            state::clear_retained(&tx, &retained.id)?;
-            tx.commit()?;
+            landing::stop_if_asked(Path::new(&retained.target), "crash-after-put-back");
+            bind_put_back(conn, row, &path, file, &metadata)?;
             Ok(RowSettled::Back)
         }
         landing::Settled::Restored => {
@@ -196,61 +182,118 @@ fn settle_retained_row(
             Ok(RowSettled::Beside(joined(&row.dir, &at.to_string_lossy())))
         }
         landing::Settled::Gone => {
+            if finish_put_back(conn, row, dir, &retained)? {
+                return Ok(RowSettled::Back);
+            }
             state::clear_retained(conn, &retained.id)?;
             Ok(RowSettled::Gone)
         }
     }
 }
 
-fn put_back_read_at(
+fn bind_put_back(
+    conn: &rusqlite::Connection,
+    row: &state::Retained,
     path: &str,
     file: &std::fs::File,
-    replaced: &[u8],
-    set_aside: &landing::Object,
-) -> Option<i64> {
-    use std::io::{Read, Seek};
-    if !carries_frontmatter(Path::new(path)) {
-        return None;
+    metadata: &std::fs::Metadata,
+) -> Result<()> {
+    let put = put_back_read(path, file);
+    let tx = conn.unchecked_transaction()?;
+    if let Some(bound) = state::bound_at(&tx, path)? {
+        state::bind(
+            &tx,
+            &put_back(
+                state::Bound {
+                    identity: identity::of(metadata).map(|found| found.key()),
+                    ..bound
+                },
+                row.base.as_ref(),
+                put,
+            ),
+        )?;
     }
-    let mut file = file;
-    let mut kept = String::new();
-    file.seek(std::io::SeekFrom::Start(0)).ok()?;
-    file.read_to_string(&mut kept).ok()?;
-    let kept_line = version_line(&kept)?;
-    if let Ok(replaced) = std::str::from_utf8(replaced)
-        && let Some(written) = version_line(replaced)
-    {
-        let as_set_aside = [
-            &replaced[..written.start],
-            &kept[kept_line.clone()],
-            &replaced[written.end..],
-        ]
-        .concat();
-        if set_aside.hash.as_deref() == Some(state::hash(as_set_aside.as_bytes()).as_str()) {
-            return line_of(&document::read(replaced).front);
-        }
-    }
-    line_of(&document::read(&kept).front)
+    state::forget_stat(&tx, path)?;
+    state::clear_retained(&tx, &row.retained.id)?;
+    tx.commit()?;
+    Ok(())
 }
 
-fn version_line(text: &str) -> Option<std::ops::Range<usize>> {
-    let mut lines = text.split_inclusive('\n');
-    let first = lines.next()?;
-    if first.trim_end() != "---" {
-        return None;
+/// Binds a put-back a stop cut off after the kept file reached its path: the path then holds the file the row set aside.
+fn finish_put_back(
+    conn: &rusqlite::Connection,
+    row: &state::Retained,
+    dir: &Directory,
+    retained: &landing::Retained,
+) -> Result<bool> {
+    if retained.ours.is_none() {
+        return Ok(false);
     }
-    let mut at = first.len();
-    for line in lines {
-        let trimmed = line.trim_end();
-        if trimmed == "---" {
-            return None;
-        }
-        if trimmed.starts_with(&format!("{VERSION_FIELD}:")) {
-            return Some(at..at + line.len());
-        }
-        at += line.len();
+    let target = Path::new(&retained.target);
+    let Ok(file) = dir.open_file(target, OFlags::RDONLY, Mode::empty()) else {
+        return Ok(false);
+    };
+    let Ok(metadata) = file.metadata() else {
+        return Ok(false);
+    };
+    if landing::identity(&metadata) != (retained.read.device, retained.read.inode) {
+        return Ok(false);
     }
-    None
+    bind_put_back(
+        conn,
+        row,
+        &joined(&row.dir, &retained.target),
+        &file,
+        &metadata,
+    )?;
+    Ok(true)
+}
+
+/// What a file moved back holds: its bytes' hash, and its version line where it is a document that carries one.
+struct PutBackRead {
+    hash: Option<String>,
+    line: Option<i64>,
+}
+
+fn put_back_read(path: &str, file: &std::fs::File) -> PutBackRead {
+    use std::io::{Read, Seek};
+    let mut file = file;
+    let mut bytes = Vec::new();
+    let read = file
+        .seek(std::io::SeekFrom::Start(0))
+        .and_then(|_| file.read_to_end(&mut bytes));
+    if read.is_err() {
+        return PutBackRead {
+            hash: None,
+            line: None,
+        };
+    }
+    let line = carries_frontmatter(Path::new(path))
+        .then(|| std::str::from_utf8(&bytes).ok())
+        .flatten()
+        .and_then(|text| line_of(&document::read(text).front));
+    PutBackRead {
+        hash: Some(state::hash(&bytes)),
+        line,
+    }
+}
+
+/// The binding of a file moved back from `base`, so the save it holds is sent on what its buffer was read from.
+fn put_back(mut bound: state::Bound, base: Option<&Generation>, put: PutBackRead) -> state::Bound {
+    if put.hash.as_deref() == Some(bound.content_hash.as_str()) {
+        return bound;
+    }
+    bound.content_hash = state::UNTAKEN.into();
+    // folder-files/write-retained-put-back-version: a version line maps through the record.
+    if put.line.is_some() {
+        return bound;
+    }
+    match bound.bases.put_back_from(base) {
+        PutBack::From(base) => bound.bases.add_put_back(base),
+        PutBack::Waiting => {}
+        PutBack::Unknown => bound.held = Some(super::judge::unproven_hold()),
+    }
+    bound
 }
 
 enum RowSettled {
@@ -587,7 +630,12 @@ impl Folder {
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
                 ) =>
             {
-                state::clear_retained(conn, &retained.id)?;
+                let remounted = remounted_retained(row, &dir, device(&self.root_dir));
+                if finish_put_back(conn, row, &dir, &remounted)? {
+                    self.forget_inventory();
+                } else {
+                    state::clear_retained(conn, &retained.id)?;
+                }
                 Ok(None)
             }
             Err(_) => Ok(None),

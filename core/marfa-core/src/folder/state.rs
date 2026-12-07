@@ -283,19 +283,7 @@ pub(super) fn hash_reader(reader: impl std::io::Read) -> std::io::Result<String>
 pub const UNTAKEN: &str = "untaken";
 
 pub fn untaken(content_hash: &str) -> bool {
-    content_hash == UNTAKEN || untaken_read_version(content_hash).is_some()
-}
-
-pub fn untaken_read_at(version: i64) -> String {
-    format!("{UNTAKEN_READ_PREFIX}{version}")
-}
-
-const UNTAKEN_READ_PREFIX: &str = "read@";
-
-pub fn untaken_read_version(content_hash: &str) -> Option<i64> {
-    content_hash
-        .strip_prefix(UNTAKEN_READ_PREFIX)
-        .and_then(|version| version.parse().ok())
+    content_hash == UNTAKEN
 }
 
 /// Also pins the item's row, so the copy keeps it whatever the query says
@@ -519,6 +507,9 @@ pub(crate) struct Displaced {
     pub(crate) aside: String,
     pub(crate) aside_at: (u64, u64),
     pub(crate) displacement: super::landing::Displacement,
+    /// folder-files/write-retained-base-apart: the generation the moved file's bytes were read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) base: Option<super::bases::Generation>,
 }
 
 pub(crate) fn set_displaced(conn: &Connection, displaced: &Displaced) -> Result<(), CoreError> {
@@ -533,6 +524,15 @@ pub(crate) fn set_displaced(conn: &Connection, displaced: &Displaced) -> Result<
 
 pub(crate) fn clear_displaced(conn: &Connection, id: &str) -> Result<(), CoreError> {
     crate::store::meta_delete(conn, &format!("{DISPLACED}{id}"))
+}
+
+pub(crate) fn displaced_base(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<super::bases::Generation>, CoreError> {
+    Ok(crate::store::meta_get(conn, &format!("{DISPLACED}{id}"))?
+        .and_then(|value| serde_json::from_str::<Displaced>(&value).ok())
+        .and_then(|displaced| displaced.base))
 }
 
 pub(crate) fn displaced(conn: &Connection) -> Result<Vec<Result<Displaced, String>>, CoreError> {
@@ -551,6 +551,9 @@ pub(crate) struct Retained {
     pub(crate) aside: String,
     pub(crate) aside_at: (u64, u64),
     pub(crate) retained: super::landing::Retained,
+    /// folder-files/write-retained-base-apart: absent where the file was moved out with no generation known for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) base: Option<super::bases::Generation>,
 }
 
 pub(crate) fn set_retained(conn: &Connection, retained: &Retained) -> Result<(), CoreError> {

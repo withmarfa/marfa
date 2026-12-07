@@ -85,6 +85,7 @@ fn a_displacement_a_stopped_run_left_is_settled_by_the_next_scan() {
                         ours: None,
                         read: read_object.clone(),
                     },
+                    base: None,
                 },
             )
             .unwrap();
@@ -136,6 +137,7 @@ fn a_displacement_in_another_folders_directory_puts_the_persons_save_back() {
                 ours: None,
                 read,
             },
+            base: None,
         },
     )
     .unwrap();
@@ -178,6 +180,7 @@ fn a_save_kept_beside_its_path_after_a_stopped_run_is_reported_once() {
                 ours: None,
                 read: object_of(&read),
             },
+            base: None,
         },
     )
     .unwrap();

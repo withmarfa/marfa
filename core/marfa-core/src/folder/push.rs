@@ -1437,6 +1437,18 @@ impl Folder {
         ) {
             Standing::Unproven(identified) => Standing::Unproven(identified),
             _ if bound.unproven() => Standing::Unproven(None),
+            Standing::Lineless(base) => match bound.bases.for_no_line() {
+                Mapped::Identified(generation)
+                    if bound.bases.put_back_collides(
+                        generation,
+                        held.version,
+                        print.as_deref(),
+                    ) =>
+                {
+                    Standing::Unproven(Some(generation.clone()))
+                }
+                _ => Standing::Lineless(base),
+            },
             other => other,
         };
         if let Standing::Unproven(identified) = &standing

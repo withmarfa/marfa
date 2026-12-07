@@ -3078,6 +3078,7 @@ mod backoff_tests {
                     since: landing::seconds(crate::clock::system_time()),
                     writers: None,
                 },
+                base: None,
             },
         )
         .unwrap();

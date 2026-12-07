@@ -63,6 +63,18 @@ pub struct Generation {
     /// The `seq` of the generation a send was based on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<i64>,
+    /// folder-files/write-retained-put-back-kinds: the file holds what a program wrote to a file moved out at this generation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub put_back: bool,
+}
+
+/// What a file a device moved back holds the buffer of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PutBack {
+    /// A write from the file not yet answered.
+    Waiting,
+    From(Generation),
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +137,7 @@ impl Generation {
             kept: None,
             own: None,
             on: None,
+            put_back: false,
         }
     }
 
@@ -193,6 +206,65 @@ impl Bases {
 
     pub fn waiting(&self) -> bool {
         self.held.iter().any(Generation::is_sent)
+    }
+
+    /// The latest generation whose bytes hash to `hash`.
+    pub fn read_as(&self, hash: &str) -> Option<&Generation> {
+        self.held
+            .iter()
+            .filter(|generation| generation.bytes.as_deref() == Some(hash))
+            .max_by_key(|generation| generation.seq)
+    }
+
+    /// What a file moved out at `base` holds now, by what became of `base`'s write since.
+    pub fn put_back_from(&self, base: Option<&Generation>) -> PutBack {
+        let Some(base) = base else {
+            return PutBack::Unknown;
+        };
+        let How::Sent { write, .. } = &base.how else {
+            return PutBack::From(base.clone());
+        };
+        match self
+            .held
+            .iter()
+            .find(|generation| generation.write() == Some(write.as_str()))
+        {
+            Some(generation) if generation.is_sent() => PutBack::Waiting,
+            Some(generation) => PutBack::From(generation.clone()),
+            None => PutBack::Unknown,
+        }
+    }
+
+    /// folder-files/write-retained-put-back-kinds: records `base` as the generation the file's buffer was read from, after what a pull wrote in its place.
+    pub fn add_put_back(&mut self, base: Generation) {
+        self.add_written(
+            Generation {
+                how: How::Written,
+                read_back: true,
+                lifted: false,
+                since: Since::Nothing,
+                on: None,
+                put_back: true,
+                ..base
+            },
+            Since::Content,
+        );
+    }
+
+    /// folder-files/write-retained-put-back-kinds: whether a put-back file item's bytes meet bytes another writer gave the item since `base`, which its last-writer-wins policy would drop.
+    pub fn put_back_collides(&self, base: &Generation, version: i64, print: Option<&str>) -> bool {
+        if !base.put_back || base.version == version && base.fingerprint.as_deref() == print {
+            return false;
+        }
+        !self.held.iter().any(|generation| {
+            generation.how == How::Written
+                && !generation.put_back
+                && generation.version == version
+                && print.is_some()
+                && generation.fingerprint.as_deref() == print
+                && generation.bytes.is_some()
+                && generation.bytes == base.bytes
+        })
     }
 
     /// The generation a buffer carrying `line` was read from.

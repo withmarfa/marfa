@@ -666,10 +666,7 @@ fn let_go(
 pub(crate) enum Settled {
     Gone,
     Discarded,
-    PutBack {
-        metadata: Metadata,
-        replaced: Vec<u8>,
-    },
+    PutBack { metadata: Metadata },
     Restored,
     Beside(PathBuf),
     Kept(Retained),
@@ -738,7 +735,6 @@ pub(crate) fn settle_retained(
             read: None,
         };
         if found(dir, target, known)? == Found::Ours {
-            let replaced = dir.read(target)?;
             match exchange_at(guard.aside, name, dir, target) {
                 Ok(()) => {
                     match found(guard.aside, name, known)? {
@@ -750,7 +746,6 @@ pub(crate) fn settle_retained(
                     }
                     return Ok(Settled::PutBack {
                         metadata: dir.entry_metadata(target)?,
-                        replaced,
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
