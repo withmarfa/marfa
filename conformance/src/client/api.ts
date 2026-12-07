@@ -1169,6 +1169,7 @@ export class MarfaClient {
       () => `transfer ${id} to reach ${phases.join(" or ")} (last: ${last})`,
       async () => {
         const res = await this.getTransfer(id);
+        if (res.status === 429) return undefined;
         if (!res.ok || !res.data) {
           throw new Error(
             `pollTransferUntil: GET failed with status ${String(res.status)}`,

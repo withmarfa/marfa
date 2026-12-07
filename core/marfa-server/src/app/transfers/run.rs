@@ -23,6 +23,8 @@ use crate::db::Write;
 const BUSY_PAUSE: Duration = Duration::from_millis(50);
 const RETRY: Duration = Duration::from_millis(250);
 const SLICE: Duration = Duration::from_millis(100);
+const MOST_RATE_WAITS: u32 = 5;
+const LONGEST_RATE_WAIT_SECS: u64 = 60;
 const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
 const SERVER_STOPPED: &str = "The server stopped while this transfer was running. What was saved before then stands, and the rest was not sent.";
@@ -266,6 +268,9 @@ async fn read_and_preview(
                 if app.transfers.stopping() || app.transfers.cancel_asked(id) {
                     return end_reading(app, id, machine).await;
                 }
+                if request.delay_secs > 0 && wait_out(app, id, request.delay_secs).await.is_some() {
+                    return end_reading(app, id, machine).await;
+                }
                 let answer = door.send(caller.clone(), &request).await;
                 let (next, stepped) = feed(machine, answer).await?;
                 machine = next;
@@ -419,7 +424,29 @@ async fn read_json(
     caller: &Caller,
     request: Request,
 ) -> std::result::Result<Value, Failure> {
-    match door.send(caller.clone(), &request).await {
+    let mut waited = 0;
+    loop {
+        let answer = door.send(caller.clone(), &request).await;
+        if let Answer::Reply {
+            status: 429,
+            retry_after: Some(seconds),
+            ..
+        } = &answer
+            && waited < MOST_RATE_WAITS
+        {
+            waited += 1;
+            tokio::time::sleep(Duration::from_secs(
+                (*seconds).clamp(1, LONGEST_RATE_WAIT_SECS),
+            ))
+            .await;
+            continue;
+        }
+        return read_answer(answer);
+    }
+}
+
+fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
+    match answer {
         Answer::Reply {
             status: 200, body, ..
         } => Ok(body),
@@ -450,26 +477,11 @@ async fn pages(
     caller: &Caller,
     path: &str,
 ) -> std::result::Result<Vec<Value>, Failure> {
-    let mut rows = Vec::new();
-    let mut cursor: Option<String> = None;
-    let mut seen: Vec<String> = Vec::new();
-    loop {
-        let mut query = vec![("limit".to_string(), "200".to_string())];
-        if let Some(cursor) = &cursor {
-            query.push(("cursor".into(), cursor.clone()));
-        }
-        let page = read_json(door, caller, get(path.to_string(), query)).await?;
-        if let Some(Value::Array(data)) = page.get("data") {
-            rows.extend(data.iter().cloned());
-        }
-        match page.get("next_cursor").and_then(Value::as_str) {
-            Some(next) if !seen.iter().any(|held| held == next) => {
-                seen.push(next.to_string());
-                cursor = Some(next.to_string());
-            }
-            _ => return Ok(rows),
-        }
-    }
+    let page = read_json(door, caller, get(path.to_string(), Vec::new())).await?;
+    Ok(match page.get("data") {
+        Some(Value::Array(data)) => data.clone(),
+        _ => Vec::new(),
+    })
 }
 
 async fn definition(
