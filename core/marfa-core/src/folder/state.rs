@@ -1125,41 +1125,32 @@ impl Journaled {
     }
 }
 
-/// folder-files/unproven-copy-moved-waits: whether `write` asks for a conflicted copy whose file left for another directory of the folder, which asks for it instead.
-pub fn copy_moving(conn: &Connection, write: &QueuedWrite) -> Result<bool, CoreError> {
-    let Some(item_id) = write
-        .item_id
-        .as_deref()
-        .filter(|_| write.kind == WriteKind::CreateItem)
-    else {
-        return Ok(false);
-    };
-    Ok(conn
-        .query_row_cached(
-            "SELECT 1 FROM folder_files f
-               JOIN folder_journal j ON j.path = f.path AND j.item_id = f.item_id
-              WHERE f.item_id = ?1 AND j.kept = 'arriving'
-                AND json_valid(f.bases) AND json_type(f.bases, '$.copy_of') IS NOT NULL
-              LIMIT 1",
-            [item_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
-/// folder-files/unproven-copy-moved: the paths of files bound to a conflicted copy that left for another directory of the folder, which a pull writes no other file over.
-pub fn copies_arriving(conn: &Connection) -> Result<Vec<String>, CoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT f.path FROM folder_files f
-           JOIN folder_journal j ON j.path = f.path AND j.item_id = f.item_id
-          WHERE j.kept = 'arriving'
-            AND json_valid(f.bases) AND json_type(f.bases, '$.copy_of') IS NOT NULL",
-    )?;
-    let paths = statement
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
-    Ok(paths)
+// The create of the copy `bound` names, while this queue holds it unanswered.
+pub(super) fn copy_asked(
+    conn: &Connection,
+    bound: &Bound,
+) -> Result<Option<super::bases::Generation>, CoreError> {
+    if bound.bases.copy_of.is_none() {
+        return Ok(None);
+    }
+    // An edit queued before the copy was answered is sent on version 0 too, so the create is told apart by its row.
+    for generation in bound
+        .bases
+        .held
+        .iter()
+        .filter(|generation| generation.is_sent())
+    {
+        let Some(write) = generation.write() else {
+            continue;
+        };
+        if let Some(queued) = crate::store::queued_write(conn, write)?
+            && queued.kind == WriteKind::CreateItem
+        {
+            // An answered row stays in the queue until it is cleared.
+            return Ok(unsent(&queued).then(|| generation.clone()));
+        }
+    }
+    Ok(None)
 }
 
 pub fn journal_keep(

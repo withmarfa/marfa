@@ -515,15 +515,15 @@ fn asked_draft(payload: &str) -> Option<crate::Draft> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Handover {
-    Waiting,
-    Bound,
+pub(super) enum Taken {
+    Copy,
+    Withdrawn,
 }
 
 pub(super) struct MovedCopy {
     pub record: state::Bound,
-    pub asked: bool,
-    // What the copy holds as that directory knows it, which the directory the file moved to lays and asks for.
+    pub create: super::bases::Generation,
+    // The copy as that directory asked for it, which the directory the file moved to lays and asks for again.
     pub draft: Option<crate::Draft>,
 }
 
@@ -802,7 +802,7 @@ impl<'a> Peers<'a> {
         })
     }
 
-    // folder-files/unproven-copy-moved
+    // folder-files/unproven-copy-moved: only while that directory still holds the request for the copy.
     pub(super) fn copy_moved(
         &self,
         mark: Option<&str>,
@@ -828,70 +828,48 @@ impl<'a> Peers<'a> {
                             || bound.bases.copy_of.as_deref() == Some(item_id))
                         && !peer.present(&bound.path)
                 })?;
-            let asked = match record
-                .bases
-                .held
-                .iter()
-                .find(|generation| generation.is_sent() && generation.version == 0)
-            {
-                None => None,
-                Some(create) => {
-                    let write = create.write()?;
-                    store::queued_write(&read, write).ok()??;
-                    Some(store::payload_of(&read, write).ok()?)
-                }
-            };
-            let draft = match &asked {
-                Some(payload) => asked_draft(payload),
-                None => store::item_by_id(&read, &record.item_id)
-                    .ok()?
-                    .map(|copy| crate::Draft {
-                        r#type: copy.r#type,
-                        id: Some(copy.id),
-                        properties: copy.properties,
-                        tags: copy.tags,
-                        tier: copy.tier,
-                        occurred_at: Some(copy.occurred_at),
-                        ..crate::Draft::default()
-                    }),
-            };
+            let create = state::copy_asked(&read, &record).ok()??;
+            let draft = asked_draft(&store::payload_of(&read, create.write()?).ok()?);
             Some(MovedCopy {
                 record,
-                asked: asked.is_some(),
+                create,
                 draft,
             })
         })
     }
 
-    // folder-files/unproven-copy-moved-handed: bound only to the copy, or to its original once the copy was withdrawn there.
-    pub(super) fn handover(&self, bound: &state::Bound, same: &str) -> Option<Handover> {
+    // folder-files/unproven-copy-moved-handed: a directory of the folder this computer lists holds the file bound to the copy, or to its original once the copy was withdrawn there.
+    pub(super) fn taken(&self, bound: &state::Bound, same: &str) -> Option<Taken> {
         let identity = bound.identity.as_deref()?;
-        let carries = |binding: &Binding| {
-            binding.identity.as_deref() == Some(identity)
-                && (binding.item == bound.item_id
-                    || (bound.bases.copy_of.as_deref() == Some(binding.item.as_str())
-                        && binding
-                            .held
-                            .as_deref()
-                            .is_some_and(|held| held.ends_with(super::judge::COPY_WITHDRAWN))))
-        };
-        let mut arrival = None;
-        for peer in self.all().iter().filter(|peer| {
-            peer.folder
-                .as_ref()
-                .is_some_and(|folder| folder.folder == same)
-        }) {
-            for file in peer.files() {
-                if file.mark.as_deref() != Some(identity) {
-                    continue;
-                }
-                if !peer.bound().get(&file.key).is_some_and(carries) {
-                    return Some(Handover::Waiting);
-                }
-                arrival = Some(Handover::Bound);
-            }
-        }
-        arrival
+        self.all()
+            .iter()
+            .filter(|peer| {
+                !peer.remembered
+                    && peer
+                        .folder
+                        .as_ref()
+                        .is_some_and(|folder| folder.folder == same)
+            })
+            .find_map(|peer| {
+                peer.files()
+                    .iter()
+                    .filter(|file| file.mark.as_deref() == Some(identity))
+                    .find_map(|file| {
+                        let binding = peer.bound().get(&file.key)?;
+                        if binding.identity.as_deref() != Some(identity) {
+                            return None;
+                        }
+                        if binding.item == bound.item_id {
+                            return Some(Taken::Copy);
+                        }
+                        (bound.bases.copy_of.as_deref() == Some(binding.item.as_str())
+                            && binding
+                                .held
+                                .as_deref()
+                                .is_some_and(|held| held.ends_with(super::judge::COPY_WITHDRAWN)))
+                        .then_some(Taken::Withdrawn)
+                    })
+            })
     }
 
     pub(super) fn moved_to(

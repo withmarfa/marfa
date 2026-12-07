@@ -20,27 +20,16 @@ pub const SAME_AS_COPY: &str =
     "it holds the text of a conflicted copy another file here is bound to";
 
 // folder-files/unproven-copy-moved
-fn moved_bases(record: &state::Bound, write: &str) -> (Bases, String) {
-    let mut bases = record.bases.clone();
-    let create = bases
-        .held
-        .iter()
-        .find(|generation| generation.is_sent() && generation.version == 0)
-        .cloned();
+fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
+    let mut bases = moved.record.bases.clone();
     for sent in bases.sent_writes() {
         bases.remove_sent(&sent);
     }
-    let Some(create) = create else {
-        let bytes = bases
-            .last_known()
-            .and_then(|known| known.bytes.clone())
-            .unwrap_or_else(|| record.content_hash.clone());
-        return (bases, bytes);
-    };
+    let create = moved.create.clone();
     let bytes = create
         .bytes
         .clone()
-        .unwrap_or_else(|| record.content_hash.clone());
+        .unwrap_or_else(|| moved.record.content_hash.clone());
     bases.add_sent(
         Generation {
             bytes: create.bytes,
@@ -868,7 +857,7 @@ impl Folder {
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
             Self::withdraw_replaced(tx, bound, carried)?;
             let (bases, content_hash) = match again {
-                Some(moved) => moved_bases(&moved.record, &queued.id),
+                Some(moved) => moved_bases(moved, &queued.id),
                 None => {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());

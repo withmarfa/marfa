@@ -5,7 +5,7 @@ use crate::Seen;
 
 use super::beneath::PendingBeneath;
 use super::default_edges::default_edges_of;
-use super::elsewhere::Handover;
+use super::elsewhere::Taken;
 use super::push::{admission_hold, file_item_draft, new_document};
 use super::scoped::{Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
 use super::settings::OutsideQuery;
@@ -1352,57 +1352,27 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
-                    // folder-files/unproven-copy-moved: a file moved here bound to a conflicted copy keeps it.
+                    // folder-files/unproven-copy-moved: a file moved here while its copy is still asked for keeps it.
                     if let Some(moved) = peers.get_or_init(|| self.peers()).copy_moved(
                         file.recorded_mark().as_deref(),
                         &item_id,
                         &self.folder,
-                    ) {
+                    ) && self.core.get(&moved.record.item_id)?.is_none()
+                    {
                         let copy = moved.record.item_id.clone();
-                        if moved.asked || self.core.get(&copy)?.is_none() {
-                            let asked =
-                                self.ask_moved_copy(&moved, file, settings, catalog, edge_types);
-                            let Some(asked) = removal_waits.of(asked, &file.key, report)? else {
-                                continue;
-                            };
-                            // The copy is asked for as that directory knew it, and a later save goes after it as an edit.
-                            let edited =
-                                state::bound_at(&*self.core.conn()?, &file.key)?.filter(|bound| {
-                                    asked
-                                        && bound.item_id == copy
-                                        && bound.content_hash != file.hash
-                                });
-                            let Some(bound) = edited else {
-                                report.unchanged += 1;
-                                continue;
-                            };
-                            let updated = self.queue_update(
-                                &copy,
-                                Some(&bound),
-                                file,
-                                None,
-                                catalog,
-                                edge_types,
-                                &mut work,
-                                &mut report.flagged,
-                            );
-                            match removal_waits.of(updated, &file.key, report)? {
-                                Some(true) => report.updated += 1,
-                                Some(false) => report.unchanged += 1,
-                                None => {}
-                            }
+                        let asked =
+                            self.ask_moved_copy(&moved, file, settings, catalog, edge_types);
+                        let Some(asked) = removal_waits.of(asked, &file.key, report)? else {
                             continue;
-                        }
-                        let mut record = moved.record;
-                        for sent in record.bases.sent_writes() {
-                            record.bases.remove_sent(&sent);
-                        }
-                        let bound = state::Bound {
-                            path: file.key.clone(),
-                            identity: file.recorded_mark(),
-                            writes: state::Writes::default(),
-                            written_hash: None,
-                            ..record
+                        };
+                        // folder-files/unproven-copy-moved-edit
+                        let edited =
+                            state::bound_at(&*self.core.conn()?, &file.key)?.filter(|bound| {
+                                asked && bound.item_id == copy && bound.content_hash != file.hash
+                            });
+                        let Some(bound) = edited else {
+                            report.unchanged += 1;
+                            continue;
                         };
                         let updated = self.queue_update(
                             &copy,
@@ -1415,12 +1385,10 @@ impl Folder {
                             &mut report.flagged,
                         );
                         match removal_waits.of(updated, &file.key, report)? {
-                            None => continue,
                             Some(true) => report.updated += 1,
                             Some(false) => report.unchanged += 1,
+                            None => {}
                         }
-                        let placed = self.place(&copy, &file.key, &withheld);
-                        removal_waits.of(placed, &file.key, report)?;
                         continue;
                     }
                     // A file moved here from another directory on this machine brings that directory's record of it.
@@ -1960,6 +1928,14 @@ impl Folder {
                     let conn = self.core.conn()?;
                     state::journal_clear(&conn, &path, &item_id)?;
                 }
+                // The file another directory binds by its identity has left this path, whether or not this pass reads it.
+                if let Some(bound) = self.copy_bound_at(&path, &item_id)?
+                    && self
+                        .copy_taken(&bound, peers)?
+                        .is_some_and(|(asked, _)| asked)
+                {
+                    self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
+                }
                 report.unreached += 1;
                 continue;
             }
@@ -2026,24 +2002,17 @@ impl Folder {
                 let kept = state::Kept::Unsure(state::Unsure::why(why));
                 state::journal_keep(&*self.core.conn()?, &path, &item_id, Some(&kept))?;
             }
-            // A copy not yet sent is withdrawn before a drain can send it for a file that is gone, and one another directory holds waits there.
-            let copy_bound = state::bound_at(&*self.core.conn()?, &path)?
-                .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some());
-            if let Some(bound) = copy_bound {
-                match peers.handover(&bound, &self.folder) {
-                    Some(Handover::Waiting) => state::journal_keep(
-                        &*self.core.conn()?,
-                        &path,
-                        &item_id,
-                        Some(&state::Kept::Arriving),
-                    )?,
-                    Some(Handover::Bound) => {
+            // A copy not yet sent is withdrawn before a drain can send it for a file that is gone.
+            if let Some(bound) = self.copy_bound_at(&path, &item_id)? {
+                match self.copy_taken(&bound, peers)? {
+                    Some((true, _)) => {
                         self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
                     }
-                    None if self.copy_unsent(&bound)? => {
+                    Some((false, Taken::Copy)) => {}
+                    _ if self.copy_unsent(&bound)? => {
                         self.let_go_copy_asked(&bound, Letting::Sweep, false)?;
                     }
-                    None => {}
+                    _ => {}
                 }
             }
             report.missing += 1;
@@ -3387,20 +3356,16 @@ impl Folder {
             .as_ref()
             .filter(|bound| bound.bases.copy_of.is_some() && bound.bases.waiting())
         {
-            let arrival = (letting != Letting::Trash)
-                .then(|| peers.handover(bound, &self.folder))
-                .flatten();
-            // folder-files/unproven-copy-moved: kept for the directory the file moved to, which asks for the copy again.
-            if arrival == Some(Handover::Waiting) {
-                state::journal_keep(
-                    &*self.core.conn()?,
-                    path,
-                    item_id,
-                    Some(&state::Kept::Arriving),
-                )?;
-                return Ok(Missing::Arriving);
+            let taken = match letting {
+                Letting::Trash => None,
+                _ => self.copy_taken(bound, peers)?,
+            };
+            match taken {
+                Some((true, _)) => return self.let_go_copy_asked(bound, letting, true),
+                // An answered copy another directory holds is an ordinary move.
+                Some((false, Taken::Copy)) => {}
+                _ => return self.let_go_copy_asked(bound, letting, false),
             }
-            return self.let_go_copy_asked(bound, letting, arrival == Some(Handover::Bound));
         }
         let mut leaves = true;
         let missing = if let Some(item) = held.filter(|item| item.state != ItemState::Trashed) {
@@ -3590,6 +3555,20 @@ impl Folder {
         Self::unbind_item_at(&tx, path, item_id)?;
         tx.commit()?;
         Ok(missing)
+    }
+
+    fn copy_bound_at(&self, path: &str, item_id: &str) -> Result<Option<state::Bound>> {
+        Ok(state::bound_at(&*self.core.conn()?, path)?
+            .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some()))
+    }
+
+    // folder-files/unproven-copy-moved-handed: whether this directory still asks for the copy, and how another directory took the file.
+    fn copy_taken(&self, bound: &state::Bound, peers: &Peers<'_>) -> Result<Option<(bool, Taken)>> {
+        let Some(taken) = peers.taken(bound, &self.folder) else {
+            return Ok(None);
+        };
+        let asked = state::copy_asked(&*self.core.conn()?, bound)?.is_some();
+        Ok(Some((asked, taken)))
     }
 
     fn copy_unsent(&self, bound: &state::Bound) -> Result<bool> {

@@ -88,9 +88,7 @@ pub(super) enum Readiness {
 }
 
 pub(super) fn held_back(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
-    Ok(super::create_edges::waits(conn, row)?
-        || crate::restored_rows::holds_back(conn, row)?
-        || crate::folder::state::copy_moving(conn, row)?)
+    Ok(super::create_edges::waits(conn, row)? || crate::restored_rows::holds_back(conn, row)?)
 }
 
 pub(super) fn readiness(
