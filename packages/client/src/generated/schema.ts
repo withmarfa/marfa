@@ -547,7 +547,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a transfer
-         * @description Writes what a previewed transfer's preview shows. Marfa writes it for your credential as it stands.
+         * @description Writes what a previewed transfer's preview shows. Marfa writes it for the key or the app token that started it, as it stands. When an app confirms with a token that holds less access than the transfer has, the transfer keeps only what both hold.
          */
         post: operations["confirmTransfer"];
         delete?: never;
@@ -567,7 +567,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a transfer
-         * @description Stops a transfer from sending anything more. The credential that created it, or one with `instance.maintain`, can cancel it.
+         * @description Stops a transfer from sending anything more. The key or the app token that started it, a token refreshed from that token, or a credential with `instance.maintain` can cancel it.
          */
         post: operations["cancelTransfer"];
         delete?: never;
@@ -6396,6 +6396,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "blob_not_found";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        BlobNotFoundOrTransferNotFoundRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "blob_not_found" | "transfer_not_found";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -18239,7 +18256,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. The transfer acts for your credential as it stands, and a revoked credential ends it `failed`. */
+            /** @description Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. A key's transfer acts for the key as it stands. An app's acts for the token that started it and the tokens refreshed from it, with no more access than any of them has held. A revoked key, a withdrawn grant or a revoked refresh token ends it `failed`. */
             202: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18362,7 +18379,10 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
-            /** @description `blob_not_found`: no file you uploaded or can read has this hash. */
+            /**
+             * @description - `blob_not_found`: no file you uploaded or can read has this hash.
+             *     - `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.
+             */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18372,7 +18392,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BlobNotFoundRefusal"];
+                    "application/json": components["schemas"]["BlobNotFoundOrTransferNotFoundRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
@@ -18512,7 +18532,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the credential that created it can read it. */
+            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18661,7 +18681,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description `transfer_not_found`: no transfer you created has this ID. */
+            /** @description `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18864,7 +18884,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description `transfer_not_found`: no transfer you created has this ID. */
+            /** @description `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -19128,7 +19148,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description `transfer_not_found`: no transfer has this ID, or another credential created it and yours lacks `instance.maintain`. */
+            /** @description `transfer_not_found`: no transfer has this ID, or another credential started it and yours lacks `instance.maintain`. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

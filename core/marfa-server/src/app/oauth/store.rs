@@ -894,27 +894,58 @@ pub fn insert_refresh_token(tx: &Connection, token: &RefreshToken) -> Result<()>
     Ok(())
 }
 
+fn refresh_token_of(row: &Row<'_>) -> rusqlite::Result<RefreshToken> {
+    Ok(RefreshToken {
+        id: row.get("id")?,
+        digest: row.get("digest")?,
+        client_id: row.get("client_id")?,
+        owner_id: row.get("owner_id")?,
+        chain_id: row.get("chain_id")?,
+        authenticated_at: row.get("authenticated_at")?,
+        scopes: scopes_at(row, "scopes")?,
+        audience: row.get("audience")?,
+        created_at: row.get("created_at")?,
+        expires_at: row.get("expires_at")?,
+        rotated_at: row.get("rotated_at")?,
+        ended_at: row.get("ended_at")?,
+    })
+}
+
 pub fn refresh_token_by_digest(tx: &Connection, digest: &str) -> Result<Option<RefreshToken>> {
     Ok(tx
         .query_row(
             "SELECT * FROM oauth_refresh_tokens WHERE digest = ?1",
             [digest],
-            |row| {
-                Ok(RefreshToken {
-                    id: row.get("id")?,
-                    digest: row.get("digest")?,
-                    client_id: row.get("client_id")?,
-                    owner_id: row.get("owner_id")?,
-                    chain_id: row.get("chain_id")?,
-                    authenticated_at: row.get("authenticated_at")?,
-                    scopes: scopes_at(row, "scopes")?,
-                    audience: row.get("audience")?,
-                    created_at: row.get("created_at")?,
-                    expires_at: row.get("expires_at")?,
-                    rotated_at: row.get("rotated_at")?,
-                    ended_at: row.get("ended_at")?,
-                })
-            },
+            refresh_token_of,
+        )
+        .optional()?)
+}
+
+pub fn newest_access_token_of_chain(
+    tx: &Connection,
+    chain_id: &str,
+) -> Result<Option<AccessToken>> {
+    Ok(tx
+        .query_row(
+            "SELECT * FROM oauth_access_tokens WHERE chain_id = ?1 \
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+            [chain_id],
+            access_token_of,
+        )
+        .optional()?)
+}
+
+pub fn unspent_refresh_token_of_chain(
+    tx: &Connection,
+    chain_id: &str,
+) -> Result<Option<RefreshToken>> {
+    Ok(tx
+        .query_row(
+            "SELECT * FROM oauth_refresh_tokens \
+             WHERE chain_id = ?1 AND ended_at IS NULL AND rotated_at IS NULL \
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+            [chain_id],
+            refresh_token_of,
         )
         .optional()?)
 }

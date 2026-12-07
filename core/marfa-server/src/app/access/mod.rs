@@ -261,6 +261,18 @@ fn live_app(tx: &Transaction<'_>, token_id: &str, at: &str) -> Result<Option<Cal
     })
 }
 
+fn current_app(
+    tx: &Transaction<'_>,
+    key: &Key,
+    grant: &oauth::Granted,
+    at: &str,
+) -> Result<Option<Caller>> {
+    match &grant.via {
+        oauth::Via::Chain { chain_id, scopes } => oauth::chain_caller(tx, chain_id, scopes, at),
+        oauth::Via::Token { .. } | oauth::Via::Grant => live_app(tx, &key.id, at),
+    }
+}
+
 impl Caller {
     pub fn local() -> Caller {
         Caller::Local(Standing::default())
@@ -287,7 +299,7 @@ impl Caller {
                 session.standing = config::standing(tx, None)?;
                 Ok(Caller::Owner(Box::new(session)))
             }
-            Caller::App { key, .. } => live_app(tx, &key.id, at)?.ok_or_else(unauthorized),
+            Caller::App { key, grant } => current_app(tx, key, grant, at)?.ok_or_else(unauthorized),
         }
     }
 
@@ -736,6 +748,7 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: Some(Stamp::from_ms(NOW).unwrap()),
+                via: oauth::Via::Grant,
             }),
         };
         let step_up = |ms: i64| app.require_step_up(Permission::BackupsManage, &at(ms));
@@ -761,6 +774,7 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: Some(Stamp::from_ms(NOW).unwrap()),
+                via: oauth::Via::Grant,
             }),
         };
         let writer = signed_in(&[Permission::SchemaWrite]);
@@ -1016,6 +1030,7 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: None,
+                via: oauth::Via::Grant,
             }),
         };
         for credential in [Caller::Key(Box::new(wide)), app] {
@@ -1245,6 +1260,7 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: None,
+                via: oauth::Via::Grant,
             }),
         }
     }

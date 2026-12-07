@@ -3,8 +3,8 @@ use std::sync::Arc;
 use rusqlite::{Connection, Transaction};
 
 use super::grants;
-use super::scope::to_grants;
-use super::store::{self, AccessToken, Consent};
+use super::scope::{ScopeSet, common, first_uncovered, to_grants};
+use super::store::{self, AccessToken, Client, Consent};
 use crate::app::App;
 use crate::app::access::{Caller, Grants, OwnLevers, Standing, bind_sign_in};
 use crate::app::clock::Stamp;
@@ -21,6 +21,85 @@ pub struct Granted {
     pub owner_id: String,
     pub grant_id: String,
     pub authenticated_at: Option<Stamp>,
+    pub via: Via,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Via {
+    Token { chain_id: String, scopes: ScopeSet },
+    Chain { chain_id: String, scopes: ScopeSet },
+    Grant,
+}
+
+impl Via {
+    pub fn chain(&self) -> Option<(&str, &ScopeSet)> {
+        match self {
+            Via::Token { chain_id, scopes } | Via::Chain { chain_id, scopes } => {
+                Some((chain_id, scopes))
+            }
+            Via::Grant => None,
+        }
+    }
+}
+
+struct Shape<'c> {
+    consent: &'c Consent,
+    client: &'c Client,
+    id: String,
+    scopes: &'c ScopeSet,
+    created_at: Stamp,
+    authenticated_at: Option<Stamp>,
+    via: Via,
+}
+
+fn app_caller(tx: &Connection, of: Shape<'_>, standing: Standing) -> Result<Caller> {
+    let consent = of.consent;
+    let mut key = Key {
+        label: grants::named(tx, consent, Some(of.client))?,
+        source: grants::source_of(&consent.client_id),
+        default_tier: DEFAULT_TIER.to_string(),
+        oauth_client_id: Some(consent.client_id.clone()),
+        made_by: Maker::App(consent.client_id.clone()),
+        grants: to_grants(of.scopes),
+        stored_types: None,
+        levers: OwnLevers::Unset,
+        standing,
+        mapped: None,
+        by_type_map: false,
+        created_at: of.created_at.text(),
+        expires_at: None,
+        last_used_at: None,
+        id: of.id,
+    };
+    bind_sign_in(tx, &mut key)?;
+    let grant = Granted {
+        client_id: consent.client_id.clone(),
+        owner_id: consent.owner_id.clone(),
+        grant_id: consent.grant_id.clone(),
+        authenticated_at: of.authenticated_at,
+        via: of.via,
+    };
+    Ok(Caller::App {
+        key: Box::new(key),
+        grant: Box::new(grant),
+    })
+}
+
+fn standing_consent(
+    tx: &Connection,
+    client_id: &str,
+    owner_id: &str,
+) -> Result<Option<(Consent, Client)>> {
+    let consent = store::consent(tx, client_id, owner_id)?;
+    Ok(
+        match (
+            consent.filter(Consent::stands),
+            store::client(tx, client_id)?,
+        ) {
+            (Some(consent), Some(client)) => Some((consent, client)),
+            _ => None,
+        },
+    )
 }
 
 /// A token's own scopes are what it reaches, which may be fewer than its grant holds.
@@ -28,44 +107,26 @@ fn caller_of(tx: &Connection, token: AccessToken, now: Stamp) -> Result<Option<(
     if token.expires_at <= now {
         return Ok(None);
     }
-    let consent = store::consent(tx, &token.client_id, &token.owner_id)?;
-    let (Some(consent), Some(client)) = (
-        consent.filter(Consent::stands),
-        store::client(tx, &token.client_id)?,
-    ) else {
+    let Some((consent, client)) = standing_consent(tx, &token.client_id, &token.owner_id)? else {
         return Ok(None);
     };
-    let mut key = Key {
-        label: grants::named(tx, &consent, Some(&client))?,
-        source: grants::source_of(&token.client_id),
-        default_tier: DEFAULT_TIER.to_string(),
-        oauth_client_id: Some(token.client_id.clone()),
-        made_by: Maker::App(token.client_id.clone()),
-        grants: to_grants(&token.scopes),
-        stored_types: None,
-        levers: OwnLevers::Unset,
-        standing: Standing::default(),
-        mapped: None,
-        by_type_map: false,
-        created_at: token.created_at.text(),
-        expires_at: None,
-        last_used_at: None,
-        id: token.id,
-    };
-    bind_sign_in(tx, &mut key)?;
-    let grant = Granted {
-        client_id: token.client_id,
-        owner_id: token.owner_id,
-        grant_id: consent.grant_id.clone(),
-        authenticated_at: Some(token.authenticated_at),
-    };
-    Ok(Some((
-        Caller::App {
-            key: Box::new(key),
-            grant: Box::new(grant),
+    let caller = app_caller(
+        tx,
+        Shape {
+            consent: &consent,
+            client: &client,
+            id: token.id,
+            scopes: &token.scopes,
+            created_at: token.created_at,
+            authenticated_at: Some(token.authenticated_at),
+            via: Via::Token {
+                chain_id: token.chain_id,
+                scopes: token.scopes.clone(),
+            },
         },
-        consent,
-    )))
+        Standing::default(),
+    )?;
+    Ok(Some((caller, consent)))
 }
 
 pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Caller>> {
@@ -75,34 +136,84 @@ pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Calle
     let Some(client) = store::client(tx, &consent.client_id)? else {
         return Ok(None);
     };
-    let mut key = Key {
-        label: grants::named(tx, &consent, Some(&client))?,
-        source: grants::source_of(&consent.client_id),
-        default_tier: DEFAULT_TIER.to_string(),
-        oauth_client_id: Some(consent.client_id.clone()),
-        made_by: Maker::App(consent.client_id.clone()),
-        grants: to_grants(&consent.scopes),
-        stored_types: None,
-        levers: OwnLevers::Unset,
-        standing: config::standing(tx, None)?,
-        mapped: None,
-        by_type_map: false,
-        created_at: consent.created_at.text(),
-        expires_at: None,
-        last_used_at: None,
-        id: consent.grant_id.clone(),
+    let caller = app_caller(
+        tx,
+        Shape {
+            consent: &consent,
+            client: &client,
+            id: consent.grant_id.clone(),
+            scopes: &consent.scopes,
+            created_at: consent.created_at,
+            authenticated_at: None,
+            via: Via::Grant,
+        },
+        config::standing(tx, None)?,
+    )?;
+    Ok(Some(caller))
+}
+
+/// None once the chain can present no unexpired token and refresh no further, or its grant is gone.
+pub fn chain_caller(
+    tx: &Transaction<'_>,
+    chain_id: &str,
+    held: &ScopeSet,
+    at: &str,
+) -> Result<Option<Caller>> {
+    let now = Stamp::read(at)?;
+    let newest = store::newest_access_token_of_chain(tx, chain_id)?;
+    let live = newest.as_ref().filter(|token| token.expires_at > now);
+    let refresh =
+        store::unspent_refresh_token_of_chain(tx, chain_id)?.filter(|token| token.expires_at > now);
+    let (client_id, owner_id, authenticated_at, created_at) = match (live, &refresh) {
+        (Some(token), _) => (
+            &token.client_id,
+            &token.owner_id,
+            token.authenticated_at,
+            token.created_at,
+        ),
+        (None, Some(token)) => (
+            &token.client_id,
+            &token.owner_id,
+            token.authenticated_at,
+            token.created_at,
+        ),
+        (None, None) => return Ok(None),
     };
-    bind_sign_in(tx, &mut key)?;
-    let grant = Granted {
-        client_id: consent.client_id,
-        owner_id: consent.owner_id,
-        grant_id: consent.grant_id,
-        authenticated_at: None,
+    let Some((consent, client)) = standing_consent(tx, client_id, owner_id)? else {
+        return Ok(None);
     };
-    Ok(Some(Caller::App {
-        key: Box::new(key),
-        grant: Box::new(grant),
-    }))
+    // With no live access token the chain stands only on a refresh `token::by_refresh` would take.
+    if live.is_none()
+        && let Some(token) = &refresh
+    {
+        let signed_in_since = consent
+            .login_after
+            .is_none_or(|after| token.authenticated_at.ms() >= after.ms());
+        if !signed_in_since || first_uncovered(&consent.scopes, &token.scopes).is_some() {
+            return Ok(None);
+        }
+    }
+    let scopes = match &newest {
+        Some(token) => common(held, &token.scopes),
+        None => held.clone(),
+    };
+    let caller = app_caller(
+        tx,
+        Shape {
+            consent: &consent,
+            client: &client,
+            id: chain_id.to_string(),
+            scopes: &scopes,
+            created_at,
+            authenticated_at: Some(authenticated_at),
+            via: Via::Chain {
+                chain_id: chain_id.to_string(),
+                scopes: scopes.clone(),
+            },
+        },
+        config::standing(tx, None)?,
+    )?;
+    Ok(Some(caller))
 }
 
 pub fn standing_reach(tx: &Connection, client_id: &str) -> Result<Option<Grants>> {

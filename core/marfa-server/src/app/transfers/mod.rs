@@ -21,6 +21,7 @@ use super::access::Caller;
 use super::clock::Stamp;
 use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
+use super::oauth::scope::ScopeSet;
 use super::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 
@@ -391,6 +392,11 @@ pub async fn queue(
             let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             let body = answer(&made).to_string();
             if let Some(claim) = &claim {
+                if let Some(chain) = unit.caller.chain_id() {
+                    claim.note(Need::Chain {
+                        id: chain.to_string(),
+                    });
+                }
                 claim.note(Need::Reach);
                 match &ask.target {
                     Place::Items { type_id, .. } => claim.note(Need::Type {
@@ -425,7 +431,7 @@ async fn find(
     caller: &Caller,
     id: String,
     may_end_any: bool,
-) -> Result<store::Transfer> {
+) -> Result<(store::Transfer, Option<ScopeSet>)> {
     let caller = caller.clone();
     let clock = app.clock.clone();
     app.db
@@ -435,18 +441,39 @@ async fn find(
             if !caller.may_use_transfer(&held.holder, may_end_any) {
                 return Err(not_found());
             }
-            Ok(held)
+            let narrows = caller.narrows_transfer(&held.holder);
+            Ok((held, narrows))
         })
         .await
 }
 
+fn narrow_to(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    held: &store::Transfer,
+) -> Result<()> {
+    match caller.narrows_transfer(&held.holder) {
+        Some(scopes) => store::narrow_holder(tx, &held.id, &scopes),
+        None => Ok(()),
+    }
+}
+
 pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    let held = find(app, caller, id.clone(), false).await?;
-    if held.phase == store::PREVIEWED {
+    let (held, narrows) = find(app, caller, id.clone(), false).await?;
+    let touches = held.phase == store::PREVIEWED;
+    if touches || narrows.is_some() {
         let at = app.clock.stamp();
         app.db
-            .write(Write::own(), move |tx| store::touch(tx, &id, &at))
+            .write(Write::own(), move |tx| {
+                if let Some(scopes) = &narrows {
+                    store::narrow_holder(tx, &id, scopes)?;
+                }
+                if touches {
+                    store::touch(tx, &id, &at)?;
+                }
+                Ok(())
+            })
             .await?;
     }
     Ok(answer(&held))
@@ -461,6 +488,7 @@ pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
             if !unit.caller.may_use_transfer(&held.holder, false) {
                 return Err(not_found());
             }
+            narrow_to(tx, &unit.caller, &held)?;
             if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
                 return Err(not_previewed(&held.phase));
             }
@@ -484,6 +512,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             if !unit.caller.may_use_transfer(&held.holder, true) {
                 return Err(not_found());
             }
+            narrow_to(tx, &unit.caller, &held)?;
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
@@ -527,7 +556,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     let until = tokio::time::Instant::now() + CANCEL_WAIT;
     loop {
         tokio::time::sleep(CANCEL_POLL).await;
-        let now = find(app, caller, id.clone(), true).await?;
+        let (now, _) = find(app, caller, id.clone(), true).await?;
         if !now.is_open() || tokio::time::Instant::now() >= until {
             return Ok(answer(&now));
         }

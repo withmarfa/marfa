@@ -1364,18 +1364,11 @@ async fn an_app_revoked_while_its_write_waits_writes_nothing() {
 }
 
 #[tokio::test]
-async fn a_transfer_holder_stands_as_its_own_access_token_until_that_token_ends() {
+async fn a_transfer_holder_stands_as_its_refresh_chain_narrowed_to_the_chains_newest_token() {
     let instance = Instance::signed_in().await;
     let client = instance.register(OFFLINE_NOTES).await;
     let issued = instance.tokens(&client, OFFLINE_NOTES).await;
-    let wide = text_at(&issued, "access_token").to_string();
-    let narrowed = instance
-        .refresh_to(&client, text_at(&issued, "refresh_token"), "core.note:read")
-        .await;
-    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
-    let narrowed = narrowed.json();
-    let narrow = text_at(&narrowed, "access_token").to_string();
-    assert_eq!(text_at(&narrowed, "scope"), "core.note:read");
+    let first = text_at(&issued, "access_token").to_string();
 
     let presented = |token: String| {
         let app = instance.app.clone();
@@ -1400,24 +1393,55 @@ async fn a_transfer_holder_stands_as_its_own_access_token_until_that_token_ends(
         other => panic!("not an app: {other:?}"),
     };
 
-    let narrow_caller = presented(narrow.clone()).await.unwrap();
-    let narrow_holder = narrow_caller.transfer_holder().unwrap();
-    let held = standing(narrow_holder.clone()).await.unwrap();
-    assert_eq!(grants_of(&held), grants_of(&narrow_caller));
-    let wide_caller = presented(wide.clone()).await.unwrap();
-    assert_ne!(grants_of(&held), grants_of(&wide_caller));
-    assert_ne!(wide_caller.transfer_holder().unwrap(), narrow_holder);
+    let starter = presented(first.clone()).await.unwrap();
+    let holder = starter.transfer_holder().unwrap();
+    let held = standing(holder.clone()).await.unwrap();
+    assert_eq!(grants_of(&held), grants_of(&starter));
 
-    let wide_holder = wide_caller.transfer_holder().unwrap();
-    assert!(standing(wide_holder.clone()).await.is_some());
-    instance.revoke(&client, &narrow).await;
-    assert!(presented(narrow).await.is_none());
-    assert!(standing(narrow_holder).await.is_none());
-    assert!(standing(wide_holder.clone()).await.is_some());
+    let narrowed = instance
+        .refresh_to(&client, text_at(&issued, "refresh_token"), "core.note:read")
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
+    let narrowed = narrowed.json();
+    let narrow = presented(text_at(&narrowed, "access_token").to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        narrow.transfer_holder().unwrap(),
+        Holder::Chain {
+            id: match &holder {
+                Holder::Chain { id, .. } => id.clone(),
+                Holder::Key(_) => panic!("an app holds by its chain"),
+            },
+            scopes: ScopeSet::parse("core.note:read"),
+        }
+    );
+    let held = standing(holder.clone()).await.unwrap();
+    assert_eq!(grants_of(&held), grants_of(&narrow));
+    assert!(starter.may_use_transfer(&holder, false));
+    assert!(narrow.may_use_transfer(&holder, false));
+    assert_eq!(
+        narrow.narrows_transfer(&holder),
+        Some(ScopeSet::parse("core.note:read"))
+    );
+    assert_eq!(starter.narrows_transfer(&holder), None);
 
+    let other = instance.tokens(&client, OFFLINE_NOTES).await;
+    let other = presented(text_at(&other, "access_token").to_string())
+        .await
+        .unwrap();
+    assert!(!other.may_use_transfer(&holder, false));
+    assert_eq!(other.narrows_transfer(&holder), None);
+
+    // Every access token of the chain expires after an hour, and its refresh token stands on.
     instance.app.clock.advance(3_600_000).unwrap();
-    assert!(presented(wide).await.is_none());
-    assert!(standing(wide_holder).await.is_none());
+    assert!(presented(first).await.is_none());
+    assert!(standing(holder.clone()).await.is_some());
+
+    instance
+        .revoke(&client, text_at(&narrowed, "refresh_token"))
+        .await;
+    assert!(standing(holder).await.is_none());
 }
 
 #[tokio::test]

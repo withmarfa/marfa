@@ -4,6 +4,7 @@ use serde_json::Value;
 use super::Ask;
 use crate::app::access::Holder;
 use crate::app::clock::{Unread, readable};
+use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::{Refusal, Result};
 
 pub const QUEUED: &str = "queued";
@@ -41,7 +42,7 @@ impl Transfer {
 }
 
 const TRANSFER: &str = "SELECT id, request, holder_kind, holder_id, phase, confirmed, records, \
-     sent, preview, report, error, created_at, touched_at, finished_at FROM transfers";
+     sent, preview, report, error, created_at, touched_at, finished_at, holder_scopes FROM transfers";
 
 fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
@@ -53,10 +54,13 @@ fn json_at(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Value>> {
         .transpose()
 }
 
-fn holder_of(kind: &str, id: String) -> rusqlite::Result<Holder> {
-    match (kind, id) {
-        ("key", id) => Ok(Holder::Key(id)),
-        ("token", id) => Ok(Holder::Token(id)),
+fn holder_of(kind: &str, id: String, scopes: Option<String>) -> rusqlite::Result<Holder> {
+    match (kind, scopes) {
+        ("key", None) => Ok(Holder::Key(id)),
+        ("chain", Some(scopes)) => Ok(Holder::Chain {
+            id,
+            scopes: ScopeSet::parse(&scopes),
+        }),
         _ => Err(rusqlite::Error::InvalidColumnType(
             2,
             "holder_kind".into(),
@@ -67,7 +71,7 @@ fn holder_of(kind: &str, id: String) -> rusqlite::Result<Holder> {
 
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     let request: String = row.get(1)?;
-    let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?)?;
+    let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
         ask: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
@@ -85,10 +89,10 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     })
 }
 
-fn holder_columns(holder: &Holder) -> (&'static str, &str) {
+fn holder_columns(holder: &Holder) -> (&'static str, &str, Option<String>) {
     match holder {
-        Holder::Key(id) => ("key", id),
-        Holder::Token(id) => ("token", id),
+        Holder::Key(id) => ("key", id, None),
+        Holder::Chain { id, scopes } => ("chain", id, Some(scopes.to_text())),
     }
 }
 
@@ -103,14 +107,16 @@ pub fn insert(
 ) -> Result<()> {
     let request = serde_json::to_string(ask)
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
-    let (kind, holder_id) = holder_columns(holder);
+    let (kind, holder_id, scopes) = holder_columns(holder);
     tx.execute(
-        "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, blob_hash, \
-         file_bytes, created_at, touched_at) VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?8)",
+        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+         blob_hash, file_bytes, created_at, touched_at) \
+         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?9, ?9)",
         params![
             id,
             kind,
             holder_id,
+            scopes,
             request,
             ask.confirm,
             blob_hash,
@@ -127,6 +133,30 @@ pub fn insert(
 pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Transfer>> {
     let mut statement = tx.prepare_cached(&format!("{TRANSFER} WHERE id = ?1"))?;
     Ok(statement.query_row([id], transfer_of).optional()?)
+}
+
+pub fn holder(tx: &Transaction<'_>, id: &str) -> Result<Option<Holder>> {
+    Ok(tx
+        .query_row(
+            "SELECT holder_kind, holder_id, holder_scopes FROM transfers WHERE id = ?1",
+            [id],
+            |row| holder_of(&row.get::<_, String>(0)?, row.get(1)?, row.get(2)?),
+        )
+        .optional()?)
+}
+
+pub fn narrow_holder(tx: &Transaction<'_>, id: &str, scopes: &ScopeSet) -> Result<()> {
+    let Some(Holder::Chain { scopes: held, .. }) = holder(tx, id)? else {
+        return Ok(());
+    };
+    let narrowed = common(&held, scopes);
+    if !narrowed.same_literals(&held) {
+        tx.execute(
+            "UPDATE transfers SET holder_scopes = ?2 WHERE id = ?1",
+            params![id, narrowed.to_text()],
+        )?;
+    }
+    Ok(())
 }
 
 /// How many transfers hold memory or wait for it: the cap on them is on this.
@@ -470,19 +500,45 @@ mod tests {
     }
 
     #[test]
-    fn a_transfer_is_held_by_a_key_or_an_access_token_and_nothing_else() {
+    fn a_transfer_is_held_by_a_key_or_a_refresh_chain_whose_scopes_only_narrow() {
         let mut conn = database();
         let tx = conn.transaction().unwrap();
         let ask: Ask = serde_json::from_str(REQUEST).unwrap();
-        let token = Holder::Token("access-token-id".into());
-        insert(&tx, "t", &ask, &token, None, 1, "t0").unwrap();
-        assert_eq!(by_id(&tx, "t").unwrap().unwrap().holder, token);
-        let grant = tx.execute(
-            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
-             VALUES ('g', 'grant', 'grant-id', 'queued', '{}', 0, 0, 't', 't')",
-            [],
-        );
-        assert!(grant.is_err());
+        let chain = Holder::Chain {
+            id: "chain-id".into(),
+            scopes: ScopeSet::parse("core.note:write offline_access"),
+        };
+        insert(&tx, "t", &ask, &chain, None, 1, "t0").unwrap();
+        assert_eq!(by_id(&tx, "t").unwrap().unwrap().holder, chain);
+
+        let scopes_of = |id: &str| match holder(&tx, id).unwrap() {
+            Some(Holder::Chain { scopes, .. }) => scopes,
+            other => panic!("not a chain: {other:?}"),
+        };
+        let narrow = ScopeSet::parse("core.note:read offline_access");
+        narrow_holder(&tx, "t", &narrow).unwrap();
+        assert!(scopes_of("t").same_literals(&narrow));
+        narrow_holder(&tx, "t", &ScopeSet::parse("core.note:write offline_access")).unwrap();
+        assert!(scopes_of("t").same_literals(&narrow));
+
+        let key = Holder::Key("key-id".into());
+        insert(&tx, "k", &ask, &key, None, 1, "t0").unwrap();
+        narrow_holder(&tx, "k", &ScopeSet::parse("core.note:read")).unwrap();
+        assert_eq!(holder(&tx, "k").unwrap(), Some(key));
+
+        // The witness: a chain row with its scopes is taken, and one without them is refused.
+        let insert_raw = |id: &str, kind: &str, scopes: Option<&str>| {
+            tx.execute(
+                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, file_bytes, created_at, touched_at) \
+                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 0, 't', 't')",
+                rusqlite::params![id, kind, scopes],
+            )
+        };
+        assert!(insert_raw("c", "chain", Some("core.note:read")).is_ok());
+        assert!(insert_raw("c2", "chain", None).is_err());
+        assert!(insert_raw("k2", "key", Some("core.note:read")).is_err());
+        assert!(insert_raw("g", "grant", None).is_err());
+        assert!(insert_raw("t2", "token", None).is_err());
     }
 
     #[test]

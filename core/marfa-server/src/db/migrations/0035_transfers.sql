@@ -2,9 +2,11 @@
 -- The file's blob is held by `blob_hash` while the transfer is open.
 CREATE TABLE IF NOT EXISTS transfers (
     id TEXT PRIMARY KEY NOT NULL,
-    -- Who started it: a key or an app's access token, the credentials the item API accepts.
-    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'token')),
+    -- Who started it: a key or an app's refresh chain, the credentials the item API accepts.
+    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'chain')),
     holder_id TEXT NOT NULL,
+    -- A chain's scopes, the narrowest any token of the chain has presented since the start.
+    holder_scopes TEXT CHECK ((holder_kind = 'chain') = (holder_scopes IS NOT NULL)),
     phase TEXT NOT NULL
         CHECK (phase IN ('queued', 'reading', 'previewed', 'writing', 'completed', 'failed', 'canceled', 'expired')),
     request TEXT NOT NULL CHECK (json_valid(request)),
