@@ -404,6 +404,7 @@ async function comingBack() {
           occurred_at: AT,
           created_at: AT,
           updated_at: AT,
+          last_activity_at: AT,
         };
         rows.set(body.id, item);
         json(201, { item });

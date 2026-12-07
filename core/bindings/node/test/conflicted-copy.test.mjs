@@ -40,6 +40,7 @@ function row(id, tags) {
       occurred_at: AT,
       created_at: AT,
       updated_at: AT,
+      last_activity_at: AT,
       edges: {
         "derived-from": { data: [derivedFrom(id, "original")], next_cursor: null },
       },

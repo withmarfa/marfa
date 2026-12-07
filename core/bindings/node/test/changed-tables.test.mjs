@@ -22,6 +22,7 @@ function steps(id) {
     occurred_at: AT,
     created_at: AT,
     updated_at: AT,
+    last_activity_at: AT,
   };
 }
 
