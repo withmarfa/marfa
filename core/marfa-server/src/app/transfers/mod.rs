@@ -25,7 +25,6 @@ use super::idempotency::{self, Claim, Need};
 use super::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 
-pub use export::mime_for;
 pub use run::start;
 
 /// How long a preview is held with nobody asking after it.
@@ -521,14 +520,14 @@ async fn find(
 
 pub struct Exported {
     pub found: Option<super::blobs::Found>,
-    pub format: String,
+    pub mime: &'static str,
     pub file_name: String,
 }
 
 fn file_not_found() -> Refusal {
     Refusal::new(
         Code::TransferFileNotFound,
-        "This transfer has no file: only a completed export has one.",
+        "This transfer has no file for you: only a completed export has one, and only while you may still read what it holds.",
     )
 }
 
@@ -555,13 +554,27 @@ pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
                 .and_then(Value::as_str)
                 .ok_or_else(file_not_found)?
                 .to_string();
+            let mime = export::mime_for(&pull.format).ok_or_else(file_not_found)?;
+            let readable = match &pull.selection {
+                Selection::Rows { item, .. } => super::items::type_and_source_of(tx, item)?
+                    .is_some_and(|(type_id, source)| caller.may_read_item(&type_id, &source)),
+                _ => held
+                    .report
+                    .as_ref()
+                    .and_then(|report| report.get("type"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|type_id| caller.may_read_type(type_id)),
+            };
+            if !readable {
+                return Err(file_not_found());
+            }
             let found = match &held.blob_hash {
                 Some(hash) => Some(App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?),
                 None => None,
             };
             Ok(Exported {
                 found,
-                format: pull.format.clone(),
+                mime,
                 file_name,
             })
         })

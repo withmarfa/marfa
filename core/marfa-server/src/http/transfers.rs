@@ -196,7 +196,7 @@ fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
     }
     let named = |fields: &[&str]| fields.iter().any(|field| sent.contains_key(*field));
     let one = [
-        named(&["filter"]) || (named(&["type"]) && !named(&["view"])),
+        named(&["filter", "type"]) && !named(&["view"]),
         named(&["view"]),
         named(&["item", "table"]),
     ];
@@ -296,7 +296,7 @@ pub async fn file(
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static(transfers::mime_for(&exported.format)),
+        HeaderValue::from_static(exported.mime),
     );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
     if let Ok(disposition) =

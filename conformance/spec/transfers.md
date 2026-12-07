@@ -134,6 +134,14 @@ If the server's own request for a transfer is answered `429` with `Retry-After`,
 
 **Tests:** `compliance/transfers-pressure.test.ts › waits out a 429 with Retry-After and saves what it was sent`, `compliance/transfers-pressure.test.ts › waits out a 429 with Retry-After on a page of an export and writes every record`.
 
+### `transfers/rate-limit-cancel`
+
+When a caller cancels a transfer that is waiting out a `429` with `Retry-After` on a read, the server MUST end it as `canceled` without waiting out the rest of the delay.
+
+**Reason:** a wait of a minute that no cancel can cut short would leave a canceled transfer holding the runner.
+
+**Tests:** `compliance/transfers-pressure.test.ts › ends a canceled export that is waiting out a 429 without waiting out the delay`.
+
 ### `transfers/new-table`
 
 When a start names a new table with the kinds of its columns, the server MUST create the table with those kinds, write the rows, and report the row batch that undoes them.
@@ -254,6 +262,20 @@ If an export names no type and no item matches its selection, then the server MU
 
 **Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`.
 
+### `transfers/export-one-type`
+
+If an export names a type that holds `*` or `,`, then the server MUST end the export as `failed` with the error code `invalid_export` and keep no file.
+
+**Reason:** an export names one type, and the filter of a list takes wildcards and lists of types that an export does not.
+
+**Tests:** `compliance/transfers-export.test.ts › fails an export that names a wildcard or a list of types, or a type that is not registered, with no file`.
+
+### `transfers/export-type-unknown`
+
+If an export names a type that is not registered, then the server MUST end the export as `failed` with the error code `type_not_found` and keep no file, whatever characters the type's name holds.
+
+**Tests:** `compliance/transfers-export.test.ts › fails an export that names a wildcard or a list of types, or a type that is not registered, with no file`.
+
 ### `transfers/export-rows`
 
 When an export names an item and one of its tables, the server MUST write the rows of that table, the row id first and then the columns in their declared order.
@@ -277,6 +299,14 @@ When an export selects items by type or filter, the server MUST leave out items 
 When an export leaves out items in the bin, the server MUST count them in the report as `in_bin`.
 
 **Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+
+### `transfers/export-view-bin`
+
+When an export names a saved view, the server MUST write the items the view lists and report `in_bin` as `0`.
+
+**Reason:** the saved query of a view decides which states it lists, so the export counts no item the view leaves out.
+
+**Tests:** `compliance/transfers-export.test.ts › writes the items a view lists, leaves out an item in the bin and reports none in the bin`.
 
 ### `transfers/export-subtypes`
 
@@ -342,6 +372,14 @@ If an export is canceled or fails, or the transfer is an import, or the export i
 
 **Tests:** `compliance/transfers-export-lifecycle.test.ts › shows the records read while it reads and cancels with no file`, `compliance/transfers-export.test.ts › answers the file only to the credential that started the export`.
 
+### `transfers/file-readable`
+
+If the credential that started a completed export no longer may read the type of the items the file holds, or the item whose table the file holds, then the server MUST answer its `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
+
+**Reason:** a file is a copy of records, so it is given only to a credential that may still read them.
+
+**Tests:** `compliance/transfers-export.test.ts › answers the file only while the credential that started the export may still read what it holds`.
+
 ### `transfers/file-unreferenced`
 
 When an export's file is not held by an item, the server MUST NOT answer it through `GET /blobs/{hash}`.
@@ -385,6 +423,12 @@ If the credential that started an export is revoked while it reads, then the ser
 If the view an export reads is removed while it reads, then the server MUST end the export as `failed` with no file.
 
 **Tests:** `compliance/transfers-export-lifecycle.test.ts › fails an export whose view is removed while it reads, with no file`.
+
+### `transfers/export-table-removed`
+
+If the table an export reads is removed while it reads, then the server MUST end the export as `failed` with no file.
+
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › fails an export whose table is removed while its rows are read, with no file`.
 
 ### `transfers/export-stop-failed`
 

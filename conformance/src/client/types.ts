@@ -809,6 +809,7 @@ export interface TransferExportReport {
   records: number;
   size_bytes: number | null;
   file_name?: string;
+  type?: string | null;
   left_out?: Record<string, number>;
   in_bin?: number;
   formula_cells?: number;

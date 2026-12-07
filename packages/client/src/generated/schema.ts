@@ -545,7 +545,7 @@ export interface paths {
         };
         /**
          * Get an export's file
-         * @description Returns the file an export wrote, as a download, to the credential that started the export. The file is kept for as long as the transfer is kept. A transfer that isn't a completed export has no file.
+         * @description Returns the file an export wrote, as a download, to the credential that started the export. The file is kept for as long as the transfer is kept, and is given only while the credential may still read what it holds: the type of the items, or the item whose table it holds. A transfer that isn't a completed export has no file.
          */
         get: operations["getTransferFile"];
         put?: never;
@@ -12284,6 +12284,8 @@ export interface components {
             records: number;
             /** @description The size of the file in bytes, or `null` when the export ended with no file. */
             size_bytes: number | null;
+            /** @description The type of the items the file holds, or `null` for the rows of a table. Absent when the export ended with no file. */
+            type?: string | null;
             /**
              * @description The name the file is saved under, which `GET /transfers/{id}/file` gives in `Content-Disposition`. Absent when the export ended with no file.
              * @example acme.deal.csv
@@ -18913,7 +18915,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description `transfer_not_found`: no transfer you created has this ID. `transfer_file_not_found`: the transfer is not a completed export, so it has no file. */
+            /** @description `transfer_not_found`: no transfer you created has this ID. `transfer_file_not_found`: the transfer is not a completed export, so it has no file, or your credential may no longer read what the file holds. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

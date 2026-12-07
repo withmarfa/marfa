@@ -68,6 +68,18 @@ fn revoked() -> Failure {
     Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES)
 }
 
+/// Why a read for a transfer did not answer: it failed, or a cancel or a stop came while it waited.
+pub(super) enum Halt {
+    Failed(Failure),
+    Cut(Cut),
+}
+
+impl From<Failure> for Halt {
+    fn from(failure: Failure) -> Halt {
+        Halt::Failed(failure)
+    }
+}
+
 pub(super) enum Ran {
     Done,
     Stopped,
@@ -362,7 +374,11 @@ async fn read_and_preview(
             ),
         )
     })?;
-    let (target, options, links) = resolve(acting, ask).await?;
+    let (target, options, links) = match resolve(acting, ask).await {
+        Ok(resolved) => resolved,
+        Err(Halt::Failed(failure)) => return Err(failure),
+        Err(Halt::Cut(cut)) => return end_reading(app, id, None, cut).await,
+    };
     let options = Options { links, ..options };
     let sheet_options = ReadOptions {
         encoding: ask.encoding.clone(),
@@ -391,12 +407,12 @@ async fn read_and_preview(
             Step::Done(report) => break *report,
             Step::Send(request) => {
                 if let Some(cut) = cut(app, id).await {
-                    return end_reading(app, id, machine, cut).await;
+                    return end_reading(app, id, Some(machine), cut).await;
                 }
                 if request.delay_secs > 0
                     && let Some(cut) = wait_out(app, id, request.delay_secs).await
                 {
-                    return end_reading(app, id, machine, cut).await;
+                    return end_reading(app, id, Some(machine), cut).await;
                 }
                 let answer = acting.send(&request).await?;
                 let (next, stepped) = feed(machine, answer).await?;
@@ -439,7 +455,7 @@ async fn read_and_preview(
         Ok(false) => {
             let machine = kept.take().or_else(|| app.transfers.take_held(id));
             match machine {
-                Some(machine) => end_reading(app, id, machine, Cut::Canceled).await,
+                Some(machine) => end_reading(app, id, Some(machine), Cut::Canceled).await,
                 None => Ok(None),
             }
         }
@@ -454,7 +470,7 @@ async fn read_and_preview(
 async fn end_reading(
     app: &Arc<App>,
     id: &str,
-    mut machine: Machine,
+    mut machine: Option<Machine>,
     cut: Cut,
 ) -> std::result::Result<Option<Machine>, Failure> {
     let canceled = matches!(cut, Cut::Canceled);
@@ -463,8 +479,7 @@ async fn end_reading(
     } else {
         "The server stopped before this transfer was previewed. Nothing was saved."
     };
-    let report = machine.interrupt_unsent(text.into());
-    let value = report_json(&report, false, Some(LISTED));
+    let value = unsent_report(machine.as_mut(), text);
     let phase = if canceled {
         store::CANCELED
     } else {
@@ -569,7 +584,7 @@ pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
 pub(super) async fn read_json(
     acting: &Acting<'_>,
     request: Request,
-) -> std::result::Result<Value, Failure> {
+) -> std::result::Result<Value, Halt> {
     let mut waited = 0;
     loop {
         let answer = acting.send(&request).await?;
@@ -581,13 +596,13 @@ pub(super) async fn read_json(
             && waited < MOST_RATE_WAITS
         {
             waited += 1;
-            tokio::time::sleep(Duration::from_secs(
-                (*seconds).clamp(1, LONGEST_RATE_WAIT_SECS),
-            ))
-            .await;
+            let seconds = (*seconds).clamp(1, LONGEST_RATE_WAIT_SECS);
+            if let Some(cut) = wait_out(acting.app, &acting.held.id, seconds).await {
+                return Err(Halt::Cut(cut));
+            }
             continue;
         }
-        return read_answer(answer);
+        return read_answer(answer).map_err(Halt::Failed);
     }
 }
 
@@ -618,7 +633,7 @@ fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
     }
 }
 
-async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value>, Failure> {
+async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value>, Halt> {
     let page = read_json(acting, get(path.to_string(), Vec::new())).await?;
     Ok(match page.get("data") {
         Some(Value::Array(data)) => data.clone(),
@@ -629,15 +644,16 @@ async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value
 pub(super) async fn definition(
     acting: &Acting<'_>,
     type_id: &str,
-) -> std::result::Result<Value, Failure> {
-    read_json(acting, get(format!("/types/{type_id}"), Vec::new())).await
+) -> std::result::Result<Value, Halt> {
+    let path = format!("/types/{}", super::percent_encoded(type_id));
+    read_json(acting, get(path, Vec::new())).await
 }
 
 /// The target, the options and the resolved links, read through the server's own API as the credential that started the transfer.
 async fn resolve(
     acting: &Acting<'_>,
     ask: &Ask,
-) -> std::result::Result<(Target, Options, Vec<Link>), Failure> {
+) -> std::result::Result<(Target, Options, Vec<Link>), Halt> {
     let fail = |message: String| Failure::new("invalid_import", message);
     let mut links = Vec::new();
     let target = match &ask.target {
@@ -679,7 +695,14 @@ async fn resolve(
             target
         }
         Place::Rows { item, table } => {
-            let detail = read_json(acting, get(format!("/items/{item}"), Vec::new())).await?;
+            let detail = read_json(
+                acting,
+                get(
+                    format!("/items/{}", super::percent_encoded(item)),
+                    Vec::new(),
+                ),
+            )
+            .await?;
             let type_id = marfa_transfer::item_type(&detail).map_err(fail)?;
             let found = definition(acting, &type_id).await?;
             let columns = marfa_transfer::table_columns(&detail, &found, table).map_err(fail)?;

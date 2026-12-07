@@ -114,23 +114,24 @@ describe("an export while it reads", () => {
     await pausedAtSecondPage();
     const made = await startExport(own, { type: book, format: "jsonl" });
     await server.waitForHold(HOLD.betweenPages, signal);
+    const reading = await own.getExport(made.id);
+    expect(reading.data.phase).toBe("reading");
+    expect(reading.data.progress.records).toBe(FIRST_PAGE);
     expect((await maintainer().revokeKey(minted.body.id as string)).ok).toBe(
       true,
     );
+    // Another export waits behind this one, so once it ends this one has.
+    const behind = await startExport(client, { type: book, format: "csv" });
     await server.clearFault(HOLD.betweenPages);
-
     expect((await own.getExport(made.id)).status).toBe(401);
-    // A maintainer's cancel answers the transfer once it has ended.
-    const ended = await pollUntil(
-      "the export to end failed",
-      async () => {
-        const seen = await maintainer().cancelExport(made.id);
-        return seen.data.phase === "failed" ? seen.data : undefined;
-      },
-      signal,
-    );
+    const witness = await endedExport(client, behind.id, signal);
+    expect(witness.phase).toBe("completed");
+
+    // Nobody else may read the transfer, and the export has ended, so a maintainer's cancel changes nothing and answers it.
+    const ended = (await maintainer().cancelExport(made.id)).data;
+    expect(ended.phase).toBe("failed");
     expect(ended.error?.code).toBe("credential_revoked");
-    expect(ended.report?.records ?? 0).toBeLessThan(ITEMS);
+    expect(ended.report?.records).toBe(0);
     expect((await maintainer().getTransferFile(made.id)).status).toBe(404);
   });
 
@@ -155,6 +156,50 @@ describe("an export while it reads", () => {
     expect(ended.phase).toBe("failed");
     expect(ended.error?.code).toEqual(expect.any(String));
     expect((await client.getTransferFile(made.id)).status).toBe(404);
+  });
+
+  it("fails an export whose table is removed while its rows are read, with no file", async ({
+    signal,
+  }) => {
+    const id = "user.xfer-export-table";
+    const fields = { title: { type: "string" as const } };
+    const registered = await client.registerType({
+      id,
+      fields,
+      tables: { steps: { columns: { count: { type: "integer" } } } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const made = await client.bulkItems({
+      items: [{ type: id, properties: { title: "Host" } }],
+      mode: "create_only",
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(200);
+    const [host] = (await client.listItems({ type: id })).data.data;
+    // A page of rows holds 1000, so a second page needs more.
+    for (let written = 0; written < 1100; written += 550) {
+      const rows = await client.writeRows(host!.id, "steps", {
+        operations: Array.from({ length: 550 }, (_, at) => ({
+          op: "put",
+          values: { count: written + at },
+        })),
+      });
+      expect(rows.status, JSON.stringify(rows.error)).toBe(200);
+    }
+    await pausedAtSecondPage();
+    const started = await startExport(client, {
+      item: host!.id,
+      table: "steps",
+      format: "csv",
+    });
+    await server.waitForHold(HOLD.betweenPages, signal);
+    const removed = await client.replaceType(id, { id, fields }, true);
+    expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+    await server.clearFault(HOLD.betweenPages);
+
+    const ended = await endedExport(client, started.id, signal);
+    expect(ended.phase).toBe("failed");
+    expect(ended.error?.code).toEqual(expect.any(String));
+    expect((await client.getTransferFile(started.id)).status).toBe(404);
   });
 });
 

@@ -218,6 +218,52 @@ describe("an export of a type's items", () => {
     ).toBe(202);
   });
 
+  it("answers a view with a filter 400 and says a view is exported as it is", async () => {
+    const type = await typeOf("view-filter");
+    for (const body of [
+      { view: "x", filter: "properties.year lt 1950", format: "csv" },
+      { view: "x", type, filter: "properties.year lt 1950", format: "csv" },
+    ]) {
+      const answer = await client.createExport(body);
+      expect(answer.status).toBe(400);
+      expect(answer.error?.error.message).toContain(
+        "A view is exported as it is",
+      );
+    }
+  });
+
+  it("fails an export that names a wildcard or a list of types, or a type that is not registered, with no file", async ({
+    signal,
+  }) => {
+    const first = await typeOf("one-type-a");
+    const second = await typeOf("one-type-b");
+    await put(first, [BOOKS[0]!]);
+    await put(second, [BOOKS[1]!]);
+    for (const named of ["user.*", `${first},${second}`]) {
+      const refused = await exported(
+        client,
+        { type: named, format: "csv" },
+        signal,
+      );
+      expect(refused.transfer.phase, named).toBe("failed");
+      expect(refused.transfer.error?.code, named).toBe("invalid_export");
+      expect(
+        (await client.getTransferFile(refused.transfer.id)).status,
+        named,
+      ).toBe(404);
+    }
+    const missing = await exported(
+      client,
+      { type: "user.my type", format: "csv" },
+      signal,
+    );
+    expect(missing.transfer.phase).toBe("failed");
+    expect(missing.transfer.error?.code).toBe("type_not_found");
+    expect((await client.getTransferFile(missing.transfer.id)).status).toBe(
+      404,
+    );
+  });
+
   it("writes the items a filter matches, and a saved view's items in the view's order", async ({
     signal,
   }) => {
@@ -253,6 +299,28 @@ describe("an export of a type's items", () => {
         direction === "asc" ? order : [...order].reverse(),
       );
     }
+  });
+
+  it("writes the items a view lists, leaves out an item in the bin and reports none in the bin", async ({
+    signal,
+  }) => {
+    const type = await typeOf("view-bin");
+    const [, , binned] = await put(type, BOOKS);
+    const view = await client.createView({
+      title: "Books with a bin",
+      query: { types: [type] },
+    });
+    expect(view.status, JSON.stringify(view.error)).toBe(201);
+    expect((await client.trashItems([binned!])).ok).toBe(true);
+
+    const { transfer, text } = await exported(
+      client,
+      { view: view.data.item.id, format: "jsonl" },
+      signal,
+    );
+    expect(transfer.phase, JSON.stringify(transfer.error)).toBe("completed");
+    expect(titles(text ?? "", "jsonl").sort()).toEqual(["Dune", "Emma"]);
+    expect(transfer.report?.in_bin).toBe(0);
   });
 
   it("fails an export whose selection holds several types or no type, with no file", async ({
@@ -558,5 +626,72 @@ describe("the file of an export", () => {
 
     const canceled = await startExport(client, input);
     await endedExport(client, canceled.id, signal);
+  });
+
+  it("answers the file only while the credential that started the export may still read what it holds", async ({
+    signal,
+  }) => {
+    const maintainer = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: server.managementKey,
+    });
+    const type = await typeOf("still-readable", {
+      tables: { steps: { columns: { count: { type: "integer" } } } },
+    });
+    const [host] = await put(type, [BOOKS[0]!]);
+    expect(
+      (
+        await client.writeRows(host!, "steps", {
+          operations: [{ op: "put", values: { count: 1 } }],
+        })
+      ).status,
+    ).toBe(200);
+    const minted = await controlRequest(server.controlSocket, "/keys", {
+      method: "POST",
+      body: {
+        label: "export-narrowed",
+        source: "export-narrowed",
+        type_permissions: { "*": "read" },
+        edge_permissions: {},
+        metadata_permissions: {},
+        permissions: [],
+      },
+    });
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+    const own = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: minted.body.key as string,
+    });
+    const view = await client.createView({
+      title: "Still readable",
+      query: { types: [type] },
+    });
+    expect(view.status, JSON.stringify(view.error)).toBe(201);
+
+    const inputs: [string, TransferExport][] = [
+      ["a type", { type, format: "csv" }],
+      ["a view", { view: view.data.item.id, format: "csv" }],
+      ["a table", { item: host!, table: "steps", format: "csv" }],
+    ];
+    const made: [string, string][] = [];
+    for (const [what, input] of inputs) {
+      const { transfer } = await exported(own, input, signal);
+      expect(transfer.phase, `${what}: ${JSON.stringify(transfer.error)}`).toBe(
+        "completed",
+      );
+      expect((await own.getTransferFile(transfer.id)).status, what).toBe(200);
+      made.push([what, transfer.id]);
+    }
+
+    const narrowed = await maintainer.updateKey(minted.body.id as string, {
+      type_permissions: {},
+    });
+    expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+    for (const [what, id] of made) {
+      expect((await own.getExport(id)).status, what).toBe(200);
+      const file = await own.getTransferFile(id);
+      expect(file.status, what).toBe(404);
+      expect(file.error?.error.code, what).toBe("transfer_file_not_found");
+    }
   });
 });

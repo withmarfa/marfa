@@ -1,6 +1,7 @@
 //! Exports: records are read in pages through the server's own API and written into a file as they come, and the file is held with the transfer.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use marfa_transfer::read::Format;
@@ -8,7 +9,7 @@ use marfa_transfer::{Exporter, Method, Request, Written, item_type, table_column
 use serde_json::{Map, Value, json};
 
 use super::run::{
-    Acting, Cut, Failure, READ_FAILED, Ran, cut, definition, end, get, patiently, read_json,
+    Acting, Cut, Failure, Halt, READ_FAILED, Ran, cut, definition, end, get, patiently, read_json,
 };
 use super::{Pull, Selection, percent_encoded, store};
 use crate::app::App;
@@ -32,18 +33,19 @@ pub(super) fn unwritten_report(message: &str) -> Value {
     json!({ "complete": false, "stopped": message, "records": 0, "size_bytes": null })
 }
 
-fn mime_of(format: Format) -> &'static str {
+fn mime_of(format: Format) -> Option<&'static str> {
     match format {
-        Format::Csv => "text/csv; charset=utf-8",
-        Format::Tsv => "text/tab-separated-values; charset=utf-8",
-        Format::Json => "application/json",
-        Format::JsonLines => "application/x-ndjson",
-        Format::Xlsx => "application/octet-stream",
+        Format::Csv => Some("text/csv; charset=utf-8"),
+        Format::Tsv => Some("text/tab-separated-values; charset=utf-8"),
+        Format::Json => Some("application/json"),
+        Format::JsonLines => Some("application/x-ndjson"),
+        _ => None,
     }
 }
 
-pub fn mime_for(format: &str) -> &'static str {
-    Format::from_name(format).map_or("application/octet-stream", mime_of)
+/// The type of a file a stored format names, or none when Marfa writes no such file.
+pub fn mime_for(format: &str) -> Option<&'static str> {
+    Format::from_name(format).and_then(mime_of)
 }
 
 fn file_name(base: &str, format: Format) -> String {
@@ -63,17 +65,6 @@ fn file_name(base: &str, format: Format) -> String {
         if stem.is_empty() { "export" } else { stem },
         format.name()
     )
-}
-
-enum Halt {
-    Failed(Failure),
-    Cut(Cut),
-}
-
-impl From<Failure> for Halt {
-    fn from(failure: Failure) -> Halt {
-        Halt::Failed(failure)
-    }
 }
 
 fn invalid(message: impl Into<String>) -> Failure {
@@ -126,11 +117,18 @@ impl Sink {
     }
 }
 
+/// A cursor is kept as eight bytes, so a long export holds little more than it did.
+fn digest(cursor: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    cursor.hash(&mut hasher);
+    hasher.finish()
+}
+
 struct Pager {
     path: String,
     query: Vec<(String, String)>,
     cursor: Option<String>,
-    seen: HashSet<String>,
+    seen: BTreeSet<u64>,
     done: bool,
     read: i64,
 }
@@ -141,7 +139,7 @@ impl Pager {
             path,
             query,
             cursor: None,
-            seen: HashSet::new(),
+            seen: BTreeSet::new(),
             done: false,
             read: 0,
         }
@@ -178,7 +176,7 @@ impl Pager {
         match page.get("next_cursor").and_then(Value::as_str) {
             None => self.done = true,
             Some(next) => {
-                if !self.seen.insert(next.to_string()) {
+                if !self.seen.insert(digest(next)) {
                     return Err(Failure::new(
                         READ_FAILED,
                         "The server named a cursor it had named before, so the export stopped rather than go round again.",
@@ -210,6 +208,7 @@ impl Pager {
 struct Summary {
     written: Written,
     base: String,
+    type_id: Option<String>,
     left_out: BTreeMap<String, u64>,
     in_bin: u64,
     undeclared_records: u64,
@@ -317,6 +316,7 @@ async fn rows(
     Ok(Summary {
         written: exporter.written(),
         base: table.to_string(),
+        type_id: None,
         left_out: BTreeMap::new(),
         in_bin: 0,
         undeclared_records,
@@ -339,7 +339,7 @@ struct Items<'a, 'b> {
 }
 
 impl Items<'_, '_> {
-    async fn open(&mut self, sink: &mut Sink, type_id: &str) -> std::result::Result<(), Failure> {
+    async fn open(&mut self, sink: &mut Sink, type_id: &str) -> std::result::Result<(), Halt> {
         let held = definition(self.acting, type_id).await?;
         self.fields = type_fields(&held);
         let mut exporter = exporter_for(self.format, &self.fields, true, self.guard)?;
@@ -355,7 +355,7 @@ impl Items<'_, '_> {
         sink: &mut Sink,
         entry: &Value,
         tags: &[String],
-    ) -> std::result::Result<(), Failure> {
+    ) -> std::result::Result<(), Halt> {
         let item = entry.get("item").unwrap_or(entry);
         let id = item
             .get("id")
@@ -403,7 +403,7 @@ impl Items<'_, '_> {
         let bytes = exporter
             .item(id, properties, tags, occurred_at)
             .map_err(|refusal| refused(&refusal))?;
-        sink.write(bytes).await
+        Ok(sink.write(bytes).await?)
     }
 }
 
@@ -419,6 +419,14 @@ async fn items(
         Selection::View { view, type_id } => (Some(view.clone()), type_id.clone(), None),
         Selection::Rows { .. } => return Err(invalid("This selection is not items.").into()),
     };
+    if let Some(named) = &type_id
+        && named.contains(['*', ','])
+    {
+        return Err(invalid(format!(
+            "An export names one type, and \"{named}\" names more than one."
+        ))
+        .into());
+    }
     let mut run = Items {
         acting,
         format,
@@ -538,6 +546,7 @@ async fn items(
     Ok(Summary {
         written: exporter.written(),
         base: run.type_id.clone().unwrap_or_default(),
+        type_id: run.type_id.clone(),
         left_out: run.left_out,
         in_bin,
         undeclared_records: run.undeclared_records,
@@ -554,6 +563,7 @@ fn report_of(summary: &Summary, format: Format, size_bytes: u64, name: &str) -> 
         "records": summary.written.records,
         "size_bytes": size_bytes,
         "file_name": name,
+        "type": summary.type_id,
         "left_out": summary.left_out,
         "in_bin": summary.in_bin,
         "formula_cells": summary.written.formula_cells,
@@ -577,8 +587,14 @@ async fn make(app: &Arc<App>, acting: &Acting<'_>, pull: &Pull) -> std::result::
                 ),
             )
         })?;
+    let mime = mime_of(format).ok_or_else(|| {
+        Failure::new(
+            "unknown_format",
+            format!("Marfa writes no file in the format \"{}\".", pull.format),
+        )
+    })?;
     let intake = app
-        .begin_upload(None, mime_of(format).to_string())
+        .begin_upload(None, mime.to_string())
         .await
         .map_err(|refusal| not_saved(&refusal))?;
     let mut sink = Sink {
