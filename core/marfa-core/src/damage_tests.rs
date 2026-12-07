@@ -2145,3 +2145,43 @@ fn an_earlier_set_asides_kept_bytes_survive_a_later_set_aside_that_cannot_read_m
     assert!(!cached(&path, FETCHED));
     assert!(keeps(&path).is_empty());
 }
+
+#[test]
+fn a_set_aside_of_a_store_from_before_last_activity_gives_each_read_its_last_change() {
+    for (version, older) in [
+        (20, store::testing::as_schema_20 as fn(&Path)),
+        (19, store::testing::as_schema_19),
+    ] {
+        let (_dir, path, queued) = store_built_with(2);
+        let at = "2026-01-01T00:00:00.000Z";
+        Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE queue SET read = json_object('updated_at', ?2, 'properties', json_object())
+                  WHERE id = ?1",
+                [queued[0].id.as_str(), at],
+            )
+            .unwrap();
+        older(&path);
+        damage_table(&path, "items");
+        let done = set_aside(&path);
+        assert_eq!((done.carried, done.unread), (2, 0), "schema {version}");
+        let core = Core::open(&path, None).unwrap();
+        let conn = core.conn().unwrap();
+        let read = |id: &str| -> (Option<String>, Option<String>) {
+            conn.query_row(
+                "SELECT json_extract(read, '$.last_activity_at'), made_for FROM queue WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        };
+        let instance = Some(crate::scripted::INSTANCE.to_string());
+        assert_eq!(
+            read(&queued[0].id),
+            (Some(at.to_string()), instance.clone()),
+            "schema {version}"
+        );
+        assert_eq!(read(&queued[1].id), (None, instance), "schema {version}");
+    }
+}

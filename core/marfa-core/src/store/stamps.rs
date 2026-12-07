@@ -7,7 +7,7 @@ use super::queue::{
 };
 use super::reach::{edge_brought, note_refused_older};
 use super::reads::{edge_by_id, edge_ends, items_by_ids};
-use super::rows::{upsert_edge, upsert_item};
+use super::rows::{server_last_activity, upsert_edge, upsert_served_item};
 use crate::error::CoreError;
 use crate::model::{Edge, Item, QueuedWrite, Subject, WriteKind};
 use crate::wire::{WireEdge, WireItem};
@@ -102,7 +102,7 @@ pub(crate) fn place_server_item(
         Some(tags) => Some(tags.to_vec()),
         None => beneath_item(conn, &item.id)?.map(|held| held.tags),
     };
-    upsert_item(conn, item, tags, &catalog.indexing(&item.r#type))?;
+    upsert_served_item(conn, item, tags, &catalog.indexing(&item.r#type))?;
     keep_beneath_item(conn, &item.id, beneath_tags)?;
     if crate::body::rule::drops_on_landing(conn, &item.id)?
         && current_item_writes(conn, &item.id)?.is_empty()
@@ -216,6 +216,7 @@ pub(super) fn keep_beneath_item(
     if let Some(tags) = tags {
         held.tags = tags;
     }
+    held.last_activity_at = server_last_activity(conn, id)?.unwrap_or_default();
     set_beneath(conn, Subject::Item, id, &serde_json::to_string(&held)?)
 }
 
@@ -225,7 +226,8 @@ pub fn hold_beneath_item(conn: &Connection, id: &str) -> Result<(), CoreError> {
     {
         return Ok(());
     }
-    if let Some(held) = items_by_ids(conn, std::slice::from_ref(&id.to_string()))?.pop() {
+    if let Some(mut held) = items_by_ids(conn, std::slice::from_ref(&id.to_string()))?.pop() {
+        held.last_activity_at = server_last_activity(conn, id)?.unwrap_or_default();
         set_beneath(conn, Subject::Item, id, &serde_json::to_string(&held)?)?;
     }
     Ok(())

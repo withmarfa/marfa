@@ -24,12 +24,21 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
         .replacen("'replace_tags',", &format!("'replace_tags', '{kind}',"), 1)
         .replacen("CREATE TABLE queue", "CREATE TABLE queue_other", 1);
     assert!(other.contains(kind));
+    let view: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'waiting_activity'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys = OFF;
+             DROP VIEW waiting_activity;
              {other};
              INSERT INTO queue_other SELECT * FROM queue;
              DROP TABLE queue;
              ALTER TABLE queue_other RENAME TO queue;
+             {view};
              PRAGMA foreign_keys = ON;"
     ))
     .unwrap();
@@ -39,7 +48,10 @@ pub fn as_schema_20(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
         .execute_batch(
-            "DROP INDEX items_type_last_activity;
+            "DROP TRIGGER queue_activity_insert;
+             DROP TRIGGER queue_activity_update;
+             DROP TRIGGER queue_activity_delete;
+             DROP VIEW waiting_activity;
              DROP INDEX items_updated;
              DROP INDEX items_state_updated;
              DROP INDEX items_occurred;
@@ -47,6 +59,7 @@ pub fn as_schema_20(path: &std::path::Path) {
              DROP INDEX items_last_activity;
              DROP INDEX items_state_last_activity;
              ALTER TABLE items DROP COLUMN last_activity_at;
+             ALTER TABLE items DROP COLUMN server_last_activity_at;
              PRAGMA user_version = 20;",
         )
         .unwrap();

@@ -711,7 +711,7 @@ fn copied(
                 tags
             })
             .unwrap_or_default();
-        store::upsert_item(
+        store::upsert_served_item(
             &tx,
             written,
             Some(&tags),

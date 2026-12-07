@@ -328,12 +328,8 @@ pub(super) fn lay_write(
         | WriteKind::WriteExtension
         | WriteKind::DeleteExtension
         | WriteKind::UploadBlob
+        | WriteKind::WriteRows
         | WriteKind::UndoRows => {}
-        WriteKind::WriteRows => {
-            if row.verdict.is_none() && item.last_activity_at < row.queued_at {
-                item.last_activity_at.clone_from(&row.queued_at);
-            }
-        }
     }
     Ok(())
 }

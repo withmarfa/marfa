@@ -35,12 +35,14 @@ CREATE TABLE IF NOT EXISTS items (
   trashed_at TEXT,
   read_only INTEGER NOT NULL DEFAULT 0,
   restored_at TEXT,
-  last_activity_at TEXT NOT NULL DEFAULT ''
+  -- The later of `server_last_activity_at` and this device's waiting writes
+  -- to the item, kept by the `queue_activity_*` triggers.
+  last_activity_at TEXT NOT NULL DEFAULT '',
+  server_last_activity_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS items_type_created ON items (type, created_at);
 CREATE INDEX IF NOT EXISTS items_type_updated ON items (type, updated_at);
 CREATE INDEX IF NOT EXISTS items_type_occurred_at ON items (type, occurred_at);
-CREATE INDEX IF NOT EXISTS items_type_last_activity ON items (type, last_activity_at);
 -- A list's default order, newest created first with the id breaking ties,
 -- read in index order rather than sorted, so a list of the whole copy needs
 -- no sort that spills to disk. The second also narrows by state, which
@@ -584,6 +586,35 @@ CREATE TRIGGER IF NOT EXISTS queue_batch_gone AFTER DELETE ON queue
   WHEN OLD.kind = 'write_rows'
 BEGIN
   UPDATE queue SET batched_with = NULL WHERE batched_with = OLD.id;
+END;
+
+-- The writes the server marks as activity on their item, while unanswered.
+CREATE VIEW IF NOT EXISTS waiting_activity AS
+  SELECT item_id, queued_at FROM queue
+   WHERE (verdict IS NULL OR verdict IN ('blocked', 'dead'))
+     AND kind IN ('create_item', 'update_item', 'delete_item', 'trash_named_item',
+       'restore_item', 'transition_item', 'replace_tags', 'add_tag', 'remove_tag',
+       'write_rows');
+CREATE TRIGGER IF NOT EXISTS queue_activity_insert AFTER INSERT ON queue
+  WHEN NEW.item_id IS NOT NULL BEGIN
+  UPDATE items SET last_activity_at = max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''))
+   WHERE id = NEW.item_id AND last_activity_at IS NOT max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
+END;
+CREATE TRIGGER IF NOT EXISTS queue_activity_update
+  AFTER UPDATE OF verdict, item_id, kind, queued_at ON queue BEGIN
+  UPDATE items SET last_activity_at = max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''))
+   WHERE id IN (OLD.item_id, NEW.item_id) AND last_activity_at IS NOT max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
+END;
+CREATE TRIGGER IF NOT EXISTS queue_activity_delete AFTER DELETE ON queue
+  WHEN OLD.item_id IS NOT NULL BEGIN
+  UPDATE items SET last_activity_at = max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''))
+   WHERE id = OLD.item_id AND last_activity_at IS NOT max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
 END;
 -- No index on `depends_on`: finding rows whose JSON array contains an id is a
 -- scan whatever is indexed, and an index would only make it look cheap.
