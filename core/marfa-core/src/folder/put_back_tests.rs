@@ -545,3 +545,110 @@ fn a_put_back_is_read_from_its_kept_base_past_a_placement_the_pull_left_waiting(
     );
     assert_eq!(bases.for_no_line(), Mapped::Waiting);
 }
+
+#[test]
+fn a_file_item_put_back_from_its_own_edit_answered_as_a_merge_is_checked_against_what_the_pull_wrote()
+ {
+    use super::bases::{Bases, Since};
+    let merged = || {
+        let mut kept = serde_json::Map::new();
+        kept.insert(
+            "blob_ref".into(),
+            serde_json::Value::String("theirs".into()),
+        );
+        kept
+    };
+    let mut bases = Bases::fresh();
+    bases.add_written(
+        Generation {
+            bytes: Some("a".into()),
+            read_back: true,
+            ..Generation::written(1, Some("p1".into()), None)
+        },
+        Since::Nothing,
+    );
+    bases.add_sent(
+        Generation {
+            bytes: Some("ours".into()),
+            ..Generation::sent("w1", 1, None, false)
+        },
+        Some(1),
+    );
+    let moved_out_at = bases.read_as("ours").unwrap().clone();
+    bases.answer("w1", 2, Some("p2".into()), Some(merged()));
+    let super::bases::PutBack::From(answered) = bases.put_back_from(Some(&moved_out_at)) else {
+        panic!("{bases:?}");
+    };
+    let mut put_back = bases.clone();
+    put_back.add_put_back(*answered.clone());
+    let base = put_back.for_no_line();
+    let super::bases::Mapped::Identified(base) = base else {
+        panic!("{put_back:?}");
+    };
+    assert!(
+        put_back.put_back_collides(base, 2, Some("p2")),
+        "an answer that merged another writer's bytes was taken as proof of the device's own"
+    );
+
+    // The pull then writes the merged version: its bytes decide.
+    let mut pulled = bases;
+    pulled.add_written(
+        Generation {
+            bytes: Some("theirs".into()),
+            read_back: true,
+            ..Generation::written(2, Some("p2".into()), None)
+        },
+        Since::Content,
+    );
+    pulled.add_put_back(*answered.clone());
+    let super::bases::Mapped::Identified(base) = pulled.for_no_line() else {
+        panic!("{pulled:?}");
+    };
+    assert!(pulled.put_back_collides(base, 2, Some("p2")), "{pulled:?}");
+    // The witness: the same put-back over bytes the pull shows are the device's own is not held.
+    let mut same = pulled.clone();
+    for generation in &mut same.held {
+        if generation.how == How::Written && !generation.put_back && generation.version == 2 {
+            generation.bytes = Some("ours".into());
+        }
+    }
+    let super::bases::Mapped::Identified(base) = same.for_no_line() else {
+        panic!("{same:?}");
+    };
+    assert!(!same.put_back_collides(base, 2, Some("p2")), "{same:?}");
+}
+
+#[test]
+fn a_file_item_put_back_whose_base_an_answer_merged_is_held_and_not_uploaded() {
+    let moved = file_item_moved_out();
+    let current = latest(&moved.folder, BYTES);
+    let mut kept = serde_json::Map::new();
+    kept.insert(
+        "blob_ref".into(),
+        serde_json::Value::String("theirs".into()),
+    );
+    set_retained_base(
+        &moved.folder,
+        Some(Generation {
+            how: How::Answered {
+                write: "the device's own edit".into(),
+                outside: false,
+            },
+            bytes: Some(state::hash(&[0x80_u8; 64])),
+            kept: Some(kept),
+            ..current
+        }),
+    );
+    program_writes(&moved.root, &[0x82_u8; 8]);
+
+    moved.folder.scan().unwrap();
+
+    assert!(
+        updates(&moved.folder, &moved.item_id).is_empty(),
+        "what the program wrote was uploaded over bytes the merge kept from another writer"
+    );
+    let bound = state::bound_at(&moved.folder.core.conn().unwrap(), BYTES)
+        .unwrap()
+        .unwrap();
+    assert!(bound.unproven(), "{bound:?}");
+}

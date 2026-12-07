@@ -251,20 +251,26 @@ impl Bases {
         );
     }
 
-    /// folder-files/write-retained-put-back-kinds: whether a put-back file item's bytes meet bytes another writer gave the item since `base`, which its last-writer-wins policy would drop.
+    /// folder-files/write-retained-put-back-bytes: whether a put-back file item's bytes meet bytes another writer gave the item since `base`, which its last-writer-wins policy would drop.
     pub fn put_back_collides(&self, base: &Generation, version: i64, print: Option<&str>) -> bool {
-        if !base.put_back || base.version == version && base.fingerprint.as_deref() == print {
+        if !base.put_back {
             return false;
         }
-        !self.held.iter().any(|generation| {
+        let mut pulled = self.held.iter().filter(|generation| {
             generation.how == How::Written
                 && !generation.put_back
                 && generation.version == version
                 && print.is_some()
                 && generation.fingerprint.as_deref() == print
                 && generation.bytes.is_some()
-                && generation.bytes == base.bytes
-        })
+        });
+        if let Some(first) = pulled.next() {
+            return std::iter::once(first)
+                .chain(pulled)
+                .all(|generation| generation.bytes != base.bytes);
+        }
+        // An answer that merged another change does not prove the item kept the bytes the edit sent.
+        !(base.kept.is_none() && base.version == version && base.fingerprint.as_deref() == print)
     }
 
     /// The generation a buffer carrying `line` was read from.
