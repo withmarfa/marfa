@@ -472,6 +472,7 @@ pub(crate) fn write(
             row.get(0)
         })?;
     let ids = record_laid(&tx, &queued.id, seq, item, table, &ops, &queued.queued_at)?;
+    store::move_shown_last_activity(&tx, item, &queued.queued_at)?;
     if laid {
         for id in &ids {
             lay(&tx, item, table, id)?;

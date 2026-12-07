@@ -54,6 +54,8 @@ mod item_reads;
 mod kept_rows;
 #[cfg(test)]
 mod kept_rows_tests;
+#[cfg(all(test, debug_assertions))]
+mod last_activity_tests;
 #[cfg(test)]
 mod local_list_tests;
 mod lock;

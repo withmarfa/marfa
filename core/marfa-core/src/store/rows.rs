@@ -95,6 +95,15 @@ pub(crate) fn move_last_activity(
             AND json_extract(row, '$.last_activity_at') < ?2",
     )?
     .execute(params![item, at])?;
+    move_shown_last_activity(conn, item, at)
+}
+
+/// Moves only the item the copy shows, for a write of this device the server has yet to answer.
+pub(crate) fn move_shown_last_activity(
+    conn: &Connection,
+    item: &str,
+    at: &str,
+) -> Result<bool, CoreError> {
     Ok(conn
         .prepare_cached(
             "UPDATE items SET last_activity_at = ?2 WHERE id = ?1 AND last_activity_at < ?2",
