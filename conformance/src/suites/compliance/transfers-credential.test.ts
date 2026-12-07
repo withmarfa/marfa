@@ -269,7 +269,7 @@ describe("a transfer an app's access token starts", () => {
     const made = await start(asToken(held.accessToken), previewing(as));
     await settled(asToken(held.accessToken), made.id, ["previewed"], signal);
     const readOnly = await refreshed(held, `${book}:read`);
-    // A refresh that names no scope takes the scopes the chain started with, so its's newest token writes again and only the confirm narrows the transfer.
+    // A refresh that names no scope takes the scopes the chain started with, so its newest token writes again and only the confirm narrows the transfer.
     const widened = await refreshed(readOnly);
     expect(
       (await asToken(widened.accessToken).getTransfer(made.id)).status,
@@ -280,6 +280,36 @@ describe("a transfer an app's access token starts", () => {
     expect(confirmed.status, JSON.stringify(confirmed.error)).toBe(202);
     const ended = await settled(
       asToken(widened.accessToken),
+      made.id,
+      ENDED,
+      signal,
+    );
+    expect(ended.progress.created).toBe(0);
+    expect(ended.progress.failed).toBe(ROWS);
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("writes nothing once its refresh chain is refreshed to read only while it writes, and writes when released unrefreshed", async ({
+    signal,
+  }) => {
+    // The witness: released with no refresh, the import writes.
+    const kept = await approved();
+    const written = name("refresh-kept");
+    await server.setFault(HOLD.betweenWrites);
+    const witness = await start(asToken(kept.accessToken), writing(written));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await server.clearFault(HOLD.betweenWrites);
+    await expectWritten(kept, witness.id, written, signal);
+
+    const held = await approved();
+    const as = name("refresh-narrowed");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    const readOnly = await refreshed(held, `${book}:read`);
+    await server.clearFault(HOLD.betweenWrites);
+    const ended = await settled(
+      asToken(readOnly.accessToken),
       made.id,
       ENDED,
       signal,
