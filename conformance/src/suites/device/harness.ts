@@ -64,8 +64,31 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before its items held `last_activity_at` left it, at schema 20. */
+export function asStoreBeforeLastActivity(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "DROP TRIGGER queue_activity_insert",
+        "DROP TRIGGER queue_activity_update",
+        "DROP TRIGGER queue_activity_delete",
+        "DROP VIEW waiting_activity",
+        "DROP INDEX items_last_activity",
+        "DROP INDEX items_state_last_activity",
+        "ALTER TABLE items DROP COLUMN last_activity_at",
+        "ALTER TABLE items DROP COLUMN server_last_activity_at",
+        "PRAGMA user_version = 20",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before folders kept a record of each file's bases left it, at schema 19. */
 export function asStoreBeforeFolderBases(store: string): void {
+  asStoreBeforeLastActivity(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(
@@ -112,6 +135,37 @@ export function asStoreBeforeFingerprints(store: string): void {
   } finally {
     db.close();
   }
+}
+
+/** The print of the last event the copy took, as the store keeps it: the event's kind, id, version and time, then its fingerprint where it has one. */
+export function lastEventPrint(store: string): string {
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT print FROM event_anchor").get() as
+      { print: string } | undefined;
+    if (row === undefined) throw new Error("the copy holds no last event");
+    return row.print;
+  } finally {
+    db.close();
+  }
+}
+
+/** Leaves the last event the copy took held without its fingerprint, its last space-separated token, as a copy that took it before devices kept fingerprints holds it. The store stays at its schema, so no refill is owed. */
+export function withoutLastEventFingerprint(store: string): string {
+  const print = lastEventPrint(store);
+  const tokens = print.split(" ");
+  const last = tokens.pop() ?? "";
+  if (!last.startsWith("1:") || tokens.length === 0) {
+    throw new Error(`the last event's print has no fingerprint: ${print}`);
+  }
+  const stripped = tokens.join(" ");
+  const db = new DatabaseSync(store);
+  try {
+    db.prepare("UPDATE event_anchor SET print = ?").run(stripped);
+  } finally {
+    db.close();
+  }
+  return stripped;
 }
 
 /** An edit that changes nothing queues none, and fails the fixture here. */

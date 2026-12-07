@@ -221,8 +221,6 @@ pub(crate) fn list_where(
     )
 }
 
-pub(crate) const NO_LAST_ACTIVITY: &str = "A device does not hold when an item's rows last changed, so it does not sort by last_activity_at.";
-
 pub(crate) fn list_where_with(
     conn: &Connection,
     clauses: &[String],
@@ -252,9 +250,6 @@ fn selection_where(
     // here whoever built the sort.
     if let SortField::Property(name) = &sort.field {
         SortField::property(name)?;
-    }
-    if sort.field == SortField::LastActivityAt {
-        return Err(marfa_rules::error::RuleError::validation(NO_LAST_ACTIVITY).into());
     }
     let order_sql = match &sort.field {
         // Rows with no scalar there go last in either direction, and ties
@@ -1109,5 +1104,66 @@ mod tests {
         assert_eq!(during.len(), before.len() - 1);
         crate::reach::set_listed(&conn, "a", true).unwrap();
         assert_eq!(listed(&conn), before);
+    }
+
+    fn plan(
+        conn: &Connection,
+        filters: &ListFilters,
+        field: SortField,
+        direction: SortDirection,
+    ) -> String {
+        let catalog = crate::catalog::load(conn).unwrap();
+        let chosen = selection(conn, &catalog, filters, Some(Sort { field, direction })).unwrap();
+        let sql = format!(
+            "EXPLAIN QUERY PLAN SELECT id FROM items WHERE {} {} {}",
+            chosen.where_sql, chosen.order_sql, chosen.limit_sql
+        );
+        let values: Vec<_> = chosen.values.iter().map(store::sql_value).collect();
+        let mut statement = conn.prepare(&sql).unwrap();
+        statement
+            .query_map(rusqlite::params_from_iter(values), |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("; ")
+    }
+
+    #[test]
+    fn a_list_by_a_time_is_read_in_index_order() {
+        let conn = seeded();
+        let typed = ListFilters {
+            types: Some(vec!["core.note".into()]),
+            ..Default::default()
+        };
+        let mut planned = Vec::new();
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            for field in [
+                SortField::UpdatedAt,
+                SortField::OccurredAt,
+                SortField::LastActivityAt,
+            ] {
+                planned.push(plan(&conn, &ListFilters::default(), field, direction));
+            }
+            planned.push(plan(&conn, &typed, SortField::LastActivityAt, direction));
+        }
+        for steps in &planned {
+            assert!(steps.contains("USING INDEX items_state_"), "{steps}");
+            assert!(!steps.contains("TEMP B-TREE"), "{steps}");
+        }
+        // The witness: without its index the same list is sorted apart.
+        conn.execute_batch("DROP INDEX items_state_last_activity")
+            .unwrap();
+        let unindexed = plan(
+            &conn,
+            &ListFilters::default(),
+            SortField::LastActivityAt,
+            SortDirection::Descending,
+        );
+        assert!(
+            unindexed.contains("USE TEMP B-TREE FOR ORDER BY"),
+            "{unindexed}"
+        );
     }
 }

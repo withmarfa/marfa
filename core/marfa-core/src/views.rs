@@ -394,9 +394,8 @@ fn field_sql(field: &str, catalog: &Catalog, json: bool) -> Result<String> {
         ));
     }
     let column = match field {
-        "created_at" | "updated_at" | "occurred_at" | "type" | "state" | "tier" | "source" => {
-            format!("items.{field}")
-        }
+        "created_at" | "updated_at" | "occurred_at" | "last_activity_at" | "type" | "state"
+        | "tier" | "source" => format!("items.{field}"),
         "title" => {
             let mut cases = Vec::new();
             for (id, _) in catalog.declared() {
@@ -420,9 +419,6 @@ fn field_sql(field: &str, catalog: &Catalog, json: bool) -> Result<String> {
             });
         }
         "tags" => "(SELECT min(tag) FROM tags WHERE tags.item_id = items.id)".into(),
-        "last_activity_at" => {
-            return Err(invalid(crate::query::NO_LAST_ACTIVITY));
-        }
         _ => return Err(invalid(&format!("unsupported view field {field:?}"))),
     };
     Ok(if json {
@@ -459,7 +455,12 @@ fn sort_sql(settings: &Map<String, Value>, catalog: &Catalog) -> Result<String> 
         };
         let expression = field_sql(by, catalog, false)?;
         order.push(format!("{expression} {direction} NULLS LAST"));
-        if keys.len() == 1 && matches!(by, "occurred_at" | "created_at" | "updated_at") {
+        if keys.len() == 1
+            && matches!(
+                by,
+                "occurred_at" | "created_at" | "updated_at" | "last_activity_at"
+            )
+        {
             timestamp_tie = Some(direction);
         }
     }
@@ -648,24 +649,38 @@ mod tests {
     }
 
     #[test]
-    fn a_view_sorted_by_last_activity_at_is_refused_by_name() {
+    fn a_view_sorts_by_the_last_activity_the_copy_holds() {
         let core = copy();
         put(&core, "a", json!({}), &[]);
+        put(&core, "b", json!({}), &[]);
+        let mut active = wire_item(
+            "c",
+            "core.note",
+            "active",
+            "2025-12-01T00:00:00Z",
+            json!({}),
+        );
+        active.last_activity_at = "2026-02-01T00:00:00.000Z".into();
+        {
+            let conn = core.conn().unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            store::put_server_item(&conn, &active, Some(&[]), &catalog).unwrap();
+        }
         view(
             &core,
-            json!({"sort":[{"by":"created_at","direction":"asc"}]}),
+            json!({"sort":[{"by":"updated_at","direction":"asc"}]}),
         );
-        // The witness: the same view with another timestamp answers.
-        assert_eq!(ids(&core), ["a"]);
+        assert_eq!(ids(&core), ["c", "a", "b"], "the witness: c changed first");
         view(
             &core,
             json!({"sort":[{"by":"last_activity_at","direction":"asc"}]}),
         );
-        let refused = core.list_in_view("view", None, None).unwrap_err();
-        assert!(
-            refused.to_string().contains("last_activity_at"),
-            "{refused}"
+        assert_eq!(ids(&core), ["a", "b", "c"]);
+        view(
+            &core,
+            json!({"sort":[{"by":"last_activity_at","direction":"desc"}]}),
         );
+        assert_eq!(ids(&core), ["c", "b", "a"]);
     }
 
     #[test]
@@ -673,7 +688,12 @@ mod tests {
         let core = copy();
         put(&core, "a", json!({}), &[]);
         put(&core, "b", json!({}), &[]);
-        for field in ["created_at", "updated_at", "occurred_at"] {
+        for field in [
+            "created_at",
+            "updated_at",
+            "occurred_at",
+            "last_activity_at",
+        ] {
             view(&core, json!({"sort":[{"by":field,"direction":"desc"}]}));
             assert_eq!(ids(&core), ["b", "a"]);
             view(&core, json!({"sort":[{"by":field,"direction":"asc"}]}));

@@ -78,6 +78,8 @@ pub enum SortField {
     CreatedAt,
     UpdatedAt,
     OccurredAt,
+    /// When the item or any of its rows last changed, as the server sorts it.
+    LastActivityAt,
     /// An item property, by name: `a` to `z`, `0` to `9` and `_`, else the list is refused `validation_error`.
     /// Numbers and booleans (`false` before `true`) order first, then text, and items lacking the property last in either direction; ties go by id, oldest first.
     Property {
@@ -109,6 +111,8 @@ pub struct Item {
     pub occurred_at: String,
     pub created_at: String,
     pub updated_at: String,
+    /// When the item or any of its rows last changed, as the server last told the copy, or later while a write this device queued to it or its rows waits; never before `updated_at`.
+    pub last_activity_at: String,
     pub tags: Vec<String>,
     /// Where the item was captured, in degrees, as sent.
     #[uniffi(default = None)]

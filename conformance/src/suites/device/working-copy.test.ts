@@ -2397,8 +2397,9 @@ describe("the working copy belongs to one server", () => {
           .replace(/^CREATE TABLE\s+"?queue"?/, "CREATE TABLE queue_admitting");
         expect(admitting).toContain("'merge_metadata'");
         store.exec(admitting);
+        // A rename is refused while a view still names the table it replaces.
         store.exec(
-          "INSERT INTO queue_admitting SELECT * FROM queue; DROP TABLE queue; ALTER TABLE queue_admitting RENAME TO queue;",
+          "INSERT INTO queue_admitting SELECT * FROM queue; DROP VIEW IF EXISTS waiting_activity; DROP TABLE queue; ALTER TABLE queue_admitting RENAME TO queue;",
         );
         store.prepare("UPDATE queue SET kind = ?").run(kind);
         store.exec("PRAGMA user_version = 0");

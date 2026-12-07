@@ -700,6 +700,7 @@ mod tests {
             occurred_at: String::new(),
             created_at: String::new(),
             updated_at: String::new(),
+            last_activity_at: String::new(),
             capture_latitude: None,
             capture_longitude: None,
             trashed_at: None,

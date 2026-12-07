@@ -1556,7 +1556,7 @@ mod tests {
             body["item"] = serde_json::json!({
                 "id": id, "type": "note", "properties": {}, "state": "active", "tier": "library",
                 "version": version, "schema_version": 1, "source": "s",
-                "occurred_at": at, "created_at": at, "updated_at": at,
+                "occurred_at": at, "created_at": at, "updated_at": at, "last_activity_at": at,
             });
         }
         serde_json::from_value(body).unwrap()
@@ -1707,6 +1707,7 @@ mod tests {
             occurred_at: TEN.into(),
             created_at: TEN.into(),
             updated_at: TEN.into(),
+            last_activity_at: TEN.into(),
             capture_latitude: None,
             capture_longitude: None,
             trashed_at: None,

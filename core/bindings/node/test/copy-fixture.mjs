@@ -72,6 +72,7 @@ export function created(id, cursor) {
     occurred_at: AT,
     created_at: AT,
     updated_at: AT,
+    last_activity_at: AT,
   };
   const data = JSON.stringify({
     event_type: "item.created",

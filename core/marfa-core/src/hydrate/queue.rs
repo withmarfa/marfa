@@ -43,6 +43,7 @@ pub(crate) fn lay_queue_over(
                         wire.occurred_at.clone_from(&row.queued_at);
                         wire.created_at.clone_from(&row.queued_at);
                         wire.updated_at.clone_from(&row.queued_at);
+                        wire.last_activity_at.clone_from(&row.queued_at);
                     }
                     store::upsert_item(conn, &wire, Some(&[]), &catalog.indexing(&draft.r#type))?;
                     for edge in draft.projected_edges(&id, &row.queued_at) {

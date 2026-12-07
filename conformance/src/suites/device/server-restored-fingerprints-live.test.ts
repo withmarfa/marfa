@@ -2,7 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
 import type { CliDevice } from "../../device/cli-adapter.js";
-import { asStoreBeforeFingerprints } from "./harness.js";
+import {
+  asStoreBeforeFingerprints,
+  lastEventPrint,
+  withoutLastEventFingerprint,
+} from "./harness.js";
 import {
   ageLogPast,
   expired,
@@ -25,6 +29,15 @@ import {
   world,
   writesTo,
 } from "./server-restored.shared.js";
+
+/** Leaves the store as schema 18 held it, as the build that upgrades it does, and fills it in place as that upgrade owes. */
+async function upgraded(
+  device: CliDevice,
+  types = ["core.note"],
+): Promise<void> {
+  asStoreBeforeFingerprints(device.store);
+  value(await device.hydrate(types, "library"));
+}
 
 interface Receipt {
   write_id: string;
@@ -1290,13 +1303,22 @@ describe("a copy that holds no fingerprint is judged by number and time alone", 
     const image = await w.original.image();
     await note(w.client(), "taken by the copy");
     expect(value(await w.device.catchUp()).applied).toBe(1);
+    const taken = lastEventPrint(w.device.store);
+    // The witness: the event the copy took last is held with its fingerprint.
+    expect(taken.split(" ").at(-1)).toMatch(/^1:/);
+    if (!withFingerprints) {
+      const kept = withoutLastEventFingerprint(w.device.store);
+      expect(kept, "the print lost only its fingerprint").toBe(
+        taken.split(" ").slice(0, -1).join(" "),
+      );
+      expect(lastEventPrint(w.device.store).split(" ")).toHaveLength(
+        taken.split(" ").length - 1,
+      );
+    }
     if (!otherEvent) {
       // The backup holds the event the copy took last.
-      const level = await w.original.image();
-      if (!withFingerprints) asStoreBeforeFingerprints(w.device.store);
-      await w.restore(level);
+      await w.restore(await w.original.image());
     } else {
-      if (!withFingerprints) asStoreBeforeFingerprints(w.device.store);
       await w.restore(image);
       await note(w.client(), "written after the restore");
     }
@@ -1355,7 +1377,8 @@ describe("row writes kept before the device kept row bases", () => {
       value(await w.device.hydrate([type], "library"));
       value(await w.device.fillTables());
       expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
-      asStoreBeforeFingerprints(w.device.store);
+      await upgraded(w.device, [type]);
+      value(await w.device.fillTables());
       expect(
         (await queue(w.device)).map((write) => [write.kind, write.verdict]),
         "the upgrade kept the write blocked",

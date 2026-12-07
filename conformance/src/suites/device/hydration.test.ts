@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
+  asStoreBeforeLastActivity,
   asStoreBeforeRestoredAt,
   startHarness,
   readsOf,
@@ -1022,6 +1023,20 @@ describe("an interrupted hydration", () => {
     expect(
       listed(server).slice(3, 4),
       "the hydration carried on past pages whose items hold no restored_at",
+    ).toEqual([null]);
+  });
+
+  it("starts from the first page after an upgrade of the store from before an item held last_activity_at", async () => {
+    const { server, device } = await interrupted("resume-upgraded-activity");
+    asStoreBeforeLastActivity((device as CliDevice).store);
+
+    const again = await device.hydrate(["core.note"], "library");
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    if (!again.ok) return;
+    expect(again.value.resumed).toBe(false);
+    expect(
+      listed(server).slice(3, 4),
+      "the hydration carried on past pages whose items hold their updated_at as last_activity_at",
     ).toEqual([null]);
   });
 

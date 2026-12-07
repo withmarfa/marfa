@@ -42,6 +42,7 @@ pub struct WireItem {
     pub occurred_at: String,
     pub created_at: String,
     pub updated_at: String,
+    pub last_activity_at: String,
     #[serde(default)]
     pub capture_latitude: Option<f64>,
     #[serde(default)]

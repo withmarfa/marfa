@@ -75,6 +75,7 @@ impl Sort {
                 SortField::CreatedAt => marfa_core::SortField::CreatedAt,
                 SortField::UpdatedAt => marfa_core::SortField::UpdatedAt,
                 SortField::OccurredAt => marfa_core::SortField::OccurredAt,
+                SortField::LastActivityAt => marfa_core::SortField::LastActivityAt,
                 SortField::Property { name } => marfa_core::SortField::Property(name),
             }),
             self.direction.map(|direction| match direction {

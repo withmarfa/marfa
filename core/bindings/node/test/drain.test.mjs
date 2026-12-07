@@ -138,6 +138,7 @@ async function slowlyTaking() {
           occurred_at: at,
           created_at: at,
           updated_at: at,
+          last_activity_at: at,
         };
         rows.set(body.id, item);
         setTimeout(() => json(201, { item }), 20);

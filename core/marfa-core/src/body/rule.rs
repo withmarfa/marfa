@@ -2764,7 +2764,7 @@ mod tests {
                     "version": version, "schema_version": 1, "source": "test",
                     "occurred_at": "2026-01-01T00:00:00Z",
                     "created_at": "2026-01-01T00:00:00Z",
-                    "updated_at": format!("2026-01-0{version}T00:00:00Z"),
+                    "updated_at": format!("2026-01-0{version}T00:00:00Z"), "last_activity_at": format!("2026-01-0{version}T00:00:00Z"),
                     "edges": edges,
                 },
                 "metadata": { "item_id": id, "tags": [], "extensions": {} },

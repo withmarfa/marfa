@@ -49,6 +49,7 @@ fn every_column_lands_in_its_own_field() {
         occurred_at: "1999-12-31T23:59:58Z".into(),
         created_at: "2020-02-02T02:02:02Z".into(),
         updated_at: "2031-03-03T03:03:03Z".into(),
+        last_activity_at: "2033-06-06T06:06:06Z".into(),
         capture_latitude: Some(51.5),
         capture_longitude: Some(-0.25),
         trashed_at: Some("2032-04-04T04:04:04Z".into()),
@@ -71,6 +72,7 @@ fn every_column_lands_in_its_own_field() {
     assert_eq!(item.occurred_at, "1999-12-31T23:59:58Z");
     assert_eq!(item.created_at, "2020-02-02T02:02:02Z");
     assert_eq!(item.updated_at, "2031-03-03T03:03:03Z");
+    assert_eq!(item.last_activity_at, "2033-06-06T06:06:06Z");
     assert_eq!(item.capture_latitude, Some(51.5));
     assert_eq!(item.capture_longitude, Some(-0.25));
     assert_eq!(item.trashed_at.as_deref(), Some("2032-04-04T04:04:04Z"));

@@ -20,7 +20,7 @@ fn wire(version: i64, title: &str, state: &str) -> Value {
         "id": ITEM, "type": "core.note",
         "properties": { "title": title, "body": "" },
         "state": state, "tier": "library", "version": version, "schema_version": 1,
-        "source": "test", "occurred_at": AT, "created_at": AT, "updated_at": AT,
+        "source": "test", "occurred_at": AT, "created_at": AT, "updated_at": AT, "last_activity_at": AT,
     })
 }
 
@@ -527,7 +527,7 @@ fn edge_wire(version: i64, note: &str) -> Value {
     json!({
         "id": EDGE, "from_id": ITEM, "to_id": OTHER, "edge_type": "references",
         "properties": { "note": note }, "version": version,
-        "created_at": AT, "updated_at": AT,
+        "created_at": AT, "updated_at": AT, "last_activity_at": AT,
     })
 }
 

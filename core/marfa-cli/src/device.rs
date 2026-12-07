@@ -1116,7 +1116,7 @@ pub struct ListArgs {
     #[arg(long = "updated-before", value_name = "TIME")]
     pub updated_before: Option<String>,
     /// The field to order by: `created-at` (the default), `updated-at`,
-    /// `occurred-at` or `properties.<name>`. A property orders numbers and
+    /// `occurred-at`, `last-activity-at` or `properties.<name>`. A property orders numbers and
     /// booleans first, then text, and items without it last; ties go by id.
     #[arg(long, value_parser = parse_sort_field)]
     pub sort: Option<marfa_core::SortField>,

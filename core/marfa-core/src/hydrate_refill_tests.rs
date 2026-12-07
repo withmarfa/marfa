@@ -32,7 +32,7 @@ fn edge_of(id: &str, source: &str, target: &str) -> Value {
     json!({
         "id": id, "from_id": source, "to_id": target, "edge_type": "core.related",
         "properties": {}, "version": 1,
-        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "last_activity_at": "2026-01-01T00:00:00Z",
     })
 }
 
