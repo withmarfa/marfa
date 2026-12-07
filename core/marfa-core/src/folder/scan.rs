@@ -1351,6 +1351,51 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
+                    // folder-files/unproven-copy-moved: a file moved here bound to a conflicted copy keeps it.
+                    if let Some(moved) = peers.get_or_init(|| self.peers()).copy_moved(
+                        file.recorded_mark().as_deref(),
+                        &item_id,
+                        &self.folder,
+                    ) {
+                        let copy = moved.record.item_id.clone();
+                        if moved.asked.is_some() || self.core.get(&copy)?.is_none() {
+                            let asked =
+                                self.ask_moved_copy(&moved, file, settings, catalog, edge_types);
+                            if removal_waits.of(asked, &file.key, report)?.is_some() {
+                                report.unchanged += 1;
+                            }
+                            continue;
+                        }
+                        let mut record = moved.record;
+                        for sent in record.bases.sent_writes() {
+                            record.bases.remove_sent(&sent);
+                        }
+                        let bound = state::Bound {
+                            path: file.key.clone(),
+                            identity: file.recorded_mark(),
+                            writes: state::Writes::default(),
+                            written_hash: None,
+                            ..record
+                        };
+                        let updated = self.queue_update(
+                            &copy,
+                            Some(&bound),
+                            file,
+                            None,
+                            catalog,
+                            edge_types,
+                            &mut work,
+                            &mut report.flagged,
+                        );
+                        match removal_waits.of(updated, &file.key, report)? {
+                            None => continue,
+                            Some(true) => report.updated += 1,
+                            Some(false) => report.unchanged += 1,
+                        }
+                        let placed = self.place(&copy, &file.key, &withheld);
+                        removal_waits.of(placed, &file.key, report)?;
+                        continue;
+                    }
                     // A file moved here from another directory on this machine brings that directory's record of it.
                     let carried = peers.get_or_init(|| self.peers()).record_of(
                         (file.recorded_mark().as_deref(), &file.hash),
@@ -1958,6 +2003,7 @@ impl Folder {
             let copy_bound = state::bound_at(&*self.core.conn()?, &path)?
                 .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some());
             if let Some(bound) = copy_bound
+                && !peers.taking(&bound, &self.folder)
                 && self.copy_unsent(&bound)?
             {
                 self.let_go_copy_asked(&bound, Letting::Sweep)?;
@@ -3303,6 +3349,16 @@ impl Folder {
             .as_ref()
             .filter(|bound| bound.bases.copy_of.is_some() && bound.bases.waiting())
         {
+            // folder-files/unproven-copy-moved: kept for the directory the file moved to, which asks for the copy again.
+            if letting != Letting::Trash && peers.taking(bound, &self.folder) {
+                state::journal_keep(
+                    &*self.core.conn()?,
+                    path,
+                    item_id,
+                    Some(&state::Kept::Arriving),
+                )?;
+                return Ok(Missing::Arriving);
+            }
             return self.let_go_copy_asked(bound, letting);
         }
         let mut leaves = true;

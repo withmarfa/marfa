@@ -497,6 +497,13 @@ impl<'a> From<&'a state::Bound> for Lost<'a> {
     }
 }
 
+/// Another directory's record of a file bound there to a conflicted copy, which has moved here.
+pub(super) struct MovedCopy {
+    pub record: state::Bound,
+    /// The request that asks for the copy, while that directory's queue holds it unanswered.
+    pub asked: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Among {
     Every,
@@ -770,6 +777,68 @@ impl<'a> Peers<'a> {
                     .filter(|bound| !bound.unproven() && bound.content_hash == hash)
             })
         })
+    }
+
+    /// folder-files/unproven-copy-moved: the record another directory of the folder `same` on this machine holds of the file at `mark`, bound there to a conflicted copy of `item_id` or to the copy `item_id`, which has left that directory.
+    pub(super) fn copy_moved(
+        &self,
+        mark: Option<&str>,
+        item_id: &str,
+        same: &str,
+    ) -> Option<MovedCopy> {
+        let mark = mark?;
+        self.all().iter().find_map(|peer| {
+            let folder = peer
+                .folder
+                .as_ref()
+                .filter(|folder| folder.folder == same)?;
+            let conn = folder.core.conn().ok()?;
+            // One read, so the record and the queue it names agree.
+            let read = conn.unchecked_transaction().ok()?;
+            let record = state::bound_with_identity(&read, mark)
+                .ok()?
+                .into_iter()
+                .find(|bound| {
+                    bound.held.is_none()
+                        && bound.bases.copy_of.is_some()
+                        && (bound.item_id == item_id
+                            || bound.bases.copy_of.as_deref() == Some(item_id))
+                        && !peer.present(&bound.path)
+                })?;
+            let asked = match record
+                .bases
+                .held
+                .iter()
+                .find(|generation| generation.is_sent() && generation.version == 0)
+            {
+                None => None,
+                Some(create) => {
+                    let write = create.write()?;
+                    store::queued_write(&read, write).ok()??;
+                    Some(store::payload_of(&read, write).ok()?)
+                }
+            };
+            Some(MovedCopy { record, asked })
+        })
+    }
+
+    /// folder-files/unproven-copy-moved: whether another directory of the folder `same` on this machine holds the file `bound` records, and has not bound it yet.
+    pub(super) fn taking(&self, bound: &state::Bound, same: &str) -> bool {
+        let Some(identity) = bound.identity.as_deref() else {
+            return false;
+        };
+        self.all()
+            .iter()
+            .filter(|peer| {
+                peer.folder
+                    .as_ref()
+                    .is_some_and(|folder| folder.folder == same)
+            })
+            .any(|peer| {
+                peer.files().iter().any(|file| {
+                    file.mark.as_deref() == Some(identity) && !peer.bound().contains_key(&file.key)
+                })
+            })
     }
 
     pub(super) fn moved_to(
