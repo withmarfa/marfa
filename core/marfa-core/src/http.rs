@@ -634,6 +634,20 @@ impl NormalizedType {
 pub const CONTRACT_HEADER: &str = "X-Marfa-Contract";
 const REQUEST_ID_HEADER: &str = "X-Request-ID";
 pub const INSTANCE_HEADER: &str = "X-Marfa-Instance-Id";
+const EVENT_LOG_RETENTION_HEADER: &str = "X-Marfa-Event-Log-Retention-Days";
+
+/// An open event stream, read as its frames arrive.
+pub struct EventStream {
+    body: Box<dyn Read + Send>,
+    /// The days the server said its log keeps an event, `0` for every event; `None` where it said nothing it could mean.
+    pub log_days: Option<u64>,
+}
+
+impl Read for EventStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.body.read(buf)
+    }
+}
 
 fn names_contract(call: &Call) -> bool {
     let describes = call.method == Method::Get
@@ -2085,7 +2099,7 @@ impl Http {
         &self,
         last_event_id: Option<&str>,
         body_timeout: Duration,
-    ) -> Result<Box<dyn Read + Send>, CoreError> {
+    ) -> Result<EventStream, CoreError> {
         let url = self.url(&["events"], &[("edges", "all"), ("copy", "true")]);
         let response = self.authorized(|authorization| {
             let global = global_budget(None).map_err(|error| self.unreached(error))?;
@@ -2124,7 +2138,11 @@ impl Http {
             }
             return Err(self.refused(status, named, &text, retry_after, request_id));
         }
-        Ok(Box::new(response.into_body().into_reader()))
+        let log_days = header(&response, EVENT_LOG_RETENTION_HEADER).and_then(|days| days_of(&days));
+        Ok(EventStream {
+            body: Box::new(response.into_body().into_reader()),
+            log_days,
+        })
     }
 
     /// A `401` is sent again under a renewed credential, except for a reader body, which the first send spent: the caller sends it again.
@@ -2577,6 +2595,11 @@ impl Http {
 fn asks_new_sign_in<B>(response: &ureq::http::Response<B>) -> bool {
     header(response, "www-authenticate")
         .is_some_and(|challenge| challenge.contains("insufficient_user_authentication"))
+}
+
+fn days_of(text: &str) -> Option<u64> {
+    let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    plain.then(|| text.parse().ok()).flatten()
 }
 
 fn header<B>(response: &ureq::http::Response<B>, name: &str) -> Option<String> {

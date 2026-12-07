@@ -24,10 +24,11 @@ use crate::app::access::reach::Judge;
 use crate::app::events::{self, Filter, Opening};
 use crate::app::faults::HOLD_STREAM_OPEN;
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::settings::registry::EVENT_STREAM_MAX_VIEWERS;
+use crate::settings::registry::{EVENT_LOG_RETENTION_DAYS, EVENT_STREAM_MAX_VIEWERS};
 
 const DECLARED: [&str; 3] = ["type", "edges", "copy"];
 const COPY_DECLARED: [&str; 2] = ["edges", "copy"];
+const RETENTION_HEADER: &str = "x-marfa-event-log-retention-days";
 
 struct Feed(mpsc::Receiver<Bytes>);
 
@@ -182,6 +183,7 @@ async fn copy(
         Some((cursor, reach)) => (Some(cursor), Some(reach)),
         None => (None, None),
     };
+    let retention = app.settings.live().get(EVENT_LOG_RETENTION_DAYS);
     let feed = events::open(
         app,
         caller,
@@ -197,7 +199,7 @@ async fn copy(
         viewer,
         hangup_of(hangup),
     );
-    Ok(streaming(feed))
+    Ok(streaming(feed, retention))
 }
 
 fn hangup_of(hangup: Option<Extension<listening::Hangup>>) -> Option<events::Hangup> {
@@ -210,7 +212,7 @@ fn hangup_of(hangup: Option<Extension<listening::Hangup>>) -> Option<events::Han
     })
 }
 
-fn streaming(feed: mpsc::Receiver<Bytes>) -> Response {
+fn streaming(feed: mpsc::Receiver<Bytes>, retention: u64) -> Response {
     let mut response = Response::new(Body::new(Feed(feed)));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
@@ -222,6 +224,7 @@ fn streaming(feed: mpsc::Receiver<Bytes>) -> Response {
     // A stream's end then closes its connection, which `Hangup::closed` sees.
     headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    headers.insert(RETENTION_HEADER, HeaderValue::from(retention));
     response.extensions_mut().insert(Endless);
     response
 }
@@ -257,6 +260,7 @@ pub async fn open(
         .viewers
         .admit(app.settings.live().get(EVENT_STREAM_MAX_VIEWERS))
         .ok_or_else(at_capacity)?;
+    let retention = app.settings.live().get(EVENT_LOG_RETENTION_DAYS);
     let feed = events::open(
         app,
         caller,
@@ -268,5 +272,5 @@ pub async fn open(
         viewer,
         hangup_of(hangup),
     );
-    Ok(streaming(feed))
+    Ok(streaming(feed, retention))
 }

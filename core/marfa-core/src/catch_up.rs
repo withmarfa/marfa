@@ -205,9 +205,10 @@ fn adopt(
 }
 
 /// The reading thread keeps the connection until the server's next keepalive or `bound`, after the frames are let go.
-fn open(http: &Http, cursor: &str, bound: Duration) -> Result<Receiver<io::Result<Frame>>> {
+fn open(http: &Http, cursor: &str, bound: Duration) -> Result<Opened> {
     // Every type the key reads, not the slice's alone: the server narrows a stream by a row's current type.
     let reader = http.open_events(Some(cursor), bound)?;
+    let log_days = reader.log_days;
     let (sender, frames) = mpsc::sync_channel::<io::Result<Frame>>(256);
     thread::spawn(inheriting(move || {
         let mut frames = Frames::new(BufReader::new(reader));
@@ -226,7 +227,19 @@ fn open(http: &Http, cursor: &str, bound: Duration) -> Result<Receiver<io::Resul
             }
         }
     }));
-    Ok(frames)
+    Ok(Opened { frames, log_days })
+}
+
+struct Opened {
+    frames: Receiver<io::Result<Frame>>,
+    log_days: Option<u64>,
+}
+
+/// `device/receipt-span-heard`.
+fn heard_log_days(core: &Core, context: &Context, days: Option<u64>) -> Result<()> {
+    let conn = core.conn()?;
+    context.same_copy(&conn)?;
+    store::note_event_log_days(&conn, days)
 }
 
 /// Withheld frames are never sent, so the replay's marker is the only sign this reader is past them. Never moves the cursor back.
@@ -277,7 +290,8 @@ fn head_of(
     let bound = deadline.saturating_duration_since(Instant::now());
     let frames = ask_unless_stopped(stop, &context.http(http), move |http| {
         open(http, &cursor, bound)
-    })?;
+    })?
+    .frames;
     let unended = |reason: &str| CoreError::StreamIncomplete {
         reason: reason.into(),
         server: None,
@@ -427,7 +441,9 @@ fn replay(
     refuse_if_stopped(stop)?;
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
-    let mut frames = open(http, &opening.from(), STREAM_HARD_BOUND)?;
+    let opened = open(http, &opening.from(), STREAM_HARD_BOUND)?;
+    heard_log_days(core, context, opened.log_days)?;
+    let mut frames = opened.frames;
     let mut opened_under = http.authorization();
     refuse_if_stopped(stop)?;
     // So a type the server will not describe costs one read of the catalog
@@ -551,9 +567,11 @@ fn replay(
                             !context.building(),
                         )?;
                         let from = opening.from();
-                        frames = ask_unless_stopped(stop, http, move |http| {
+                        let opened = ask_unless_stopped(stop, http, move |http| {
                             open(http, &from, STREAM_HARD_BOUND)
                         })?;
+                        heard_log_days(core, context, opened.log_days)?;
+                        frames = opened.frames;
                         opened_under = http.authorization();
                         head = None;
                         connected = false;

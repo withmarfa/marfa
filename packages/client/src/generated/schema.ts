@@ -12219,6 +12219,8 @@ export interface components {
     headers: {
         /** @description The contract version this server speaks, the same integer as the document's `info.version` and the root's `contract`. Sent on every response the application gives, refusals included, so a client can check the answer it is about to read. A client generated for another number cannot trust the body. A request refused by the HTTP layer before it reaches the application, such as one with a malformed host, is answered without it. */
         "X-Marfa-Contract": number;
+        /** @description How many days an event stays in the log at least, which is how far back a stream can resume: the instance's `event_log_retention_days`. At `0`, events don't expire by age. */
+        "X-Marfa-Event-Log-Retention-Days": number;
         /** @description The matching opaque reach, supplied only after a conditional copy read and its snapshot have completed. Successful conditional reads and snapshot-attributed resource refusals carry it with Cache-Control: no-store. Ordinary reads and write receipts carry none. */
         "X-Marfa-Reach": string;
         /** @description This request's identifier, the same one written to the server's request log. Echoes the caller's own `X-Request-ID` when it sends one matching `[A-Za-z0-9_-]{1,128}`, and is a generated UUIDv7 otherwise, so a client can either adopt the server's id or impose its own. Quote it when reporting a problem: it is the one value that finds the request again. */
@@ -33973,6 +33975,7 @@ export interface operations {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Marfa-Event-Log-Retention-Days": components["headers"]["X-Marfa-Event-Log-Retention-Days"];
                     [name: string]: unknown;
                 };
                 content: {

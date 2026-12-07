@@ -44,6 +44,7 @@ pub fn another_instance_answered(conn: &Connection) -> Result<bool, CoreError> {
 }
 
 const META_REQUEST_LIMIT: &str = "request_limit";
+const META_EVENT_LOG_DAYS: &str = "event_log_days";
 const META_TYPES_STAMP: &str = "types_stamp";
 
 const META_LIMIT_HOLDS: &str = "limit_holds";
@@ -191,6 +192,21 @@ pub(crate) fn note_request_limit(conn: &Connection, limit: Option<usize>) -> Res
     match limit {
         Some(limit) => meta_set(conn, META_REQUEST_LIMIT, &limit.to_string()),
         None => meta_delete(conn, META_REQUEST_LIMIT),
+    }
+}
+
+/// The days the event stream last said the server's log keeps an event; `0` keeps every event.
+pub fn event_log_days(conn: &Connection) -> Result<Option<u64>, CoreError> {
+    Ok(meta_get(conn, META_EVENT_LOG_DAYS)?.and_then(|days| days.parse().ok()))
+}
+
+pub(crate) fn note_event_log_days(conn: &Connection, days: Option<u64>) -> Result<(), CoreError> {
+    if event_log_days(conn)? == days {
+        return Ok(());
+    }
+    match days {
+        Some(days) => meta_set(conn, META_EVENT_LOG_DAYS, &days.to_string()),
+        None => meta_delete(conn, META_EVENT_LOG_DAYS),
     }
 }
 
