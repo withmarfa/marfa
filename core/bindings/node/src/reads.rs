@@ -62,6 +62,8 @@ pub struct Item {
     pub occurred_at: String,
     pub created_at: String,
     pub updated_at: String,
+    /// When it or any of its rows last changed, as the server last told the copy; never before `updatedAt`.
+    pub last_activity_at: String,
     pub tags: Vec<String>,
     /// Where it was captured, in degrees, as sent.
     pub capture_latitude: Option<f64>,
@@ -147,9 +149,9 @@ pub struct ListFilters {
 
 #[napi(object)]
 pub struct Sort {
-    /// The server's own names: `created_at`, `updated_at`, `occurred_at` or `properties.<name>`, the name `a` to `z`, `0` to `9` and `_`.
+    /// The server's own names: `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<name>`, the name `a` to `z`, `0` to `9` and `_`.
     /// A property orders numbers and booleans (`false` before `true`) first, then text, and items lacking it last in either direction; ties go by id, oldest first. Left out, `created_at`, or `updated_at` beside `updatedAfter`.
-    #[napi(ts_type = "\"created_at\" | \"updated_at\" | \"occurred_at\" | `properties.${string}`")]
+    #[napi(ts_type = "\"created_at\" | \"updated_at\" | \"occurred_at\" | \"last_activity_at\" | `properties.${string}`")]
     pub field: Option<String>,
     /// Left out, descending, or ascending beside `updatedAfter`.
     pub direction: Option<SortDirection>,
@@ -323,6 +325,7 @@ pub(crate) fn item(item: marfa_core::Item) -> Item {
         occurred_at: item.occurred_at,
         created_at: item.created_at,
         updated_at: item.updated_at,
+        last_activity_at: item.last_activity_at,
         tags: item.tags,
         capture_latitude: item.capture_latitude,
         capture_longitude: item.capture_longitude,

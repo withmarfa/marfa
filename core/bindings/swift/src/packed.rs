@@ -15,8 +15,8 @@
 //!   `properties`; `state` as one byte (0 active, 1 archived, 2 trashed, 3
 //!   revoked); `tier` as one byte (0 none, 1 library, 2 feed); `version` and
 //!   `schema_version` as `i64`; `source`; `source_id` as an optional text;
-//!   `occurred_at`, `created_at` and `updated_at`; `tags` as a `u32` count and
-//!   that many texts; `capture_latitude` and `capture_longitude` as optional
+//!   `occurred_at`, `created_at`, `updated_at` and `last_activity_at`; `tags`
+//!   as a `u32` count and that many texts; `capture_latitude` and `capture_longitude` as optional
 //!   `f64`; `trashed_at` and `restored_at` as optional texts; `read_only`
 //!   as one byte (0 false, 1 true); `title`, `body` and `unreadable_properties` as optional
 //!   texts.
@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 /// The layout's version.
 /// A change to the layout, or to `Item` or `JsonValue`, changes it, and the Swift package refuses a buffer of another version.
-pub(crate) const FORMAT: u32 = 4;
+pub(crate) const FORMAT: u32 = 5;
 
 pub(crate) fn pack(rows: &[(Item, Shown)]) -> Vec<u8> {
     let mut packer = Packer(Vec::with_capacity(8 + rows.len() * 256));
@@ -113,6 +113,7 @@ impl Packer {
         self.text(&item.occurred_at);
         self.text(&item.created_at);
         self.text(&item.updated_at);
+        self.text(&item.last_activity_at);
         self.count(item.tags.len());
         for tag in &item.tags {
             self.text(tag);
@@ -250,6 +251,7 @@ impl Reader<'_> {
             occurred_at: self.text(),
             created_at: self.text(),
             updated_at: self.text(),
+            last_activity_at: self.text(),
             tags: (0..self.count()).map(|_| self.text()).collect(),
             capture_latitude: self.optional(Self::f64),
             capture_longitude: self.optional(Self::f64),
@@ -339,6 +341,7 @@ mod tests {
             occurred_at: "2026-01-01T00:00:00Z".into(),
             created_at: "2026-01-02T00:00:00Z".into(),
             updated_at: "2026-01-03T00:00:00Z".into(),
+            last_activity_at: "2026-01-03T12:00:00Z".into(),
             tags: vec!["x".into(), "".into()],
             capture_latitude: Some(51.5),
             capture_longitude: Some(-0.12),
@@ -389,6 +392,7 @@ mod tests {
             "2026-01-01T00:00:00Z",
             "2026-01-02T00:00:00Z",
             "2026-01-03T00:00:00Z",
+            "2026-01-03T12:00:00Z",
         ] {
             text(bytes, at);
         }
@@ -431,7 +435,7 @@ mod tests {
     /// The bytes the Swift package's `PackedListing.agreed` holds.
     #[test]
     fn the_layout_of_a_plain_item_is_the_one_the_swift_package_reads() {
-        let mut expected = vec![4, 0, 0, 0, 1, 0, 0, 0];
+        let mut expected = vec![5, 0, 0, 0, 1, 0, 0, 0];
         text(&mut expected, "id");
         text(&mut expected, "core.note");
         expected.extend([1, 0, 0, 0, 1, 0, 0, 0, b'k', 3, 1, 0, 0, 0, 0, 0, 0, 0]);
@@ -449,7 +453,7 @@ mod tests {
     /// The bytes the Swift package's `PackedListing.fullBytes` holds: every value tag, every optional present, `f64`s, tags, and the state and tier codes the plain item leaves out.
     #[test]
     fn the_layout_of_a_full_item_is_the_one_the_swift_package_reads() {
-        let mut expected = vec![4, 0, 0, 0, 1, 0, 0, 0];
+        let mut expected = vec![5, 0, 0, 0, 1, 0, 0, 0];
         text(&mut expected, "a");
         text(&mut expected, "core.note");
         expected.extend([8, 0, 0, 0]);

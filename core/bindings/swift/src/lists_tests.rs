@@ -261,3 +261,45 @@ fn list_ids_and_list_tags_cross_the_swift_boundary() {
         Err(MarfaError::Validation { .. })
     ));
 }
+
+#[test]
+fn a_list_sorts_by_last_activity_and_each_item_crosses_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite").display().to_string();
+    let core = Core::open(path, None, None, None).unwrap();
+    let first = core
+        .create_item(draft("core.note", r#"{"title":"first"}"#))
+        .unwrap()
+        .item_id
+        .unwrap();
+    let second = core
+        .create_item(draft("core.note", r#"{"title":"second"}"#))
+        .unwrap()
+        .item_id
+        .unwrap();
+    let made = core.get(first.clone()).unwrap().unwrap();
+    assert_eq!(made.last_activity_at, made.updated_at);
+    for (direction, expected) in [
+        (SortDirection::Ascending, [first.clone(), second.clone()]),
+        (SortDirection::Descending, [second.clone(), first.clone()]),
+    ] {
+        let sort = || {
+            Some(Sort {
+                field: Some(SortField::LastActivityAt),
+                direction: Some(direction),
+            })
+        };
+        let listed: Vec<String> = core
+            .list(ListFilters::default(), sort())
+            .unwrap()
+            .items()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(listed, expected);
+        assert_eq!(
+            core.list_ids(ListFilters::default(), sort()).unwrap().ids,
+            expected
+        );
+    }
+}
