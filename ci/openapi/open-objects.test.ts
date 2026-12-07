@@ -51,6 +51,11 @@ const OPEN_ON_PURPOSE: readonly { pattern: RegExp; reason: string }[] = [
       "A row's values, whose shape the columns of its table declare at runtime.",
   },
   {
+    pattern: /^TransferPreview\.(samples\.values|records\.links)$/,
+    reason:
+      "A previewed record's values and links, whose shape the target's fields, columns and link rules declare at runtime.",
+  },
+  {
     pattern: /^PluginBundle\.(types|edge_types)$/,
     reason:
       "A plugin's type and edge type definitions, which installing judges with the registration doors' own rules and codes.",
