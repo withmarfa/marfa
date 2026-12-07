@@ -1197,31 +1197,31 @@ fn keep_update(
         || edit.r#type.is_some()
         || edit.tier.is_some()
         || edit.occurred_at.is_some();
-    if content && changed {
-        store::hold_beneath_item(tx, &held.id)?;
-        let update = enqueue(
-            tx,
-            WriteKind::UpdateItem,
-            held,
-            Some(server.version),
-            &edit.payload(server.version)?,
-            bytes,
-        )?;
-        store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
-        store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
-        kept.push(update);
-    }
+    let edit = (content && changed).then_some(edit);
     let tags = missing_tags(held, server);
     match own_state_lost(tx, held, server)? {
-        // `device/restored-tags-after-restore`.
+        // `device/restored-tags-after-restore` and `device/restored-edit-after-restore`.
         Some(state) if server.state == ItemState::Trashed => {
-            kept.extend(queue_state_with(tx, server, state, false, |restore| {
+            let queued = queue_state_with(tx, server, state, false, |restore| {
                 tags.iter()
                     .map(|tag| queue_tag(tx, held, tag, &[restore.to_string()]))
                     .collect()
-            })?);
+            })?;
+            let edit = match (&edit, queued.first()) {
+                (Some(edit), Some(restore)) => {
+                    let mut after = bytes.to_vec();
+                    after.push(restore.clone());
+                    Some(keep_edit(tx, held, server, edit, &after)?)
+                }
+                _ => None,
+            };
+            kept.extend(queued);
+            kept.extend(edit);
         }
         state => {
+            if let Some(edit) = &edit {
+                kept.push(keep_edit(tx, held, server, edit, bytes)?);
+            }
             for tag in &tags {
                 kept.push(queue_tag(tx, held, tag, &[])?);
             }
@@ -1231,6 +1231,27 @@ fn keep_update(
         }
     }
     Ok(())
+}
+
+fn keep_edit(
+    tx: &Connection,
+    held: &Item,
+    server: &Item,
+    edit: &Edit,
+    depends_on: &[String],
+) -> Result<String> {
+    store::hold_beneath_item(tx, &held.id)?;
+    let update = enqueue(
+        tx,
+        WriteKind::UpdateItem,
+        held,
+        Some(server.version),
+        &edit.payload(server.version)?,
+        depends_on,
+    )?;
+    store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
+    store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
+    Ok(update)
 }
 
 // `device/restored-tags-add-only`.
