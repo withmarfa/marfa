@@ -913,7 +913,7 @@ fn states() -> Vec<State> {
         ),
         State::new(
             "recover-new-password",
-            "Recover: a new password, and the two donât match",
+            "Recover: a new password, and the two don’t match",
             recover_password(&RecoverPassword {
                 error: None,
                 notice: None,
@@ -922,7 +922,7 @@ fn states() -> Vec<State> {
         .after(&[MISMATCH_BY_SCRIPT]),
         State::new(
             "recover-new-password-mismatch-without-javascript",
-            "Recover: the two passwords donât match, as the server answers, both empty",
+            "Recover: the two passwords don’t match, as the server answers, both empty",
             recover_password(&RecoverPassword {
                 error: Some("The passwords don’t match.".into()),
                 notice: None,
@@ -1085,7 +1085,7 @@ fn states() -> Vec<State> {
         ),
         State::new(
             "create-account-username-problem",
-            "Create your account, a username Marfa canât use",
+            "Create your account, a username Marfa can’t use",
             setup_details(&SetupDetails {
                 name: "Mira Castell".into(),
                 username: "mira castell".into(),
@@ -1231,7 +1231,7 @@ fn states() -> Vec<State> {
         ),
         State::new(
             "allow-vendors",
-            "An app asking for a vendor with nothing kept yet, and for other appsâ data",
+            "An app asking for a vendor with nothing kept yet, and for other apps’ data",
             consent_page(asking_for_vendors()),
         ),
         State::new(
@@ -1294,7 +1294,7 @@ fn states() -> Vec<State> {
         .after(&[PICK, OPEN_CHOOSE, ITEMS_READ_ONLY]),
         State::new(
             "allow-level-no-access",
-            "Allow an app, items at No Access and the profile at Donât Allow",
+            "Allow an app, items at No Access and the profile at Don’t Allow",
             consent_page(offer()),
         )
         .after(&[PICK, OPEN_CHOOSE, ITEMS_NO_ACCESS, PROFILE_DONT_ALLOW]),
@@ -1350,7 +1350,7 @@ fn states() -> Vec<State> {
         ),
         State::new(
             "passkeys-menu",
-            "Passkeys and password, a passkeyâs menu and one made for another address",
+            "Passkeys and password, a passkey’s menu and one made for another address",
             passkeys_page({
                 let mut rows = passkey_rows();
                 rows.push(other_address_row());
@@ -1373,7 +1373,7 @@ fn states() -> Vec<State> {
         ),
         State::new(
             "passkeys-long-name-menu",
-            "Passkeys and password, a long nameâs menu",
+            "Passkeys and password, a long name’s menu",
             passkeys_page(vec![
                 passkey("a1", LONG_NAME, "Oct 21, 2026", Some("Nov 21, 2026"), None),
                 passkey("a2", RIGHT_TO_LEFT, "Oct 21, 2026", None, None),
@@ -1382,19 +1382,19 @@ fn states() -> Vec<State> {
         .after(&[OPEN_FIRST_MENU]),
         State::new(
             "passkeys-address",
-            "Passkeys and password, where passkeys donât work",
+            "Passkeys and password, where passkeys don’t work",
             passkeys_page(passkey_rows()),
         )
         .before(&[NOT_A_SECURE_ADDRESS]),
         State::new(
             "passkeys-no-browser-support",
-            "Passkeys and password, a browser that canât make passkeys",
+            "Passkeys and password, a browser that can’t make passkeys",
             passkeys_page(passkey_rows()),
         )
         .before(&[NO_PASSKEY_SUPPORT]),
         State::new(
             "passkeys-none-address",
-            "Passkeys and password, no passkey where passkeys donât work",
+            "Passkeys and password, no passkey where passkeys don’t work",
             passkeys_page(Vec::new()),
         )
         .before(&[NOT_A_SECURE_ADDRESS]),
@@ -1406,7 +1406,7 @@ fn states() -> Vec<State> {
         .after(&[OPEN_CHANGE]),
         State::new(
             "change-password-wrong",
-            "Changing the password, the current one isnât right",
+            "Changing the password, the current one isn’t right",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_CHANGE, FILL_NEW_PASSWORDS, WRONG_CURRENT_PASSWORD]),
@@ -1486,7 +1486,7 @@ fn states() -> Vec<State> {
         .after(&[OPEN_REMOVE, REMOVE_FAILED]),
         State::new(
             "passkey-remove",
-            "Removing a passkey, confirm itâs you",
+            "Removing a passkey, confirm it’s you",
             passkeys_page(passkey_rows()),
         )
         .after(&[OPEN_REMOVE, ASK_PASSWORD_TO_REMOVE]),
@@ -1519,7 +1519,7 @@ fn states() -> Vec<State> {
         .without_javascript(),
         State::new(
             "password-wrong-without-javascript",
-            "Changing the password, the current one isnât right, without JavaScript",
+            "Changing the password, the current one isn’t right, without JavaScript",
             password_problem_page(PasswordProblem::CurrentNotRight),
         )
         .without_javascript(),
@@ -1558,22 +1558,22 @@ fn states() -> Vec<State> {
         ),
         (
             "notice-request-expired",
-            "An appâs request that expired",
+            "An app’s request that expired",
             Notice::expired_request(),
         ),
         (
             "notice-request-unverified",
-            "An appâs request that could not be checked",
+            "An app’s request that could not be checked",
             Notice::unverified_request(),
         ),
         (
             "notice-connector-signed-in",
-            "A connectorâs sign-in that finished",
+            "A connector’s sign-in that finished",
             Notice::connector_signed_in(),
         ),
         (
             "notice-sign-in-unfinished",
-            "A connectorâs sign-in that did not finish",
+            "A connector’s sign-in that did not finish",
             Notice::connector_sign_in_unfinished(None),
         ),
         (
@@ -1616,12 +1616,12 @@ fn states() -> Vec<State> {
         ),
         (
             "notice-sign-in-failed",
-            "A connectorâs sign-in the service refused",
+            "A connector’s sign-in the service refused",
             Notice::connector_sign_in_failed(&Failure::TokenError("invalid_grant")),
         ),
         (
             "notice-sign-in-unfinished-reason",
-            "A connectorâs sign-in that did not finish, with a reason",
+            "A connector’s sign-in that did not finish, with a reason",
             Notice::connector_sign_in_unfinished(Some(&Failure::Timeout)),
         ),
         (
@@ -1655,7 +1655,7 @@ fn states() -> Vec<State> {
     for (slug, title, code) in [
         (
             "notice-app-cant-continue",
-            "An app that canât continue: a redirect it did not register",
+            "An app that can’t continue: a redirect it did not register",
             AuthErrorCode::InvalidRedirect,
         ),
         (
@@ -1670,7 +1670,7 @@ fn states() -> Vec<State> {
         ),
         (
             "notice-app-incomplete-request",
-            "An appâs request that was incomplete",
+            "An app’s request that was incomplete",
             AuthErrorCode::InvalidRequest,
         ),
         (
@@ -1680,7 +1680,7 @@ fn states() -> Vec<State> {
         ),
         (
             "notice-app-too-much",
-            "An app that asked for access Marfa canât give",
+            "An app that asked for access Marfa can’t give",
             AuthErrorCode::InvalidScope,
         ),
         (
@@ -1695,7 +1695,7 @@ fn states() -> Vec<State> {
         ),
         (
             "notice-app-unknown-error",
-            "An appâs request that failed for another reason",
+            "An app’s request that failed for another reason",
             AuthErrorCode::Other,
         ),
     ] {

@@ -648,7 +648,9 @@ async fn a_passkey_of_another_host_cannot_sign_in_and_stays_listed() {
     let page = instance.get("/auth/owner/passkeys", &instance.owner).await;
     assert_eq!(page.status, StatusCode::OK);
     let name = listed[0]["name"].as_str().unwrap();
-    let opens = format!("<li class=\"two\" data-passkey-row=\"{id}\" data-name=\"{name}\">");
+    let opens = format!(
+        "<li class=\"two\" data-passkey-row=\"{id}\" data-name=\"{name}\" data-more-label=\"More for {{name}}\">"
+    );
     let row = page
         .text
         .split_once(&opens)
@@ -659,8 +661,8 @@ async fn a_passkey_of_another_host_cannot_sign_in_and_stays_listed() {
         row.contains(&format!("aria-label=\"More for {name}\"")),
         "{row}"
     );
-    assert!(row.contains("data-passkey-rename"), "{row}");
-    assert!(row.contains("data-passkey-remove"), "{row}");
+    assert!(row.contains("data-menu-action=\"rename-passkey\""), "{row}");
+    assert!(row.contains("data-menu-action=\"remove-passkey\""), "{row}");
     let removed = instance
         .delete(&format!("/owner/passkeys/{id}"), &instance.owner)
         .await;
