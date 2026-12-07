@@ -53,7 +53,7 @@ export interface BindingDrainVerdict {
   kind: string;
   itemId?: string;
   edgeId?: string;
-  verdict?: string;
+  verdict?: { verdict: string };
   refusals: number;
   replayed: boolean;
 }

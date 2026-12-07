@@ -176,7 +176,7 @@ it("moves last_activity_at to the server's on rows.changed and on a row batch an
   ).toBe(queued.queuedAt);
 
   const drained = value(await device.drain());
-  expect(drained.verdicts.map((verdict) => verdict.verdict)).toEqual([
+  expect(drained.verdicts.map((verdict) => verdict.verdict?.verdict)).toEqual([
     "accepted",
   ]);
   const answered = await servedTimes();
