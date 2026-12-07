@@ -64,8 +64,31 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before its items held `last_activity_at` left it, at schema 20. */
+export function asStoreBeforeLastActivity(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "DROP TRIGGER queue_activity_insert",
+        "DROP TRIGGER queue_activity_update",
+        "DROP TRIGGER queue_activity_delete",
+        "DROP VIEW waiting_activity",
+        "DROP INDEX items_last_activity",
+        "DROP INDEX items_state_last_activity",
+        "ALTER TABLE items DROP COLUMN last_activity_at",
+        "ALTER TABLE items DROP COLUMN server_last_activity_at",
+        "PRAGMA user_version = 20",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before folders kept a record of each file's bases left it, at schema 19. */
 export function asStoreBeforeFolderBases(store: string): void {
+  asStoreBeforeLastActivity(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(

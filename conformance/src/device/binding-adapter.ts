@@ -86,6 +86,7 @@ export interface BindingQueuedWrite {
   answer?: string;
   refusals: number;
   seq: number;
+  queuedAt: string;
   answeredAfterSeq?: number;
 }
 

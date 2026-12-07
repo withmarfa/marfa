@@ -2870,25 +2870,41 @@ When a local list names the sort `last_activity_at`, a device MUST order the ite
 
 ### `device/last-activity-held`
 
-When a device takes an item the server gave in a read, an event or a write's answer, a device MUST hold the item's `last_activity_at` as the server gave it.
+When a device takes an item the server gave in a read, an event or a write's answer, at a version other than the one it holds, a device MUST hold the item's `last_activity_at` as the server gave it.
 
-**Tests:** `device/last-activity-live.test.ts › holds the last_activity_at the server answered for each item it hydrated`, `› moves last_activity_at to the server's on rows.changed and on a row batch answer, never back`.
+**Tests:** `device/last-activity-live.test.ts › holds the last_activity_at the server answered for each item it hydrated`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `device/binding-last-activity.test.ts › holds the last_activity_at the server gave with an item at a later version, though earlier than the one it held`.
+
+### `device/last-activity-same-version`
+
+When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave.
+
+**Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer.
+
+**Tests:** `device/binding-last-activity.test.ts › keeps the later last_activity_at when it takes an item at the version it holds`.
 
 ### `device/last-activity-moves`
 
-When a device takes a row batch answer or a `rows.changed` event for an item it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the `last_activity_at` the answer or the event gave.
+When a device takes a row batch answer, an undo answer or a `rows.changed` event for an item it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the `last_activity_at` the answer or the event gave.
 
 **Reason:** a batch's time can be earlier than the item's own (`tables/rows-batch-time`), and the server keeps the later (`tables/last-activity`).
 
-**Tests:** `device/last-activity-live.test.ts › moves last_activity_at to the server's on rows.changed and on a row batch answer, never back`.
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`.
 
 ### `device/last-activity-unsent`
 
-While a row write a device queued for an item waits for the server's answer, a device MUST show as the item's `last_activity_at` the later of the value it holds from the server and the time it queued the write.
+While a write a device queued to an item's fields, state, tags or rows waits, a device MUST show as the item's `last_activity_at` the later of the value it holds from the server and the latest time it queued such a write.
 
-**Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers.
+**Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers. A blocked or dead write still waits, to be released. A write to an edge or an extension moves nothing on the server, and an undo changes nothing in the copy until its answer.
 
-**Tests:** `device/last-activity-live.test.ts › moves last_activity_at to the server's on rows.changed and on a row batch answer, never back`.
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`.
+
+### `device/last-activity-settled`
+
+While no write a device queued to an item's fields, state, tags or rows waits, a device MUST show as the item's `last_activity_at` the value it holds from the server, whatever its own clock reads.
+
+**Reason:** a device's clock can run ahead of the server's, and a time the device stamped would place the item out of the server's order once the server has answered.
+
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`.
 
 ### `device/time-bound-server`
 
@@ -5038,11 +5054,11 @@ When a device opens as a writer a store that records an earlier schema version t
 
 ### `device/schema-upgrade-refill`
 
-When a device upgrades a store, other than a folder's, whose items held no `restored_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
+When a device upgrades a store, other than a folder's, whose items held no `last_activity_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
 
-**Reason:** an item such a store holds reads `restored_at` as `null`, which says it never left the bin, until the copy reads it again. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from `restored_at`, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
+**Reason:** until the copy reads an item again, the device holds the item's `updated_at` as its `last_activity_at`, which is earlier than the server's for an item whose rows changed since. The same holds for `restored_at`, which such a store also lacks when it is older still: an item reads it as `null`, which says it never left the bin. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from either field, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
 
-**Tests:** `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
+**Tests:** `device/last-activity-live.test.ts › holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
 ### `device/schema-upgrade-refill-compares`
 
@@ -5054,11 +5070,11 @@ If the server's event log holds, at the id of the last event a copy took before 
 
 ### `device/schema-upgrade-restarts-fill`
 
-When a device hydrates a store, other than a folder's, upgraded from one whose items held no `restored_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
+When a device hydrates a store, other than a folder's, upgraded from one whose items held no `last_activity_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
 
-**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without the field. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
+**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it with their `updated_at` as their `last_activity_at`, and, from a store older still, without `restored_at`. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
 
-**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`.
+**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held last_activity_at`.
 
 ### `device/schema-upgrade-keeps-queue`
 

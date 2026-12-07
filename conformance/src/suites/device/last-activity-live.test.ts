@@ -5,7 +5,7 @@ import {
   BindingDevice,
   type BindingItem,
 } from "../../device/binding-adapter.js";
-import { newStore } from "../../device/cli-adapter.js";
+import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { itemsArchive } from "../../utils/archive.js";
 import {
@@ -14,7 +14,11 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
-import { requireModule } from "./harness.js";
+import {
+  asStoreBeforeLastActivity,
+  requireBinary,
+  requireModule,
+} from "./harness.js";
 
 const LEDGER = "user.last-activity-ledger";
 const TYPES = ["core.note", "core.media.book", LEDGER];
@@ -141,51 +145,116 @@ async function putRow(
   expect(written.status, JSON.stringify(written.error)).toBe(200);
 }
 
-it("moves last_activity_at to the server's on rows.changed and on a row batch answer, never back", async () => {
-  const before = await held();
-  await putRow(other, ids.theirs!, "theirs");
-  await putRow(other, ids.mine!, "theirs, before mine");
-  const read = await working.getItem(ids.note!);
-  const edited = await other.updateItem(ids.note!, {
-    properties: { title: "note, edited elsewhere" },
-    version: read.data.item.version,
-  });
-  expect(edited.status, JSON.stringify(edited.error)).toBe(200);
-  const elsewhere = await servedTimes();
-  // The server and the device read one clock to the millisecond, so the write below is queued after the server stamped the row above.
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const queued = value(
-    await device.call<{ queuedAt: string }>("writeRows", ids.mine!, "lines", [
-      { op: "put", id: uuidv7(), values: { note: "mine" } },
-    ]),
-  );
-  expect((await held())[ids.mine!]).toBe(queued.queuedAt);
-  // The witness: the other writers' changes moved each item on the server, and the copy has not seen them yet.
-  for (const id of [ids.theirs!, ids.mine!, ids.note!]) {
-    expect(elsewhere[id]).not.toBe(before[id]);
+const AHEAD = "clock-offset=60000";
+
+async function queuedAhead(
+  write: () => PromiseLike<Outcome<{ queuedAt: string }>>,
+): Promise<string> {
+  await device.fault(AHEAD);
+  try {
+    return value(await write()).queuedAt;
+  } finally {
+    await device.fault(null);
   }
-  expect(elsewhere[ids.mine!]! < queued.queuedAt).toBe(true);
+}
 
-  value(await device.catchUp());
-  const caughtUp = await held();
-  expect(caughtUp[ids.theirs!]).toBe(elsewhere[ids.theirs!]);
-  expect(caughtUp[ids.note!]).toBe(elsewhere[ids.note!]);
-  expect(
-    caughtUp[ids.mine!],
-    "a rows.changed older than the time held moved it back",
-  ).toBe(queued.queuedAt);
+// A failed try leaves its writes queued or the items moved, which the retry would start from.
+it(
+  "shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed",
+  { retry: 0 },
+  async () => {
+    const before = await held();
+    await putRow(other, ids.theirs!, "theirs");
+    await putRow(other, ids.mine!, "theirs, before mine");
+    const elsewhere = await servedTimes();
+    // The witness: the other writers' changes moved each item on the server.
+    for (const id of [ids.theirs!, ids.mine!]) {
+      expect(elsewhere[id]).not.toBe(before[id]);
+    }
 
-  const drained = value(await device.drain());
-  expect(drained.verdicts.map((verdict) => verdict.verdict?.verdict)).toEqual([
-    "accepted",
-  ]);
-  const answered = await servedTimes();
-  expect(answered[ids.mine!]! > queued.queuedAt).toBe(true);
-  expect((await held())[ids.mine!]).toBe(answered[ids.mine!]);
+    value(
+      await device.call("writeRows", ids.theirs!, "lines", [
+        { op: "put", id: uuidv7(), values: { note: "mine, on theirs" } },
+      ]),
+    );
+    value(await device.drain());
+    const ownAnswered = await servedTimes();
+    expect(elsewhere[ids.theirs!]! < ownAnswered[ids.theirs!]!).toBe(true);
+    const settled = await held();
+    expect(settled[ids.theirs!]).toBe(ownAnswered[ids.theirs!]);
 
-  value(await device.catchUp());
-  expect(await held()).toEqual(await servedTimes());
-});
+    // Changed after the copy last read the server, and read by it only at the catch-up below.
+    const read = await working.getItem(ids.note!);
+    const edited = await other.updateItem(ids.note!, {
+      properties: { title: "note, edited elsewhere" },
+      version: read.data.item.version,
+    });
+    expect(edited.status, JSON.stringify(edited.error)).toBe(200);
+    const noteElsewhere = (await servedTimes())[ids.note!];
+    // The witness: the other writer's change moved the note on the server and the copy has not seen it yet.
+    expect(noteElsewhere).not.toBe(before[ids.note!]);
+    expect((await held())[ids.note!]).toBe(before[ids.note!]);
+
+    const queuedAt = await queuedAhead(() =>
+      device.call<{ queuedAt: string }>("writeRows", ids.mine!, "lines", [
+        { op: "put", id: uuidv7(), values: { note: "mine" } },
+      ]),
+    );
+    expect(elsewhere[ids.mine!]! < queuedAt).toBe(true);
+    expect((await held())[ids.mine!]).toBe(queuedAt);
+
+    value(await device.catchUp());
+    const caughtUp = await held();
+    expect(caughtUp[ids.note!]).toBe(noteElsewhere);
+    expect(
+      caughtUp[ids.theirs!],
+      "a rows.changed older than the time held moved it back",
+    ).toBe(ownAnswered[ids.theirs!]);
+    expect(
+      caughtUp[ids.mine!],
+      "a rows.changed older than a waiting write moved it back",
+    ).toBe(queuedAt);
+
+    const drained = value(await device.drain());
+    expect(drained.verdicts.map((verdict) => verdict.verdict?.verdict)).toEqual(
+      ["accepted"],
+    );
+    const answered = await servedTimes();
+    // The witness: the device stamped the write after the server's answer time.
+    expect(answered[ids.mine!]! < queuedAt).toBe(true);
+    expect((await held())[ids.mine!]).toBe(answered[ids.mine!]);
+
+    value(await device.catchUp());
+    expect(await held()).toEqual(await servedTimes());
+  },
+);
+
+// A failed try leaves its write queued or the item moved, which the retry would start from.
+it(
+  "shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead",
+  { retry: 0 },
+  async () => {
+    const before = await held();
+    const version = value(await device.get(ids.book!))!.version;
+    const queuedAt = await queuedAhead(() =>
+      device.updateItem(ids.book!, {
+        properties: { title: "book, edited here", body: "" },
+        baseVersion: version,
+      }),
+    );
+    expect(before[ids.book!]! < queuedAt).toBe(true);
+    expect((await held())[ids.book!]).toBe(queuedAt);
+
+    const drained = value(await device.drain());
+    expect(drained.verdicts.map((verdict) => verdict.verdict?.verdict)).toEqual(
+      ["accepted"],
+    );
+    const answered = await servedTimes();
+    // The witness: the device stamped the write after the server's answer time.
+    expect(answered[ids.book!]! < queuedAt).toBe(true);
+    expect((await held())[ids.book!]).toBe(answered[ids.book!]);
+  },
+);
 
 it("lists and lists IDs by last_activity_at in the server's order, a tie by id in the sort's direction", async () => {
   for (const direction of directions) {
@@ -217,4 +286,32 @@ it("lists and lists IDs by last_activity_at in the server's order, a tie by id i
     ),
   ).items.map((item) => item.id);
   expect(byUpdated).not.toEqual((await served("asc")).map((item) => item.id));
+});
+
+it("holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run", async () => {
+  const id = await make(LEDGER, "written before the upgrade");
+  await putRow(working, id, "after the item's own last change");
+  const read = await working.getItem(id);
+  expect(read.status, JSON.stringify(read.error)).toBe(200);
+  const updatedAt = read.data.item.updated_at ?? "";
+  const lastActivityAt = read.data.item.last_activity_at ?? "";
+  expect(updatedAt).not.toBe("");
+  expect(updatedAt < lastActivityAt).toBe(true);
+
+  const copy = new CliDevice({
+    binary: requireBinary(),
+    store: newStore("last-activity-upgrade"),
+    url: server.apiUrl,
+    key: server.workingKey,
+  });
+  value(await copy.hydrate([LEDGER], "library"));
+  expect(value(await copy.get(id)).last_activity_at).toBe(lastActivityAt);
+  asStoreBeforeLastActivity(copy.store);
+
+  expect(value(await copy.status()).hydration).toBe("stale");
+  // The witness: the upgraded copy stands in with the item's own last change until it reads the item again.
+  expect(value(await copy.get(id)).last_activity_at).toBe(updatedAt);
+  const refill = value(await copy.hydrate([LEDGER], "library"));
+  expect(refill.in_place).toBe(true);
+  expect(value(await copy.get(id)).last_activity_at).toBe(lastActivityAt);
 });
