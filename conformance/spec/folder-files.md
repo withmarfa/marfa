@@ -196,6 +196,14 @@ When an unbound raw-text or file-item file matches the path and rendered bytes o
 
 **Tests:** `device/folders-placement.test.ts › takes back the files it holds by placement and bytes when it is added again over them`, `device/folders-placement.test.ts › takes back an empty text file rendered from a missing body`, `device/folders-frontmatter.test.ts › takes each back as its own item by placement and bytes, and plans and sends nothing`, `device/folders-frontmatter.test.ts › takes back the file a note embeds when the add confirms its first sync at once`, `device/folders-frontmatter.test.ts › keeps a file whose bytes changed while it was away as a conflicted copy, sends one that holds the bytes of a file placed elsewhere as new, and loses neither item's bytes`.
 
+### `folder-files/identity-placement-bytes-base`
+
+When a device binds a file to an item under `folder-files/identity-placement-bytes`, a device MUST record as the file's base the version and fingerprint of the item whose bytes it matched.
+
+**Reason:** a `.txt` note or a file item carries no ID line or version line, so a folder added again finds it by its path and its bytes, and the item it matched holds the content the file was made from.
+
+**Tests:** `device/folders-placement.test.ts › bases the first save of a file taken back by placement and bytes on the version and fingerprint of the item it matched`.
+
 ### `folder-files/identity-placement-unread-attachment`
 
 If a device's read of an item attached to a document the query holds fails for a reason other than that the server does not hold the item, will not show it or ends the drain, and that document's file in the directory embeds the path of an unbound file, then a device MUST hold that file, flagged `waiting`, without making an item of it.
