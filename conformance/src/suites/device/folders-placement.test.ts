@@ -804,6 +804,49 @@ describe("where a file sits", () => {
     expect(existsSync(join(harness.dir, "words.txt"))).toBe(false);
   });
 
+  it("bases the first save of a file taken back by placement and bytes on the version and fingerprint of the item it matched", async () => {
+    const id = "01a00000-0000-7000-8000-0000000016f7";
+    let door: FolderDoor | undefined;
+    const placed = await placedHarness(
+      "placement-added-again-base",
+      [
+        {
+          id,
+          title: "words",
+          properties: { title: "words", body: "plain words\n" },
+          path: "words.txt",
+        },
+      ],
+      { query: { types: ["core.note"] } },
+      (made) => {
+        door = made;
+      },
+    );
+    harness = placed.harness;
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(read(harness, "words.txt")).toBe("plain words\n");
+    expect((await harness.folder.remove()).ok).toBe(true);
+    const added = await harness.folder.add(harness.settings.id);
+    expect(added.ok, JSON.stringify(added)).toBe(true);
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(sentUpdates(harness), "taking the file back sent an edit").toEqual(
+      [],
+    );
+    const matched = door!.wire(id).fingerprint;
+    expect(typeof matched).toBe("string");
+    put(harness, "words.txt", "my words\n");
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(
+      sentUpdates(harness).map((update) => [
+        update.body.version,
+        update.body.fingerprint,
+      ]),
+      "the first save of a file taken back by its bytes named no base, or another",
+    ).toEqual([[1, matched]]);
+    expect(placed.held.get(id)?.properties.body).toBe("my words\n");
+  });
+
   it("takes back by placement and bytes only an item its query holds", async () => {
     const [archived, kept] = [
       "01a00000-0000-7000-8000-0000000016f5",

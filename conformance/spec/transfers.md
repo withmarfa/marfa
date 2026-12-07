@@ -36,7 +36,15 @@ If a start names no file, more than one file, or no target, then the server MUST
 
 When a start repeats an `Idempotency-Key` with the same body, the server MUST answer with the transfer the first start made and start no second.
 
-**Tests:** `compliance/transfers-edges.test.ts › answers a replay of the same key with the same transfer and starts no second`.
+**Tests:** `compliance/transfers-edges.test.ts › answers a replay of the same key with the same transfer and starts no second`, `compliance/transfers-credential.test.ts › answers the token a refresh issued with the same transfer, which that token reads`.
+
+### `transfers/start-replay-chain`
+
+If an app's access token repeats a start under an `Idempotency-Key` that a token of another refresh chain of the same app first sent, then the server MUST answer `404 transfer_not_found` and start no transfer.
+
+**Reason:** an `Idempotency-Key` belongs to the app and person (`items/idempotency-signed-in`), but a transfer belongs to one refresh chain, and the kept answer names a transfer the other chain may not use.
+
+**Tests:** `compliance/transfers-credential.test.ts › refuses a token of another refresh chain of the same app 404 transfer_not_found and starts no second`.
 
 ### `transfers/blob-unreadable`
 
@@ -166,7 +174,7 @@ If a start names a link to a type that is not registered, then the server MUST e
 
 When the caller cancels a writing transfer, the server MUST send no further write, leave what was saved, and end the transfer as `canceled`.
 
-**Tests:** `compliance/transfers-lifecycle.test.ts › sends no more of a writing transfer and leaves what was saved, then answers a cancel of an ended transfer with it unchanged`.
+**Tests:** `compliance/transfers-lifecycle.test.ts › sends no more of a writing transfer and leaves what was saved, then answers a cancel of an ended transfer with it unchanged`, `compliance/transfers-credential.test.ts › is sent when nothing comes during the save, and not sent when a cancel comes during it`.
 
 ### `transfers/cancel-previewed`
 
@@ -184,13 +192,23 @@ When the caller cancels a transfer while the server reads its file, the server M
 
 Only the credentials the item API accepts, an API key or an app's access token, may hold a transfer. The owner's browser session and the local control socket cannot: the API refuses their item and row writes, so a transfer they started would fail.
 
+A key holds the transfers it starts. An app's access token holds a transfer for its refresh chain: the token that started it and every token a refresh issued from that token or from a later one. A refresh chain ends when it can present no unexpired access token and can refresh no further, which happens when its grant is withdrawn, its refresh token is revoked, a replay of its refresh token ends it, or its grant is narrowed below its scopes.
+
 ### `transfers/starter-only`
 
-If a credential other than the one that started a transfer reads, confirms or cancels it, then the server MUST answer `404`.
+If a credential reads, confirms or cancels a transfer that neither it nor another access token of its refresh chain started, then the server MUST answer `404`.
 
 **Reason:** a transfer holds the records of a file the starter could read, and nothing says another credential may.
 
-**Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
+**Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`, `compliance/transfers-credential.test.ts › answers 404 to a token of another refresh chain of the same app that reads, confirms or cancels it`.
+
+### `transfers/chain-holds`
+
+When an access token of the refresh chain whose token started a transfer reads, confirms or cancels the transfer, the server MUST answer it as it answers the token that started the transfer.
+
+**Reason:** an app refreshes its access token about every hour, and an MCP client often sooner, so the token that confirms a preview is often not the one that started it.
+
+**Tests:** `compliance/transfers-credential.test.ts › is read and confirmed by the token a refresh issued after its preview, and completes`.
 
 ### `transfers/credential-only`
 
@@ -206,11 +224,29 @@ Where a credential holds `instance.maintain`, the server MUST let it cancel a tr
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
 
+### `transfers/chain-scopes`
+
+Where an app's access token started a transfer, the server MUST NOT send a request for the transfer that reaches beyond the scopes of the starting token, of any access token of its refresh chain that has read, confirmed or canceled the transfer, or of the chain's newest access token when the request is sent.
+
+**Reason:** a refresh may narrow a token, and a narrowed token must never lead to writes beyond it. The transfer keeps the narrowest scopes it has seen, so a later, wider token of the chain never widens it again.
+
+**Tests:** `compliance/transfers-credential.test.ts › writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing`, `› writes nothing when a token refreshed to read only confirms it, and writes when confirmed with the scopes it started with`, `› writes nothing once its refresh chain is refreshed to read only while it writes, and writes when released unrefreshed`.
+
+### `transfers/chain-outlives-token`
+
+While the refresh chain of the access token that started a transfer has not ended, the server MUST go on sending the transfer's requests after that access token expires or is revoked.
+
+**Reason:** the app refreshes to a new token while its grant stands, as a bulk job goes on (`items/job-token-expiry`). The way to stop an app's work is to withdraw its grant or to revoke its refresh token, which ends the grant (`keys-and-oauth/revoke-refresh-token`).
+
+**Tests:** `compliance/transfers-credential.test.ts › completes when the access token that started it expires while it writes, while its refresh chain stands`, `› goes on when only the access token that started it is revoked while it writes`.
+
 ### `transfers/credential-revoked`
 
-If the credential that started a transfer is revoked while it writes, then the server MUST send no further write.
+If the key that started a transfer is revoked or expires, or the refresh chain of the access token that started it ends, while the transfer runs, then the server MUST send no further request for the transfer and end it as `failed` with the error code `credential_revoked`.
 
-**Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`.
+**Reason:** a transfer may do no more than a request presenting its credential, and a credential that has ended presents nothing the server accepts.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`, `compliance/transfers-credential.test.ts › sends nothing once its grant is withdrawn before it reads, and the same import without the withdrawal writes`, `› sends nothing more once its grant is narrowed below its refresh chain while it writes`, `› sends nothing more once its refresh token is revoked while it writes`, `› is not sent when the key that started the transfer is revoked during the save`, `› is not sent when the grant of the app that started the transfer is withdrawn during the save`.
 
 ## Exporting
 

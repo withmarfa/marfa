@@ -329,6 +329,10 @@ impl ScopeSet {
             .collect()
     }
 
+    pub fn same_literals(&self, other: &ScopeSet) -> bool {
+        self.seen == other.seen
+    }
+
     pub fn scopes(&self) -> impl Iterator<Item = Scope> + '_ {
         self.order.iter().filter_map(|text| Scope::parse(text))
     }
@@ -629,6 +633,30 @@ pub fn covers(held: &ScopeSet, required: &str) -> bool {
     first_uncovered(held, &[required].into_iter().collect()).is_none()
 }
 
+/// The literals of either set that the other covers, so it reaches no more than each.
+pub fn common(held: &ScopeSet, other: &ScopeSet) -> ScopeSet {
+    // Coverage is of effective access, so `*:write core.*:read` does not cover its own `*:write`
+    // literal: a set the other covers whole is kept whole, or a literal-by-literal pass drops it.
+    if first_uncovered(held, other).is_none() {
+        return other.clone();
+    }
+    if first_uncovered(other, held).is_none() {
+        return held.clone();
+    }
+    let mut set: ScopeSet = held
+        .literals()
+        .iter()
+        .map(String::as_str)
+        .filter(|literal| covers(other, literal))
+        .collect();
+    for literal in other.literals() {
+        if covers(held, literal) {
+            set.insert(literal);
+        }
+    }
+    set
+}
+
 /// A union would let `core.*:read` lower a held `*:write`, so a literal that takes away
 /// something held stays out, and a held literal that hides what `added` reaches goes.
 pub fn combined(held: &ScopeSet, added: &ScopeSet) -> ScopeSet {
@@ -746,6 +774,38 @@ mod tests {
         assert_eq!(level(&every, Axis::Metadata, "types"), Level::Write);
         assert_eq!(level(&every, Axis::Profile, "name"), Level::Write);
         assert_eq!(data_alone(false), default.without(OFFLINE_ACCESS));
+    }
+
+    #[test]
+    fn what_two_sets_hold_in_common_reaches_no_more_than_either() {
+        let wide = set("core.note:write offline_access");
+        let narrow = set("core.note:read offline_access");
+        assert!(common(&wide, &narrow).same_literals(&narrow));
+        assert!(common(&narrow, &wide).same_literals(&narrow));
+        assert_eq!(common(&wide, &wide), wide);
+        let named = set("core.note:write user.recipe:read");
+        assert!(common(&set("content:write"), &named).same_literals(&named));
+        assert!(common(&set("core.note:write"), &set("user.recipe:write")).is_empty());
+        let narrowed = common(&wide, &narrow);
+        assert!(common(&narrowed, &wide).same_literals(&narrowed));
+        assert!(!narrowed.same_literals(&wide));
+        assert_eq!(
+            level(&common(&wide, &narrow).to_text(), Axis::Type, "core.note"),
+            Level::Read
+        );
+        let lowered = set("*:write core.*:read offline_access");
+        assert!(common(&lowered, &lowered).same_literals(&lowered));
+        let fewer = set("*:write core.*:read");
+        assert!(common(&lowered, &fewer).same_literals(&fewer));
+        assert!(common(&fewer, &lowered).same_literals(&fewer));
+        assert_eq!(
+            level(
+                &common(&lowered, &lowered).to_text(),
+                Axis::Type,
+                "user.recipe"
+            ),
+            Level::Write
+        );
     }
 
     #[test]

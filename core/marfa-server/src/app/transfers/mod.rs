@@ -18,10 +18,11 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use super::App;
-use super::access::Caller;
+use super::access::{Caller, Holder, standing_transfer_holder};
 use super::clock::Stamp;
 use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
+use super::oauth::scope::ScopeSet;
 use super::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 
@@ -487,6 +488,11 @@ pub async fn queue(
             let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             let body = answer(&made).to_string();
             if let Some(claim) = &claim {
+                if let Some(chain) = unit.caller.chain_id() {
+                    claim.note(Need::Chain {
+                        id: chain.to_string(),
+                    });
+                }
                 claim.note(Need::Reach);
                 match &job {
                     Job::Import(ask) => match &ask.target {
@@ -537,7 +543,7 @@ async fn find(
     caller: &Caller,
     id: String,
     may_end_any: bool,
-) -> Result<store::Transfer> {
+) -> Result<(store::Transfer, Option<ScopeSet>)> {
     let caller = caller.clone();
     let clock = app.clock.clone();
     app.db
@@ -547,7 +553,8 @@ async fn find(
             if !caller.may_use_transfer(&held.holder, may_end_any) {
                 return Err(not_found());
             }
-            Ok(held)
+            let narrows = caller.narrows_transfer(&held.holder);
+            Ok((held, narrows))
         })
         .await
 }
@@ -566,62 +573,108 @@ fn file_not_found() -> Refusal {
 }
 
 pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
-    let caller = caller.clone();
-    let clock = app.clock.clone();
-    app.db
+    let (caller, clock, asked) = (caller.clone(), app.clock.clone(), id.clone());
+    let (exported, narrows) = app
+        .db
         .read(move |tx| {
-            let caller = caller.current(tx, &clock.stamp())?;
-            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            let at = clock.stamp();
+            let caller = caller.current(tx, &at)?;
+            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
             if !caller.may_use_transfer(&held.holder, false) {
                 return Err(not_found());
             }
-            let Job::Export(pull) = &held.job else {
-                return Err(file_not_found());
+            let narrows = caller.narrows_transfer(&held.holder);
+            let judged = match (&held.holder, &narrows) {
+                (Holder::Chain { id, .. }, Some(scopes)) => Holder::Chain {
+                    id: id.clone(),
+                    scopes: scopes.clone(),
+                },
+                (holder, _) => holder.clone(),
             };
-            if held.phase != store::COMPLETED {
-                return Err(file_not_found());
-            }
-            let file_name = held
-                .report
-                .as_ref()
-                .and_then(|report| report.get("file_name"))
-                .and_then(Value::as_str)
-                .ok_or_else(file_not_found)?
-                .to_string();
-            let mime = export::mime_for(&pull.format).ok_or_else(file_not_found)?;
-            let readable = match &pull.selection {
-                Selection::Rows { item, .. } => super::items::type_and_source_of(tx, item)?
-                    .is_some_and(|(type_id, source)| caller.may_read_item(&type_id, &source)),
-                _ => held
-                    .report
-                    .as_ref()
-                    .and_then(|report| report.get("type"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|type_id| caller.may_read_type(type_id)),
-            };
-            if !readable {
-                return Err(file_not_found());
-            }
-            let found = match &held.blob_hash {
-                Some(hash) => Some(App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?),
-                None => None,
-            };
-            Ok(Exported {
-                found,
-                mime,
-                file_name,
-            })
+            let reader = standing_transfer_holder(tx, &judged, &at)?.ok_or_else(file_not_found)?;
+            exported(tx, &reader, &held).map(|exported| (exported, narrows))
         })
-        .await
+        .await?;
+    if let Some(scopes) = narrows {
+        app.db
+            .write(Write::own(), move |tx| {
+                store::narrow_holder(tx, &id, &scopes)
+            })
+            .await?;
+    }
+    Ok(exported)
+}
+
+fn exported(
+    tx: &rusqlite::Transaction<'_>,
+    reader: &Caller,
+    held: &store::Transfer,
+) -> Result<Exported> {
+    let Job::Export(pull) = &held.job else {
+        return Err(file_not_found());
+    };
+    if held.phase != store::COMPLETED {
+        return Err(file_not_found());
+    }
+    let file_name = held
+        .report
+        .as_ref()
+        .and_then(|report| report.get("file_name"))
+        .and_then(Value::as_str)
+        .ok_or_else(file_not_found)?
+        .to_string();
+    let mime = export::mime_for(&pull.format).ok_or_else(file_not_found)?;
+    let readable = match &pull.selection {
+        Selection::Rows { item, .. } => super::items::type_and_source_of(tx, item)?
+            .is_some_and(|(type_id, source)| reader.may_read_item(&type_id, &source)),
+        _ => held
+            .report
+            .as_ref()
+            .and_then(|report| report.get("type"))
+            .and_then(Value::as_str)
+            .is_some_and(|type_id| reader.may_read_type(type_id)),
+    };
+    if !readable {
+        return Err(file_not_found());
+    }
+    let found = match &held.blob_hash {
+        Some(hash) => Some(App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?),
+        None => None,
+    };
+    Ok(Exported {
+        found,
+        mime,
+        file_name,
+    })
+}
+
+fn narrow_to(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    held: &store::Transfer,
+) -> Result<()> {
+    match caller.narrows_transfer(&held.holder) {
+        Some(scopes) => store::narrow_holder(tx, &held.id, &scopes),
+        None => Ok(()),
+    }
 }
 
 pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    let held = find(app, caller, id.clone(), false).await?;
-    if held.phase == store::PREVIEWED {
+    let (held, narrows) = find(app, caller, id.clone(), false).await?;
+    let touches = held.phase == store::PREVIEWED;
+    if touches || narrows.is_some() {
         let at = app.clock.stamp();
         app.db
-            .write(Write::own(), move |tx| store::touch(tx, &id, &at))
+            .write(Write::own(), move |tx| {
+                if let Some(scopes) = &narrows {
+                    store::narrow_holder(tx, &id, scopes)?;
+                }
+                if touches {
+                    store::touch(tx, &id, &at)?;
+                }
+                Ok(())
+            })
             .await?;
     }
     Ok(answer(&held))
@@ -636,6 +689,7 @@ pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
             if !unit.caller.may_use_transfer(&held.holder, false) {
                 return Err(not_found());
             }
+            narrow_to(tx, &unit.caller, &held)?;
             if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
                 return Err(not_previewed(&held.phase));
             }
@@ -659,6 +713,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             if !unit.caller.may_use_transfer(&held.holder, true) {
                 return Err(not_found());
             }
+            narrow_to(tx, &unit.caller, &held)?;
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
@@ -705,7 +760,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     let until = tokio::time::Instant::now() + CANCEL_WAIT;
     loop {
         tokio::time::sleep(CANCEL_POLL).await;
-        let now = find(app, caller, id.clone(), true).await?;
+        let (now, _) = find(app, caller, id.clone(), true).await?;
         if !now.is_open() || tokio::time::Instant::now() >= until {
             return Ok(answer(&now));
         }

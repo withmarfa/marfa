@@ -4,7 +4,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use marfa_server::app::access::Caller;
+use marfa_server::app::access::{Caller, Holder, standing_transfer_holder};
 use marfa_server::app::auth::Visit;
 use marfa_server::app::auth::sign_ins;
 use marfa_server::app::keys;
@@ -316,6 +316,16 @@ impl Instance {
             ("grant_type", "refresh_token"),
             ("client_id", client),
             ("refresh_token", token),
+        ];
+        self.send(post_form("/oauth/token", None, &fields)).await
+    }
+
+    async fn refresh_to(&self, client: &str, token: &str, scope: &str) -> Reply {
+        let fields = [
+            ("grant_type", "refresh_token"),
+            ("client_id", client),
+            ("refresh_token", token),
+            ("scope", scope),
         ];
         self.send(post_form("/oauth/token", None, &fields)).await
     }
@@ -1351,6 +1361,87 @@ async fn an_app_revoked_while_its_write_waits_writes_nothing() {
     let (written, ()) = tokio::join!(write, revoke);
     assert_eq!(written.status, StatusCode::UNAUTHORIZED, "{}", written.text);
     assert_eq!(instance.count(notes).await, 1);
+}
+
+#[tokio::test]
+async fn a_transfer_holder_stands_as_its_refresh_chain_narrowed_to_the_chains_newest_token() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
+    let first = text_at(&issued, "access_token").to_string();
+
+    let presented = |token: String| {
+        let app = instance.app.clone();
+        async move {
+            marfa_server::app::oauth::authenticate(&app, &token)
+                .await
+                .unwrap()
+        }
+    };
+    let standing = |holder: Holder| {
+        let app = instance.app.clone();
+        async move {
+            let at = app.clock.stamp();
+            app.db
+                .read(move |tx| standing_transfer_holder(tx, &holder, &at))
+                .await
+                .unwrap()
+        }
+    };
+    let grants_of = |caller: &Caller| match caller {
+        Caller::App { key, .. } => key.grants.clone(),
+        other => panic!("not an app: {other:?}"),
+    };
+
+    let starter = presented(first.clone()).await.unwrap();
+    let holder = starter.transfer_holder().unwrap();
+    let held = standing(holder.clone()).await.unwrap();
+    assert_eq!(grants_of(&held), grants_of(&starter));
+
+    let narrowed = instance
+        .refresh_to(&client, text_at(&issued, "refresh_token"), "core.note:read")
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
+    let narrowed = narrowed.json();
+    let narrow = presented(text_at(&narrowed, "access_token").to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        narrow.transfer_holder().unwrap(),
+        Holder::Chain {
+            id: match &holder {
+                Holder::Chain { id, .. } => id.clone(),
+                Holder::Key(_) => panic!("an app holds by its chain"),
+            },
+            scopes: ScopeSet::parse("core.note:read"),
+        }
+    );
+    let held = standing(holder.clone()).await.unwrap();
+    assert_eq!(grants_of(&held), grants_of(&narrow));
+    assert!(starter.may_use_transfer(&holder, false));
+    assert!(narrow.may_use_transfer(&holder, false));
+    assert_eq!(
+        narrow.narrows_transfer(&holder),
+        Some(ScopeSet::parse("core.note:read"))
+    );
+    assert_eq!(starter.narrows_transfer(&holder), None);
+
+    let other = instance.tokens(&client, OFFLINE_NOTES).await;
+    let other = presented(text_at(&other, "access_token").to_string())
+        .await
+        .unwrap();
+    assert!(!other.may_use_transfer(&holder, false));
+    assert_eq!(other.narrows_transfer(&holder), None);
+
+    // Every access token of the chain expires after an hour, and its refresh token stands on.
+    instance.app.clock.advance(3_600_000).unwrap();
+    assert!(presented(first).await.is_none());
+    assert!(standing(holder.clone()).await.is_some());
+
+    instance
+        .revoke(&client, text_at(&narrowed, "refresh_token"))
+        .await;
+    assert!(standing(holder).await.is_none());
 }
 
 #[tokio::test]

@@ -4,6 +4,7 @@ use serde_json::Value;
 use super::Job;
 use crate::app::access::Holder;
 use crate::app::clock::{Unread, readable};
+use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::{Refusal, Result};
 
 pub const QUEUED: &str = "queued";
@@ -42,7 +43,8 @@ impl Transfer {
 }
 
 const TRANSFER: &str = "SELECT id, request, holder_kind, holder_id, phase, confirmed, records, \
-     sent, preview, report, error, created_at, touched_at, finished_at, blob_hash FROM transfers";
+     sent, preview, report, error, created_at, touched_at, finished_at, holder_scopes, blob_hash \
+     FROM transfers";
 
 fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
@@ -54,10 +56,13 @@ fn json_at(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Value>> {
         .transpose()
 }
 
-fn holder_of(kind: &str, id: String) -> rusqlite::Result<Holder> {
-    match (kind, id) {
-        ("key", id) => Ok(Holder::Key(id)),
-        ("grant", id) => Ok(Holder::Grant(id)),
+fn holder_of(kind: &str, id: String, scopes: Option<String>) -> rusqlite::Result<Holder> {
+    match (kind, scopes) {
+        ("key", None) => Ok(Holder::Key(id)),
+        ("chain", Some(scopes)) => Ok(Holder::Chain {
+            id,
+            scopes: ScopeSet::parse(&scopes),
+        }),
         _ => Err(rusqlite::Error::InvalidColumnType(
             2,
             "holder_kind".into(),
@@ -68,7 +73,7 @@ fn holder_of(kind: &str, id: String) -> rusqlite::Result<Holder> {
 
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     let request: String = row.get(1)?;
-    let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?)?;
+    let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
         job: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
@@ -83,14 +88,14 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         created_at: row.get(11)?,
         touched_at: row.get(12)?,
         finished_at: row.get(13)?,
-        blob_hash: row.get(14)?,
+        blob_hash: row.get(15)?,
     })
 }
 
-fn holder_columns(holder: &Holder) -> (&'static str, &str) {
+fn holder_columns(holder: &Holder) -> (&'static str, &str, Option<String>) {
     match holder {
-        Holder::Key(id) => ("key", id),
-        Holder::Grant(id) => ("grant", id),
+        Holder::Key(id) => ("key", id, None),
+        Holder::Chain { id, scopes } => ("chain", id, Some(scopes.to_text())),
     }
 }
 
@@ -105,14 +110,16 @@ pub fn insert(
 ) -> Result<()> {
     let request = serde_json::to_string(job)
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
-    let (kind, holder_id) = holder_columns(holder);
+    let (kind, holder_id, scopes) = holder_columns(holder);
     tx.execute(
-        "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, blob_hash, \
-         file_bytes, created_at, touched_at) VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?8)",
+        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+         blob_hash, file_bytes, created_at, touched_at) \
+         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?9, ?9)",
         params![
             id,
             kind,
             holder_id,
+            scopes,
             request,
             job.confirm(),
             blob_hash,
@@ -129,6 +136,30 @@ pub fn insert(
 pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Transfer>> {
     let mut statement = tx.prepare_cached(&format!("{TRANSFER} WHERE id = ?1"))?;
     Ok(statement.query_row([id], transfer_of).optional()?)
+}
+
+pub fn holder(tx: &Transaction<'_>, id: &str) -> Result<Option<Holder>> {
+    Ok(tx
+        .query_row(
+            "SELECT holder_kind, holder_id, holder_scopes FROM transfers WHERE id = ?1",
+            [id],
+            |row| holder_of(&row.get::<_, String>(0)?, row.get(1)?, row.get(2)?),
+        )
+        .optional()?)
+}
+
+pub fn narrow_holder(tx: &Transaction<'_>, id: &str, scopes: &ScopeSet) -> Result<()> {
+    let Some(Holder::Chain { scopes: held, .. }) = holder(tx, id)? else {
+        return Ok(());
+    };
+    let narrowed = common(&held, scopes);
+    if !narrowed.same_literals(&held) {
+        tx.execute(
+            "UPDATE transfers SET holder_scopes = ?2 WHERE id = ?1",
+            params![id, narrowed.to_text()],
+        )?;
+    }
+    Ok(())
 }
 
 /// How many transfers hold memory or wait for it: the cap on them is on this.
@@ -302,6 +333,14 @@ pub fn mark_in_flight(
         )?
         .execute(params![id, sent, report.to_string(), at])?;
     Ok(marked > 0)
+}
+
+pub fn unsent(tx: &Transaction<'_>, id: &str, sent: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE transfers SET sent = ?2 WHERE id = ?1",
+        params![id, sent],
+    )?;
+    Ok(())
 }
 
 /// Ends a transfer, frees its file for the usual clean-up and drops the text it carried.
@@ -504,6 +543,64 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn a_transfer_is_held_by_a_key_or_a_refresh_chain_whose_scopes_only_narrow() {
+        let mut conn = database();
+        let tx = conn.transaction().unwrap();
+        let ask: Job = serde_json::from_str(REQUEST).unwrap();
+        let chain = Holder::Chain {
+            id: "chain-id".into(),
+            scopes: ScopeSet::parse("core.note:write offline_access"),
+        };
+        insert(&tx, "t", &ask, &chain, None, 1, "t0").unwrap();
+        assert_eq!(by_id(&tx, "t").unwrap().unwrap().holder, chain);
+
+        let scopes_of = |id: &str| match holder(&tx, id).unwrap() {
+            Some(Holder::Chain { scopes, .. }) => scopes,
+            other => panic!("not a chain: {other:?}"),
+        };
+        let narrow = ScopeSet::parse("core.note:read offline_access");
+        narrow_holder(&tx, "t", &narrow).unwrap();
+        assert!(scopes_of("t").same_literals(&narrow));
+        narrow_holder(&tx, "t", &ScopeSet::parse("core.note:write offline_access")).unwrap();
+        assert!(scopes_of("t").same_literals(&narrow));
+
+        let key = Holder::Key("key-id".into());
+        insert(&tx, "k", &ask, &key, None, 1, "t0").unwrap();
+        narrow_holder(&tx, "k", &ScopeSet::parse("core.note:read")).unwrap();
+        assert_eq!(holder(&tx, "k").unwrap(), Some(key));
+
+        // The witness: a chain row with its scopes is taken, and one without them is refused.
+        let insert_raw = |id: &str, kind: &str, scopes: Option<&str>| {
+            tx.execute(
+                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, file_bytes, created_at, touched_at) \
+                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 0, 't', 't')",
+                rusqlite::params![id, kind, scopes],
+            )
+        };
+        assert!(insert_raw("c", "chain", Some("core.note:read")).is_ok());
+        assert!(insert_raw("c2", "chain", None).is_err());
+        assert!(insert_raw("k2", "key", Some("core.note:read")).is_err());
+        assert!(insert_raw("g", "grant", None).is_err());
+        assert!(insert_raw("t2", "token", None).is_err());
+    }
+
+    #[test]
+    fn a_write_marked_in_flight_and_not_sent_is_taken_off_the_count() {
+        let mut conn = database();
+        row(&conn, "w", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        assert!(mark_in_flight(&tx, "w", 3, &serde_json::json!({}), "t1").unwrap());
+        unsent(&tx, "w", 2).unwrap();
+        end(&tx, "w", CANCELED, "t2", None, None).unwrap();
+        let sent: i64 = tx
+            .query_row("SELECT sent FROM transfers WHERE id = 'w'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(sent, 2);
     }
 
     #[test]
