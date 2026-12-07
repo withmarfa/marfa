@@ -1,6 +1,5 @@
 use marfa_transfer::{
-    Change, ColumnHint, Counts, LinkAction, LinkChange, LinkCounts, Outcome, Preview, Report,
-    Sample,
+    ColumnHint, LinkAction, LinkChange, LinkCounts, Outcome, Preview, Report, Sample,
 };
 use serde_json::{Value, json};
 
@@ -54,39 +53,6 @@ fn shown(value: &Value) -> String {
     printable(&text)
 }
 
-pub struct Plan {
-    pub routing: Vec<(String, Option<String>)>,
-    pub new_table: Option<(String, Vec<String>)>,
-    pub hints: Vec<ColumnHint>,
-    pub links: Vec<(String, String)>,
-}
-
-fn link_json(change: &LinkChange) -> Value {
-    let mut entry = json!({
-        "header": change.header,
-        "edge_type": change.edge_type,
-        "named": change.named,
-    });
-    match &change.action {
-        LinkAction::Add { to } => {
-            entry["action"] = json!("add");
-            entry["to_id"] = json!(to);
-        }
-        LinkAction::Move { edge, from, to, .. } => {
-            entry["action"] = json!("move");
-            entry["edge_id"] = json!(edge);
-            entry["from_to_id"] = json!(from);
-            entry["to_id"] = json!(to);
-        }
-        LinkAction::Remove { edge, from, .. } => {
-            entry["action"] = json!("remove");
-            entry["edge_id"] = json!(edge);
-            entry["from_to_id"] = json!(from);
-        }
-    }
-    entry
-}
-
 fn link_text(change: &LinkChange) -> String {
     let what = match &change.action {
         LinkAction::Add { to } => format!("add a link to {}", printable(to)),
@@ -135,21 +101,6 @@ fn hint_text(hint: &ColumnHint) -> String {
     }
 }
 
-fn hints_json(hints: &[ColumnHint]) -> Value {
-    hints
-        .iter()
-        .map(|hint| json!({ "header": hint.header, "column": hint.column, "date_layouts": hint.layouts }))
-        .collect()
-}
-
-fn sample_json(sample: &Sample) -> Value {
-    json!({
-        "position": sample.position.to_string(),
-        "key": sample.key,
-        "values": sample.values,
-    })
-}
-
 fn sample_text(sample: &Sample) -> String {
     let values: Vec<String> = sample
         .values
@@ -176,74 +127,6 @@ fn keyed(key: &Option<String>) -> String {
         Some(key) => format!(" (key {})", shown(&Value::String(key.clone()))),
         None => String::new(),
     }
-}
-
-fn changes_json(changes: &[Change]) -> Value {
-    changes
-        .iter()
-        .map(|change| {
-            json!({
-                "field": change.field,
-                "in_marfa": change.current,
-                "from_file": change.file,
-            })
-        })
-        .collect()
-}
-
-pub fn counts_json(counts: Counts) -> Value {
-    json!({
-        "new": counts.new,
-        "changed": counts.changed,
-        "unchanged": counts.unchanged,
-        "refused": counts.refused,
-    })
-}
-
-pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
-    let records: Vec<Value> = preview
-        .records
-        .iter()
-        .map(|record| {
-            let mut entry = json!({
-                "position": record.position.to_string(),
-                "key": record.key,
-            });
-            if !plan.links.is_empty() {
-                entry["links"] = record.links.iter().map(link_json).collect();
-            }
-            match &record.outcome {
-                Outcome::New => entry["outcome"] = json!("new"),
-                Outcome::Unchanged => entry["outcome"] = json!("unchanged"),
-                Outcome::Changed(changes) => {
-                    entry["outcome"] = json!("changed");
-                    entry["changes"] = changes_json(changes);
-                }
-                Outcome::Refused(reasons) => {
-                    entry["outcome"] = json!("refused");
-                    entry["reasons"] = reasons.iter().map(|reason| reason.to_string()).collect();
-                }
-            }
-            entry
-        })
-        .collect();
-    let mut document = json!({
-        "counts": counts_json(preview.counts()),
-        "columns": plan.routing.iter().map(|(header, to)| json!({ "header": header, "to": to })).collect::<Vec<_>>(),
-        "new_table": plan.new_table.as_ref().map(|(title, columns)| json!({ "title": title, "columns": columns })),
-        "column_hints": hints_json(&plan.hints),
-        "samples": preview.samples.iter().map(sample_json).collect::<Vec<_>>(),
-        "records": records,
-    });
-    if !plan.links.is_empty() {
-        let counts = preview.link_counts();
-        document["link_counts"] = json!({
-            "add": counts.added,
-            "move": counts.moved,
-            "remove": counts.removed,
-        });
-    }
-    document
 }
 
 fn more(total: usize, listed: usize, what: &str, lines: &mut Vec<String>) {
@@ -370,64 +253,20 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
     lines
 }
 
-fn marks_json(marks: &[marfa_transfer::Mark]) -> Value {
-    marks
-        .iter()
-        .map(|mark| {
-            json!({
-                "position": mark.position.to_string(),
-                "key": mark.key,
-                "note": mark.note,
-            })
-        })
-        .collect()
+pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
+    marfa_transfer::json::preview_json(preview, plan, None)
 }
 
 pub fn report_json(report: &Report, saved: bool, finishing: Option<&Finishing>) -> Value {
-    json!({
-        "finish": finishing.map(|finishing| json!({
-            "command": finishing.command,
-            "note": finishing.note,
-        })),
-        "saved": saved,
-        "complete": report.complete(),
-        "created": report.created,
-        "updated": report.updated,
-        "unchanged": report.unchanged,
-        "refused": report.refused.iter().map(|rejected| json!({
-            "position": rejected.position.to_string(),
-            "reasons": rejected.reasons.iter().map(|reason| reason.to_string()).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-        "changed_since_preview": marks_json(&report.changed_since_preview),
-        "failed": marks_json(&report.failed),
-        "unsettled": marks_json(&report.unsettled),
-        "links_not_written": marks_json(&report.links_not_written),
-        "not_attempted": report.not_attempted,
-        "stopped": report.stopped,
-        "table": report.table,
-        "table_maybe": report.table_maybe,
-        "undo": {
-            "row_batches": report.undo.row_batches,
-            "created_items": report.undo.created_items,
-            "changed_items": report.undo.changed_items.iter().map(|item| json!({
-                "id": item.id,
-                "version_before": item.before,
-                "version_after": item.after,
-            })).collect::<Vec<_>>(),
-            "added_links": report.undo.added_links,
-            "moved_links": report.undo.moved_links.iter().map(|link| json!({
-                "edge_id": link.edge,
-                "from_to_id": link.from,
-                "to_id": link.to,
-            })).collect::<Vec<_>>(),
-            "removed_links": report.undo.removed_links.iter().map(|link| json!({
-                "edge_type": link.edge_type,
-                "from_id": link.item,
-                "to_id": link.to,
-            })).collect::<Vec<_>>(),
-        },
-    })
+    let mut document = marfa_transfer::json::report_json(report, saved, None);
+    document["finish"] = json!(finishing.map(|finishing| json!({
+        "command": finishing.command,
+        "note": finishing.note,
+    })));
+    document
 }
+
+pub use marfa_transfer::json::Plan;
 
 fn listed_marks(heading: &str, marks: &[marfa_transfer::Mark], lines: &mut Vec<String>) {
     if marks.is_empty() {

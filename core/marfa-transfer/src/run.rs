@@ -2235,11 +2235,20 @@ impl Machine {
 
     /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.
     pub fn report(&self) -> Report {
+        self.report_with(self.preview.clone())
+    }
+
+    /// As `report`, without the preview, for a driver that saves it at every step and holds the preview elsewhere.
+    pub fn progress(&self) -> Report {
+        self.report_with(None)
+    }
+
+    fn report_with(&self, preview: Option<Preview>) -> Report {
         let mut report = Report {
             stopped: self.stopped.clone(),
             table: self.table.clone(),
             table_maybe: self.maybe_table.clone(),
-            preview: self.preview.clone(),
+            preview,
             ..Report::default()
         };
         if let Pending::Make { id, .. } | Pending::SettleMake { id, .. } = &self.pending {
