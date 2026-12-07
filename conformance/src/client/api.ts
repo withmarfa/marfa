@@ -52,7 +52,9 @@ import type {
   BulkEdgeResponse,
   BulkActionInput,
   BulkActionJob,
+  ExportedTransfer,
   Transfer,
+  TransferExport,
   TransferImport,
   TypeMoveDryRun,
   BulkActionResponse,
@@ -1139,6 +1141,36 @@ export class MarfaClient {
         headers: { "Idempotency-Key": options.idempotencyKey },
       }),
     });
+  }
+
+  async createExport(
+    input: TransferExport,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<ApiResponse<ExportedTransfer>> {
+    return this.request<ExportedTransfer>("/transfers", {
+      method: "POST",
+      body: { export: input } as unknown as Record<string, unknown>,
+      ...(options.idempotencyKey && {
+        headers: { "Idempotency-Key": options.idempotencyKey },
+      }),
+    });
+  }
+
+  async getExport(id: string): Promise<ApiResponse<ExportedTransfer>> {
+    return this.request<ExportedTransfer>(
+      `/transfers/${encodeURIComponent(id)}`,
+    );
+  }
+
+  async cancelExport(id: string): Promise<ApiResponse<ExportedTransfer>> {
+    return this.request<ExportedTransfer>(
+      `/transfers/${encodeURIComponent(id)}/cancel`,
+      { method: "POST" },
+    );
+  }
+
+  async getTransferFile(id: string): Promise<ApiResponse<ArrayBuffer>> {
+    return this.requestRaw(`/transfers/${encodeURIComponent(id)}/file`);
   }
 
   async getTransfer(id: string): Promise<ApiResponse<Transfer>> {

@@ -18587,11 +18587,11 @@
               "null"
             ],
             "minimum": 0,
-            "description": "How many records the file holds, or `null` until Marfa has read the file."
+            "description": "How many records the file holds, or `null` until Marfa has read the file. For an export, how many records Marfa has read so far."
           },
           "sent": {
             "type": "integer",
-            "description": "How many writes Marfa has sent so far.",
+            "description": "How many writes Marfa has sent so far. Always `0` for an export.",
             "minimum": 0
           },
           "created": {
@@ -19307,6 +19307,14 @@
             "description": "Unique identifier for the transfer.",
             "example": "01a10123-8ec2-756e-a756-a708a7aea702"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "import",
+              "export"
+            ],
+            "description": "`import` if the transfer reads a file and writes records, `export` if it reads records and writes a file."
+          },
           "phase": {
             "allOf": [
               {
@@ -19323,13 +19331,23 @@
                 "$ref": "#/components/schemas/TransferTarget"
               },
               {
-                "description": "Where the records are written."
+                "description": "Where the records are written. Present only for an import."
               }
             ]
           },
           "confirm": {
             "type": "boolean",
-            "description": "`true` if the transfer writes without waiting for a confirm."
+            "description": "`true` if the transfer writes without waiting for a confirm. Present only for an import."
+          },
+          "export": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferExport"
+              },
+              {
+                "description": "What the export was asked to write. Present only for an export."
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -19367,19 +19385,20 @@
                 "$ref": "#/components/schemas/TransferPreview"
               },
               {
-                "description": "What the import would write. Present once Marfa has read the file."
+                "description": "What the import would write. Present once Marfa has read the file. An export has none."
               }
             ]
           },
           "report": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TransferReport"
               },
               {
-                "description": "What the import did. Present once the transfer has ended after it began."
+                "$ref": "#/components/schemas/TransferExportReport"
               }
-            ]
+            ],
+            "description": "What the transfer did. Present once the transfer has ended after it began. An import's is a `TransferReport` and an export's is a `TransferExportReport`."
           },
           "error": {
             "allOf": [
@@ -19394,15 +19413,14 @@
         },
         "required": [
           "id",
+          "kind",
           "phase",
-          "target",
-          "confirm",
           "created_at",
           "updated_at",
           "progress"
         ],
         "additionalProperties": false,
-        "description": "A spreadsheet import Marfa runs, with its preview, its progress and its report."
+        "description": "A spreadsheet import or export Marfa runs. An import has a preview, progress and a report; an export has progress and a report, and its file is read with `GET /transfers/{id}/file`."
       },
       "TransferImport": {
         "type": "object",
@@ -19562,13 +19580,203 @@
                 "description": "The file to import and how to read it."
               }
             ]
+          },
+          "export": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferExport"
+              },
+              {
+                "description": "The records to write as a file."
+              }
+            ]
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "import"
+            ]
+          },
+          {
+            "required": [
+              "export"
+            ]
+          }
+        ],
+        "additionalProperties": false,
+        "description": "What to transfer: an import or an export."
+      },
+      "TransferExport": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv",
+              "json",
+              "jsonl"
+            ],
+            "description": "The format of the file: `csv`, `tsv`, `json` or `jsonl`. A workbook can't be written."
+          },
+          "type": {
+            "type": "string",
+            "description": "The ID of the type whose items to write. Items of its subtypes are left out and counted in the report. Alone or with `filter`, it selects items; with `view`, it names the type of the view's items.",
+            "example": "acme.deal"
+          },
+          "filter": {
+            "type": "string",
+            "description": "A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type`, not with `view`."
+          },
+          "view": {
+            "type": "string",
+            "description": "The ID of a saved view. Its items are written in the view's order, and they must all be of one type unless `type` names it."
+          },
+          "item": {
+            "type": "string",
+            "description": "The ID of an item that holds a table. Send it with `table`, and with no other selection."
+          },
+          "table": {
+            "type": "string",
+            "description": "The name of the table whose rows to write, in the item `item`."
+          },
+          "guard_formulas": {
+            "type": "boolean",
+            "description": "`true` to put an apostrophe before each cell a spreadsheet may run as a formula. For `csv` and `tsv` only. Defaults to `false`."
           }
         },
         "required": [
-          "import"
+          "format"
         ],
         "additionalProperties": false,
-        "description": "What to transfer."
+        "description": "The records to write as a file and the format to write them in. Name one selection: `type` with an optional `filter`, `view` with an optional `type`, or `item` with `table`.",
+        "example": {
+          "format": "csv",
+          "type": "acme.deal"
+        }
+      },
+      "TransferExportReport": {
+        "type": "object",
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "`true` if the export wrote its file."
+          },
+          "stopped": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the export ended with no file, or `null`.",
+            "example": "Canceled. No file was kept."
+          },
+          "format": {
+            "type": "string",
+            "description": "The format of the file. Absent when the export ended with no file."
+          },
+          "records": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many records the file holds."
+          },
+          "size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The size of the file in bytes, or `null` when the export ended with no file."
+          },
+          "file_name": {
+            "type": "string",
+            "description": "The name the file is saved under, which `GET /transfers/{id}/file` gives in `Content-Disposition`. Absent when the export ended with no file.",
+            "example": "acme.deal.csv"
+          },
+          "left_out": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "How many selected items were left out because they are of another type than the file's, by type."
+          },
+          "in_bin": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many items the selection matched that are in the bin, and so are left out."
+          },
+          "formula_cells": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many text cells start with `=`, `+`, `-`, `@`, a tab or a carriage return, which a spreadsheet may run as a formula."
+          },
+          "guarded_cells": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of those cells have an apostrophe before them."
+          },
+          "undeclared_records": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many items or rows hold values for fields or columns that the type or table doesn't declare, which are not in the file."
+          },
+          "undeclared_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of those fields or columns."
+          },
+          "withheld_records": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many rows name an item in an item column that the credential can't read, so that cell is empty."
+          }
+        },
+        "required": [
+          "complete",
+          "stopped",
+          "records",
+          "size_bytes"
+        ],
+        "additionalProperties": false,
+        "description": "What an export wrote."
+      },
+      "TransferFileNotFoundRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "transfer_file_not_found"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
       }
     },
     "parameters": {},
@@ -30389,7 +30597,7 @@
           "Transfers"
         ],
         "summary": "Create a transfer",
-        "description": "Reads a spreadsheet and previews what importing it would write, or writes at once with `confirm: true`. Returns the transfer while it runs, as Marfa does the work.",
+        "description": "Starts an import, which reads a spreadsheet and previews or writes it, or an export, which writes records as a file you read with `GET /transfers/{id}/file`. Returns the transfer while Marfa runs it.",
         "security": [
           {
             "bearerAuth": []
@@ -30437,7 +30645,7 @@
         },
         "responses": {
           "202": {
-            "description": "Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. The transfer acts for your credential as it stands, and a revoked credential ends it `failed`.",
+            "description": "Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended for an import, or ended for an export. The transfer acts for your credential as it stands, and a revoked credential ends it `failed`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30445,6 +30653,7 @@
                 },
                 "example": {
                   "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                  "kind": "import",
                   "phase": "previewed",
                   "target": {
                     "kind": "items",
@@ -30524,7 +30733,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the body is malformed, has an undeclared field, names no target or more than one, or names both `blob` and `content`.\n- `missing_required_field`: `import`, `format` or a field a target needs is missing.",
+            "description": "- `validation_error`: the body is malformed, has an undeclared field, names both `import` and `export` or neither, names no target or more than one, names both `blob` and `content`, names a format an export can't write, or sets `guard_formulas` with a format that is not `csv` or `tsv`.\n- `missing_required_field`: `import` or `export`, `format` or a field a target needs is missing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30847,7 +31056,7 @@
           "Transfers"
         ],
         "summary": "Get a transfer",
-        "description": "Returns a transfer's phase, progress, preview and report. Reading a preview keeps it from expiring.",
+        "description": "Returns a transfer's phase, progress, preview and report. Reading a preview keeps it from expiring. For an export, `progress.records` counts the records read so far.",
         "security": [
           {
             "bearerAuth": []
@@ -30875,6 +31084,7 @@
                 },
                 "example": {
                   "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                  "kind": "import",
                   "phase": "completed",
                   "target": {
                     "kind": "items",
@@ -31183,6 +31393,287 @@
         "x-marfa-local-command": true
       }
     },
+    "/transfers/{id}/file": {
+      "get": {
+        "operationId": "getTransferFile",
+        "tags": [
+          "Transfers"
+        ],
+        "summary": "Get an export's file",
+        "description": "Returns the file an export wrote, as a download, to the credential that started the export. The file is kept for as long as the transfer is kept. A transfer that isn't a completed export has no file.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The ID of the transfer."
+            },
+            "required": true,
+            "description": "The ID of the transfer.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Returns the bytes of the file, with the `Content-Type` of its format and a `Content-Disposition` that names it.",
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "Content-Disposition": {
+                "description": "Always `attachment; filename=\"<name>\"`, where the name is the report's `file_name`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Security-Policy": {
+                "description": "Always `sandbox; default-src 'none'`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/tab-separated-values": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "404": {
+            "description": "`transfer_not_found`: no transfer you created has this ID. `transfer_file_not_found`: the transfer is not a completed export, so it has no file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TransferNotFoundRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransferFileNotFoundRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `forbidden`: another credential queued the job, and yours lacks `instance.read`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "`write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        },
+        "x-marfa-local-command": true
+      }
+    },
     "/transfers/{id}/confirm": {
       "post": {
         "operationId": "confirmTransfer",
@@ -31218,6 +31709,7 @@
                 },
                 "example": {
                   "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                  "kind": "import",
                   "phase": "queued",
                   "target": {
                     "kind": "items",
@@ -31576,6 +32068,7 @@
                 },
                 "example": {
                   "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                  "kind": "import",
                   "phase": "canceled",
                   "target": {
                     "kind": "items",
@@ -90264,20 +90757,11 @@
     },
     {
       "name": "Transfers",
-      "description": "A spreadsheet or data file read by Marfa and written as items or table rows, with a preview you confirm first.",
+      "description": "A spreadsheet or data file read by Marfa and written as items or table rows, with a preview you confirm first, or records read by Marfa and written as a file.",
       "x-operation-order": [
         "createTransfer",
         "getTransfer",
-        "confirmTransfer",
-        "cancelTransfer"
-      ]
-    },
-    {
-      "name": "Transfers",
-      "description": "A spreadsheet or data file read by Marfa and written as items or table rows, with a preview you confirm first.",
-      "x-operation-order": [
-        "createTransfer",
-        "getTransfer",
+        "getTransferFile",
         "confirmTransfer",
         "cancelTransfer"
       ]

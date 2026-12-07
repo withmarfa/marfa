@@ -99,6 +99,51 @@ describe("a transfer under pressure", () => {
     );
     expect(saved).toHaveLength(2);
   });
+
+  it("waits out a 429 with Retry-After on a page of an export and writes every record", async ({
+    signal,
+  }) => {
+    const made = await pollUntil(
+      "an export start the limiter admits",
+      async () => {
+        const answer = await client.createExport({
+          type: book,
+          format: "csv",
+        });
+        if (answer.status === 429) return undefined;
+        expect(answer.status, JSON.stringify(answer.error)).toBe(202);
+        return answer.data;
+      },
+      signal,
+      500,
+    );
+    const ended = await pollUntil(
+      "the export to end",
+      async () => {
+        const seen = await client.getExport(made.id);
+        if (seen.status === 429) return undefined;
+        expect(seen.status).toBe(200);
+        return ["completed", "failed"].includes(seen.data.phase)
+          ? seen.data
+          : undefined;
+      },
+      signal,
+      500,
+    );
+    expect(ended.phase, JSON.stringify(ended.error)).toBe("completed");
+    const file = await pollUntil(
+      "the file the limiter admits",
+      async () => {
+        const got = await client.getTransferFile(made.id);
+        return got.status === 429 ? undefined : got;
+      },
+      signal,
+      500,
+    );
+    expect(file.status).toBe(200);
+    const rows = new TextDecoder().decode(file.data).trim().split(/\r?\n/);
+    expect(rows.length - 1).toBe(ended.report?.records);
+  });
 });
 
 describe("a transfer meeting a failing write", () => {

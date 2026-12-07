@@ -1,7 +1,13 @@
 import { expect } from "vitest";
 import { MarfaClient } from "../client/api.js";
-import type { Transfer, TransferImport } from "../client/types.js";
+import type {
+  ExportedTransfer,
+  Transfer,
+  TransferExport,
+  TransferImport,
+} from "../client/types.js";
 import type { FreshServer } from "./fresh-server.js";
+import { pollUntil } from "./wait.js";
 
 export const ENDED: Transfer["phase"][] = [
   "completed",
@@ -13,6 +19,7 @@ export const ENDED: Transfer["phase"][] = [
 export const HOLD = {
   claimed: "hold:transfer:claimed",
   betweenWrites: "hold:transfer:between-writes",
+  betweenPages: "hold:transfer:between-pages",
 } as const;
 
 export function clientOf(server: FreshServer): MarfaClient {
@@ -87,3 +94,53 @@ export const BOOKS = [
   "2,Emma,Jane Austen,1815",
   "",
 ].join("\n");
+
+const EXPORT_ENDED: ExportedTransfer["phase"][] = [
+  "completed",
+  "failed",
+  "canceled",
+  "expired",
+];
+
+export async function startExport(
+  client: MarfaClient,
+  input: TransferExport,
+): Promise<ExportedTransfer> {
+  const made = await client.createExport(input);
+  expect(made.status, JSON.stringify(made.error)).toBe(202);
+  return made.data;
+}
+
+export async function endedExport(
+  client: MarfaClient,
+  id: string,
+  signal: AbortSignal,
+): Promise<ExportedTransfer> {
+  return pollUntil(
+    `export ${id} to end`,
+    async () => {
+      const res = await client.getExport(id);
+      if (res.status === 429) return undefined;
+      expect(res.status, JSON.stringify(res.error)).toBe(200);
+      return EXPORT_ENDED.includes(res.data.phase) ? res.data : undefined;
+    },
+    signal,
+  );
+}
+
+/** Starts an export, waits for it to end and returns the transfer with the text of its file, when it has one. */
+export async function exported(
+  client: MarfaClient,
+  input: TransferExport,
+  signal: AbortSignal,
+): Promise<{ transfer: ExportedTransfer; text: string | undefined }> {
+  const transfer = await endedExport(
+    client,
+    (await startExport(client, input)).id,
+    signal,
+  );
+  if (transfer.phase !== "completed") return { transfer, text: undefined };
+  const file = await client.getTransferFile(transfer.id);
+  expect(file.status).toBe(200);
+  return { transfer, text: new TextDecoder().decode(file.data) };
+}
