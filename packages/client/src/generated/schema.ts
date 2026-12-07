@@ -545,7 +545,7 @@ export interface paths {
         };
         /**
          * Get an export's file
-         * @description Returns the file an export wrote, as a download, to the credential that started the export. The file is kept for as long as the transfer is kept, and is given only while the credential may still read what it holds: the type of the items, or the item whose table it holds. A transfer that isn't a completed export has no file.
+         * @description Returns the file a completed export wrote, as a download, to the credential that started it, for as long as the transfer is kept and the credential may still read what the file holds. Any other transfer has no file.
          */
         get: operations["getTransferFile"];
         put?: never;
