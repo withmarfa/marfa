@@ -778,15 +778,35 @@ fn lifecycle_or_edge(
                         } => Some(held.item.clone()),
                         _ => None,
                     };
-                    // `device/restored-restore-met`.
-                    if found
-                        .as_ref()
-                        .is_some_and(|item| item.state != ItemState::Trashed.as_str())
-                    {
-                        take_out_met(core, row, read)?;
-                        return Ok(Answered::Met);
+                    match found.as_ref().map(|item| item.state.as_str()) {
+                        Some(state) if state == ItemState::Trashed.as_str() => found,
+                        // `device/restored-restore-met`.
+                        Some(state)
+                            if state == ItemState::Active.as_str()
+                                || store::restored::archive_behind(&*core.conn()?, &row.id)? =>
+                        {
+                            take_out_met(core, row, read)?;
+                            return Ok(Answered::Met);
+                        }
+                        // `device/restored-restore-moved-on`.
+                        Some(state) => {
+                            if let Some(item) = &found {
+                                store::restored::set_next_base(
+                                    &*core.conn()?,
+                                    &row.id,
+                                    item.version,
+                                    item.fingerprint().as_deref(),
+                                    &serde_json::json!({
+                                        "state": ItemState::Active.as_str(),
+                                        "from": state,
+                                    }),
+                                    Some(WriteKind::TransitionItem),
+                                )?;
+                            }
+                            return Ok(Answered::Blocked);
+                        }
+                        None => None,
                     }
-                    found
                 }
                 None => match row.item_id.as_deref() {
                     Some(id) => read_item(http, stop, id)?,
@@ -801,6 +821,7 @@ fn lifecycle_or_edge(
                 item.version,
                 item.fingerprint().as_deref(),
                 &body,
+                None,
             )?;
         }
         return Ok(Answered::Blocked);
@@ -815,6 +836,7 @@ fn lifecycle_or_edge(
             edge.version,
             Some(&edge.fingerprint()),
             &body,
+            None,
         )?;
     }
     Ok(Answered::Blocked)

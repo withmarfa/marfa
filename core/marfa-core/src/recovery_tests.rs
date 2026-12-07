@@ -1271,6 +1271,17 @@ fn in_state(version: i64, title: &str, state: &str, tags: &[&str]) -> Item {
 
 /// A copy that held the item in `held_state`, with `tags`, by this device's own answered change of state, where the server, when compared, held it in `server_state` with no tags.
 fn kept_state(server: &Scripted, held_state: &str, server_state: &str, tags: &[&str]) -> Arc<Core> {
+    kept_moved(server, (1, "base"), held_state, server_state, tags)
+}
+
+/// `kept_state`, where the copy held `held` (version, title) and the server, when compared, version 1 titled "base".
+fn kept_moved(
+    server: &Scripted,
+    held: (i64, &str),
+    held_state: &str,
+    server_state: &str,
+    tags: &[&str],
+) -> Arc<Core> {
     let core = copy(server);
     holding_a_catalog(&core);
     {
@@ -1293,7 +1304,7 @@ fn kept_state(server: &Scripted, held_state: &str, server_state: &str, tags: &[&
             &conn,
             &catalog,
             Some(crate::restored::Lost::updating(
-                in_state(1, "base", held_state, tags),
+                in_state(held.0, held.1, held_state, tags),
                 at_compare,
             )),
         )
@@ -1597,4 +1608,138 @@ fn a_kept_tag_goes_before_a_move_into_the_bin() {
         "{queue:?}"
     );
     assert!(queue.iter().all(|write| write.depends_on.is_empty()));
+}
+
+#[test]
+fn a_lone_restore_another_client_beat_and_then_archived_is_kept_as_a_move_to_active_from_the_state_found()
+ {
+    let server = Scripted::start();
+    let core = kept_state(&server, "active", "trashed", &["kept"]);
+    assert_eq!(kinds(&core), [WriteKind::RestoreItem, WriteKind::AddTag]);
+    let queue = core.queue().unwrap();
+    let (restore, tag) = (queue[0].id.clone(), queue[1].id.clone());
+    server.on(
+        &format!("{}/restore", door()),
+        vec![certified(scripted::refusal(400, "invalid_transition"))],
+    );
+    server.on(
+        &format!("{}/tags", door()),
+        vec![certified(scripted::json(200, r#"{"tags":["kept"]}"#))],
+    );
+    server.on(&door(), vec![read(1, "base", "archived")]);
+
+    core.release_reason(BlockedReason::ServerRestored).unwrap();
+    core.drain().unwrap();
+
+    assert_eq!(
+        verdict(&core, &restore),
+        (
+            Some(Verdict::Blocked),
+            Some(BlockedReason::ServerRestored.as_str().to_string())
+        ),
+        "the person's restore was dropped on an item another client archived"
+    );
+    let kept = store::queued_write(&core.conn().unwrap(), &restore)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.kind, WriteKind::TransitionItem);
+    assert_eq!(kept.body["state"], "active");
+    assert_eq!(kept.body["from"], "archived");
+    assert_eq!(kept.base_version, Some(1));
+    assert_eq!(verdict(&core, &tag).0, Some(Verdict::Accepted));
+
+    server.on(&format!("{}/transition", door()), vec![moved(1, "active")]);
+    assert!(core.release(&restore).unwrap());
+    let drained = core.drain();
+    assert!(drained.is_ok(), "{drained:?} {:?}", server.paths());
+    let transitions = sent(&server, "POST", &format!("{}/transition", door()));
+    assert_eq!(transitions.len(), 1, "{:?}", server.paths());
+    assert_eq!(transitions[0].1["state"], "active");
+    assert_eq!(transitions[0].1["from"], "archived");
+    assert!(
+        transitions[0].0.contains("version=1"),
+        "{}",
+        transitions[0].0
+    );
+    assert_eq!(
+        sent(&server, "POST", &format!("{}/restore", door())).len(),
+        1
+    );
+    assert_eq!(verdict(&core, &restore).0, Some(Verdict::Accepted));
+}
+
+#[test]
+fn a_kept_edit_of_an_item_the_server_holds_in_the_bin_waits_for_the_restore() {
+    for (held, expected, order) in [
+        (
+            "archived",
+            vec![
+                WriteKind::RestoreItem,
+                WriteKind::TransitionItem,
+                WriteKind::UpdateItem,
+            ],
+            vec!["restore", "transition", "PATCH"],
+        ),
+        (
+            "active",
+            vec![WriteKind::RestoreItem, WriteKind::UpdateItem],
+            vec!["restore", "PATCH"],
+        ),
+    ] {
+        let server = Scripted::start();
+        let core = kept_moved(&server, (2, "mine"), held, "trashed", &[]);
+        answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
+        let queue = core.queue().unwrap();
+        assert_eq!(kinds(&core), expected, "{queue:?}");
+        let (restore, edit) = (&queue[0], &queue[queue.len() - 1]);
+        assert_eq!(edit.depends_on, std::slice::from_ref(&restore.id));
+
+        server.on(&format!("{}/restore", door()), vec![moved(1, "active")]);
+        server.on(
+            &format!("{}/transition", door()),
+            vec![moved(1, "archived")],
+        );
+        server.on(&format!("{}/versions", door()), vec![history(&[])]);
+        // A read after each move lands, then the edit's own read before it goes.
+        let mut answers = vec![read(1, "base", "active")];
+        if held == "archived" {
+            answers.push(read(1, "base", held));
+        }
+        answers.extend([
+            read(1, "base", held),
+            certified(scripted::json(
+                200,
+                &json!({ "item": wire(2, "mine", held) }).to_string(),
+            )),
+            read(2, "mine", held),
+        ]);
+        server.on(&door(), answers);
+        core.release_reason(BlockedReason::ServerRestored).unwrap();
+        let drained = core.drain();
+        assert!(drained.is_ok(), "{drained:?} {:?}", server.paths());
+
+        let mut doors = server.seen(&door()).into_iter();
+        let sent_order: Vec<String> = server
+            .paths()
+            .into_iter()
+            .filter_map(|path| {
+                if path == door() {
+                    let seen = doors.next()?;
+                    (seen.method == "PATCH").then(|| "PATCH".to_string())
+                } else {
+                    ["restore", "transition"]
+                        .into_iter()
+                        .find(|end| path.ends_with(&format!("/{end}")))
+                        .map(str::to_string)
+                }
+            })
+            .collect();
+        assert_eq!(sent_order, order, "{:?} {:?}", server.paths(), core.queue());
+        let patches = sent(&server, "PATCH", &door());
+        assert_eq!(patches[0].1["version"], 1);
+        assert_eq!(patches[0].1["properties"]["title"], "mine");
+        for write in &queue {
+            assert_eq!(verdict(&core, &write.id).0, Some(Verdict::Accepted));
+        }
+    }
 }
