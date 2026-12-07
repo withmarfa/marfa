@@ -470,8 +470,11 @@ export interface SearchFilters {
   type?: string | string[];
   tier?: Tier;
   tags?: string[];
+  source?: string;
   occurredAfter?: string;
   occurredBefore?: string;
+  updatedAfter?: string;
+  updatedBefore?: string;
   filter?: string;
   beneath?: string;
 }

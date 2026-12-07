@@ -78,10 +78,7 @@ fn selection(
         clauses.push("tier = ?".into());
         values.push(Value::String(tier.as_str().into()));
     }
-    if let Some(source) = &filters.source {
-        clauses.push("source = ?".into());
-        values.push(Value::String(source.clone()));
-    }
+    narrow_by_source(filters.source.as_deref(), &mut clauses, &mut values)?;
     narrow_by_tags(&filters.tags, &mut clauses, &mut values)?;
     narrow_by_own_time(
         filters.occurred_after.as_deref(),
@@ -89,22 +86,12 @@ fn selection(
         &mut clauses,
         &mut values,
     )?;
-    // The lower end is inclusive, so a caller resuming from the latest
-    // `updated_at` it holds misses no row that shares the instant.
-    if let Some(after) = &filters.updated_after {
-        clauses.push("updated_at >= ?".into());
-        values.push(Value::String(marfa_rules::time::normalize_bound(
-            after,
-            "updated_after",
-        )?));
-    }
-    if let Some(before) = &filters.updated_before {
-        clauses.push("updated_at < ?".into());
-        values.push(Value::String(marfa_rules::time::normalize_bound(
-            before,
-            "updated_before",
-        )?));
-    }
+    narrow_by_change_time(
+        filters.updated_after.as_deref(),
+        filters.updated_before.as_deref(),
+        &mut clauses,
+        &mut values,
+    )?;
     filter::narrow(
         filters.filter.as_deref(),
         filters.beneath.as_deref(),
@@ -150,6 +137,44 @@ fn ordered(filters: &ListFilters, sort: Option<Sort>) -> Result<Sort> {
         }),
         (Some(sort), _) => Ok(sort),
     }
+}
+
+/// The items stamped with exactly this source (`search-and-filters/source-narrows`); a blank one is refused.
+pub(crate) fn narrow_by_source(
+    source: Option<&str>,
+    clauses: &mut Vec<String>,
+    values: &mut Vec<Value>,
+) -> Result<()> {
+    if let Some(source) = source {
+        rules::refuse_blank_source(source)?;
+        clauses.push("items.source = ?".into());
+        values.push(Value::String(source.into()));
+    }
+    Ok(())
+}
+
+/// The lower end is inclusive, so a caller resuming from the latest `updated_at` it holds misses no row that shares the instant; the upper end is exclusive.
+pub(crate) fn narrow_by_change_time(
+    after: Option<&str>,
+    before: Option<&str>,
+    clauses: &mut Vec<String>,
+    values: &mut Vec<Value>,
+) -> Result<()> {
+    if let Some(after) = after {
+        clauses.push("items.updated_at >= ?".into());
+        values.push(Value::String(marfa_rules::time::normalize_bound(
+            after,
+            "updated_after",
+        )?));
+    }
+    if let Some(before) = before {
+        clauses.push("items.updated_at < ?".into());
+        values.push(Value::String(marfa_rules::time::normalize_bound(
+            before,
+            "updated_before",
+        )?));
+    }
+    Ok(())
 }
 
 /// Both ends exclusive, as on the server: the row sitting on a bound is left

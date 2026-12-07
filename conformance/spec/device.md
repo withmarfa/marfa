@@ -2816,6 +2816,38 @@ When a local search names `occurred_after` or `occurred_before`, a device MUST a
 
 **Tests:** `device/item-fields-live.test.ts › narrows a list and a search by a range of own time from either end, leaving both bounds out`.
 
+### `device/search-source`
+
+When a local search names a `source`, a device MUST answer only the items stamped with exactly that source.
+
+**Reason:** the server's search narrows the same way (`search-and-filters/source-narrows`), and a source that no item carries answers no item.
+
+**Tests:** `device/item-fields-live.test.ts › searches by source as the server does`.
+
+### `device/search-updated-range`
+
+When a local search names `updated_after` or `updated_before`, a device MUST answer only the items whose `updated_at` is at or after the `updated_after` bound and before the `updated_before` bound, narrowing by one bound alone when only one is named.
+
+**Reason:** the server's search takes the same bounds (`search-and-filters/updated-after`, `search-and-filters/updated-before`), reads each as the instant it names whatever offset it is spelled in (`search-and-filters/search-updated-instant`), and the item on a bound is the one that tells the two readings apart.
+
+**Tests:** `device/item-fields-live.test.ts › searches by a change-time range as the server does, leaving the order of the rank`.
+
+### `device/search-updated-after-rank`
+
+When a local search names `updated_after`, a device MUST answer it in the order of its rank, as it answers a search that names none.
+
+**Reason:** the server's search does not take the order of `updated_at` that its listing takes beside `updated_after` (`search-and-filters/search-updated-after-order`), so a device that reordered the hits would answer another order than the server.
+
+**Tests:** `device/item-fields-live.test.ts › searches by a change-time range as the server does, leaving the order of the rank`.
+
+### `device/search-source-time-refused`
+
+If a local search names an `updated_after` or `updated_before` that is not a time the server reads, or a `source` that holds no value or only blanks and commas, then a device MUST refuse it `validation`, carrying `validation_error`.
+
+**Reason:** the server refuses the same (`search-and-filters/bound-not-instant`, `search-and-filters/empty-narrowing`), and a device that read a bad time as no bound would answer items the server refuses to.
+
+**Tests:** `device/item-fields-live.test.ts › refuses a search by a bad change time or a blank source as the server does`.
+
 ### `device/sort-property`
 
 When a local list names the sort `properties.<field>`, a device MUST order the items as the server does for the same sort (`search-and-filters/sort-property`): numbers and booleans first, strings after with a string that reads as a datetime placed by its instant (`search-and-filters/sort-property-datetime`), items whose property is missing, null, an object or an array last in either direction, and equal values by id ascending in both directions.

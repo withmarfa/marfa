@@ -51,8 +51,11 @@ fn search_filters_cross_whole() {
         types: Some(vec!["core.note".into(), "core.task".into()]),
         tier: Some(Tier::Feed),
         tags: Some(vec!["a".into(), "b".into()]),
+        source: Some("notes".into()),
         occurred_after: Some("after".into()),
         occurred_before: Some("before".into()),
+        updated_after: Some("changed after".into()),
+        updated_before: Some("changed before".into()),
         filter: Some("tags exists".into()),
         beneath: Some("root".into()),
     }
@@ -68,8 +71,11 @@ fn search_filters_cross_whole() {
             types: Some(vec!["core.note".into(), "core.task".into()]),
             tier: Some(marfa_core::Tier::Feed),
             tags: vec!["a".into(), "b".into()],
+            source: Some("notes".into()),
             occurred_after: Some("after".into()),
             occurred_before: Some("before".into()),
+            updated_after: Some("changed after".into()),
+            updated_before: Some("changed before".into()),
             filter: Some("tags exists".into()),
             beneath: Some("root".into()),
         }

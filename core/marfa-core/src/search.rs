@@ -37,10 +37,17 @@ pub(crate) fn search(
         clauses.push("items.tier = ?".into());
         values.push(Value::String(tier.as_str().into()));
     }
+    query::narrow_by_source(filters.source.as_deref(), &mut clauses, &mut values)?;
     query::narrow_by_tags(&filters.tags, &mut clauses, &mut values)?;
     query::narrow_by_own_time(
         filters.occurred_after.as_deref(),
         filters.occurred_before.as_deref(),
+        &mut clauses,
+        &mut values,
+    )?;
+    query::narrow_by_change_time(
+        filters.updated_after.as_deref(),
+        filters.updated_before.as_deref(),
         &mut clauses,
         &mut values,
     )?;
@@ -282,6 +289,124 @@ mod tests {
             hits[0].snippet,
             "&lt;b&gt;<mark>numbat</mark>&lt;/b&gt; &amp; &quot;q&quot; &#39;p&#39;"
         );
+    }
+
+    fn dated_by_source() -> (Connection, Catalog) {
+        let conn = conn();
+        for (id, source, changed) in [
+            ("one", "test", "2026-01-01T00:00:00.000Z"),
+            ("two", "notes", "2026-01-02T00:00:00.000Z"),
+            ("three", "test", "2026-01-03T00:00:00.000Z"),
+        ] {
+            let mut item = note(id, "Zebra", "zebra", "2026-01-01T00:00:00.000Z");
+            item.source = source.into();
+            item.updated_at = changed.into();
+            store::upsert_item(&conn, &item, None, &Indexing::default()).unwrap();
+        }
+        let catalog = crate::catalog::load(&conn).unwrap();
+        (conn, catalog)
+    }
+
+    fn found_in(
+        (conn, catalog): &(Connection, Catalog),
+        filters: SearchFilters,
+    ) -> Result<Vec<String>> {
+        let mut ids: Vec<String> = search(conn, catalog, "zebra", &filters, 10)?
+            .into_iter()
+            .map(|hit| hit.item.id)
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+
+    #[test]
+    fn a_source_narrows_a_search_to_the_items_stamped_with_it() {
+        let copy = dated_by_source();
+        let only = |source: &str| {
+            found_in(
+                &copy,
+                SearchFilters {
+                    source: Some(source.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(only("notes"), ["two"]);
+        assert_eq!(only("test"), ["one", "three"]);
+        assert!(only("nothing").is_empty());
+        assert!(only("Test").is_empty());
+    }
+
+    #[test]
+    fn updated_after_keeps_its_bound_and_updated_before_leaves_its_own_out_on_a_search() {
+        let copy = dated_by_source();
+        let range = |after: Option<&str>, before: Option<&str>| {
+            found_in(
+                &copy,
+                SearchFilters {
+                    updated_after: after.map(Into::into),
+                    updated_before: before.map(Into::into),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(range(Some("2026-01-02T00:00:00Z"), None), ["three", "two"]);
+        assert_eq!(range(None, Some("2026-01-02T00:00:00Z")), ["one"]);
+        assert_eq!(
+            range(
+                Some("2026-01-01T00:00:00Z"),
+                Some("2026-01-03T00:00:00.000Z")
+            ),
+            ["one", "two"]
+        );
+        assert_eq!(range(Some("2026-01-02T00:00:00+00:00"), None).len(), 2);
+    }
+
+    #[test]
+    fn a_source_and_a_change_time_narrow_a_search_beside_another_filter() {
+        let copy = dated_by_source();
+        let found = found_in(
+            &copy,
+            SearchFilters {
+                source: Some("test".into()),
+                updated_after: Some("2026-01-02T00:00:00Z".into()),
+                tier: Some(Tier::Library),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(found, ["three"]);
+    }
+
+    #[test]
+    fn a_search_refuses_a_bad_change_time_and_a_blank_source_as_the_server_does() {
+        let copy = dated_by_source();
+        for filters in [
+            SearchFilters {
+                updated_after: Some("yesterday".into()),
+                ..Default::default()
+            },
+            SearchFilters {
+                updated_before: Some("2026-13-01T00:00:00Z".into()),
+                ..Default::default()
+            },
+            SearchFilters {
+                source: Some(String::new()),
+                ..Default::default()
+            },
+            SearchFilters {
+                source: Some(" , ".into()),
+                ..Default::default()
+            },
+        ] {
+            let refused = found_in(&copy, filters.clone()).unwrap_err();
+            assert!(
+                matches!(refused, crate::CoreError::Validation { .. }),
+                "{filters:?}: {refused:?}"
+            );
+        }
     }
 
     #[test]

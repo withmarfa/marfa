@@ -4623,8 +4623,11 @@ marfa device search [OPTIONS] <QUERY>
 | `--type <TYPE>` | A type identifier, with its subtypes; repeat it for more, up to ten. To find a hidden item (`system.*` or `app.*`), name its type or a hidden ancestor exactly. |
 | `--tier <TIER>` | Only hits at this tier. One of `library`, `feed`. |
 | `--tag <TAG>` | Hits must carry every tag given. |
+| `--source <SOURCE>` | Only hits stamped with this source. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
+| `--updated-after <TIME>` | Inclusive lower bound on the time the item was last changed, RFC 3339. Hits stay in the order of their rank. |
+| `--updated-before <TIME>` | Exclusive upper bound on the time the item was last changed, RFC 3339. |
 | `--filter <EXPR>` | An expression in the server's listing grammar, answered as the server answers `filter`; a `backref` condition is refused unless the copy holds its edge type whole. |
 | `--beneath <ID>` | Only this item and what it reaches along `parent-of` edges. |
 | `--limit <LIMIT>` | How many hits at most. Default: `20`. |
