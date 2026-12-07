@@ -229,7 +229,7 @@ code {
   }
 }
 
-/* Actions: at the trailing edge, the main action last. One button may sit at the leading edge. */
+/* Actions: at the trailing edge, the main action last. */
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -239,11 +239,7 @@ code {
   margin-top: 1.75rem;
 }
 
-.actions .lead {
-  margin-right: auto;
-}
-
-/* Keep the input before its label so CSS can use :placeholder-shown. */
+/* Keep the input before its label so CSS can use :placeholder-shown. The label shares the input's cell, so a label that wraps at rest makes the field taller. */
 .fields {
   display: flex;
   flex-direction: column;
@@ -255,33 +251,46 @@ code {
 }
 
 .field {
-  position: relative;
+  display: grid;
+}
+
+.field > * {
+  grid-area: 1 / 1;
+  min-width: 0;
 }
 
 .field label {
-  position: absolute;
-  top: calc((var(--field) - 1.375rem) / 2);
-  right: calc(var(--field-x) + 1px);
-  left: calc(var(--field-x) + 1px);
-  overflow: hidden;
+  align-self: start;
+  margin: calc((var(--field) - 1.375rem) / 2) calc(var(--field-x) + 1px);
   color: var(--t2);
   font-size: var(--field-text);
   line-height: 1.375rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   pointer-events: none;
   transition:
-    top 0.125s ease-in,
+    margin-top 0.125s ease-in,
     font-size 0.125s ease-in,
     line-height 0.125s ease-in;
 }
 
+/* A label that is up sits over the field's own text, so it stays on one line. */
 .field .in:focus ~ label,
-.field .in:not(:placeholder-shown) ~ label,
-.field .in:autofill ~ label {
-  top: var(--field-up);
+.field .in:not(:placeholder-shown) ~ label {
+  margin-top: var(--field-up);
+  overflow: hidden;
   font-size: 0.75rem;
   line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Its own rule: a browser without :autofill drops a whole list that names it. */
+.field .in:autofill ~ label {
+  margin-top: var(--field-up);
+  overflow: hidden;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .in {
@@ -296,6 +305,11 @@ code {
   font: inherit;
   font-size: var(--field-text);
   outline: none;
+}
+
+.field .in {
+  height: auto;
+  min-height: var(--field);
 }
 
 /* Safari centers these below the label's padding; one rule each, as an unknown pseudo-element voids a list. */
@@ -435,17 +449,22 @@ code {
   outline-offset: 2px;
 }
 
-/* A line a script fills in has nothing to show until it has something to say. */
-[data-note]:empty {
-  display: none;
-}
-
+/* A line a script fills in stays in the page, so a screen reader hears it change, and shows nothing until it has something to say. */
 .under:has(> [data-note]:empty:only-child) {
-  display: none;
+  margin-top: 0;
 }
 
 .under > [data-note]:empty + * {
   margin-top: 0;
+}
+
+.err:empty,
+[role="status"]:empty {
+  margin: 0 !important;
+}
+
+.err:empty::before {
+  display: none;
 }
 
 .hint {
@@ -687,11 +706,8 @@ code {
 }
 
 .box > li.two .m {
-  overflow: hidden;
   color: var(--t2);
   font-size: 0.8125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .box > li.quiet {
@@ -733,10 +749,6 @@ code {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8.5 9.5 12 6l3.5 3.5M8.5 14.5 12 18l3.5-3.5'/%3E%3C/svg%3E")
     center / contain no-repeat;
   pointer-events: none;
-}
-
-.pop select:disabled {
-  opacity: 0.38;
 }
 
 @media (max-width: 600px) {
@@ -781,8 +793,8 @@ dialog .lede {
   color: var(--t2);
 }
 
-dialog .lede.err {
-  color: var(--red);
+dialog .lede + .err:not(:empty) {
+  margin: -0.5rem 0 1.125rem !important;
 }
 
 dialog h2 + .fields,
@@ -895,10 +907,6 @@ html:not(.js) dialog[data-inline] {
   outline-offset: -2px;
 }
 
-.row-button:disabled {
-  opacity: 0.38;
-}
-
 /* A row's menu: a popover the script places beside its button. */
 .menu {
   inset: auto;
@@ -961,8 +969,8 @@ html:not(.js) dialog[data-inline] {
   line-height: 1.4;
 }
 
-/* A row that is a link: the whole row is the link, and a chevron says it goes to another page. */
-.box > li.link {
+/* A row that goes to another page: the whole row is a link, and a chevron says so. */
+.box > li.go {
   padding: 0;
 }
 
@@ -1028,12 +1036,7 @@ details > :not(summary) {
   color: var(--t2);
 }
 
-details p + p {
-  margin-top: 0.5rem;
-}
-
-.fields + details,
-.head + details {
+.fields + details {
   margin-top: 0.5rem;
 }
 
@@ -1054,8 +1057,7 @@ details p + p {
 }
 
 .fields + .err,
-.box + .err,
-.fields + .note {
+.box + .err {
   margin-top: 0.75rem;
 }
 
@@ -1097,9 +1099,11 @@ legend {
   font-size: 0.78125rem;
 }
 
-.box > li.hint {
+.box > li.counts {
   min-height: 0;
   padding-block: 0.5rem;
+  color: var(--t2);
+  font-size: 0.8125rem;
 }
 
 /* A part a choice shows or hides is shown by script only; without script every part shows,
@@ -1196,8 +1200,14 @@ html:not(.js) .after.whens:not(:has(.always, .without-script)) {
   }
 
   .err::before,
-  .pop::after {
+  .pop::after,
+  .row-link::after {
     background: CanvasText;
+  }
+
+  .row-link,
+  .row-link > .ic {
+    color: CanvasText;
   }
 
   .menu {

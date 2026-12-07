@@ -273,7 +273,7 @@ async function narrow(app: App, scopes: string[]): Promise<void> {
   expect(narrowed.status, await narrowed.text()).toBe(200);
 }
 
-const CHANGED = "This app's access changed after this page opened.";
+const CHANGED = "This app’s access changed after this page opened.";
 
 async function drawnAgain(answered: Response): Promise<string> {
   expect(answered.status).toBe(409);
@@ -2393,7 +2393,9 @@ describe("what the approval pages say of item types that share a label", () => {
       expect(profiles, page).toHaveLength(2);
       expect(byName(ALL_TYPES), page).toContain("aic.me.profile");
       expect(byName("scopes"), page).not.toContain("aic.me.profile");
-      const profile = /<h2>Profile<\/h2>[\s\S]*?<\/section>/.exec(html)?.[0];
+      const profile = /<h2\b[^>]*>Profile<\/h2>[\s\S]*?<\/section>/.exec(
+        html,
+      )?.[0];
       expect(visibleText(profile ?? ""), page).toContain(
         "Name, username, email and picture.",
       );

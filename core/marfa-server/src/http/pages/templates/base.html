@@ -13,6 +13,7 @@
 {{ body|safe }}
 </main>
 {% if let Some(line) = confirm_dialog %}{% include "partials/confirm_dialog.html" %}{% endif %}
+<script type="application/json" id="page-words">{{ words|safe }}</script>
 <script nonce="{{ nonce }}">{{ script|safe }}</script>
 </body>
 </html>

@@ -20,7 +20,10 @@ export interface OpenedPage {
  * The script of a setup or sign-in page as the server inlines it, so a test runs what a browser runs.
  */
 export function scriptOf(html: string): string {
-  const found = /<script\b[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  const found =
+    /<script\b(?![^>]*\btype="application\/json")[^>]*>([\s\S]*?)<\/script>/i.exec(
+      html,
+    );
   if (found?.[1] === undefined) throw new Error("the page carries no script");
   return found[1];
 }

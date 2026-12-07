@@ -186,7 +186,7 @@ fn passkey_or_password(body: &Map<String, Value>) -> Result<Proof, Refusal> {
             if (1..=CURRENT_PASSWORD_CHARS).contains(&length) {
                 Ok(Proof::Password(password.clone()))
             } else {
-                Err(Refusal::validation("Enter your password."))
+                Err(Refusal::validation(pages::PASSWORD_MISSING))
             }
         }
         (None, Some(passkey @ Value::Object(_))) => Ok(Proof::Passkey(passkey.clone())),
@@ -230,7 +230,7 @@ fn current_password(body: &Map<String, Value>) -> Result<String, Refusal> {
         {
             Ok(password.clone())
         }
-        _ => Err(Refusal::validation("Enter your current password.")),
+        _ => Err(Refusal::validation(pages::CURRENT_PASSWORD_MISSING)),
     }
 }
 

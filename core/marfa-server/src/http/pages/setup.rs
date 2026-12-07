@@ -1,5 +1,6 @@
 use askama::Template;
 
+use super::messages::{self, too_many_attempts_for};
 use super::sign_in::unverified;
 use super::wait::Wait;
 use super::{Needs, Page, document, render_body};
@@ -33,13 +34,10 @@ impl SetupCodeProblem {
             (SetupCodeProblem::SessionEnded, true) => {
                 "Your recovery session ended. Restart Marfa for a new recovery code.".into()
             }
-            (SetupCodeProblem::TooManyAttempts(Some(wait)), _) => {
-                format!("Too many attempts. Try again in {wait}.")
+            (SetupCodeProblem::TooManyAttempts(wait), _) => {
+                format!("{}.", too_many_attempts_for(wait))
             }
-            (SetupCodeProblem::TooManyAttempts(None), _) => {
-                "Too many attempts. Try again later.".into()
-            }
-            (SetupCodeProblem::Other, _) => "Something went wrong. Try again.".into(),
+            (SetupCodeProblem::Other, _) => messages::SOMETHING_WENT_WRONG.into(),
         }
     }
 

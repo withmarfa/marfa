@@ -1,49 +1,38 @@
-{% import "partials/rows.html" as rows %}{% import "partials/parts.html" as parts %}<div class="head">
-{% if device %}<h1>Allow this device?</h1>{% else %}<h1>Allow <bdi>{{ view.offer.app.name }}</bdi>{% if more_access %} more access{% endif %}?</h1>{% endif %}
-<p class="lede"><bdi>{{ view.offer.app.name }}</bdi> {{ app_bracket }} {% if view.offer.returning %}is already connected.{% else %}wants to connect to your Marfa.{% endif %}</p>
-</div>
-{% if view.again.is_some() %}<p class="err sec" role="status">This app's access changed after this page opened. Check what to allow, then try again.</p>
+{% import "partials/rows.html" as rows %}{% import "partials/parts.html" as parts %}{% call parts::head_with(heading, name=heading_name, after=heading_after) %}<bdi>{{ view.offer.app.name }}</bdi> {{ app_bracket }} {% if view.offer.returning %}is already connected.{% else %}wants to connect to your Marfa.{% endif %}{% endcall %}
+{% if view.again.is_some() %}<p class="err sec" role="status">{{ access_changed }}</p>
 {% endif %}<form class="consent" method="post" action="{{ action }}" data-change>
 <input type="hidden" name="{{ link_field }}" value="{{ link_value }}">
 <input type="hidden" name="held" value="{{ view.offer.fingerprint }}">
 {% for literal in view.offer.mechanisms %}<input type="hidden" name="scopes" value="{{ literal }}">
-{% endfor %}{% if !glance.is_empty() %}<section class="sec glance">{% if also_wants %}<h2>{{ also_wants_heading }}</h2>
-{% endif %}{% call parts::box_of_rows(true) %}{% for line in glance %}<li>{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
-{% endfor %}{% endcall %}</section>
-{% endif %}{% if !held.is_empty() %}<section class="sec already">
-<h2>{{ allowed_heading }}</h2>
-{% call parts::box_of_rows(true) %}{% for line in held %}<li class="quiet">{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
-{% endfor %}{% endcall %}</section>
+{% endfor %}{% if !glance.is_empty() %}{% call parts::section(id="glance-title", title=glance_heading, summary=true) %}{% call parts::box_of_rows(true) %}{% for line in glance %}<li>{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
+{% endfor %}{% endcall %}{% endcall %}
+{% endif %}{% if !held.is_empty() %}{% call parts::section("allowed-title", allowed_heading) %}{% call parts::box_of_rows(true) %}{% for line in held %}<li class="quiet">{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
+{% endfor %}{% endcall %}{% endcall %}
 {% endif %}{% if let Some(line) = app_line %}<p class="note">{{ line }}</p>
 {% endif %}{% if let Some(line) = vendors_line %}<p class="note">{{ line }}</p>
 {% if !holders.is_empty() %}<p class="note">{{ holders_line }}</p>
 <ul class="holders">
 {% for holder in holders %}<li><bdi>{{ holder.name }}</bdi> ({{ holder.place }})</li>
 {% endfor %}</ul>
-{% endif %}{% endif %}<p class="err" role="alert" data-form-error data-fallback="Something went wrong. Try again." hidden></p>
+{% endif %}{% endif %}<p class="err" role="alert" data-form-error></p>
 {% if choices %}<details class="choose"{% if view.again.is_some() %} open{% endif %}>
 <summary class="btn">Choose…</summary>
-{% if !data.is_empty() %}<section class="sec">
-<h2>Items</h2>
-{% call parts::box_of_rows(false) %}{% for item in data %}{% call rows::level(item.row) %}{% endcall %}{% for one in item.types %}{% call rows::level(one, true, item.row.id, item.choose) %}{% endcall %}{% endfor %}{% if !item.types.is_empty() %}<li class="sub hint without-script"><span class="t">{{ item.counts }}</span></li>
+{% if !data.is_empty() %}{% call parts::section("items-title", "Items") %}
+{% call parts::box_of_rows(false) %}{% for item in data %}{% call rows::level(item.row) %}{% endcall %}{% for one in item.types %}{% call rows::level(one, true, item.row.id, item.choose) %}{% endcall %}{% endfor %}{% if !item.types.is_empty() %}<li class="sub counts without-script"><span class="t">{{ item.counts }}</span></li>
 {% endif %}{% endfor %}{% endcall %}
 {% if items_after.edit.is_some() || items_after.later_by.is_some() %}<p class="after whens">{% if let Some(line) = items_after.edit %}<span class="always">{{ line }}</span>{% endif %}{% if let Some(by) = items_after.later_by %} <span class="when" data-shown-by="{{ by }}" data-shown-at="{{ items_after.later_at }}">{{ later_included }}</span><span class="when" data-shown-by="{{ by }}" data-shown-at="{{ items_after.later_not_at }}">{{ later_excluded }}</span><span class="without-script">{{ items_after.later_by_level }}</span>{% endif %}</p>
-{% endif %}</section>
-{% endif %}{% if !profile.is_empty() %}<section class="sec">
-<h2>Profile</h2>
+{% endif %}{% endcall %}
+{% endif %}{% if !profile.is_empty() %}{% call parts::section("profile-title", "Profile") %}
 {% call parts::box_of_rows(false) %}{% for row in profile %}{% call rows::level(row) %}{% endcall %}{% endfor %}{% endcall %}
 {% if let Some(line) = profile_after %}<p class="after">{{ line }}</p>
-{% endif %}</section>
-{% endif %}{% if let Some(admin) = admin %}<section class="sec">
-<h2>Admin</h2>
-{% call parts::box_of_rows(false) %}<li><span class="t"><label for="admin-level">{{ admin.title }}</label></span>
-{% call parts::pop("admin-level", "admin", admin.title) %}{% for option in admin.options %}<option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.word }}</option>{% endfor %}{% endcall %}
-</li>
-{% for power in admin.powers %}{% call rows::power(power, "admin-level", custom) %}{% endcall %}{% endfor %}<li class="sub hint without-script"><span class="t">{{ admin.counts }}</span></li>
+{% endif %}{% endcall %}
+{% endif %}{% if let Some(admin) = admin %}{% call parts::section("admin-title", "Admin") %}
+{% call parts::box_of_rows(false) %}{% call rows::level(admin.level) %}{% endcall %}
+{% for power in admin.powers %}{% call rows::power(power, "admin-level", custom) %}{% endcall %}{% endfor %}<li class="sub counts without-script"><span class="t">{{ admin.counts }}</span></li>
 {% endcall %}
 <p class="after whens"><span class="when" data-shown-by="admin-level" data-shown-at="{{ full }}">Everything <bdi>{{ view.offer.app.name }}</bdi> asked for.</span>{% if let Some(line) = admin.read_only %}<span class="when" data-shown-by="admin-level" data-shown-at="{{ read_only }}">{{ line }}</span>{% endif %}<span class="when" data-shown-by="admin-level" data-shown-at="{{ custom }}"><bdi>{{ view.offer.app.name }}</bdi> asked for {{ admin.asked }}.</span>{% if let Some(line) = admin.read_only %}<span class="without-script">{{ line }}</span>{% endif %}</p>
-</section>
+{% endcall %}
 {% endif %}</details>
-{% endif %}{% call parts::actions() %}<button type="submit" class="btn primary" name="decision" value="approve">Allow</button>
-<button type="submit" class="btn" name="decision" value="deny">Don't Allow</button>{% endcall %}
+{% endif %}{% call parts::actions() %}<button type="submit" class="btn primary" name="decision" value="approve">{{ allow }}</button>
+<button type="submit" class="btn" name="decision" value="deny">{{ dont_allow }}</button>{% endcall %}
 </form>

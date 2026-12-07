@@ -1908,7 +1908,7 @@ When an authorization request names `common.*:read` or `common.*:write`, the ser
 
 ### `keys-and-oauth/approval-app-rows`
 
-When the consent screen offers `app.*` or `app.<vendor>.*`, the server MUST title the row "Every app's own data" for `app.*` and "<vendor>'s own data" for `app.<vendor>.*`.
+When the consent screen offers `app.*` or `app.<vendor>.*`, the server MUST title the row "Every app’s own data" for `app.*` and "<vendor>’s own data" for `app.<vendor>.*`.
 
 **Tests:** `compliance/oauth-authorize.test.ts › titles the rows for every app's data and for one vendor's data on the consent screen`.
 

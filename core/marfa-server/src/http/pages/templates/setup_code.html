@@ -1,5 +1,5 @@
 {% import "partials/parts.html" as parts %}{% if let Some(app) = app %}{% call parts::head_with("Claim this Marfa") %}Enter the setup code to become its owner. Then <bdi>{{ app.name }}</bdi> ({{ unverified }}) can connect.{% endcall %}{% else if connecting %}{% call parts::head("Claim this Marfa", "Enter the setup code to become its owner. Then the app can connect.") %}{% endcall %}{% else %}{% call parts::head("Claim this Marfa", "Enter the setup code to become its owner.") %}{% endcall %}{% endif %}
-<p class="note" role="status" data-handoff-working hidden>Checking your setup link.</p>
+<p class="note" role="status" data-handoff-working data-message="Checking your setup link."></p>
 <form method="post" action="/setup/exchange" novalidate>
 <input type="hidden" name="return_to" value="{{ return_to }}">
 <div class="fields">
@@ -9,8 +9,8 @@
 </div>
 <details>
 <summary>Can’t find it?</summary>
-{% call parts::box_of_rows() %}<li class="two"><span class="t"><span>Make a new code, where Marfa runs</span><span class="m"><code>marfa setup code</code></span></span></li>
-<li class="two"><span class="t"><span>Or open a link instead of typing it</span><span class="m"><code>marfa setup open</code></span></span></li>{% endcall %}
+{% call parts::box_of_rows() %}{% call parts::command_row("Make a new code, where Marfa runs", "marfa setup code") %}{% endcall %}
+{% call parts::command_row("Or open a link instead of typing it", "marfa setup open") %}{% endcall %}{% endcall %}
 <p class="hint">Only the newest code works.</p>
 </details>
 {% call parts::actions() %}<button type="submit" class="btn primary">Continue</button>{% endcall %}

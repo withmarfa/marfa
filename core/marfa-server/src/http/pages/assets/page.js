@@ -2,7 +2,6 @@
 (() => {
   document.documentElement.classList.add("js");
 
-  /** Sends JSON and reads the answer. Null when no answer came. */
   async function postJson(path, data) {
     try {
       const response = await fetch(path, {
@@ -18,7 +17,7 @@
       const body = await response.json().catch(() => null);
       return {
         status: response.status,
-        retryAfter: Number(response.headers.get("retry-after")),
+        retryAfter: Number(response.headers.get("retry-after")) || 0,
         body,
         field: body?.error?.details?.field,
       };
@@ -37,7 +36,6 @@
     opener = null;
   }
 
-  /** Where focus goes in a dialog on a phone in place of a field: its title, read first. */
   function titleOf(dialog) {
     const title = dialog.querySelector("h2");
     title.tabIndex = -1;
@@ -57,7 +55,6 @@
     if (fine && field) first.select();
   }
 
-  /** A session that ended, such as by signing out in another tab, signs in again and comes back. */
   function signInAgain() {
     location.assign("/auth/sign-in?" + new URLSearchParams({ return_to: location.pathname + location.search }));
   }
@@ -78,7 +75,6 @@
     }
   }
 
-  /** The buttons that send a form, including ones elsewhere in the page that name it with `form`. */
   function submitsOf(form) {
     return [...form.elements].filter((element) => element.type === "submit");
   }
@@ -87,10 +83,6 @@
     return [...sheet.querySelectorAll("[data-dialog-cancel]")];
   }
 
-  /**
-   * Disables buttons while their request is open, and gives focus back when it ends. A dialog
-   * they sit in does not close on Escape meanwhile.
-   */
   function setBusy(buttons, busy) {
     for (const button of buttons) button.disabled = busy;
     const sheet = buttons[0]?.closest("dialog");
@@ -101,16 +93,33 @@
     if (!busy) giveFocusBack();
   }
 
-  /** "2 minutes" for a wait in seconds, as the pages say it. */
+  // Every message comes from the server in the page's words block; this script holds no copy.
+  const words = (() => {
+    try {
+      return JSON.parse(document.getElementById("page-words")?.textContent ?? "{}");
+    } catch {
+      return {};
+    }
+  })();
+
   function waitWords(seconds) {
     const minutes = Math.max(1, Math.ceil(seconds / 60));
-    return minutes + (minutes === 1 ? " minute" : " minutes");
+    return minutes === 1 ? words.oneMinute : words.manyMinutes.replace("{minutes}", minutes);
   }
 
-  /** A line under a group: its hint, or a problem which takes the hint's place. */
+  function tooManyAttempts(seconds, withPasskey) {
+    const key = "tooMany" + (seconds > 0 ? "In" : "Later") + (withPasskey ? "OrPasskey" : "");
+    return words[key].replace("{wait}", seconds > 0 ? waitWords(seconds) : "");
+  }
+
+  // A line a script fills stays in the page, empty, so a screen reader hears the text arrive.
+  function say(line, text) {
+    line.textContent = text;
+  }
+
   function showNote(note, problem, ...fields) {
     note.className = problem ? "err" : "hint";
-    note.textContent = problem || note.dataset.hint;
+    note.textContent = problem || note.dataset.hint || "";
     for (const field of fields) {
       if (problem) field.setAttribute("aria-invalid", "true");
       else field.removeAttribute("aria-invalid");
@@ -129,18 +138,20 @@
     const ticket = new URLSearchParams(location.hash.slice(1)).get("handoff");
     if (!ticket) return;
     history.replaceState(null, "", location.pathname + location.search);
-    reveal("[data-handoff-working]", true);
+    for (const working of document.querySelectorAll("[data-handoff-working]")) {
+      say(working, working.dataset.message);
+    }
     postJson("/setup/exchange", { ticket }).then((answer) => {
       if (answer && (answer.status === 200 || answer.status === 409)) {
         // The query string carries the app's `return_to`, which the server reads again on `/setup`.
         location.replace("/setup" + location.search);
         return;
       }
-      reveal("[data-handoff-working]", false);
+      for (const working of document.querySelectorAll("[data-handoff-working]")) say(working, "");
       reveal("[data-hint]", false);
       const late = document.querySelector("[data-late-problem]");
       if (!late) return;
-      late.hidden = false;
+      say(late, late.dataset.message);
       document.getElementById("code")?.setAttribute("aria-describedby", late.id);
     });
   }
@@ -177,8 +188,6 @@
     return true;
   }
 
-  const MISMATCH = "The passwords don’t match.";
-
   // A form that asks for a password twice compares them as it is sent, so what was typed stays.
   function watchRepeatedPasswords() {
     for (const form of document.querySelectorAll("#owner-form, #recover-form")) {
@@ -186,14 +195,11 @@
       const password = form.elements.namedItem("password");
       const confirm = form.elements.namedItem("confirm_password");
       const note = document.getElementById(password.getAttribute("aria-describedby"));
-      const before = { className: note.className, text: note.textContent };
       const settle = () => {
         if (confirm.getAttribute("aria-invalid") !== "true" || confirm.dataset.mismatch !== "true") return;
         delete confirm.dataset.mismatch;
         confirm.removeAttribute("aria-invalid");
-        note.className = before.className;
-        note.textContent = before.text;
-        note.removeAttribute("role");
+        showNote(note, "");
       };
       password.addEventListener("input", settle);
       confirm.addEventListener("input", settle);
@@ -202,38 +208,28 @@
         event.preventDefault();
         confirm.dataset.mismatch = "true";
         confirm.setAttribute("aria-invalid", "true");
-        note.className = "err";
-        note.setAttribute("role", "alert");
-        note.textContent = MISMATCH;
+        showNote(note, words.passwordsDiffer);
         confirm.focus();
       });
     }
   }
-
-  const SOMETHING_WENT_WRONG = "Something went wrong. Try again.";
 
   // What the dialog is being used for now. `run` sends the request the owner is confirming. A
   // `plain` use asks for a yes alone, and turns to the password when the server wants one.
   let confirming = null;
 
   function showConfirmError(kind, waitSeconds) {
-    const { note, password, lede } = confirmParts();
+    const { dialog, note, password } = confirmParts();
     const passkeys = document.querySelector('[data-passkey="confirm"]');
     const messages = {
-      empty: "Enter your password.",
-      password: "That password isn’t right.",
-      locked:
-        "Too many attempts. Try again in " +
-        waitWords(waitSeconds) +
-        (passkeys && !passkeys.hidden ? ", or use a passkey." : "."),
-      other: SOMETHING_WENT_WRONG,
+      empty: words.enterPassword,
+      password: words.passwordNotRight,
+      locked: tooManyAttempts(waitSeconds, Boolean(passkeys && !passkeys.hidden)),
+      other: words.somethingWentWrong,
     };
     const message = messages[kind] ?? "";
-    if (confirming?.plain) {
-      lede.textContent = message || confirming.lede;
-      lede.classList.toggle("err", Boolean(message));
-      return;
-    }
+    dialog.querySelector("[data-confirm-problem]").textContent = confirming?.plain ? message : "";
+    if (confirming?.plain) return;
     showNote(note, message);
     if (kind === "password" || kind === "empty") {
       password.setAttribute("aria-invalid", "true");
@@ -242,21 +238,18 @@
     else password.removeAttribute("aria-describedby");
   }
 
-  /** A plain yes sends no password, so the field takes part only once the server asks for one. */
   function showPasswordField(shown) {
     const { fields, password } = confirmParts();
     fields.hidden = !shown;
     password.disabled = !shown;
   }
 
-  /** Turns a plain yes into a request for the password, and says where focus goes next. */
   function askForPassword(use) {
     const { dialog, password, lede } = confirmParts();
     use.plain = false;
     showConfirmError("none", 0);
     use.lede = use.passwordLede || use.lede;
     lede.textContent = use.lede;
-    lede.classList.remove("err");
     showPasswordField(true);
     return matchMedia("(pointer: fine)").matches ? password : titleOf(dialog);
   }
@@ -327,30 +320,25 @@
         signInAgain();
         return null;
       } else if (answer?.status === 429) {
-        showConfirmError("locked", answer.retryAfter || 60);
+        showConfirmError("locked", answer.retryAfter);
       } else showConfirmError("other", 0);
       return password;
     });
   }
 
-  /**
-   * Resolves true once the owner has confirmed, false if they gave up. The words default to
-   * the ones the page drew; `title` is a list of nodes, so a name can sit in `bdi`.
-   */
   function confirmItsYou(options = {}, from) {
     const { dialog, password, title, lede, submit } = confirmParts();
     const defaults = confirmDefaults.get(dialog);
     return new Promise((resolve) => {
-      const words = options.lede ?? defaults.lede;
+      const ledeWords = options.lede ?? defaults.lede;
       confirming = {
         run: options.run ?? null,
         plain: Boolean(options.plain),
-        lede: words,
+        lede: ledeWords,
         passwordLede: options.passwordLede ?? "",
       };
       title.replaceChildren(...(options.title ?? defaults.title));
-      lede.textContent = words;
-      lede.classList.remove("err");
+      lede.textContent = ledeWords;
       submit.textContent = options.button ?? defaults.button;
       submit.classList.toggle("danger", Boolean(options.danger));
       submit.classList.toggle("primary", !options.danger);
@@ -419,24 +407,16 @@
         return null;
       }
     })();
-    const failure = form.querySelector("[data-form-error]");
-    const done = form.querySelector("[data-form-done]");
-    if (done) done.hidden = true;
     if (response && response.ok) {
-      if (done) {
-        form.reset();
-        if (failure) failure.hidden = true;
-        done.hidden = false;
-      } else if (typeof answer?.url === "string") location.assign(answer.url);
+      if (typeof answer?.url === "string") location.assign(answer.url);
       else if (form.dataset.then) location.assign(form.dataset.then);
       else location.reload();
       return;
     }
+    const failure = form.querySelector("[data-form-error]");
     if (failure) {
       const message = answer?.error?.message;
-      failure.textContent =
-        typeof message === "string" ? message : failure.dataset.fallback;
-      failure.hidden = false;
+      say(failure, typeof message === "string" ? message : words.somethingWentWrong);
     }
   }
 
@@ -462,6 +442,18 @@
     else if (dialog) dialog.remove();
     watchPage();
     window.scrollTo(0, 0);
+    focusAfterPage();
+  }
+
+  // A page drawn in place has no load for a screen reader to announce, so focus goes to its first
+  // problem, which is read as it is reached, or else to its heading.
+  function focusAfterPage() {
+    const problem = [...document.querySelectorAll("main .err")].find((line) => line.textContent.trim());
+    const target = problem ?? document.querySelector("main h1");
+    if (!target) return;
+    problem?.removeAttribute("role");
+    target.tabIndex = -1;
+    target.focus();
   }
 
   function watchChanges() {
@@ -471,6 +463,8 @@
         if (event.defaultPrevented) return;
         event.preventDefault();
         const buttons = submitsOf(form);
+        // Emptied before the request, so a failure that repeats is a change a screen reader announces.
+        for (const line of form.querySelectorAll("[data-form-error]")) say(line, "");
         const sending = sendChange(form, event.submitter);
         setBusy(buttons, true);
         sending.finally(() => setBusy(buttons, false));
@@ -497,7 +491,6 @@
   const isCodeCharacter = (character) => /[A-Za-z0-9]/.test(character);
   const codeCharactersIn = (text) => [...text].filter(isCodeCharacter).length;
 
-  /** `text` up to its `room`th letter or digit. */
   function fitCode(text, room) {
     let kept = "";
     for (const character of text) {
@@ -510,7 +503,6 @@
     return kept;
   }
 
-  /** The offset in `text` just after its `count`th letter or digit. */
   function offsetAfterCodeCharacters(text, count) {
     if (count <= 0) return 0;
     let seen = 0;
@@ -679,7 +671,6 @@
       .replace(/=+$/, "");
   }
 
-  /** Asks for a passkey challenge, which the server keeps for one answer. */
   async function askForOptions(path) {
     try {
       const response = await fetch(path, {
@@ -698,7 +689,6 @@
     }
   }
 
-  /** Asks the browser for an assertion. Null if the person cancelled. */
   async function askForAssertion() {
     const asked = await askForOptions("/auth/passkeys/sign-in/options");
     if (!asked || asked.status !== 200) throw new Error("no options");
@@ -731,7 +721,6 @@
     };
   }
 
-  /** Asks the browser to make a passkey. Null if the person cancelled. */
   async function askForRegistration(options) {
     const publicKey = {
       ...options,
@@ -767,7 +756,6 @@
 
   const CANCELLED = Symbol("cancelled");
 
-  /** Sends a request again once the owner confirms an old sign-in. */
   async function withRecentSignIn(send, from) {
     const answer = await send();
     if (answer && confirmDialog() && (await isRecentSignInRefusal(answer.response))) {
@@ -877,7 +865,6 @@
     }
   }
 
-  /** The add dialog: a name, then the browser's own prompt, then the server keeps the passkey. */
   function watchAddDialog() {
     const sheet = document.getElementById("add-dialog");
     if (!bindOnce("add", sheet)) return;
@@ -901,7 +888,7 @@
           return;
         }
         if (!asked || asked.status !== 200) {
-          showNote(note, asked?.body?.error?.message ?? SOMETHING_WENT_WRONG, field);
+          showNote(note, asked?.body?.error?.message ?? words.somethingWentWrong, field);
           return;
         }
         const response = await askForRegistration(asked.body);
@@ -920,13 +907,13 @@
           signInAgain();
           return;
         }
-        showNote(note, answer?.body?.error?.message ?? SOMETHING_WENT_WRONG, field);
+        showNote(note, answer?.body?.error?.message ?? words.somethingWentWrong, field);
       } catch (error) {
         showNote(
           note,
           error.name === "InvalidStateError"
-            ? "This device already has a passkey here."
-            : SOMETHING_WENT_WRONG,
+            ? words.deviceHasPasskey
+            : words.somethingWentWrong,
           field,
         );
       } finally {
@@ -935,7 +922,6 @@
     });
   }
 
-  /** Sends a change to one passkey. Null when no answer came. */
   async function sendPasskey(method, id, body) {
     const response = await fetch("/owner/passkeys/" + id, {
       method,
@@ -950,16 +936,14 @@
     return response && { response, status: response.status };
   }
 
-  /** Shows a passkey's new name in its row, and in the label of the row's menu. */
   function showName(row, name) {
     row.dataset.name = name;
     row.querySelector(".name bdi").textContent = name;
     for (const labelled of row.querySelectorAll(".more, .menu")) {
-      labelled.setAttribute("aria-label", "More for " + name);
+      labelled.setAttribute("aria-label", row.dataset.moreLabel.replace("{name}", () => name));
     }
   }
 
-  /** The rename dialog is shared by every row; the row it is for is kept while it is open. */
   function watchRenameDialog() {
     const sheet = document.getElementById("rename-dialog");
     if (!bindOnce("rename", sheet)) return;
@@ -970,7 +954,7 @@
       event.preventDefault();
       const name = field.value.trim();
       if (!name) {
-        showNote(note, "Enter a name for the passkey.", field);
+        showNote(note, words.enterPasskeyName, field);
         field.focus();
         return;
       }
@@ -1003,7 +987,7 @@
           note,
           answer?.status === 400 && body?.error?.message
             ? body.error.message
-            : SOMETHING_WENT_WRONG,
+            : words.somethingWentWrong,
           field,
         );
       } finally {
@@ -1022,13 +1006,10 @@
     openModal(sheet, from, field);
   }
 
-  /**
-   * Removing asks for a yes first. The server refuses with an old sign-in, and the same dialog
-   * then asks for the password or a passkey, and sends the removal again.
-   */
-  async function removePasskey(row, from) {
+  async function removePasskey(row, from, item) {
     const name = document.createElement("bdi");
     name.textContent = row.dataset.name;
+    const [before, after] = item.dataset.confirmTitle.split("{name}");
     const id = row.dataset.passkeyRow;
     const run = async () => {
       const answer = await sendPasskey("DELETE", id);
@@ -1040,10 +1021,10 @@
     };
     const removed = await confirmItsYou(
       {
-        title: ["Remove ", name, "?"],
-        lede: "You can’t sign in with it again.",
-        passwordLede: "Enter your password to confirm it’s you.",
-        button: "Remove",
+        title: [before, name, after],
+        lede: item.dataset.confirmLede,
+        passwordLede: item.dataset.confirmPasswordLede,
+        button: item.dataset.confirmButton,
         danger: true,
         plain: true,
         run,
@@ -1065,6 +1046,17 @@
     menu.style.top = top + "px";
   }
 
+  // A row's menu item names its action in `data-menu-action`; a kind of row adds an action here.
+  const menuActions = {
+    "rename-passkey": (row, from) => openRename(row, from),
+    "remove-passkey": (row, from, item) => removePasskey(row, from, item),
+  };
+
+  document.addEventListener("menu-action", (event) => {
+    const { action, row, from, item } = event.detail;
+    void menuActions[action]?.(row, from, item);
+  });
+
   function watchMenus() {
     if (!("popover" in HTMLElement.prototype)) return;
     reveal(".more[data-js]", true);
@@ -1082,7 +1074,7 @@
         addEventListener("scroll", hide, { passive: true, signal: leave.signal });
         addEventListener("resize", () => placeMenu(menu, button), { signal: leave.signal });
         placeMenu(menu, button);
-        items[0].focus();
+        items[0]?.focus();
       });
       menu.addEventListener("keydown", (event) => {
         const at = items.indexOf(document.activeElement);
@@ -1095,20 +1087,23 @@
         if (event.key === "Tab") menu.hidePopover();
         if (to === undefined) return;
         event.preventDefault();
-        items[to].focus();
+        items[to]?.focus();
       });
-      menu.querySelector("[data-passkey-rename]").addEventListener("click", () => {
-        menu.hidePopover();
-        openRename(row, button);
-      });
-      menu.querySelector("[data-passkey-remove]").addEventListener("click", () => {
-        menu.hidePopover();
-        void removePasskey(row, button);
-      });
+      // Any item closes the menu and names its action, for the page that owns the row.
+      for (const item of items) {
+        item.addEventListener("click", () => {
+          menu.hidePopover();
+          item.dispatchEvent(
+            new CustomEvent("menu-action", {
+              bubbles: true,
+              detail: { action: item.dataset.menuAction, row, from: button, item },
+            }),
+          );
+        });
+      }
     }
   }
 
-  /** The password dialog: the new password is typed twice, and the page compares them. */
   function watchChangePassword() {
     const sheet = document.getElementById("change-dialog");
     const trigger = document.querySelector("[data-change-password]");
@@ -1132,17 +1127,17 @@
       event.preventDefault();
       clear();
       if (!current.value) {
-        showNote(currentNote, "Enter your current password.", current);
+        showNote(currentNote, words.enterCurrentPassword, current);
         current.focus();
         return;
       }
       if ([...next.value].length < 8) {
-        showNote(newNote, "Use at least 8 characters.", next, again);
+        showNote(newNote, words.passwordTooShort, next, again);
         next.focus();
         return;
       }
       if (next.value !== again.value) {
-        showNote(newNote, "The passwords don’t match.", next, again);
+        showNote(newNote, words.passwordsDiffer, next, again);
         again.focus();
         return;
       }
@@ -1161,21 +1156,20 @@
         if (status === 200) {
           form.reset();
           sheet.close();
-          reveal("[data-password-changed]", true);
+          for (const done of document.querySelectorAll("[data-password-changed]")) {
+            say(done, done.dataset.message);
+          }
         } else if (status === 401 && answer.field === "current_password") {
           lock(false);
           current.value = "";
-          showNote(currentNote, "That password isn’t right.", current);
+          showNote(currentNote, words.passwordNotRight, current);
           current.focus();
         } else if (status === 401) {
           signInAgain();
         } else if (status === 429) {
-          showNote(
-            newNote,
-            "Too many attempts. Try again in " + waitWords(answer.retryAfter || 60) + ".",
-          );
+          showNote(newNote, tooManyAttempts(answer.retryAfter, false));
         } else {
-          showNote(newNote, SOMETHING_WENT_WRONG);
+          showNote(newNote, words.somethingWentWrong);
         }
       } finally {
         lock(false);
@@ -1211,23 +1205,35 @@
     }
   }
 
-  // Everything a page needs, run on the first page and again on each page swapped in.
+  // Everything a page needs, run on the first page and again on each page swapped in. A part that
+  // throws is reported and the rest still run.
   function watchPage() {
-    watchChoices();
-    watchChoose();
-    watchChanges();
-    watchRepeatedPasswords();
-    watchForms();
-    watchFocusBack();
-    watchDialog();
-    reveal("[data-js]:not(.more)", true);
-    watchPasskeys();
-    watchMenus();
-    watchAddDialog();
-    watchRenameDialog();
-    watchChangePassword();
-    watchCodes();
-    focusFirstField();
+    const parts = [
+      watchChoices,
+      watchChoose,
+      watchChanges,
+      watchRepeatedPasswords,
+      watchForms,
+      watchFocusBack,
+      watchDialog,
+      () => reveal("[data-js]:not(.more)", true),
+      watchPasskeys,
+      watchMenus,
+      watchAddDialog,
+      watchRenameDialog,
+      watchChangePassword,
+      watchCodes,
+      focusFirstField,
+    ];
+    for (const part of parts) {
+      try {
+        part();
+      } catch (fault) {
+        setTimeout(() => {
+          throw fault;
+        });
+      }
+    }
   }
 
   exchangeHandoff();

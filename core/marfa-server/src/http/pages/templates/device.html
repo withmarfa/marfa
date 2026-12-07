@@ -1,5 +1,5 @@
 {% import "partials/parts.html" as parts %}{% call parts::head("Enter the code", "Type the code your device shows.") %}{% endcall %}
-<form method="post" action="/auth/device">
+<form method="post" action="/auth/device" novalidate>
 {% call parts::code_field("user_code", "user_code", "Code", value=view.user_code.as_str(), invalid=invalid_code, note="code-note", hint="A code lasts 10 minutes.", problem=problem_message.as_deref().unwrap_or_default()) %}{% endcall %}
 {% call parts::actions() %}<button type="submit" class="btn primary">Continue</button>{% endcall %}
 </form>

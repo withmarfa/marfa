@@ -205,12 +205,12 @@ describe("owner passkeys", () => {
       [firstId, "First"],
       [secondId, "Second"],
     ] as const) {
-      const opens = `data-passkey-row="${id}" data-name="${name}">`;
+      const opens = `data-passkey-row="${id}" data-name="${name}" data-more-label="More for {name}">`;
       expect(html).toContain(opens);
       const row = html.split(opens)[1]!.split("</li>")[0]!;
       expect(row).toContain(`aria-label="More for ${name}"`);
-      expect(row).toContain("data-passkey-rename");
-      expect(row).toContain("data-passkey-remove");
+      expect(row).toContain(`data-menu-action="rename-passkey"`);
+      expect(row).toContain(`data-menu-action="remove-passkey"`);
     }
     const signed = await signIn(first, 1);
     expect(signed.status).toBe(200);

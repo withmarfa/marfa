@@ -1,7 +1,7 @@
 use askama::Template;
 
-use super::words;
 use super::{Needs, Page, document, render_body};
+use super::{messages, words};
 use crate::app::access::{Level, Permission};
 use crate::app::oauth::offer::{
     Admin, AdminLevel, Choice, LevelRow, Offer, Post, Reach, choose_types, powers_at, types_field,
@@ -48,8 +48,19 @@ struct Row {
 }
 
 impl Row {
-    fn described_by(&self) -> &str {
-        self.ident.as_ref().map_or("", |ident| ident.id.as_str())
+    fn line_id(&self, index: usize) -> String {
+        format!("{}-line-{index}", self.id)
+    }
+
+    fn now_id(&self) -> String {
+        format!("{}-now", self.id)
+    }
+
+    fn described_by(&self) -> String {
+        let lines = (0..self.lines.len()).map(|index| self.line_id(index));
+        let ident = self.ident.iter().map(|ident| ident.id.clone());
+        let now = self.now.iter().map(|_| self.now_id());
+        lines.chain(ident).chain(now).collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -79,8 +90,7 @@ impl PowerRow {
 }
 
 struct AdminRow {
-    title: &'static str,
-    options: Vec<Pick>,
+    level: Row,
     powers: Vec<PowerRow>,
     /// Without scripts every power row shows, and counts only under Custom.
     counts: String,
@@ -254,16 +264,23 @@ fn admin_row(admin: &Admin, again: Option<&Post>) -> AdminRow {
         ordered.len().to_string()
     };
     AdminRow {
-        title: words::ADMIN_TITLE,
-        options: admin
-            .levels
-            .iter()
-            .map(|one| Pick {
-                value: one.word().to_string(),
-                word: words::admin_level(*one),
-                selected: Some(*one) == level,
-            })
-            .collect(),
+        level: Row {
+            id: "admin-level".into(),
+            field: "admin".into(),
+            title: words::ADMIN_TITLE.into(),
+            lines: Vec::new(),
+            ident: None,
+            now: None,
+            options: admin
+                .levels
+                .iter()
+                .map(|one| Pick {
+                    value: one.word().to_string(),
+                    word: words::admin_level(*one),
+                    selected: Some(*one) == level,
+                })
+                .collect(),
+        },
         counts: words::counts_when(words::ADMIN_TITLE, words::admin_level(AdminLevel::Custom)),
         read_only,
         asked,
@@ -344,16 +361,19 @@ struct ConsentBody<'a> {
     action: &'static str,
     link_field: &'static str,
     link_value: &'a str,
-    device: bool,
-    more_access: bool,
+    heading: &'static str,
+    heading_name: &'a str,
+    heading_after: &'static str,
     app_bracket: String,
     app_line: Option<String>,
     vendors_line: Option<String>,
     holders_line: &'static str,
     holders: Vec<HolderRow>,
-    also_wants: bool,
-    also_wants_heading: &'static str,
+    glance_heading: &'static str,
     allowed_heading: &'static str,
+    access_changed: &'static str,
+    allow: &'static str,
+    dont_allow: &'static str,
     glance: Vec<Glance>,
     held: Vec<Glance>,
     data: Vec<DataRow>,
@@ -465,25 +485,23 @@ pub fn consent(view: &Consent) -> Result<Page> {
             }
         });
     let choices = offer.asks_new && (!data.is_empty() || !profile.is_empty() || admin.is_some());
-    let title_text = match &view.answering {
-        Answering::Device(_) => "Allow this device?".to_string(),
-        Answering::Authorization(_) => format!(
-            "Allow {}{}?",
-            offer.app.name,
-            if offer.returning && offer.asks_new {
-                " more access"
-            } else {
-                ""
-            }
-        ),
+    let device = matches!(view.answering, Answering::Device(_));
+    let (heading, heading_name, heading_after) = if device {
+        ("Allow this device?", "", "")
+    } else if offer.returning && offer.asks_new {
+        ("Allow ", offer.app.name.as_str(), " more access?")
+    } else {
+        ("Allow ", offer.app.name.as_str(), "?")
     };
+    let title_text = format!("{heading}{heading_name}{heading_after}");
     let body = render_body(&ConsentBody {
         view,
         action,
         link_field,
         link_value,
-        device: matches!(view.answering, Answering::Device(_)),
-        more_access: offer.returning && offer.asks_new,
+        heading,
+        heading_name,
+        heading_after,
         app_bracket: words::app_bracket(&offer.app),
         app_line: words::app_line(&offer.app),
         vendors_line: words::vendors_line(&offer.reach.vendors),
@@ -497,9 +515,15 @@ pub fn consent(view: &Consent) -> Result<Page> {
                 place: words::holder_place(holder),
             })
             .collect(),
-        also_wants: offer.returning && offer.asks_new,
-        also_wants_heading: words::ALSO_WANTS,
+        glance_heading: if offer.returning && offer.asks_new {
+            words::ALSO_WANTS
+        } else {
+            ""
+        },
         allowed_heading: words::ALREADY_ALLOWED,
+        access_changed: messages::ACCESS_CHANGED,
+        allow: words::ALLOW,
+        dont_allow: words::DONT_ALLOW,
         glance: if offer.asks_new {
             glance(offer)
         } else {

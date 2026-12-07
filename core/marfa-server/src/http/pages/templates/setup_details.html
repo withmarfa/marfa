@@ -1,12 +1,12 @@
 {% import "partials/parts.html" as parts %}{% call parts::head("Create your account") %}{% endcall %}
-<form id="owner-form" method="post" action="/setup/claim">
+<form id="owner-form" method="post" action="/setup/claim" novalidate>
 <input type="hidden" name="return_to" value="{{ view.return_to }}">
 <div class="fields">
 {% call parts::group(title="Profile", note="profile-note", hint="You sign in with your username.", problem=profile_problem.unwrap_or_default()) %}
 {% call parts::field("name", "Name (optional)", name="name", value=view.name.as_str(), autocomplete="name", required=false, invalid=view.errors.name.is_some(), note="profile-note", dir="auto") %}{% endcall %}
 {% call parts::field("username", "Username", name="username", value=view.username.as_str(), autocomplete="username", capitalize="none", invalid=view.errors.username.is_some(), note="profile-note") %}{% endcall %}
 {% endcall %}
-{% call parts::group(title="Password", note="password-note", hint="At least 8 characters.", problem=view.errors.password.as_deref().unwrap_or_default()) %}
+{% call parts::group(title="Password", note="password-note", hint="At least 8 characters.", problem=view.errors.password.as_deref().unwrap_or_default(), live=true) %}
 {% call parts::field("password", "Password", name="password", kind="password", autocomplete="new-password", invalid=view.errors.password.is_some(), note="password-note") %}{% endcall %}
 {% call parts::field("confirm-password", "Confirm password", name="confirm_password", kind="password", autocomplete="new-password", invalid=view.errors.password.is_some(), note="password-note") %}{% endcall %}
 {% endcall %}
