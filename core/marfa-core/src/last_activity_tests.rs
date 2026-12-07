@@ -261,3 +261,35 @@ fn an_item_event_carries_the_servers_last_activity_at_into_the_copy() {
     let item = copy.core.get("n1").unwrap().unwrap();
     assert_eq!((item.version, item.last_activity_at), (2, later));
 }
+
+#[test]
+fn an_item_event_keeps_the_time_of_a_row_write_still_waiting() {
+    let copy = holding();
+    let written = copy
+        .core
+        .write_rows(
+            "n1",
+            STEPS,
+            &[json!({"op": "patch", "id": row_id(1), "values": {"a": "mine"}})],
+        )
+        .unwrap();
+    let mut payload: Value =
+        serde_json::from_str(&scripted::item_payload("item.updated", "n1", LEDGER, 2)).unwrap();
+    payload["item"]["last_activity_at"] = "2026-01-02T00:00:00.000Z".into();
+    payload["listed"] = true.into();
+    copy.server.on(
+        "/events",
+        vec![stream_of(
+            "10",
+            vec![scripted::event("11", "item.updated", &payload.to_string())],
+            "11",
+        )],
+    );
+    copy.core.catch_up().unwrap();
+    let item = copy.core.get("n1").unwrap().unwrap();
+    assert_eq!(
+        (item.version, item.last_activity_at),
+        (2, written.queued_at),
+        "the server's item, laid again, dropped the time of a row write it has not answered"
+    );
+}
