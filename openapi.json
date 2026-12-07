@@ -19580,13 +19580,6 @@
           "minimum": 0
         }
       },
-      "X-Marfa-Event-Log-Retention-Days": {
-        "description": "How many days an event stays in the log at least, which is how far back a stream can resume: the instance's `event_log_retention_days`. At `0`, events don't expire by age.",
-        "schema": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
       "X-Marfa-Reach": {
         "description": "The matching opaque reach, supplied only after a conditional copy read and its snapshot have completed. Successful conditional reads and snapshot-attributed resource refusals carry it with Cache-Control: no-store. Ordinary reads and write receipts carry none.",
         "schema": {
@@ -57156,9 +57149,6 @@
               },
               "X-Request-ID": {
                 "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Marfa-Event-Log-Retention-Days": {
-                "$ref": "#/components/headers/X-Marfa-Event-Log-Retention-Days"
               }
             }
           },

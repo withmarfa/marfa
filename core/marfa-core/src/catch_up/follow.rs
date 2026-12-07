@@ -12,8 +12,8 @@ use marfa_rules::wire::WireCatalog;
 use super::beneath::{SETTLE_EVERY, may_owe, settle_beneath};
 use super::take::{Unexplained, pinned_row, take, unexplained};
 use super::{
-    Change, ChangeEvent, FollowReport, Opened, Pace, Pending, STREAM_HARD_BOUND, Slice, adopt,
-    diverged, heard_log_days, mark_synced_if_same, open, pass_withheld, start,
+    Change, ChangeEvent, FollowReport, Pace, Pending, STREAM_HARD_BOUND, Slice, adopt, diverged,
+    mark_synced_if_same, open, pass_withheld, start,
 };
 use crate::error::CoreError;
 use crate::http::Http;
@@ -133,7 +133,7 @@ pub(super) fn follow_paced(
             let Some(reached) = reach(&http, &opening.from(), stop) else {
                 break;
             };
-            let (fetched, Opened { frames, log_days }) = match reached {
+            let (fetched, frames) = match reached {
                 Ok(reached) => reached,
                 Err(error) if error.is_environmental() => {
                     report.failed_opens += 1;
@@ -175,9 +175,6 @@ pub(super) fn follow_paced(
                 });
             }
             let catalog = catalog?;
-            crate::busy::retrying(&core.conn, stop, || {
-                heard_log_days(core, &context, log_days)
-            })?;
             let opened = (pace.clock)();
             let ended = read_stream(
                 core,
@@ -774,7 +771,7 @@ fn mark_synced_while_live(
     Ok(())
 }
 
-type Reached = Result<(WireCatalog, Opened)>;
+type Reached = Result<(WireCatalog, Receiver<io::Result<Frame>>)>;
 
 fn reach(http: &Http, cursor: &str, stop: &AtomicBool) -> Option<Reached> {
     if stop.load(Ordering::Relaxed) {
