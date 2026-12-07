@@ -235,9 +235,20 @@ describe("pausing and running a connector", () => {
     const none = await owner.getConnectorControl(`bare-${part}`);
     expect(none.status).toBe(404);
     expect(none.error?.error.code).toBe("plugin_connector_not_found");
-    const noPause = await owner.controlConnector(`bare-${part}`, "pause");
-    expect(noPause.status).toBe(404);
-    expect(noPause.error?.error.code).toBe("plugin_connector_not_found");
+    for (const act of ["pause", "resume", "run"] as const) {
+      const answer = await owner.controlConnector(`bare-${part}`, act);
+      expect(answer.status, act).toBe(404);
+      expect(answer.error?.error.code).toBe("plugin_connector_not_found");
+    }
+    const noPreview = await owner.requestMappingPreview(`bare-${part}`, {});
+    expect(noPreview.status).toBe(404);
+    expect(noPreview.error?.error.code).toBe("plugin_connector_not_found");
+    const listed = await owner.listMappingPreviews(`bare-${part}`);
+    expect(listed.status).toBe(404);
+    expect(listed.error?.error.code).toBe("plugin_connector_not_found");
+    const missingPreview = await owner.getMappingPreview(`bare-${part}`, fresh());
+    expect(missingPreview.status).toBe(404);
+    expect(missingPreview.error?.error.code).toBe("plugin_connector_not_found");
   });
 
   it("clears a run request only when the connector's run report names it", async () => {

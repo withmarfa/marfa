@@ -145,10 +145,20 @@ describe("reading a mapping", () => {
     const none = await owner.getConnectorMapping(`bare-${part}`);
     expect(none.status).toBe(404);
     expect(none.error?.error.code).toBe("plugin_connector_not_found");
+    const noSave = await owner.saveConnectorMapping(`bare-${part}`, {
+      version: 0,
+      kinds: {},
+    });
+    expect(noSave.error?.error.code).toBe("plugin_connector_not_found");
     const noRewrite = await owner.rewriteConnectorItems(`bare-${part}`, {
       dry_run: true,
     });
     expect(noRewrite.error?.error.code).toBe("plugin_connector_not_found");
+    const noDone = await owner.finishConnectorRewrite(`bare-${part}`, {
+      number: 1,
+    });
+    expect(noDone.status).toBe(403);
+    expect(noDone.error?.error.code).toBe("forbidden");
   });
 });
 

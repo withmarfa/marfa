@@ -1402,7 +1402,7 @@ If a caller that neither holds `connectors.manage` nor is the plugin's connector
 
 ### `plugins/mapping-not-found`
 
-If a caller holding `connectors.manage` sends a request under `/plugins/{name}/connector/` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin whose bundle holds no `connector` object naming a `source` and `kinds` as this section describes, `404 plugin_connector_not_found`.
+If a caller holding `connectors.manage` sends `GET` or `PUT` to `/plugins/{name}/connector/mapping`, or `POST` to `/plugins/{name}/connector/mapping/rewrite`, for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin whose bundle holds no `connector` object naming a `source` and `kinds` as this section describes, `404 plugin_connector_not_found`.
 
 **Reason:** a stored `connector` object that does not read is no connector to map.
 
@@ -1964,7 +1964,7 @@ If `POST /plugins/{name}/connector/mapping/rewrite/done` sends a body that does 
 
 If a caller other than the plugin's connector key or local authority sends `POST /plugins/{name}/connector/mapping/rewrite/done`, then the server MUST answer `403 forbidden` and keep the request.
 
-**Tests:** `compliance/connector-mapping.test.ts › stores each rewrite request under its own number, which the connector clears one at a time, and refuses another key clearing one`.
+**Tests:** `compliance/connector-mapping.test.ts › stores each rewrite request under its own number, which the connector clears one at a time, and refuses another key clearing one`, `› answers 404 plugin_not_found for a plugin not installed and 404 plugin_connector_not_found for one with no connector`.
 
 ## Pausing and running a connector
 
@@ -1987,6 +1987,12 @@ If a caller that neither holds `connectors.manage` nor is the plugin's connector
 ### `plugins/control-not-found`
 
 If a caller holding `connectors.manage` sends `GET /plugins/{name}/connector` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.
+
+### `plugins/control-act-not-found`
+
+If a caller holding `connectors.manage` sends `POST` to `/plugins/{name}/connector/pause`, `/resume`, `/run` or `/previews`, or `GET` to `/plugins/{name}/connector/previews` or `/plugins/{name}/connector/previews/{id}`, for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, then the server MUST answer `404 plugin_connector_not_found`.
 
 **Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.
 
