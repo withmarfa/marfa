@@ -12,7 +12,7 @@ use marfa_transfer::{
 use serde_json::{Map, Value, json};
 
 use super::store;
-use super::{Ask, File, IDLE_MINUTES, LISTED, MINUTE_MS, Place};
+use super::{Ask, File, IDLE_MINUTES, Job, LISTED, MINUTE_MS, Place};
 use crate::app::App;
 use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
@@ -28,7 +28,7 @@ const RETRY: Duration = Duration::from_millis(250);
 const SLICE: Duration = Duration::from_millis(100);
 const MOST_RATE_WAITS: u32 = 5;
 const LONGEST_RATE_WAIT_SECS: u64 = 60;
-const READ_FAILED: &str = "transfer_failed";
+pub(super) const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
 const SERVER_STOPPED: &str = "The server stopped while this transfer was running. What was saved before then stands, and the rest was not sent.";
 const PROGRESS_NOT_SAVED: &str = "This transfer's progress could not be saved before a write, so that write and the rest were not sent. What was saved before then stands.";
@@ -46,20 +46,20 @@ pub(super) struct Unsaved {
 }
 
 /// How a transfer ended, as the transfer's `error` and the log say.
-struct Failure {
-    code: String,
-    message: String,
+pub(super) struct Failure {
+    pub(super) code: String,
+    pub(super) message: String,
 }
 
 impl Failure {
-    fn new(code: &str, message: impl Into<String>) -> Failure {
+    pub(super) fn new(code: &str, message: impl Into<String>) -> Failure {
         Failure {
             code: code.into(),
             message: message.into(),
         }
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         json!({ "code": self.code, "message": self.message })
     }
 }
@@ -68,7 +68,7 @@ fn revoked() -> Failure {
     Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES)
 }
 
-enum Ran {
+pub(super) enum Ran {
     Done,
     Stopped,
 }
@@ -187,7 +187,7 @@ async fn run(app: &Arc<App>) {
 }
 
 /// A write the writer could not take in time is tried again.
-async fn patiently<T, F, W>(app: &App, mut attempt: F) -> Result<T>
+pub(super) async fn patiently<T, F, W>(app: &App, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> W,
     W: std::future::Future<Output = Result<T>>,
@@ -298,14 +298,14 @@ async fn caller_of(
 }
 
 /// What a transfer sends goes out as the credential that started it, found again for each request.
-struct Acting<'a> {
-    app: &'a App,
-    door: &'a dyn super::Door,
-    held: &'a store::Transfer,
+pub(super) struct Acting<'a> {
+    pub(super) app: &'a App,
+    pub(super) door: &'a dyn super::Door,
+    pub(super) held: &'a store::Transfer,
 }
 
 impl Acting<'_> {
-    async fn caller(&self) -> std::result::Result<Caller, Failure> {
+    pub(super) async fn caller(&self) -> std::result::Result<Caller, Failure> {
         caller_of(self.app, self.held).await?.ok_or_else(revoked)
     }
 
@@ -325,9 +325,13 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
         door: &*door,
         held,
     };
+    let ask = match &held.job {
+        Job::Import(ask) => ask,
+        Job::Export(pull) => return super::export::run(app, &acting, pull).await,
+    };
     let mut machine = match machine {
         Some(machine) => machine,
-        None => match read_and_preview(app, &acting, held).await {
+        None => match read_and_preview(app, &acting, held, ask).await {
             Ok(Some(machine)) => machine,
             Ok(None) => return Ran::Done,
             Err(failure) => {
@@ -345,9 +349,9 @@ async fn read_and_preview(
     app: &Arc<App>,
     acting: &Acting<'_>,
     held: &store::Transfer,
+    ask: &Ask,
 ) -> std::result::Result<Option<Machine>, Failure> {
     let id = held.id.as_str();
-    let ask = &held.ask;
     let bytes = file_bytes(app, &acting.caller().await?, ask).await?;
     let format = Format::from_name(&ask.format).ok_or_else(|| {
         Failure::new(
@@ -551,7 +555,7 @@ async fn feed(machine: Machine, answer: Answer) -> std::result::Result<(Machine,
     .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))
 }
 
-fn get(path: String, query: Vec<(String, String)>) -> Request {
+pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
     Request {
         method: Method::Get,
         path,
@@ -562,7 +566,10 @@ fn get(path: String, query: Vec<(String, String)>) -> Request {
     }
 }
 
-async fn read_json(acting: &Acting<'_>, request: Request) -> std::result::Result<Value, Failure> {
+pub(super) async fn read_json(
+    acting: &Acting<'_>,
+    request: Request,
+) -> std::result::Result<Value, Failure> {
     let mut waited = 0;
     loop {
         let answer = acting.send(&request).await?;
@@ -619,7 +626,10 @@ async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value
     })
 }
 
-async fn definition(acting: &Acting<'_>, type_id: &str) -> std::result::Result<Value, Failure> {
+pub(super) async fn definition(
+    acting: &Acting<'_>,
+    type_id: &str,
+) -> std::result::Result<Value, Failure> {
     read_json(acting, get(format!("/types/{type_id}"), Vec::new())).await
 }
 
@@ -736,7 +746,7 @@ async fn save(app: &App, id: &str, sent: i64, report: &Value, before_write: bool
     .await
 }
 
-async fn end(
+pub(super) async fn end(
     app: &App,
     id: &str,
     phase: &'static str,
@@ -786,7 +796,12 @@ async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
     }
 }
 
-async fn finish_failed(app: &App, id: &str, failure: &Failure, machine: Option<Machine>) {
+pub(super) async fn finish_failed(
+    app: &App,
+    id: &str,
+    failure: &Failure,
+    machine: Option<Machine>,
+) {
     let report = machine.map(|mut machine| {
         let report = machine.interrupt_unsent(failure.message.clone());
         report_json(&report, true, Some(LISTED))
@@ -798,7 +813,7 @@ fn is_write(request: &Request) -> bool {
     !request.reads()
 }
 
-enum Cut {
+pub(super) enum Cut {
     Canceled,
     Stopping,
 }
@@ -815,7 +830,7 @@ async fn wait_out(app: &App, id: &str, seconds: u64) -> Option<Cut> {
 }
 
 /// A cancel is read from the transfer's own row, which is where a cancel is recorded.
-async fn cut(app: &App, id: &str) -> Option<Cut> {
+pub(super) async fn cut(app: &App, id: &str) -> Option<Cut> {
     let asked = app
         .db
         .read({

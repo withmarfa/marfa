@@ -71,6 +71,7 @@ codes! {
     BlobNotFound = "blob_not_found", 404;
     BulkJobNotFound = "bulk_job_not_found", 404;
     TransferNotFound = "transfer_not_found", 404;
+    TransferFileNotFound = "transfer_file_not_found", 404;
     ConnectorHostNotFound = "connector_host_not_found", 404;
     ConnectorLinkNotFound = "connector_link_not_found", 404;
     ConnectorNotFound = "connector_not_found", 404;

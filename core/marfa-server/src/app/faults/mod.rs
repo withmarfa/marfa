@@ -36,6 +36,7 @@ macro_rules! point_list {
         HOLD_JOB_FINISHING = Hold "bulk-job:finishing" None;
         HOLD_TRANSFER_CLAIMED = Hold "transfer:claimed" None;
         HOLD_TRANSFER_BETWEEN_WRITES = Hold "transfer:between-writes" Nth;
+        HOLD_TRANSFER_BETWEEN_PAGES = Hold "transfer:between-pages" Nth;
         FAIL_TRANSFER_PROGRESS = Fail "transfer:progress" Nth;
         FAIL_TRANSFER_END = Fail "transfer:end" Nth;
         HOLD_UPDATE_START = Hold "update-start" None;

@@ -1,5 +1,5 @@
--- A spreadsheet import the server runs: what was asked, how far it went and what it reported.
--- The file's blob is held by `blob_hash` while the transfer is open.
+-- A spreadsheet import or export the server runs: what was asked, how far it went and what it reported.
+-- `blob_hash` holds an import's file while the transfer is open, and a completed export's file while the transfer is kept.
 CREATE TABLE IF NOT EXISTS transfers (
     id TEXT PRIMARY KEY NOT NULL,
     -- Who started it: a key or an app grant, the credentials the item API accepts.
