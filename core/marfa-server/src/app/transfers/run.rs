@@ -750,7 +750,6 @@ async fn end(
     end_sent(app, id, phase, report, error, None).await;
 }
 
-/// Ends a transfer, setting how many writes it sent when one marked in flight was not.
 async fn end_sent(
     app: &App,
     id: &str,
@@ -858,8 +857,8 @@ enum Cleared {
     Cut(Cut),
 }
 
-/// The cancel flag and the credential, read on the writer after the progress save, so a cancel or
-/// a revocation that was queued behind that save is seen before the write is sent.
+// Read on the writer, not a reader: a cancel or a revocation queued behind the progress save
+// commits before this runs, so it is seen before the write is sent.
 async fn cleared(app: &App, held: &store::Transfer) -> std::result::Result<Cleared, Failure> {
     if app.transfers.stopping() {
         return Ok(Cleared::Cut(Cut::Stopping));

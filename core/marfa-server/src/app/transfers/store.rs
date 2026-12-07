@@ -277,7 +277,6 @@ pub fn mark_in_flight(
     Ok(marked > 0)
 }
 
-/// Sets how many writes a transfer sent, when one marked in flight was not sent after all.
 pub fn unsent(tx: &Transaction<'_>, id: &str, sent: i64) -> Result<()> {
     tx.execute(
         "UPDATE transfers SET sent = ?2 WHERE id = ?1",

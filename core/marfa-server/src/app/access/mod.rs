@@ -251,6 +251,16 @@ pub enum Caller {
     Server,
 }
 
+fn live_app(tx: &Transaction<'_>, token_id: &str, at: &str) -> Result<Option<Caller>> {
+    Ok(match oauth::live_by_id(tx, token_id, at)? {
+        Some(Caller::App { mut key, grant }) => {
+            key.standing = config::standing(tx, None)?;
+            Some(Caller::App { key, grant })
+        }
+        _ => None,
+    })
+}
+
 impl Caller {
     pub fn local() -> Caller {
         Caller::Local(Standing::default())
@@ -280,20 +290,7 @@ impl Caller {
             Caller::App { key, .. } => live_app(tx, &key.id, at)?.ok_or_else(unauthorized),
         }
     }
-}
 
-/// An app's access token as a request presenting it is served: its own scopes, None once it is gone.
-fn live_app(tx: &Transaction<'_>, token_id: &str, at: &str) -> Result<Option<Caller>> {
-    Ok(match oauth::live_by_id(tx, token_id, at)? {
-        Some(Caller::App { mut key, grant }) => {
-            key.standing = config::standing(tx, None)?;
-            Some(Caller::App { key, grant })
-        }
-        _ => None,
-    })
-}
-
-impl Caller {
     pub fn is_local(&self) -> bool {
         matches!(self, Caller::Local(_))
     }

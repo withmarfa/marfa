@@ -26,8 +26,7 @@ impl Caller {
     }
 }
 
-/// The holder as a request presenting its credential would be: None once a key is revoked or
-/// expired, or an access token is revoked, expired or its grant withdrawn.
+/// None once the credential has ended: a key or an access token revoked or expired, or the token's grant withdrawn.
 pub fn standing_transfer_holder(
     tx: &Transaction<'_>,
     holder: &Holder,
