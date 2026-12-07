@@ -19,6 +19,7 @@ use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
     FAIL_TRANSFER_END, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
+    HOLD_TRANSFER_PROGRESS,
 };
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
@@ -43,6 +44,7 @@ pub(super) struct Unsaved {
     phase: &'static str,
     report: Option<Value>,
     error: Option<Value>,
+    sent: Option<i64>,
 }
 
 /// How a transfer ended, as the transfer's `error` and the log say.
@@ -724,10 +726,12 @@ async fn save(app: &App, id: &str, sent: i64, report: &Value, before_write: bool
     }
     let (id, report, at) = (id.to_string(), report.clone(), app.clock.stamp());
     patiently(app, || {
-        let (id, report, at) = (id.clone(), report.clone(), at.clone());
+        let (id, report, at, faults) = (id.clone(), report.clone(), at.clone(), app.faults.clone());
         app.db.write(Write::own(), move |tx| {
             if before_write {
-                store::mark_in_flight(tx, &id, sent, &report, &at)
+                let marked = store::mark_in_flight(tx, &id, sent, &report, &at)?;
+                faults.hold_writing(HOLD_TRANSFER_PROGRESS);
+                Ok(marked)
             } else {
                 store::progress(tx, &id, sent, &report, &at).map(|()| true)
             }
@@ -743,11 +747,24 @@ async fn end(
     report: Option<Value>,
     error: Option<Value>,
 ) {
+    end_sent(app, id, phase, report, error, None).await;
+}
+
+/// Ends a transfer, setting how many writes it sent when one marked in flight was not.
+async fn end_sent(
+    app: &App,
+    id: &str,
+    phase: &'static str,
+    report: Option<Value>,
+    error: Option<Value>,
+    sent: Option<i64>,
+) {
     let unsaved = Unsaved {
         id: id.to_string(),
         phase,
         report,
         error,
+        sent,
     };
     if !save_end(app, &unsaved).await {
         app.transfers.keep_unsaved(unsaved);
@@ -766,8 +783,11 @@ async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
                 unsaved.error.clone(),
                 app.clock.stamp(),
             );
-            let phase = unsaved.phase;
+            let (phase, sent) = (unsaved.phase, unsaved.sent);
             app.db.write(Write::own(), move |tx| {
+                if let Some(sent) = sent {
+                    store::unsent(tx, &id, sent)?;
+                }
                 store::end(tx, &id, phase, &at, report.as_ref(), error.as_ref())
             })
         })
@@ -833,6 +853,40 @@ async fn cut(app: &App, id: &str) -> Option<Cut> {
     }
 }
 
+enum Cleared {
+    Live(Caller),
+    Cut(Cut),
+}
+
+/// The cancel flag and the credential, read on the writer after the progress save, so a cancel or
+/// a revocation that was queued behind that save is seen before the write is sent.
+async fn cleared(app: &App, held: &store::Transfer) -> std::result::Result<Cleared, Failure> {
+    if app.transfers.stopping() {
+        return Ok(Cleared::Cut(Cut::Stopping));
+    }
+    let checked = patiently(app, || {
+        let (id, holder, at) = (held.id.clone(), held.holder.clone(), app.clock.stamp());
+        app.db.write(Write::own(), move |tx| {
+            if store::cancel_asked(tx, &id)? {
+                return Ok(None);
+            }
+            Ok(Some(standing_transfer_holder(tx, &holder, &at)?))
+        })
+    })
+    .await
+    .map_err(|_| {
+        Failure::new(
+            READ_FAILED,
+            "The credential of this transfer could not be checked.",
+        )
+    })?;
+    match checked {
+        None => Ok(Cleared::Cut(Cut::Canceled)),
+        Some(Some(caller)) => Ok(Cleared::Live(caller)),
+        Some(None) => Err(revoked()),
+    }
+}
+
 fn refused_access(answer: &Answer) -> bool {
     matches!(
         answer,
@@ -868,34 +922,41 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
             app.faults.hold(HOLD_TRANSFER_BETWEEN_WRITES, None).await;
         }
         if let Some(cut) = cut(app, id).await {
-            return stopped_by(app, id, machine, cut).await;
+            return stopped_by(app, id, machine, cut, None).await;
         }
         if request.delay_secs > 0
             && let Some(cut) = wait_out(app, id, request.delay_secs).await
         {
-            return stopped_by(app, id, machine, cut).await;
+            return stopped_by(app, id, machine, cut, None).await;
         }
-        let caller = match acting.caller().await {
-            Ok(current) => current,
-            Err(failure) => return stopped_unsent(app, id, machine, &failure).await,
-        };
         let writing = is_write(&request);
-        if writing {
+        let caller = if writing {
             sent += 1;
             let marked = report_json(&machine.progress(), true, Some(LISTED));
             match save(app, id, sent, &marked, true).await {
                 Ok(true) => {}
-                Ok(false) => return stopped_by(app, id, machine, Cut::Canceled).await,
+                Ok(false) => return stopped_by(app, id, machine, Cut::Canceled, None).await,
                 Err(refusal) => {
                     tracing::error!(
                         code = refusal.code.wire(),
                         "A transfer's progress could not be saved before a write"
                     );
                     let failure = Failure::new("progress_not_saved", PROGRESS_NOT_SAVED);
-                    return stopped_unsent(app, id, machine, &failure).await;
+                    return stopped_unsent(app, id, machine, &failure, None).await;
                 }
             }
-        }
+            let unsent = Some(sent - 1);
+            match cleared(app, acting.held).await {
+                Ok(Cleared::Live(caller)) => caller,
+                Ok(Cleared::Cut(cut)) => return stopped_by(app, id, machine, cut, unsent).await,
+                Err(failure) => return stopped_unsent(app, id, machine, &failure, unsent).await,
+            }
+        } else {
+            match acting.caller().await {
+                Ok(current) => current,
+                Err(failure) => return stopped_unsent(app, id, machine, &failure, None).await,
+            }
+        };
         let answer = acting.door.send(caller, &request).await;
         let refused = refused_access(&answer);
         let (next, stepped) = match feed(machine, answer).await {
@@ -928,26 +989,38 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
 }
 
 /// The transfer ends with its next request unsent, and the report says why.
-async fn stopped_unsent(app: &Arc<App>, id: &str, mut machine: Machine, failure: &Failure) -> Ran {
+async fn stopped_unsent(
+    app: &Arc<App>,
+    id: &str,
+    mut machine: Machine,
+    failure: &Failure,
+    sent: Option<i64>,
+) -> Ran {
     let report = machine.interrupt_unsent(failure.message.clone());
     let value = report_json(&report, true, Some(LISTED));
-    end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
+    end_sent(app, id, store::FAILED, Some(value), Some(failure.json()), sent).await;
     Ran::Done
 }
 
-async fn stopped_by(app: &Arc<App>, id: &str, mut machine: Machine, cut: Cut) -> Ran {
+async fn stopped_by(
+    app: &Arc<App>,
+    id: &str,
+    mut machine: Machine,
+    cut: Cut,
+    sent: Option<i64>,
+) -> Ran {
     match cut {
         Cut::Canceled => {
             let report = machine.interrupt_unsent(CANCELED_TEXT.into());
             let value = report_json(&report, true, Some(LISTED));
-            end(app, id, store::CANCELED, Some(value), None).await;
+            end_sent(app, id, store::CANCELED, Some(value), None, sent).await;
             Ran::Done
         }
         Cut::Stopping => {
             let report = machine.interrupt_unsent(SERVER_STOPPED.into());
             let value = report_json(&report, true, Some(LISTED));
             let failure = Failure::new("server_stopped", SERVER_STOPPED);
-            end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
+            end_sent(app, id, store::FAILED, Some(value), Some(failure.json()), sent).await;
             Ran::Stopped
         }
     }

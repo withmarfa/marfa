@@ -2,8 +2,8 @@
 -- The file's blob is held by `blob_hash` while the transfer is open.
 CREATE TABLE IF NOT EXISTS transfers (
     id TEXT PRIMARY KEY NOT NULL,
-    -- Who started it: a key or an app grant, the credentials the item API accepts.
-    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'grant')),
+    -- Who started it: a key or an app's access token, the credentials the item API accepts.
+    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'token')),
     holder_id TEXT NOT NULL,
     phase TEXT NOT NULL
         CHECK (phase IN ('queued', 'reading', 'previewed', 'writing', 'completed', 'failed', 'canceled', 'expired')),

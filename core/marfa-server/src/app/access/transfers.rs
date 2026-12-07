@@ -1,13 +1,13 @@
 use rusqlite::Transaction;
 
-use super::{Caller, Permission, standing_holder, unauthorized};
+use super::{Caller, Permission, live_app, standing_holder, unauthorized};
 use crate::app::refusal::Result;
 
 /// Whoever started a transfer, found again at every request the transfer sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
     Key(String),
-    Grant(String),
+    Token(String),
 }
 
 impl Caller {
@@ -15,7 +15,7 @@ impl Caller {
     pub fn transfer_holder(&self) -> Result<Holder> {
         match self {
             Caller::Key(key) => Ok(Holder::Key(key.id.clone())),
-            Caller::App { grant, .. } => Ok(Holder::Grant(grant.grant_id.clone())),
+            Caller::App { key, .. } => Ok(Holder::Token(key.id.clone())),
             Caller::Owner(_) | Caller::Local(_) | Caller::Server => Err(unauthorized()),
         }
     }
@@ -26,7 +26,8 @@ impl Caller {
     }
 }
 
-/// None once the credential has ended: a key revoked or expired, a grant withdrawn.
+/// The holder as a request presenting its credential would be: None once a key is revoked or
+/// expired, or an access token is revoked, expired or its grant withdrawn.
 pub fn standing_transfer_holder(
     tx: &Transaction<'_>,
     holder: &Holder,
@@ -34,6 +35,6 @@ pub fn standing_transfer_holder(
 ) -> Result<Option<Caller>> {
     match holder {
         Holder::Key(id) => standing_holder(tx, &super::Maker::Key(id.clone()), at),
-        Holder::Grant(id) => standing_holder(tx, &super::Maker::Grant(id.clone()), at),
+        Holder::Token(id) => live_app(tx, id, at),
     }
 }

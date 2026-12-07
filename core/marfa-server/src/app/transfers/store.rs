@@ -56,7 +56,7 @@ fn json_at(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Value>> {
 fn holder_of(kind: &str, id: String) -> rusqlite::Result<Holder> {
     match (kind, id) {
         ("key", id) => Ok(Holder::Key(id)),
-        ("grant", id) => Ok(Holder::Grant(id)),
+        ("token", id) => Ok(Holder::Token(id)),
         _ => Err(rusqlite::Error::InvalidColumnType(
             2,
             "holder_kind".into(),
@@ -88,7 +88,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
 fn holder_columns(holder: &Holder) -> (&'static str, &str) {
     match holder {
         Holder::Key(id) => ("key", id),
-        Holder::Grant(id) => ("grant", id),
+        Holder::Token(id) => ("token", id),
     }
 }
 
@@ -277,6 +277,15 @@ pub fn mark_in_flight(
     Ok(marked > 0)
 }
 
+/// Sets how many writes a transfer sent, when one marked in flight was not sent after all.
+pub fn unsent(tx: &Transaction<'_>, id: &str, sent: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE transfers SET sent = ?2 WHERE id = ?1",
+        params![id, sent],
+    )?;
+    Ok(())
+}
+
 /// Ends a transfer, frees its file for the usual clean-up and drops the text it carried.
 pub fn end(
     tx: &Transaction<'_>,
@@ -459,6 +468,38 @@ mod tests {
             })
             .unwrap();
         assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn a_transfer_is_held_by_a_key_or_an_access_token_and_nothing_else() {
+        let mut conn = database();
+        let tx = conn.transaction().unwrap();
+        let ask: Ask = serde_json::from_str(REQUEST).unwrap();
+        let token = Holder::Token("access-token-id".into());
+        insert(&tx, "t", &ask, &token, None, 1, "t0").unwrap();
+        assert_eq!(by_id(&tx, "t").unwrap().unwrap().holder, token);
+        let grant = tx.execute(
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
+             VALUES ('g', 'grant', 'grant-id', 'queued', '{}', 0, 0, 't', 't')",
+            [],
+        );
+        assert!(grant.is_err());
+    }
+
+    #[test]
+    fn a_write_marked_in_flight_and_not_sent_is_taken_off_the_count() {
+        let mut conn = database();
+        row(&conn, "w", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        assert!(mark_in_flight(&tx, "w", 3, &serde_json::json!({}), "t1").unwrap());
+        unsent(&tx, "w", 2).unwrap();
+        end(&tx, "w", CANCELED, "t2", None, None).unwrap();
+        let sent: i64 = tx
+            .query_row("SELECT sent FROM transfers WHERE id = 'w'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(sent, 2);
     }
 
     #[test]

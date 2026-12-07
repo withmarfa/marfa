@@ -4,7 +4,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use marfa_server::app::access::Caller;
+use marfa_server::app::access::{Caller, Holder, standing_transfer_holder};
 use marfa_server::app::auth::Visit;
 use marfa_server::app::auth::sign_ins;
 use marfa_server::app::keys;
@@ -316,6 +316,16 @@ impl Instance {
             ("grant_type", "refresh_token"),
             ("client_id", client),
             ("refresh_token", token),
+        ];
+        self.send(post_form("/oauth/token", None, &fields)).await
+    }
+
+    async fn refresh_to(&self, client: &str, token: &str, scope: &str) -> Reply {
+        let fields = [
+            ("grant_type", "refresh_token"),
+            ("client_id", client),
+            ("refresh_token", token),
+            ("scope", scope),
         ];
         self.send(post_form("/oauth/token", None, &fields)).await
     }
@@ -1351,6 +1361,63 @@ async fn an_app_revoked_while_its_write_waits_writes_nothing() {
     let (written, ()) = tokio::join!(write, revoke);
     assert_eq!(written.status, StatusCode::UNAUTHORIZED, "{}", written.text);
     assert_eq!(instance.count(notes).await, 1);
+}
+
+#[tokio::test]
+async fn a_transfer_holder_stands_as_its_own_access_token_until_that_token_ends() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
+    let wide = text_at(&issued, "access_token").to_string();
+    let narrowed = instance
+        .refresh_to(&client, text_at(&issued, "refresh_token"), "core.note:read")
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
+    let narrowed = narrowed.json();
+    let narrow = text_at(&narrowed, "access_token").to_string();
+    assert_eq!(text_at(&narrowed, "scope"), "core.note:read");
+
+    let presented = |token: String| {
+        let app = instance.app.clone();
+        async move {
+            marfa_server::app::oauth::authenticate(&app, &token)
+                .await
+                .unwrap()
+        }
+    };
+    let standing = |holder: Holder| {
+        let app = instance.app.clone();
+        async move {
+            let at = app.clock.stamp();
+            app.db
+                .read(move |tx| standing_transfer_holder(tx, &holder, &at))
+                .await
+                .unwrap()
+        }
+    };
+    let grants_of = |caller: &Caller| match caller {
+        Caller::App { key, .. } => key.grants.clone(),
+        other => panic!("not an app: {other:?}"),
+    };
+
+    let narrow_caller = presented(narrow.clone()).await.unwrap();
+    let narrow_holder = narrow_caller.transfer_holder().unwrap();
+    let held = standing(narrow_holder.clone()).await.unwrap();
+    assert_eq!(grants_of(&held), grants_of(&narrow_caller));
+    let wide_caller = presented(wide.clone()).await.unwrap();
+    assert_ne!(grants_of(&held), grants_of(&wide_caller));
+    assert_ne!(wide_caller.transfer_holder().unwrap(), narrow_holder);
+
+    let wide_holder = wide_caller.transfer_holder().unwrap();
+    assert!(standing(wide_holder.clone()).await.is_some());
+    instance.revoke(&client, &narrow).await;
+    assert!(presented(narrow).await.is_none());
+    assert!(standing(narrow_holder).await.is_none());
+    assert!(standing(wide_holder.clone()).await.is_some());
+
+    instance.app.clock.advance(3_600_000).unwrap();
+    assert!(presented(wide).await.is_none());
+    assert!(standing(wide_holder).await.is_none());
 }
 
 #[tokio::test]
