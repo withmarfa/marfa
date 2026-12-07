@@ -678,6 +678,9 @@ describe("an export an app's access token starts", () => {
       signal,
     );
     expect(done.phase, JSON.stringify(done.error)).toBe("completed");
+    expect(
+      (await asToken(kept.accessToken).getTransferFile(witness.id)).status,
+    ).toBe(200);
 
     const held = await approved();
     const grant = await grantOf(held);
@@ -692,6 +695,11 @@ describe("an export an app's access token starts", () => {
     const ended = await waitEnded(made.id, signal);
     expect(ended.phase).toBe("failed");
     expect(ended.error?.code).toBe("credential_revoked");
+    const read = await maintainer().cancelExport(made.id);
+    expect(read.status).toBe(200);
+    expect(read.data.report?.records).toBe(0);
+    expect(read.data.report?.size_bytes ?? null).toBeNull();
+    expect(read.data.report?.file_name).toBeUndefined();
     expect((await maintainer().getTransferFile(made.id)).status).toBe(404);
   });
 
