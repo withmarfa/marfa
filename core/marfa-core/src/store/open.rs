@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -26,7 +26,11 @@ pub(super) const UPGRADES: &[&str] = &[
     ROW_VERSIONS,
     ITEM_RESTORED_AT,
     FINGERPRINTS,
+    FOLDER_BASES,
 ];
+
+// Left NULL, so a folder seeds each binding from its copy before its first catch-up.
+const FOLDER_BASES: &str = "ALTER TABLE folder_files ADD COLUMN bases TEXT;";
 
 // Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
 const ROW_VERSIONS: &str = "

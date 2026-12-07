@@ -47,7 +47,7 @@ impl RemovalWaits {
     }
 }
 
-fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static str>) {
+pub(super) fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static str>) {
     if !is_document(path) {
         return (String::new(), None);
     }
@@ -294,6 +294,8 @@ impl Folder {
             ControlFlow::Break(report) => return Ok(report),
             ControlFlow::Continue(start) => start,
         };
+        self.seed_unseeded()?;
+        self.settle_generations()?;
         if mode == Files::Write {
             // Before the files are read, so a held-back state is not read as the file's change.
             self.settle_held_states()?;
@@ -675,7 +677,7 @@ impl Folder {
                 if let Some(bound) = by_path.get(key.as_str())
                     && bound.held.is_none()
                     && !bound.holds_refusal()
-                    && state::untaken_read_version(&bound.content_hash).is_none()
+                    && !state::untaken(&bound.content_hash)
                     && bound.identity.is_some()
                     && marks.get(path).map(|found| found.key()) == bound.identity
                     && let Some(stat) = walked
@@ -1152,6 +1154,8 @@ impl Folder {
         let mut work: Vec<EdgeWork> = Vec::new();
         let mut moved_since: Vec<(String, EdgeWork)> = Vec::new();
         let mut unsettled: HashSet<String> = HashSet::new();
+        let judged_names = OnceCell::new();
+        let peers = OnceCell::new();
 
         for (at, (file, claim)) in files.iter().zip(claims).enumerate() {
             if let Some(gone) = self.root_gone() {
@@ -1249,6 +1253,17 @@ impl Folder {
                     item_id,
                     bound: Some(bound),
                 }) if self.core.get(&item_id)?.is_none() => {
+                    if bound.bases.copy_of.is_some() {
+                        self.hold_withdrawn_copy(
+                            &bound,
+                            (&file.key, file.recorded_mark(), &file.hash),
+                        )?;
+                        report.flagged.push(Flagged::of(
+                            &file.key,
+                            &format!("{}{}", state::UNPROVEN, super::judge::COPY_WITHDRAWN),
+                        ));
+                        continue;
+                    }
                     if let Some(refused) = bound
                         .writes
                         .refused_state()
@@ -1336,28 +1351,69 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
-                    let updated = self.queue_update(
+                    // A file moved here from another directory on this machine brings that directory's record of it.
+                    let carried = peers.get_or_init(|| self.peers()).record_of(
+                        (file.recorded_mark().as_deref(), &file.hash),
                         &item_id,
-                        None,
+                        &self.folder,
+                    );
+                    if let Some(theirs) = carried {
+                        // folder-files/unproven-held: a file held where it was stays held here until it is judged.
+                        if let Some(hold) = theirs.held.clone().filter(|_| theirs.unproven()) {
+                            state::bind(
+                                &*self.core.conn()?,
+                                &state::Bound {
+                                    path: file.key.clone(),
+                                    identity: file.recorded_mark(),
+                                    content_hash: file.hash.clone(),
+                                    writes: state::Writes::default(),
+                                    written_hash: None,
+                                    own: None,
+                                    ..theirs
+                                },
+                            )?;
+                            report.flagged.push(Flagged::of(&file.key, &hold));
+                            report.unchanged += 1;
+                            continue;
+                        }
+                        // Written bytes and own lines are judged against this folder's render, not the other's.
+                        let bound = state::Bound {
+                            path: file.key.clone(),
+                            identity: file.recorded_mark(),
+                            writes: state::Writes::default(),
+                            written_hash: None,
+                            own: None,
+                            ..theirs
+                        };
+                        let updated = self.queue_update(
+                            &item_id,
+                            Some(&bound),
+                            file,
+                            None,
+                            catalog,
+                            edge_types,
+                            &mut work,
+                            &mut report.flagged,
+                        );
+                        match removal_waits.of(updated, &file.key, report)? {
+                            None => continue,
+                            Some(true) => report.updated += 1,
+                            Some(false) => report.unchanged += 1,
+                        }
+                        let placed = self.place(&item_id, &file.key, &withheld);
+                        removal_waits.of(placed, &file.key, report)?;
+                        continue;
+                    }
+                    let held = self.hold_unbound(
+                        &item_id,
                         file,
-                        None,
-                        catalog,
-                        edge_types,
+                        (catalog, edge_types, &judged_names),
                         &mut work,
                         &mut report.flagged,
                     );
-                    match removal_waits.of(updated, &file.key, report)? {
-                        None => continue,
-                        Some(true) => {
-                            report.updated += 1;
-                            report
-                                .warnings
-                                .extend(self.size_warning(file, &item_id, catalog)?);
-                        }
-                        Some(false) => report.unchanged += 1,
+                    if removal_waits.of(held, &file.key, report)?.is_some() {
+                        report.unchanged += 1;
                     }
-                    let placed = self.place(&item_id, &file.key, &withheld);
-                    removal_waits.of(placed, &file.key, report)?;
                 }
                 Some(Claim {
                     item_id,
@@ -1365,12 +1421,30 @@ impl Folder {
                 }) if bound.path == file.key => {
                     if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
                         let waiting = unanswered.contains(&item_id);
+                        let mut bound = bound;
+                        // folder-files/unproven-executable-baseline: a permission changed since binding is the person's, and is sent from now on.
+                        if bound.bases.executable.is_some()
+                            && file.executable != bound.bases.executable
+                        {
+                            bound.bases.executable = None;
+                            state::bind(&*self.core.conn()?, &bound)?;
+                        }
+                        // folder-files/unproven-executable-left
                         if let Some(runs) = file.executable
+                            && !bound.unproven()
                             && let Some(held) = self.core.get(&item_id)?
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs
+                            && bound.bases.executable != Some(runs)
                         {
-                            let updated = self.queue_update_file(&bound, file, &held, catalog);
+                            let updated = self.queue_update_file(
+                                &bound,
+                                file,
+                                &held,
+                                catalog,
+                                edge_types,
+                                &mut report.flagged,
+                            );
                             if removal_waits.of(updated, &file.key, report)?.is_some() {
                                 report.updated += 1;
                             }
@@ -1435,6 +1509,12 @@ impl Folder {
                         }
                         Some(false) => report.unchanged += 1,
                     }
+                }
+                Some(Claim {
+                    bound: Some(bound), ..
+                }) if bound.unproven() => {
+                    self.follow_unproven(&bound, file)?;
+                    report.renamed += 1;
                 }
                 Some(Claim {
                     item_id,
@@ -1607,90 +1687,103 @@ impl Folder {
             {
                 return judged.map(|_| ());
             }
-            let rejudged = judged.is_ok();
-            if judged.as_ref().is_err_and(removal_holds) {
-                state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
-            }
-            let outcome = judged.unwrap_or_else(|error| lines::Outcome {
-                links: pending.had_links.clone(),
-                embedded: pending.had_embeds.clone(),
-                unattached: pending.had_unattached.clone(),
-                lines: pending.had_lines.clone(),
-                held: Some(format!("{}{error}", state::EDGES_WAITING)),
-                refused: Vec::new(),
-                embeds: Vec::new(),
-                refused_lookups: pending.refused_lookups.clone(),
-                unmatched: false,
-            });
-            report.embeds.extend(
-                outcome
-                    .embeds
-                    .iter()
-                    .map(|reason| embeds::reported(&pending.path, reason.clone())),
-            );
-            let conn = self.core.conn()?;
-            if let Some(bound) = state::bound_at(&conn, &pending.path)? {
-                if let Some(held) = &outcome.held {
-                    report.flagged.push(Flagged::of(&pending.path, held));
-                }
-                let mut writes = bound.writes.clone();
-                writes.rejudge = outcome.held.as_ref().map(|_| {
-                    if outcome.unmatched {
-                        state::Rejudge::Moved(now.clone())
-                    } else {
-                        state::Rejudge::FileChanged
-                    }
-                });
-                writes.refused_lookups = outcome.refused_lookups;
-                writes.unattached = outcome.unattached;
-                let held = outcome.held;
-                let save = writes.save;
-                writes
-                    .queued
-                    .extend(queued.into_iter().map(|id| state::Queued {
-                        id,
-                        save,
-                        line: None,
-                        default: false,
-                    }));
-                writes.refused.retain(|refused| match &refused.change {
-                    state::Change::Edge { .. } if rejudged && copy_refused(refused) => false,
-                    state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
-                    _ => true,
-                });
-                for (line, reason) in outcome.refused {
-                    report.flagged.push(Flagged {
-                        path: pending.path.clone(),
-                        flag: "refused",
-                        reason: reason.clone(),
-                        item: None,
-                    });
-                    let change = state::Change::Edge { line, shown: true };
-                    writes
-                        .refused
-                        .retain(|refused| !change.supersedes(&refused.change));
-                    writes.refused.push(state::Refused {
-                        change,
-                        save,
-                        reason,
-                    });
-                }
-                state::bind(
-                    &conn,
-                    &state::Bound {
-                        links: outcome.links,
-                        embeds: outcome.embedded,
-                        lines: outcome.lines,
-                        held,
-                        writes,
-                        ..bound
-                    },
-                )?;
-            }
+            self.record_edges(&pending, judged, queued, &now, report)?;
         }
         report.lookup_refused = resolver.refused_call().map(str::to_string);
         report.lookup_answered = resolver.answered();
 
+        Ok(())
+    }
+
+    /// Records on the file's binding what queueing its edge lines settled, with the writes queued for them.
+    pub(super) fn record_edges(
+        &self,
+        pending: &EdgeWork,
+        judged: Result<lines::Outcome>,
+        queued: Vec<String>,
+        now: &str,
+        report: &mut ScanReport,
+    ) -> Result<()> {
+        let rejudged = judged.is_ok();
+        if judged.as_ref().is_err_and(removal_holds) {
+            state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
+        }
+        let outcome = judged.unwrap_or_else(|error| lines::Outcome {
+            links: pending.had_links.clone(),
+            embedded: pending.had_embeds.clone(),
+            unattached: pending.had_unattached.clone(),
+            lines: pending.had_lines.clone(),
+            held: Some(format!("{}{error}", state::EDGES_WAITING)),
+            refused: Vec::new(),
+            embeds: Vec::new(),
+            refused_lookups: pending.refused_lookups.clone(),
+            unmatched: false,
+        });
+        report.embeds.extend(
+            outcome
+                .embeds
+                .iter()
+                .map(|reason| embeds::reported(&pending.path, reason.clone())),
+        );
+        let conn = self.core.conn()?;
+        if let Some(bound) = state::bound_at(&conn, &pending.path)? {
+            if let Some(held) = &outcome.held {
+                report.flagged.push(Flagged::of(&pending.path, held));
+            }
+            let mut writes = bound.writes.clone();
+            writes.rejudge = outcome.held.as_ref().map(|_| {
+                if outcome.unmatched {
+                    state::Rejudge::Moved(now.to_string())
+                } else {
+                    state::Rejudge::FileChanged
+                }
+            });
+            writes.refused_lookups = outcome.refused_lookups;
+            writes.unattached = outcome.unattached;
+            let held = outcome.held;
+            let save = writes.save;
+            writes
+                .queued
+                .extend(queued.into_iter().map(|id| state::Queued {
+                    id,
+                    save,
+                    line: None,
+                    default: false,
+                }));
+            writes.refused.retain(|refused| match &refused.change {
+                state::Change::Edge { .. } if rejudged && copy_refused(refused) => false,
+                state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
+                _ => true,
+            });
+            for (line, reason) in outcome.refused {
+                report.flagged.push(Flagged {
+                    path: pending.path.clone(),
+                    flag: "refused",
+                    reason: reason.clone(),
+                    item: None,
+                });
+                let change = state::Change::Edge { line, shown: true };
+                writes
+                    .refused
+                    .retain(|refused| !change.supersedes(&refused.change));
+                writes.refused.push(state::Refused {
+                    change,
+                    save,
+                    reason,
+                });
+            }
+            state::bind(
+                &conn,
+                &state::Bound {
+                    links: outcome.links,
+                    embeds: outcome.embedded,
+                    lines: outcome.lines,
+                    held,
+                    writes,
+                    ..bound
+                },
+            )?;
+        }
         Ok(())
     }
 
@@ -1860,6 +1953,14 @@ impl Folder {
             if !held && let Err(why) = peers.remember() {
                 let kept = state::Kept::Unsure(state::Unsure::why(why));
                 state::journal_keep(&*self.core.conn()?, &path, &item_id, Some(&kept))?;
+            }
+            // A copy not yet sent is withdrawn before a drain can send it for a file that is gone.
+            let copy_bound = state::bound_at(&*self.core.conn()?, &path)?
+                .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some());
+            if let Some(bound) = copy_bound
+                && self.copy_unsent(&bound)?
+            {
+                self.let_go_copy_asked(&bound, Letting::Sweep)?;
             }
             report.missing += 1;
         }
@@ -2123,10 +2224,18 @@ impl Folder {
             }
         };
 
+        // folder-files/unproven-copy-bound: a file bound to a copy still names the original until a pull writes the copy's ID.
         let kept_by_path = |file: &Scanned, id: &str| {
-            by_path
-                .get(file.key.as_str())
-                .is_some_and(|bound| bound.identity == file.mark && bound.item_id != id)
+            by_path.get(file.key.as_str()).is_some_and(|bound| {
+                bound.item_id != id
+                    && (bound.identity == file.mark || bound.bases.copy_of.as_deref() == Some(id))
+            }) || file
+                .mark
+                .as_deref()
+                .and_then(|mark| by_mark.get(mark))
+                .is_some_and(|bound| {
+                    bound.item_id != id && bound.bases.copy_of.as_deref() == Some(id)
+                })
         };
         let arriving = |file: &Scanned, id: &str| {
             !kept_by_path(file, id) && named(file).is_none_or(|bound| bound.item_id != id)
@@ -2294,13 +2403,46 @@ impl Folder {
                 let Some(item) = self.core.get(&edge.from_id)? else {
                     continue;
                 };
-                if carries_frontmatter(&file.path) && bytes_of(&item, catalog).is_none()
-                    || !self.holds_bytes(&item, file, catalog)
-                {
+                if carries_frontmatter(&file.path) && bytes_of(&item, catalog).is_none() {
                     continue;
+                }
+                // folder-files/identity-placement-different: judged against the item, never a new item.
+                if !self.holds_bytes(&item, file, catalog) {
+                    taken.insert(item.id.clone());
+                    claims[at] = Some(Claim {
+                        item_id: item.id.clone(),
+                        bound: Some(state::Bound {
+                            path: file.key.clone(),
+                            item_id: item.id,
+                            identity: None,
+                            content_hash: file.hash.clone(),
+                            presentation: None,
+                            blob: None,
+                            written_hash: None,
+                            links: Vec::new(),
+                            embeds: Vec::new(),
+                            lines: Vec::new(),
+                            edit_line: None,
+                            held: Some(super::judge::unproven_hold()),
+                            own: None,
+                            writes: state::Writes::default(),
+                            bases: super::bases::Bases::fresh(),
+                        }),
+                    });
+                    break;
                 }
                 taken.insert(item.id.clone());
                 let blob = bytes_of(&item, catalog).map(str::to_string);
+                let runs = file.executable.filter(|_| blob.is_some());
+                let held = super::bases::Generation {
+                    read_back: true,
+                    bytes: Some(file.hash.clone()),
+                    ..super::bases::Generation::written(
+                        item.version,
+                        super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?,
+                        carries_frontmatter(&file.path).then_some(item.version),
+                    )
+                };
                 claims[at] = Some(Claim {
                     item_id: item.id.clone(),
                     bound: Some(state::Bound {
@@ -2318,6 +2460,10 @@ impl Folder {
                         held: None,
                         own: None,
                         writes: state::Writes::default(),
+                        bases: super::bases::Bases {
+                            executable: runs,
+                            ..super::bases::Bases::of(held)
+                        },
                     }),
                 });
                 break;
@@ -2379,7 +2525,7 @@ impl Folder {
                         item_id: theirs.item_id.clone(),
                         bound: Some(state::Bound {
                             edit_line: None,
-                            held: None,
+                            held: theirs.held.clone().filter(|_| theirs.unproven()),
                             writes: state::Writes::default(),
                             ..theirs
                         }),
@@ -2406,6 +2552,9 @@ impl Folder {
             return Ok(());
         };
         let mut writes = bound.writes.clone();
+        if bound.path != file.key && bound.unproven() {
+            return self.follow_unproven(&bound, file);
+        }
         if bound.path != file.key {
             if let Err(error) = self.core.refuse_removing(&bound.item_id) {
                 self.keep_renamed_while_held(&bound, file)?;
@@ -2861,6 +3010,24 @@ impl Folder {
     }
 
     /// Binds the file at its new path and keeps the path it left, sending nothing until the hold ends.
+    /// folder-files/unproven-held: a held file's move is followed, and its title and place are not sent.
+    fn follow_unproven(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        state::bind(
+            &tx,
+            &state::Bound {
+                path: file.key.clone(),
+                identity: file.recorded_mark(),
+                ..bound.clone()
+            },
+        )?;
+        state::journal_clear(&tx, &file.key, &bound.item_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn keep_renamed_while_held(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
         let mut kept = bound.clone();
         kept.writes.renamed_from = Some(
@@ -2895,7 +3062,9 @@ impl Folder {
         else {
             return Ok(Ok(claim));
         };
-        if let Some(from) = bound.writes.renamed_from.clone() {
+        if let Some(from) = bound.writes.renamed_from.clone()
+            && !bound.unproven()
+        {
             if let Err(error) = self.core.refuse_removing(&item_id) {
                 return Ok(Err(error.to_string()));
             }
@@ -3130,6 +3299,12 @@ impl Folder {
                 state::journaled_at(&conn, path, item_id)?,
             )
         };
+        if let Some(bound) = bound
+            .as_ref()
+            .filter(|bound| bound.bases.copy_of.is_some() && bound.bases.waiting())
+        {
+            return self.let_go_copy_asked(bound, letting);
+        }
         let mut leaves = true;
         let missing = if let Some(item) = held.filter(|item| item.state != ItemState::Trashed) {
             let holds = self.holds(item_id, settings, &sweep.members);
@@ -3170,6 +3345,14 @@ impl Folder {
                     let kept = state::Kept::Unsure(unsure);
                     state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
                     return Ok(Missing::Unsure(reason));
+                }
+                Look::Nowhere if bound.as_ref().is_some_and(state::Bound::unproven) => {
+                    if !trash {
+                        state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
+                    }
+                    return Ok(Missing::Changed(
+                        "it is held, not sent: its base is unproven",
+                    ));
                 }
                 Look::Nowhere => {
                     let mut decided = sweep.decided.borrow_mut().remove(item_id);
@@ -3310,6 +3493,52 @@ impl Folder {
         Self::unbind_item_at(&tx, path, item_id)?;
         tx.commit()?;
         Ok(missing)
+    }
+
+    fn copy_unsent(&self, bound: &state::Bound) -> Result<bool> {
+        let conn = self.core.conn()?;
+        let mut asked = false;
+        for id in bound.bases.sent_writes() {
+            let Some(write) = crate::store::queued_write(&conn, &id)? else {
+                continue;
+            };
+            if !state::unsent(&write) || crate::store::last_sent_seq(&conn, &id)?.is_some() {
+                return Ok(false);
+            }
+            asked = true;
+        }
+        Ok(asked)
+    }
+
+    /// folder-files/unproven-copy-bound: a file gone before its copy was answered bins nothing; an unsent copy is withdrawn, and one the server may have made is kept.
+    fn let_go_copy_asked(&self, bound: &state::Bound, letting: Letting) -> Result<Missing> {
+        let conn = self.core.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        let mut asked = Vec::new();
+        for id in bound.bases.sent_writes() {
+            let Some(write) = crate::store::queued_write(&tx, &id)? else {
+                continue;
+            };
+            if !state::unsent(&write) || crate::store::last_sent_seq(&tx, &id)?.is_some() {
+                drop(tx);
+                if letting != Letting::Trash {
+                    state::journal_keep(&conn, &bound.path, &bound.item_id, None)?;
+                }
+                return Ok(Missing::Changed(
+                    "the conflicted copy asked for it may have been made",
+                ));
+            }
+            asked.push(write);
+        }
+        for write in asked.iter().rev() {
+            let held = crate::store::held_for(&tx, &write.id)?;
+            crate::store::withdraw(&tx, write, &held)?;
+        }
+        crate::row_writes::flush(&tx)?;
+        state::journal_clear(&tx, &bound.path, &bound.item_id)?;
+        Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        tx.commit()?;
+        Ok(Missing::Gone)
     }
 }
 

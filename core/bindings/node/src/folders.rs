@@ -146,6 +146,7 @@ pub struct FolderStatus {
     pub first_sync: Option<WaitingFirstSync>,
     pub sync_paused: bool,
     pub unwatched: i64,
+    pub fingerprints_withheld: bool,
 }
 #[napi(object)]
 pub struct FlaggedFile {
@@ -207,7 +208,6 @@ pub struct FolderPass {
     pub settings: SettingsFileOutcome,
     pub scan: FolderScan,
     pub drain: DrainReport,
-    pub rebased: i64,
     pub gave_way: i64,
     pub pull: Option<FolderPull>,
     pub flagged: Vec<FlaggedFile>,
@@ -737,6 +737,7 @@ impl Task for ReadFolderStatus {
                 }),
                 sync_paused: report.sync_paused,
                 unwatched: count(report.unwatched),
+                fingerprints_withheld: report.fingerprints_withheld,
             })
         })()
         .map_err(|error| record(&mut self.failed, error))
@@ -1473,7 +1474,6 @@ fn pass_of(
             unwritten: settings.unwritten,
         },
         scan: scan_of(scan),
-        rebased: count(drain.rebased as u64),
         gave_way: count(drain.gave_way as u64),
         drain: report_of(drain.report)?,
         pull: pull.map(pull_of),
@@ -1621,7 +1621,6 @@ pub struct FolderCatchUp {
 #[napi(object)]
 pub struct FolderDrain {
     pub drain: DrainReport,
-    pub rebased: i64,
     pub gave_way: i64,
 }
 
@@ -1891,7 +1890,6 @@ impl Task for ProbeDrain {
         (|| -> marfa_core::Result<Self::Output> {
             let report = self.folder.drain()?;
             Ok(FolderDrain {
-                rebased: count(report.rebased as u64),
                 gave_way: count(report.gave_way as u64),
                 drain: report_of(report.report)?,
             })

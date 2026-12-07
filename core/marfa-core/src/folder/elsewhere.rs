@@ -742,6 +742,36 @@ impl<'a> Peers<'a> {
         (same_bytes.len() == 1).then(|| same_bytes.remove(0))
     }
 
+    /// The record another directory on this machine holds of `item_id`: for the file at `mark`, which has left that directory, or for a file of it with the bytes `hash` in a directory that follows `same`, the folder this one follows.
+    pub(super) fn record_of(
+        &self,
+        (mark, hash): (Option<&str>, &str),
+        item_id: &str,
+        same: &str,
+    ) -> Option<state::Bound> {
+        let moved = mark.and_then(|mark| {
+            self.all().iter().find_map(|peer| {
+                let folder = peer.folder.as_ref()?;
+                let rows = state::bound_with_identity(&*folder.core.conn().ok()?, mark).ok()?;
+                rows.into_iter()
+                    .find(|bound| bound.item_id == item_id && !peer.present(&bound.path))
+            })
+        });
+        moved.or_else(|| {
+            self.all().iter().find_map(|peer| {
+                let folder = peer
+                    .folder
+                    .as_ref()
+                    .filter(|folder| folder.folder == same)?;
+                // folder-files/id-checkout: only that directory's own file is based on what it recorded; any other is judged.
+                state::bound_to_item(&*folder.core.conn().ok()?, item_id)
+                    .ok()
+                    .flatten()
+                    .filter(|bound| !bound.unproven() && bound.content_hash == hash)
+            })
+        })
+    }
+
     pub(super) fn moved_to(
         &self,
         lost: &Lost<'_>,

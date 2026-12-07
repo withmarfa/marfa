@@ -122,10 +122,16 @@ impl Walk<'_> {
                         conflicted_copy_id: None,
                     },
                 )?;
-                crate::recovery::blocked(&tx, row)?;
+                let withdrawn = crate::recovery::blocked(&tx, row)?;
                 tx.commit()?;
+                for id in &withdrawn {
+                    self.answers.insert(id.clone(), Some(Verdict::Blocked));
+                    self.waiting.insert(id.clone());
+                }
                 self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
-                pass.report.held += 1;
+                if !withdrawn.contains(&row.id) {
+                    pass.report.held += 1;
+                }
                 return Ok(Err(Flow::Next));
             }
             Ok(Some(crate::recovery::Decided::Again)) => {

@@ -55,6 +55,7 @@ fn every_column_lands_in_its_own_field() {
         restored_at: Some("2032-05-05T05:05:05Z".into()),
         read_only: true,
         edges: None,
+        fingerprint: None,
     };
     upsert_item(&conn, &row, None, &Indexing::default()).unwrap();
 
@@ -356,4 +357,30 @@ fn an_unknown_state_is_refused_before_it_is_written() {
         Err(CoreError::Decoding(_))
     ));
     assert_eq!(count(&conn, "items").unwrap(), 0);
+}
+
+#[test]
+fn a_landed_item_says_whether_the_server_gives_fingerprints() {
+    let conn = conn();
+    let landed = |fingerprint: Option<Option<String>>| {
+        let item = crate::wire::WireItem {
+            fingerprint,
+            ..wire_item(
+                "x",
+                "core.note",
+                "active",
+                "2026-01-01T00:00:00Z",
+                json!({}),
+            )
+        };
+        upsert_item(&conn, &item, None, &Indexing::default()).unwrap();
+        fingerprints_withheld(&conn).unwrap()
+    };
+    assert!(!landed(None));
+    assert!(
+        landed(Some(None)),
+        "an item answered with a null fingerprint"
+    );
+    assert!(landed(None), "an answer with no member says nothing");
+    assert!(!landed(Some(Some("f".into()))));
 }

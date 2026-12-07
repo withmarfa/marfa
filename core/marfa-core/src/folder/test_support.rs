@@ -235,10 +235,20 @@ pub(super) fn landed(folder: &Folder, path: &str) -> String {
     )
     .unwrap();
     meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
-    let item_id = state::bound_at(&conn, path).unwrap().unwrap().item_id;
-    conn.execute("UPDATE items SET version = 1 WHERE id = ?1", [&item_id])
-        .unwrap();
-    item_id
+    let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
+    conn.execute(
+        "UPDATE items SET version = 1 WHERE id = ?1",
+        [&bound.item_id],
+    )
+    .unwrap();
+    let print = store::item_by_id(&conn, &bound.item_id)
+        .unwrap()
+        .and_then(|item| item.fingerprint());
+    for write in bound.bases.sent_writes() {
+        bound.bases.answer(&write, 1, print.clone(), None);
+    }
+    state::bind(&conn, &bound).unwrap();
+    bound.item_id
 }
 
 pub(super) fn answered_notes_in(settings: Value, names: &[&str]) -> (ScannedDir, Folder) {

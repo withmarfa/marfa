@@ -19,7 +19,7 @@ import {
   type WireItemOptions,
 } from "../../device/marfa-answers.js";
 import { Cli } from "../cli/harness.js";
-import { keychainEnv } from "../../utils/keychain.js";
+import { forgetKeptSignIn, keychainEnv } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import type { Outcome } from "../../device/protocol.js";
 import {
@@ -745,22 +745,7 @@ describe("a request repeated after a credential renewal", ON_MACOS, () => {
         .map((request) => `${request.method} ${request.pathname}`);
       return { result, reached, afterRenewal };
     } finally {
-      try {
-        execFileSync(
-          "security",
-          [
-            "delete-generic-password",
-            "-s",
-            "marfa",
-            "-a",
-            server.url,
-            keychain,
-          ],
-          { stdio: "ignore" },
-        );
-      } catch {
-        // A renewal the server refused has already let the token go.
-      }
+      forgetKeptSignIn(server.url);
     }
   }
 

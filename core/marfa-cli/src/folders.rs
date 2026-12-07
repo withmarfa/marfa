@@ -1584,9 +1584,6 @@ fn drain_lines(folder: &Folder, drained: &marfa_core::Drained) -> Vec<String> {
     }
     lines.extend(output::folder_stopped(&drained.report));
     lines.extend(output::folder_unclaimed(&drained.report));
-    if drained.rebased > 0 {
-        lines.push(rebased_line(drained.rebased));
-    }
     if drained.gave_way > 0 {
         lines.push(gave_way_line(drained.gave_way));
     }
@@ -1700,12 +1697,6 @@ fn send(
     Printer { json }.value(&answer)
 }
 
-pub fn rebased_line(rebased: usize) -> String {
-    format!(
-        "{rebased} edit(s) written from a version the server no longer holds, sent again on the version this copy holds"
-    )
-}
-
 pub fn gave_way_line(gave_way: usize) -> String {
     format!("{gave_way} placement(s) another machine made first, followed instead")
 }
@@ -1802,6 +1793,11 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.reason)
             ),
             "behind" => format!("{}: {}", printable(&file.path), printable(&file.reason)),
+            "unproven" | "judging" => format!(
+                "{} is held, not sent: {}",
+                printable(&file.path),
+                printable(&file.reason)
+            ),
             "edges" => format!(
                 "{} is left as written: {}",
                 printable(&file.path),
@@ -2101,21 +2097,28 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
              deletion or a move is in no file. To send them to that instance:"
         ),
         format!(
-            "  1. Move {shown} aside, run `marfa folders add {word} --folder {folder}` with a key \
-             for that instance, and run `marfa folders push {word}`."
+            "  1. Move {shown} aside, make an empty directory at {shown}, and copy every file of \
+             the moved directory but its .marfa folder back into it, each at its own path."
         ),
-        "  2. In the new directory, delete each deleted file again and move each moved file \
-         again from where it was."
-            .to_string(),
-        "  3. Copy only the changed, new and moved files back in from the moved directory."
-            .to_string(),
-        "  4. Compare the moved directory with the new one. A file that differs but is not named \
-         above may hold a change this folder sent that the new instance lacks, such as one sent \
-         after the backup it was restored from was made: check it, and copy it back if the moved \
-         copy is the one to keep."
+        format!(
+            "  2. Run `marfa folders add {word} --folder {folder}` with a key for that instance, \
+             and run `marfa folders push {word}`. Nothing is overwritten: each file copied back \
+             is judged by its text, so a file that holds its item's text, or an earlier version \
+             of it, is bound to the item, and a file whose text the new instance never held \
+             becomes a conflicted copy beside its item, to compare there. This keeps a change \
+             this folder sent whose delivery the new instance never confirmed, such as one sent \
+             after the backup it was restored from was made. A file whose item is in the bin on \
+             the new instance comes back as a new item."
+        ),
+        "  3. Delete each deleted file again. A file listed as both moved and changed became a \
+         conflicted copy beside its item, and the folder wrote the item back at its old path: \
+         compare the two, delete the one you do not want, and move the other where you want \
+         it. Move each file listed only as moved from where the folder wrote it to the path it \
+         moved to. Never move a file onto another: where a file is already at the path, first \
+         move that one to a name no file has."
             .to_string(),
         format!(
-            "  5. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \
+            "  4. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \
              shows nothing waiting: a deleted file's item is deleted only once the folder's grace \
              for a rename has passed."
         ),
@@ -2183,6 +2186,12 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
     if report.sync_paused {
         lines.push(
             "the sync is paused: nothing is sent or written until `folders resume` lets it go on"
+                .into(),
+        );
+    }
+    if report.fingerprints_withheld {
+        lines.push(
+            "the server gives no fingerprints, so the folder is not protected against restores: a save from a file read before the server was restored can overwrite what the restore brought back"
                 .into(),
         );
     }
@@ -2970,6 +2979,18 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("c.md"), "{said}");
+    }
+
+    #[test]
+    fn a_folder_on_a_server_with_no_fingerprints_says_it_is_not_protected_against_restores() {
+        let said = describe_status(&marfa_core::StatusReport {
+            fingerprints_withheld: true,
+            ..Default::default()
+        });
+        assert!(said.contains("not protected against restores"), "{said}");
+        let quiet = describe_status(&marfa_core::StatusReport::default());
+        assert!(quiet.starts_with("0 file(s) in step"), "{quiet}");
+        assert!(!quiet.contains("restores"), "{quiet}");
     }
 
     #[test]

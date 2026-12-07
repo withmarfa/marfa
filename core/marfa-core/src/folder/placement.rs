@@ -1344,6 +1344,7 @@ mod tests {
             held: None,
             own: None,
             writes: state::Writes::default(),
+            bases: Default::default(),
         }
     }
 

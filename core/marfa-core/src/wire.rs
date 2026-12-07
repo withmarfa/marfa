@@ -8,6 +8,12 @@ fn lenient_i64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Err
     Ok(number as i64)
 }
 
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 fn lenient_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let value = Option::<Value>::deserialize(deserializer)?;
     Ok(match value {
@@ -48,6 +54,9 @@ pub struct WireItem {
     pub read_only: bool,
     #[serde(default)]
     pub edges: Option<HashMap<String, WireEdgeBlock>>,
+    /// `None` where the answer carries no `fingerprint` member, `Some(None)` where it carries `null`.
+    #[serde(default, deserialize_with = "present")]
+    pub fingerprint: Option<Option<String>>,
 }
 
 /// What an answered row says of `read_only`, and the source and type that

@@ -55,7 +55,12 @@ impl Walk<'_> {
         let recovered = if sent.applied {
             crate::recovery::Answered::Ordinary
         } else {
-            crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)?
+            match crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)? {
+                crate::recovery::Answered::Ordinary => {
+                    crate::recovery::copy_answered(pass.core, row, &sent.answer)?
+                }
+                recovered => recovered,
+            }
         };
         match recovered {
             crate::recovery::Answered::Again => {
@@ -189,6 +194,10 @@ impl Walk<'_> {
             && settled.reason.as_deref() == Some(BlockedReason::CredentialRefused.as_str());
         if settled.verdict.is_none() || credential_block {
             self.waiting.insert(row.id.clone());
+        }
+        for id in &settled.withdrawn {
+            self.answers.insert(id.clone(), Some(Verdict::Blocked));
+            self.waiting.insert(id.clone());
         }
         for (other, verdict, reason) in &settled.also {
             self.answers.insert(other.id.clone(), Some(*verdict));

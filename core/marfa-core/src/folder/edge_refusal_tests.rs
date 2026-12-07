@@ -57,6 +57,7 @@ fn a_move_of_an_edge_whose_stored_properties_cannot_be_read_still_names_its_type
         held: None,
         own: None,
         writes: Default::default(),
+        bases: Default::default(),
     };
     let conn = core.conn().unwrap();
     // The witness: the readable edge names its type.

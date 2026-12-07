@@ -489,6 +489,8 @@ pub(super) struct Settled {
     pub(super) joined: Vec<DrainVerdict>,
     pub(super) again: bool,
     pub(super) bytes_again: bool,
+    /// Unsent writes taken out of the queue with this answer, which the pass must not send.
+    pub(super) withdrawn: Vec<String>,
 }
 
 impl Settled {
@@ -520,6 +522,7 @@ impl Settled {
             joined: Vec::new(),
             again: false,
             bytes_again: false,
+            withdrawn: Vec::new(),
         }
     }
 }
@@ -800,7 +803,7 @@ pub(super) fn land_item_answer(
         && row.kind == WriteKind::UpdateItem
         && against_its_own(conn, row, parsed)?
     {
-        store::untake_latest_save(conn, row, &parsed.item.id, parsed.item.version)?;
+        crate::folder::untake_latest_save(conn, row, &parsed.item.id)?;
     }
     // The receipt can rename a pin, but the fresh response was checked
     // against the exact pre-adoption pin set while this transaction held
@@ -1106,12 +1109,25 @@ pub(super) fn settle(
                 // Correct its unsent base, without adopting any server data.
                 move_edits_back(&tx, row)?;
             }
-            if reason == crate::recovery::BLOCKED {
-                crate::recovery::blocked(&tx, row)?;
-            }
+            let mut withdrawn = if reason == crate::recovery::BLOCKED {
+                crate::recovery::blocked(&tx, row)?
+            } else {
+                Vec::new()
+            };
+            withdrawn.extend(
+                if reason == BlockedReason::AncestorUnavailable
+                    && row.kind == WriteKind::UpdateItem
+                    && store::meta_get(&tx, crate::folder::settings_file::META_FOLDER)?.is_some()
+                {
+                    crate::folder::hold_unproven_edit(&tx, row)?
+                } else {
+                    Vec::new()
+                },
+            );
             tx.commit()?;
             Ok(Settled {
                 stops_the_drain: matches!(class, Classified::BlockQueue(_)),
+                withdrawn,
                 ..Settled::plain(
                     Some(Verdict::Blocked),
                     Some(reason.as_str().into()),

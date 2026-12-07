@@ -48,11 +48,14 @@ impl Folder {
         };
         let mut kinds: HashMap<&str, Vec<WriteKind>> = HashMap::new();
         let mut leaving = HashSet::new();
+        let mut edited = HashSet::new();
         for write in waiting {
             if let Some(item) = write.item_id.as_deref() {
                 kinds.entry(item).or_default().push(write.kind);
                 if write.kind.deletes_item() || state::moves(write, &self.folder) {
                     leaving.insert(item);
+                } else {
+                    edited.insert(item);
                 }
             }
         }
@@ -112,15 +115,20 @@ impl Folder {
                 }
                 continue;
             };
-            if let Some(from) = from.filter(|from| **from != row.path) {
-                files.push(file(UnsentChange::Moved, &row.path, Some(from)));
-            } else if writes.is_some()
-                || walked
+            let differs = || {
+                walked
                     .opened
                     .get(*path)
                     .and_then(|captured| captured.read().ok())
                     .is_none_or(|bytes| state::hash(&bytes) != row.content_hash)
-            {
+            };
+            // A moved file that also changed is named as both, so the steps never move the original onto its changed text.
+            if let Some(from) = from.filter(|from| **from != row.path) {
+                files.push(file(UnsentChange::Moved, &row.path, Some(from)));
+                if edited.contains(row.item_id.as_str()) || differs() {
+                    files.push(file(UnsentChange::Changed, &row.path, None));
+                }
+            } else if writes.is_some() || differs() {
                 files.push(file(UnsentChange::Changed, &row.path, None));
             }
         }

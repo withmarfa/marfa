@@ -399,14 +399,15 @@ describe("folder contract edge and identity boundaries", () => {
     ).not.toBe(id(1));
   });
 
-  it("makes a raw file with different bytes at an unbound placement a new item", async () => {
+  it("holds a raw file with different bytes at an unbound placement to be judged against that item, never as a new item", async () => {
     await seed([note(1, "Held"), note(2, "Witness")], [], undefined, {
       [id(1)]: "Held.txt",
       [id(2)]: "Witness.txt",
     });
     put("Held.txt", "different\n");
     put("Witness.txt", "body\n");
-    expect((await scan()).created).toBe(1);
+    const scanned = await scan();
+    expect(scanned.created, "the file became a new item").toBe(0);
     const status = await folder!.folder.status();
     expect(
       status.ok &&
@@ -415,7 +416,13 @@ describe("folder contract edge and identity boundaries", () => {
     expect(
       status.ok &&
         status.value.files.find((file) => file.path === "Held.txt")?.item_id,
-    ).not.toBe(id(1));
+    ).toBe(id(1));
+    expect(
+      (await queue()).filter((write) => write.kind === "create_item"),
+    ).toEqual([]);
+    expect((await pull()).written, "the item was written over the file").toBe(
+      0,
+    );
     expect(read("Held.txt")).toBe("different\n");
   });
 });
@@ -739,7 +746,50 @@ describe("folder catalog refresh boundaries", () => {
 });
 
 describe("binary placement identity", () => {
-  it("makes a binary file with different bytes at an unbound placement a new item", async () => {
+  it("takes back a binary file by its bytes without sending its permission, and sends a permission changed after", async () => {
+    const bytes = Buffer.from("#!/bin/sh\necho run\n");
+    await seed(
+      [
+        {
+          id: id(1),
+          type: "core.file",
+          properties: {
+            title: "run.bin",
+            blob_ref: hashOf(bytes),
+            mime_type: "application/octet-stream",
+          },
+        },
+      ],
+      [],
+      { query: { types: ["core.file"] } },
+      { [id(1)]: "run.bin" },
+    );
+    writeFileSync(join(folder!.dir, "run.bin"), bytes);
+    chmodSync(join(folder!.dir, "run.bin"), 0o755);
+    const sentPermissions = async () =>
+      (await queue())
+        .filter((write) => write.kind === "update_item")
+        .map(
+          (write) =>
+            (write.body as { properties?: Record<string, unknown> }).properties
+              ?.executable,
+        );
+    expect((await scan()).created).toBe(0);
+    expect(
+      await sentPermissions(),
+      "the file's permission went with no record",
+    ).toEqual([]);
+    await scan();
+    expect(await sentPermissions()).toEqual([]);
+    // The witness: a permission the person changes once the file is bound is sent.
+    chmodSync(join(folder!.dir, "run.bin"), 0o644);
+    await scan();
+    chmodSync(join(folder!.dir, "run.bin"), 0o755);
+    await scan();
+    expect(await sentPermissions()).toEqual([true]);
+  });
+
+  it("holds a binary file with different bytes at an unbound placement to be judged against that item, never as a new item", async () => {
     const bytes = Buffer.from("expected bytes\n");
     const items = [1, 2].map((number): WireItemOptions => ({
       id: id(number),
@@ -757,7 +807,7 @@ describe("binary placement identity", () => {
     );
     put("Different.bin", "different bytes\n");
     writeFileSync(join(folder!.dir, "Witness.bin"), bytes);
-    expect((await scan()).created).toBe(1);
+    expect((await scan()).created, "the file became a new item").toBe(0);
     const status = await folder!.folder.status();
     expect(
       status.ok &&
@@ -767,7 +817,10 @@ describe("binary placement identity", () => {
       status.ok &&
         status.value.files.find((file) => file.path === "Different.bin")
           ?.item_id,
-    ).not.toBe(id(1));
+    ).toBe(id(1));
+    expect(
+      (await queue()).filter((write) => write.kind === "create_item"),
+    ).toEqual([]);
     expect(read("Different.bin")).toBe("different bytes\n");
   });
 });

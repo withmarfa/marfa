@@ -551,19 +551,6 @@ pub fn replaces_properties(body: &Value) -> bool {
     body.get("properties_mode").and_then(Value::as_str) == Some("replace")
 }
 
-pub fn merge_properties(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    let mut body: Value = serde_json::from_str(&payload_of(conn, id)?)?;
-    if let Some(body) = body.as_object_mut()
-        && body.shift_remove("properties_mode").is_some()
-    {
-        conn.execute_cached(
-            "UPDATE queue SET payload = ?2 WHERE id = ?1",
-            params![id, Value::Object(body.clone()).to_string()],
-        )?;
-    }
-    Ok(())
-}
-
 /// The payload and the column both move, so the queue reports what was sent. `print` is the fingerprint of `version` where the caller holds it.
 pub fn rebase(
     conn: &Connection,

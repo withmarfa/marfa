@@ -1323,6 +1323,7 @@ export interface StatusReport {
   };
   sync_paused: boolean;
   unwatched: number;
+  fingerprints_withheld: boolean;
   watch_stopped?: string | null;
   first_sync?: {
     plan: { write: number; send: number; beside: number; left: number } | null;
@@ -1401,7 +1402,6 @@ export interface PushReport {
     waiting: string | null;
   } | null;
   drain: DrainReport & {
-    rebased: number;
     gave_way: number;
   };
   catch_up: {

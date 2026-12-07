@@ -44,6 +44,23 @@ export function keychainEnv(): NodeJS.ProcessEnv {
   };
 }
 
+/** Removes a sign-in a fixture put in the run's keychain and the entries the binary wrote beside it, `current` included: left behind, `current` names this server for every later file that names none. */
+export function forgetKeptSignIn(origin: string): void {
+  const keychain = process.env[PATH];
+  if (keychain === undefined) return;
+  for (const account of [origin, `client:${origin}`, "current"]) {
+    try {
+      execFileSync(
+        "security",
+        ["delete-generic-password", "-s", "marfa", "-a", account, keychain],
+        { stdio: "ignore" },
+      );
+    } catch {
+      // A renewal the server refused has already let the token go.
+    }
+  }
+}
+
 export function emptyKeychain(): string {
   return ownKeychain("marfa-conformance-empty-keychain-").path;
 }

@@ -43,6 +43,8 @@ export interface DoorCreate {
   tier?: "library" | "feed";
   occurred_at?: string;
   version?: number;
+  conflicted_copy_of?: string;
+  tags?: string[];
 }
 
 export function storedTime(sent: string): string {
@@ -108,6 +110,12 @@ export class FolderDoor {
   }
 
   create(sent: DoorCreate): DoorDecision {
+    if (sent.conflicted_copy_of !== undefined) {
+      return this.copy({
+        ...sent,
+        conflicted_copy_of: sent.conflicted_copy_of,
+      });
+    }
     sent = { ...sent, properties: this.properties(sent.type, sent.properties) };
     if (sent.source !== undefined && !this.claims(sent.source)) {
       return {
@@ -246,6 +254,58 @@ export class FolderDoor {
     return { answer: answers.created(this.wire(id)), minted: id };
   }
 
+  /** `POST /items` naming `conflicted_copy_of` (`versions/copy-asked`, `-repeat`, `-id-taken`). */
+  copy(
+    sent: DoorCreate & { conflicted_copy_of: string; tags?: string[] },
+  ): DoorDecision {
+    const original = this.rows.get(sent.conflicted_copy_of);
+    if (original === undefined || !this.reads(original.type ?? "core.note")) {
+      return { answer: answers.itemNotFound() };
+    }
+    if (sent.id === undefined) {
+      return {
+        answer: refusal(400, "missing_required_field", "id is required", {
+          field: "id",
+        }),
+      };
+    }
+    const held = this.rows.get(sent.id);
+    if (held !== undefined) {
+      return held.derivedFrom?.target === sent.conflicted_copy_of
+        ? { answer: this.acknowledged(sent.id) }
+        : {
+            answer: refusal(
+              409,
+              "id_reused",
+              "The id names an item that is not a copy asked for of this original",
+            ),
+          };
+    }
+    this.store(sent.id, {
+      properties: sent.properties,
+      source: original.source,
+      source_id: null,
+      type: sent.type,
+      ...(sent.tier === undefined ? {} : { tier: sent.tier }),
+      ...(sent.occurred_at === undefined
+        ? {}
+        : { occurred_at: storedTime(sent.occurred_at) }),
+      version: 1,
+      tags: [
+        ...new Set([
+          ...(original.tags ?? []),
+          ...(sent.tags ?? []),
+          CONFLICTED_COPY_TAG,
+        ]),
+      ],
+      derivedFrom: { id: uuidv7(), target: sent.conflicted_copy_of },
+    });
+    return {
+      answer: answers.created(this.wire(sent.id), this.rows.get(sent.id)!.tags),
+      minted: sent.id,
+    };
+  }
+
   update(
     id: string,
     sent: {
@@ -257,6 +317,7 @@ export class FolderDoor {
       tier?: "library" | "feed";
       occurred_at?: string;
       version: number;
+      fingerprint?: string;
       version_match?: "exact";
     },
     options: { resolve?: boolean } = {},
@@ -291,6 +352,21 @@ export class FolderDoor {
     let sibling: string | undefined;
     if (sent.version_match === "exact" && sent.version !== before.version) {
       return answers.staleVersion(this.snapshot(id, before), sent.version);
+    }
+    if (sent.fingerprint !== undefined && sent.version_match !== "exact") {
+      const named =
+        sent.version === before.version
+          ? before
+          : this.snapshots.get(id)?.get(sent.version);
+      if (
+        named === undefined ||
+        this.wireOf(id, named).fingerprint !== sent.fingerprint
+      ) {
+        return answers.ancestorUnavailable(
+          this.snapshot(id, before),
+          sent.version,
+        );
+      }
     }
     if (sent.version !== before.version) {
       const ancestor = this.snapshots.get(id)?.get(sent.version);
@@ -472,6 +548,11 @@ export class FolderDoor {
     this.rows.set(id, { ...row, state });
     const { edges: _edges, ...stored } = this.wire(id);
     return answers.updated(stored, row.tags ?? []);
+  }
+
+  /** Earlier versions the server's history holds of `id`, each answered with its own fingerprint. */
+  keepHistory(id: string, versions: DoorItem[]): void {
+    for (const version of versions) this.remember(id, version);
   }
 
   thin(id: string, version: number): void {

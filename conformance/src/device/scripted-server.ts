@@ -149,6 +149,10 @@ export class ScriptedServer {
 
   private routes: Route[] = [];
   contract: string | null = BUILT_FOR;
+  /** Answers every fingerprint as `null`, as `versions/fingerprint-disclosure` does for a key that may not read every field. */
+  fingerprintsWithheld = false;
+  /** Rewrites the text of every answer, as a server that stores the same values spells them: a number written another way, keys in another order. */
+  respelled?: (text: string) => string;
   private recorded: RecordedRequest[] = [];
   private seq = 0;
   private unmatched: string[] = [];
@@ -352,6 +356,13 @@ export class ScriptedServer {
     return this.contract === null ? {} : { [CONTRACT_HEADER]: this.contract };
   }
 
+  private shown(text: string): string {
+    const spelled = this.respelled?.(text) ?? text;
+    return this.fingerprintsWithheld
+      ? spelled.replace(/"fingerprint":"[^"]*"/g, '"fingerprint":null')
+      : spelled;
+  }
+
   private send(answer: Answer, response: ServerResponse): void {
     if (answer.kind === "drop") {
       response.socket?.destroy();
@@ -377,7 +388,11 @@ export class ScriptedServer {
         ...answer.headers,
       });
       if (answer.cut === undefined) {
-        response.end(answer.body);
+        response.end(
+          this.fingerprintsWithheld
+            ? Buffer.from(this.shown(answer.body.toString("utf8")))
+            : answer.body,
+        );
         return;
       }
       const socket = response.socket;
@@ -387,7 +402,7 @@ export class ScriptedServer {
       return;
     }
     if (answer.kind === "json") {
-      const body = answer.raw ?? JSON.stringify(answer.body);
+      const body = this.shown(answer.raw ?? JSON.stringify(answer.body));
       const named =
         answer.contract === undefined
           ? this.named()
@@ -409,7 +424,8 @@ export class ScriptedServer {
       connection: "keep-alive",
       ...this.named(),
     });
-    for (const frame of answer.frames) response.write(renderFrame(frame));
+    for (const frame of answer.frames)
+      response.write(this.shown(renderFrame(frame)));
     if (!answer.hold) {
       response.end();
       return;
@@ -421,7 +437,8 @@ export class ScriptedServer {
         pending.delete(timer);
         this.delayed.delete(timer);
         if (!response.destroyed) {
-          for (const frame of batch.frames) response.write(renderFrame(frame));
+          for (const frame of batch.frames)
+            response.write(this.shown(renderFrame(frame)));
         }
       }, batch.afterMs);
       timer.unref();

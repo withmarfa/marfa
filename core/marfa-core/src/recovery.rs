@@ -477,6 +477,26 @@ fn history(
     }
 }
 
+/// The server's whole history of the item, oldest first; `None` where it holds none the key may read.
+pub(crate) fn snapshots(http: &Http, id: &str) -> Result<Option<Vec<crate::wire::WireSnapshot>>> {
+    let mut held = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let (id, after) = (id.to_string(), cursor.clone());
+        let page = ask_unless_stopped(&crate::NEVER_STOPPED, http, move |http| {
+            http.version_page(&id, after.as_deref())
+        })?;
+        let Some(page) = page else {
+            return Ok((!held.is_empty()).then_some(held));
+        };
+        held.extend(page.data);
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(Some(held)),
+        }
+    }
+}
+
 /// What a recovery write's answer leaves, where it differs from an ordinary write's.
 pub(crate) enum Answered {
     /// Judged as the drain judges any write.
@@ -588,6 +608,46 @@ pub(crate) fn answered(
             }
             Ok(Answered::Ordinary)
         }
+        _ => Ok(Answered::Ordinary),
+    }
+}
+
+/// The answer to a create that asks for a conflicted copy: `device/conflicted-copy-id-reused` and `device/conflicted-copy-refused`.
+pub(crate) fn copy_answered(
+    core: &Core,
+    row: &QueuedWrite,
+    answer: &std::result::Result<Answer, CoreError>,
+) -> Result<Answered> {
+    let Ok(answer) = answer else {
+        return Ok(Answered::Ordinary);
+    };
+    let Some(local) = row.item_id.as_deref() else {
+        return Ok(Answered::Ordinary);
+    };
+    if row.kind != WriteKind::CreateItem
+        || row.body.get("conflicted_copy_of").is_none()
+        || answer.is_success()
+        || answer.is_environmental()
+        || matches!(answer.status, 401 | 429)
+    {
+        return Ok(Answered::Ordinary);
+    }
+    match (answer.status, answer.code.as_str()) {
+        (409, "idempotency_key_in_flight") => Ok(Answered::Ordinary),
+        (409, "id_reused") => {
+            let fresh = uuid::Uuid::now_v7().to_string();
+            let mut conn = core.conn()?;
+            let tx = conn.transaction()?;
+            // Unsent first: the rename and the body reach only an unsent row.
+            store::restored::send_afresh(&tx, &row.id)?;
+            store::adopt_answered_id(&tx, local, &fresh)?;
+            let mut body = row.body.clone();
+            body["id"] = fresh.as_str().into();
+            store::set_unsent_payload(&tx, &row.id, &body.to_string())?;
+            tx.commit()?;
+            Ok(Answered::Again)
+        }
+        (400..=499, _) => Ok(Answered::Blocked),
         _ => Ok(Answered::Ordinary),
     }
 }
@@ -756,9 +816,15 @@ fn rebased_body(row: &QueuedWrite, version: i64, state: Option<&str>) -> serde_j
     body
 }
 
-/// Runs in the step that blocks a recovery write, whether at its answer or before it is sent.
-pub(crate) fn blocked(tx: &Connection, row: &QueuedWrite) -> Result<()> {
-    store::restored::take_next_base(tx, &row.id)
+/// Runs in the step that blocks a recovery write, whether at its answer or before it is sent. Gives the writes it withdrew.
+pub(crate) fn blocked(tx: &Connection, row: &QueuedWrite) -> Result<Vec<String>> {
+    store::restored::take_next_base(tx, &row.id)?;
+    let copy = store::restored::recovery(tx, &row.id)?
+        .is_some_and(|recovery| recovery.phase == Phase::Copy && recovery.copy.is_some());
+    if copy && store::restored::in_folder(tx)? {
+        return crate::folder::judge_recovered(tx, row);
+    }
+    Ok(Vec::new())
 }
 
 /// The reason a blocked recovery write carries.

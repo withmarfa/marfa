@@ -403,7 +403,6 @@ mod tests {
                 verdicts,
                 ..drained()
             },
-            rebased: 0,
             gave_way: 0,
             withdrawn: withdrawn.iter().map(|id| id.to_string()).collect(),
         };

@@ -93,6 +93,15 @@ pub(crate) fn keep_receipt(
     answer: Option<&str>,
 ) -> Result<(), CoreError> {
     let answered = answer.and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
+    if matches!(row.kind, WriteKind::CreateItem | WriteKind::UpdateItem)
+        && let Some(item) = answered.as_ref().and_then(|answered| answered.get("item"))
+    {
+        super::note_fingerprint_answered(
+            conn,
+            item.get("fingerprint")
+                .is_some_and(|print| print.is_string()),
+        )?;
+    }
     let named = |key: &str| answered_row(answered.as_ref()?.get(key)?, key);
     let binned = moved_to(row) == Some(ItemState::Trashed.as_str());
     let (subject, id, version, updated_at, removal, fingerprint) = match row.kind {
@@ -263,6 +272,16 @@ pub(crate) fn fingerprint_at(
     if held.is_some() {
         return Ok(held);
     }
+    receipt_fingerprint(conn, subject, id, version)
+}
+
+/// The fingerprint the server answered this device's own write at `version` with.
+pub(crate) fn receipt_fingerprint(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
     Ok(conn
         .prepare_cached(
             "SELECT fingerprint FROM answer_receipts
@@ -565,6 +584,22 @@ fn receipts_where(
             },
         )
         .collect()
+}
+
+/// What the server answered a write: its receipt, with the body the write sent.
+pub(crate) fn answer_of(
+    conn: &Connection,
+    write_id: &str,
+) -> Result<Option<(Receipt, Option<String>)>, CoreError> {
+    let Some(receipt) = receipts_where(conn, "WHERE write_id = ?1", [write_id])?.pop() else {
+        return Ok(None);
+    };
+    let body = conn.query_row_cached(
+        "SELECT body FROM answer_receipts WHERE write_id = ?1",
+        [write_id],
+        |row| row.get(0),
+    )?;
+    Ok(Some((receipt, body)))
 }
 
 /// This device's answered writes to an item in the last 30 days, earliest first, shown by an event or not.

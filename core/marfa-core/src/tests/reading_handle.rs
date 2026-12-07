@@ -187,10 +187,6 @@ fn a_reading_handle_is_refused_at_every_write_door() {
                 .release_reason_report(BlockedReason::KeySpent)
                 .unwrap_err(),
         ),
-        (
-            "rebase_on_held",
-            reader.rebase_on_held("blocked").unwrap_err(),
-        ),
         ("withdraw", reader.withdraw("blocked").unwrap_err()),
         (
             "withdraw_alone",
@@ -392,7 +388,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
     );
     assert_eq!(
         refusals.len(),
-        65,
+        64,
         "an entry has gone from the list above, and a door dropped from \
          it is a door nothing here covers"
     );
@@ -418,6 +414,8 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "extension_write",
         "write_create",
         "write_update",
+        // Reached only from a folder's judging, whose core is made only by `opened`.
+        "create_conflicted_copy",
         "drain_checked",
         // A folder's core is made only by `opened`, which refuses a reading lock.
         "clear_answered",
