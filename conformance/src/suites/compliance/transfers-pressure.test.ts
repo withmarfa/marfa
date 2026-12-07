@@ -82,7 +82,22 @@ describe("a transfer under pressure", () => {
     const took =
       Date.parse(ended.finished_at ?? "") - Date.parse(ended.created_at);
     expect(took, "the import finished inside one window").toBeGreaterThan(900);
-    expect(await itemsOf(client, book, sourceOf(book, as))).toHaveLength(2);
+    const saved = await pollUntil(
+      "a listing the limiter admits",
+      async () => {
+        const found = await client.listItems({
+          type: book,
+          source: sourceOf(book, as),
+          limit: 200,
+        });
+        if (found.status === 429) return undefined;
+        expect(found.status).toBe(200);
+        return found.data.data;
+      },
+      signal,
+      500,
+    );
+    expect(saved).toHaveLength(2);
   });
 });
 

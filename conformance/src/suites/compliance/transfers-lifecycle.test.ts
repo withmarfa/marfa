@@ -5,6 +5,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bookType,
@@ -114,7 +115,7 @@ describe("a transfer the server stops on", () => {
 });
 
 describe("a transfer whose credential changes", () => {
-  it("is failed with credential_revoked when its key is revoked while it writes, and what was saved stands", async ({
+  it("sends nothing more once its key is revoked while it writes, and no other credential reads it", async ({
     signal,
   }) => {
     const as = name("revoked");
@@ -200,6 +201,12 @@ describe("canceling a transfer", () => {
     await settled(client, made.id, ["previewed"], signal);
     const answer = await client.cancelTransfer(made.id);
     expect(answer.data.phase).toBe("canceled");
+    await expectMatchesSchema(
+      "POST",
+      "/transfers/{id}/cancel",
+      200,
+      answer.data,
+    );
     expect(answer.data.report?.saved).toBe(false);
     expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
   });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -48,6 +49,7 @@ describe("a transfer of a spreadsheet's items", () => {
       format: "csv",
     });
     expect(made.status).toBe(202);
+    await expectMatchesSchema("POST", "/transfers", 202, made.data);
     expect(made.data.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(["queued", "reading", "previewed"]).toContain(made.data.phase);
 
@@ -79,7 +81,19 @@ describe("a transfer of a spreadsheet's items", () => {
 
     const confirmed = await client.confirmTransfer(made.id);
     expect(confirmed.status).toBe(202);
+    await expectMatchesSchema(
+      "POST",
+      "/transfers/{id}/confirm",
+      202,
+      confirmed.data,
+    );
     const ended = await settled(client, made.id, ["completed"], signal);
+    await expectMatchesSchema(
+      "GET",
+      "/transfers/{id}",
+      200,
+      (await client.getTransfer(made.id)).data,
+    );
     expect(ended.report).toMatchObject({
       saved: true,
       complete: true,
