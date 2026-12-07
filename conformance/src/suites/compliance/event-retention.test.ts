@@ -12,7 +12,7 @@ import {
   QUIET_SCHEDULE,
   quiet,
 } from "../../utils/moved-clock.js";
-import type { SseEvent } from "../../utils/sse.js";
+import { openEventStream, type SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
 // Nothing a request does ages an event, so each case writes, moves the server's clock past the window and runs the job through the operator's door.
@@ -328,6 +328,49 @@ describe("the event log's retention job", () => {
       expect(head.find((e) => e.event === "stream_cursor")?.data).toMatchObject(
         { cursor: String(ids[2]) },
       );
+    },
+    2 * FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
+describe("the event log retention a stream names", () => {
+  it(
+    "names the days the log keeps an event on a plain and a copy stream, 0 where it keeps every event",
+    async ({ signal }) => {
+      const log = await instance("event-retention-named", signal);
+      const named = async (copy: boolean): Promise<string | null> => {
+        const stream = await openEventStream(
+          log.server.apiUrl,
+          log.server.workingKey,
+          copy
+            ? {
+                query: [
+                  ["edges", "all"],
+                  ["copy", "true"],
+                ],
+              }
+            : {},
+        );
+        try {
+          expect(stream.response.status).toBe(200);
+          return stream.response.headers.get(
+            "x-marfa-event-log-retention-days",
+          );
+        } finally {
+          await stream.close();
+        }
+      };
+
+      expect(await named(false)).toBe("30");
+      expect(await named(true)).toBe("30");
+      for (const days of [90, 0]) {
+        const set = await log
+          .operator()
+          .patchConfig({ event_log_retention_days: days });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+        expect(await named(false)).toBe(String(days));
+        expect(await named(true)).toBe(String(days));
+      }
     },
     2 * FRESH_SERVER_TIMEOUT_MS,
   );

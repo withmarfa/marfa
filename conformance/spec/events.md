@@ -42,6 +42,14 @@ When a credential that reads at least one type sends `GET /events`, the server M
 
 **Tests:** `compliance/events-contract.test.ts › opens with a stream_cursor frame naming the log head`.
 
+### `events/stream-names-retention`
+
+When the server answers `GET /events` `200`, the server MUST send the header `X-Marfa-Event-Log-Retention-Days` with the `event_log_retention_days` the instance holds, `0` where the log keeps every event.
+
+**Reason:** a device keeps the answer to each of its writes until an event shows it, and checks it after a restore, for as long as the log can replay past it (`device/receipt-unshown-kept`). The header is on the stream itself because every key that reads the stream needs it and `GET /config` needs `config.manage`. It is a header, not a member of `stream_cursor`, because a copy stream's markers hold fixed members (`reach/marker-body`).
+
+**Tests:** `compliance/event-retention.test.ts › names the days the log keeps an event on a plain and a copy stream, 0 where it keeps every event`.
+
 ### `events/stream-unauthenticated`
 
 If `GET /events` carries no credential, or a bearer value no credential holds, then the server MUST answer `401 unauthorized`.

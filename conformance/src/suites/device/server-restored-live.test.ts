@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { QueuedWrite } from "../../device/protocol.js";
 import { ownerOf } from "../../utils/backups.js";
 import { controlRequest } from "../../utils/control-request.js";
+import { DAY_MS } from "../../utils/moved-clock.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import {
   asStoreBeforeFingerprints,
@@ -31,6 +32,7 @@ import {
   keyed,
   claim,
   type Operation,
+  type World,
   steps,
   serverSteps,
   copySteps,
@@ -2637,6 +2639,99 @@ describe("an archive restore and a backup restore", () => {
       ).toEqual([]);
       expect(await title(w.client(), first)).toBe("made after the archive");
       expect(await title(w.client(), second)).toBe("made after the backup");
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a write a restored server lost, answered longer ago than thirty days", () => {
+  // The device's clock moves, not the server's: the restored log then still
+  // holds every event after the copy's cursor, as a log kept long enough does.
+  async function caughtUpAfter(
+    label: string,
+    retention: number,
+    age: number,
+    setUp: (w: World) => void = () => {},
+  ): Promise<{ w: World; id: string; ending: string }> {
+    const w = await world(label);
+    setUp(w);
+    const set = await w
+      .operator()
+      .patchConfig({ event_log_retention_days: retention });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    value(await w.device.catchUp());
+    const image = await w.original.image();
+    const id = await made(w.device, "made since the backup");
+    expect((await sent(w.device)).answered).toBe(1);
+
+    await w.restore(image);
+    process.env.MARFA_TEST_FAULT = `clock-offset=${String(age)}`;
+    try {
+      return { w, id, ending: expired(await w.device.catchUp()) };
+    } finally {
+      delete process.env.MARFA_TEST_FAULT;
+    }
+  }
+
+  it(
+    "finds a write a restore lost twenty-nine days after the server answered it",
+    async () => {
+      const { ending } = await caughtUpAfter(
+        "restored-receipt-29-days",
+        90,
+        29 * DAY_MS,
+      );
+      expect(ending).toBe("copy_expired");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "finds a write a restore lost forty days after the server answered it, where the server keeps its log ninety days",
+    async () => {
+      const { w, id, ending } = await caughtUpAfter(
+        "restored-receipt-40-days",
+        90,
+        40 * DAY_MS,
+      );
+      expect(
+        ending,
+        "a write answered forty days before was let go while the log could still replay past it",
+      ).toBe("copy_expired");
+      process.env.MARFA_TEST_FAULT = `clock-offset=${String(40 * DAY_MS)}`;
+      try {
+        value(await w.device.hydrate(["core.note"], "library"));
+        expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
+      } finally {
+        delete process.env.MARFA_TEST_FAULT;
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "finds a write a restore lost four hundred days after the server answered it, where the server keeps every event",
+    async () => {
+      const { ending } = await caughtUpAfter(
+        "restored-receipt-every-event",
+        0,
+        400 * DAY_MS,
+      );
+      expect(ending).toBe("copy_expired");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "finds a write a restore lost thirty days and twelve hours after the server answered it, where the stream names no retention",
+    async () => {
+      const { ending } = await caughtUpAfter(
+        "restored-receipt-unsaid",
+        90,
+        30 * DAY_MS + 12 * 60 * 60_000,
+        (w) => w.withholdHeaders(["x-marfa-event-log-retention-days"]),
+      );
+      expect(ending).toBe("copy_expired");
     },
     TIMEOUT,
   );

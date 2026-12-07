@@ -80,6 +80,8 @@ export interface World {
   loseAnswers(lose: (method: string, path: string) => boolean): void;
   /** Changes the JSON body of an answer the server gave, keeping its status; `undefined` leaves it as it was. */
   rewriteAnswers(rewrite: Rewrite): void;
+  /** Leaves each header named, in lowercase, out of every answer the server gives. */
+  withholdHeaders(names: string[]): void;
 }
 
 export type Rewrite = (method: string, path: string, body: unknown) => unknown;
@@ -109,6 +111,7 @@ export async function world(
   let instead: Instead = () => undefined;
   let lose = (_method: string, _path: string) => false;
   let rewrite: Rewrite = () => undefined;
+  let withheld: string[] = [];
   let contract: string | null = null;
   const sent: string[] = [];
   const rowWrites: World["rowWrites"] = [];
@@ -175,9 +178,12 @@ export async function world(
       const returned: Record<string, string> = {};
       answer.headers.forEach((kept, name) => {
         if (
-          !["content-length", "content-encoding", "transfer-encoding"].includes(
-            name,
-          )
+          ![
+            "content-length",
+            "content-encoding",
+            "transfer-encoding",
+            ...withheld,
+          ].includes(name)
         )
           returned[name] = kept;
       });
@@ -265,6 +271,9 @@ export async function world(
     },
     loseAnswers(losing) {
       lose = losing;
+    },
+    withholdHeaders(names) {
+      withheld = names;
     },
   };
 }

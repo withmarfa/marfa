@@ -1626,7 +1626,7 @@ If the event a stream carries at the id of the last event the copy took names an
 
 ### `device/expire-write-lost`
 
-If a catch-up or a held stream reaches the head, and in the last 30 days the server answered a write from this device that it no longer shows, and no event the device took since showed that write, then a device MUST end the catch-up or the held stream `copy_expired`.
+If a catch-up or a held stream reaches the head, and the device keeps the answer to a write from this device (`device/receipt-unshown-kept`, `device/receipt-unshown-unlimited`) that the server no longer shows, and no event the device took since showed that write, then a device MUST end the catch-up or the held stream `copy_expired`.
 
 **Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. The device reads the item or edge of each such write once for each stream, after the replay. A create or an edit is lost where the server lacks the item, or neither the item nor its history holds the version with the fingerprint the answer gave. An edge write is lost as `device/lost-edge-write` and `device/lost-edge-delete` give. A restore or a transition keeps the version, so it is lost where the server holds the item at the same version with an earlier time. An item delete is lost where the server holds the item out of the bin at a version and time no later than the delete's. A transition into the bin counts as an item delete, and a later move out of the bin by this device ends what the device keeps of the delete before it. An event shows a create or an edit only where it names the version and fingerprint the answer gave, since a restored server gives a later version and time to content that never held the write, and a delete only by its own `item.trashed`, `item.purged` or `edge.deleted`, since a trash and a restore keep the version. An `item.trashed` shows an item delete only at or after the time of the item the read after the delete found in the bin, so another client's trash at the same version before it does not. A read under `device/read-back-missing-kept` counts as a write the server answered. A tag write alone keeps no record to read, so a restore that lost only tags is found only by the log. The content a write left in the copy stays until an event or a read shows the write (`device/unretired-write-kept`), so a version thinned from the server's history before the read shows the write as lost, and the person decides. A server that withholds a purge's event from the key reads as one that lost the item.
 
@@ -1634,7 +1634,7 @@ If a catch-up or a held stream reaches the head, and in the last 30 days the ser
 
 ### `device/expire-rows-lost`
 
-If a catch-up or a held stream reaches the head, and in the last 30 days the server answered a row write from this device whose batch no `rows.changed` event the device took since has carried, and the server now lacks a row that write put or patched, or holds it, at any version, with a fingerprint other than the answer gave, or holds a row that write deleted, then a device MUST end the catch-up or the held stream `copy_expired`.
+If a catch-up or a held stream reaches the head, and the device keeps the answer to a row write from this device (`device/receipt-unshown-kept`, `device/receipt-unshown-unlimited`) whose batch no `rows.changed` event the device took since has carried, and the server now lacks a row that write put or patched, or holds it, at any version, with a fingerprint other than the answer gave, or holds a row that write deleted, then a device MUST end the catch-up or the held stream `copy_expired`.
 
 **Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. A restored server gives a row a version again from its clock (`tables/row-version-time`), so a lost row comes back at a later version than the answer gave, and the fingerprint, not the version, says whether the server holds the values this device wrote. On a server that kept the write, the `rows.changed` event of its batch comes before the event of any later write to the row, so a row another writer changed or put again since is shown by an event before any read; the read happens only for a batch no event showed, and there a difference or a row present is the restore. A delete of a row only a waiting write made names no version or fingerprint (`device/table-write-delete-version-none`), so a deleted row is judged by its presence alone. An undo of a batch counts as a row write. The device reads the rows of each such write by id once for each stream, after the replay. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
 
@@ -1644,9 +1644,49 @@ If a catch-up or a held stream reaches the head, and in the last 30 days the ser
 
 If the read of an item or edge under `device/expire-write-lost` or `device/restored-kept`, or of a table's rows under `device/expire-rows-lost`, is answered with a body that does not read as the item, the edge or a page of rows, or refused with a `4xx` status other than `401`, `404`, `408`, `425` or `429`, then a device MUST take each write from this device to that item, edge or table that the server answered before the read as one the server holds.
 
-**Reason:** such an answer is about that one read, and a later read would answer the same, so a write the device cannot check does not end every catch-up for 30 days, and does not end the hydration that compares it. The device reads it no more for those writes, removals included, and does not put it back after a restore.
+**Reason:** such an answer is about that one read, and a later read would answer the same, so a write the device cannot check does not end every catch-up for as long as the device keeps its answer, and does not end the hydration that compares it. The device reads it no more for those writes, removals included, and does not put it back after a restore.
 
 **Tests:** `device/server-restored.test.ts › sets aside a write whose item the server answers %s, and reads it no more`, `device/server-restored-live.test.ts › sets aside a row write whose rows the restored server answers 400 validation_failed, and reads them no more`.
+
+### `device/receipt-span-heard`
+
+When the event stream a device opens for a catch-up or a held stream answers `200`, a device MUST hold the event log retention its `X-Marfa-Event-Log-Retention-Days` header names (`events/stream-names-retention`) until the next such stream, or none where the header is missing or not a whole number.
+
+**Reason:** an owner can change the retention at any time, so the last stream's value is the one the device keeps answers by.
+
+**Tests:** `device/server-restored-live.test.ts › finds a write a restore lost forty days after the server answered it, where the server keeps its log ninety days`, `› finds a write a restore lost thirty days and twelve hours after the server answered it, where the stream names no retention`.
+
+### `device/receipt-span-unsaid`
+
+Where a device holds no event log retention under `device/receipt-span-heard`, a device MUST take the retention as 30 days.
+
+**Reason:** 30 days is the server's own default for `event_log_retention_days`, so a stream that names none, as one through a proxy that drops the header, most likely keeps its log that long.
+
+**Tests:** `device/server-restored-live.test.ts › finds a write a restore lost thirty days and twelve hours after the server answered it, where the stream names no retention`.
+
+### `device/receipt-unshown-kept`
+
+While no event, and no read after a stream's replay, has shown that the server holds a write from this device, a device MUST keep the server's answer to that write for the greater of 30 days and one day more than the event log retention it holds above `0` (`device/receipt-span-heard`).
+
+**Reason:** a copy whose cursor the log still holds catches up without a fill, so a write lost in a restore is found only by its answer, for as long as the log can replay past the write. Past that the log refuses the cursor and the fill in place compares the copy (`device/restored-aged-cursor-checked`). The day added covers the hours before the server's `event-log-cleanup` job runs and a difference between the two clocks. Each stream that reaches the head reads every answer not shown yet, so an answer kept past 30 days is one to a write made since the device last reached the head; in use that is a handful of writes. The server also keeps its newest event and every event a webhook has not sent, however old, so a log can still replay past a write older than this; a restore lost in such a log is found only by the log.
+
+**Tests:** `device/server-restored-live.test.ts › finds a write a restore lost forty days after the server answered it, where the server keeps its log ninety days`, `› finds a write a restore lost twenty-nine days after the server answered it`, `› finds a write a restore lost thirty days and twelve hours after the server answered it, where the stream names no retention`.
+
+### `device/receipt-unshown-unlimited`
+
+Where a device holds an event log retention of `0` under `device/receipt-span-heard`, a device MUST keep the answer to each write from this device until an event, or the read after a stream's replay, shows that the server holds the write.
+
+**Reason:** a log that keeps every event never refuses the copy's cursor, so the answer is the only way the device finds a write a restore lost.
+
+**Tests:** `device/server-restored-live.test.ts › finds a write a restore lost four hundred days after the server answered it, where the server keeps every event`.
+
+### `device/receipt-shown-kept`
+
+When an event, or the read after a stream's replay, shows that the server holds a write from this device, a device MUST keep the server's answer to that write until 30 days after the server gave it.
+
+**Reason:** the version and fingerprint of the device's last write to each item are what a fill in place checks after the log aged past the copy's cursor (`device/restored-aged-cursor-checked`). The span is fixed, so what the device keeps of shown writes stays the writes of the last 30 days, whatever the log keeps.
+
+**Tests:** `device/server-restored-live.test.ts › puts back an edit the stream showed where another writer moved the item on after the restore and the log aged past the copy's cursor`.
 
 ### `device/read-back-missing-kept`
 
@@ -1682,9 +1722,9 @@ When a hydration brings an item or edge at an earlier version or time than the c
 
 ### `device/restored-aged-cursor-checked`
 
-When a device fills a copy in place because its cursor aged out (`device/expire-aged-cursor`), a device MUST queue under `device/restored-kept`, before the fill replaces it, a write for each item the copy holds at the version and fingerprint the server answered for the last write from this device to that item in the last 30 days, where neither the item the fill brings nor that item's history holds that version and fingerprint.
+When a device fills a copy in place because its cursor aged out (`device/expire-aged-cursor`), a device MUST queue under `device/restored-kept`, before the fill replaces it, a write for each item the copy holds at the version and fingerprint the server answered for the last write from this device to that item whose answer it keeps (`device/receipt-shown-kept`, `device/receipt-unshown-kept`), where neither the item the fill brings nor that item's history holds that version and fingerprint.
 
-**Reason:** a write the stream showed retires its answer, so what is left of it is the version and fingerprint of the device's last write to each item, which the device keeps for the fixed 30 days of `device/receipt-keeps-base`. A write this device made more than 30 days before is not checked. A server restored to before that write, on which another writer then reached a later version, gives the fill a later version and time with no sign of the write, and a fill that took it would drop the person's work with nothing queued (`device/restored-refused-older` sees only an earlier row). An item whose copy holds another writer's version holds nothing of the person's, so the check passes over it, and a version thinned from the server's history keeps nothing blocked that the person did not write. An item another writer moved on from the copy's version holds that version in its history, so it is taken and nothing is kept; one whose history was thinned past it is kept as `device/restored-same-content` keeps it, and the person decides. The device reads the history only of such an item that the fill brings at another version or fingerprint than the copy holds.
+**Reason:** a write the stream showed retires its answer, so what is left of it is the version and fingerprint of the device's last write to each item, which the device keeps for 30 days once it is shown (`device/receipt-shown-kept`). A shown write this device made more than 30 days before is not checked. A server restored to before that write, on which another writer then reached a later version, gives the fill a later version and time with no sign of the write, and a fill that took it would drop the person's work with nothing queued (`device/restored-refused-older` sees only an earlier row). An item whose copy holds another writer's version holds nothing of the person's, so the check passes over it, and a version thinned from the server's history keeps nothing blocked that the person did not write. An item another writer moved on from the copy's version holds that version in its history, so it is taken and nothing is kept; one whose history was thinned past it is kept as `device/restored-same-content` keeps it, and the person decides. The device reads the history only of such an item that the fill brings at another version or fingerprint than the copy holds.
 
 **Tests:** `device/server-restored-live.test.ts › puts back an edit the stream showed where another writer moved the item on after the restore and the log aged past the copy's cursor`, `› takes an item whose history holds this device's edit when the log aged past the copy's cursor, and keeps nothing`.
 
@@ -1722,7 +1762,7 @@ When a device queues under `device/restored-kept` the trash of an item whose las
 
 ### `device/restored-held-states`
 
-When a device first sets aside what its copy holds for a comparison under `device/restored-kept`, and it holds a removal of an item of its own from the last 30 days, a device MUST record the state and `updated_at` of every item the copy holds, as the person has them with this device's own writes, read-only and `system.` items included.
+When a device first sets aside what its copy holds for a comparison under `device/restored-kept`, and it keeps the answer to a removal of an item of its own (`device/receipt-shown-kept`, `device/receipt-unshown-kept`), a device MUST record the state and `updated_at` of every item the copy holds, as the person has them with this device's own writes, read-only and `system.` items included.
 
 **Reason:** the rows set aside leave out `system.` items, which no device writes as items (`items/system-types`), and before a fill in place every row no unseen write names, so only this record tells an item the copy did not hold from one it did not set aside (`device/restored-trash-kept-out`, `device/restored-trash-reaches-kept`). A read-only item is locked only in a client's view (`items/read-only-true`): any client can still trash and restore it. A later set-aside before the same comparison may hold what a fill brought, so the first is kept. A comparison that set nothing aside takes the record from the copy as it stands when it judges a removal.
 
@@ -1878,7 +1918,7 @@ When a device opens a store that kept no row bases, a device MUST record, as the
 
 ### `device/receipt-keeps-base`
 
-When the server answers a write from a device that changes an item, an edge or a row, a device MUST keep, for as long as it keeps the answer under `device/expire-write-lost` or `device/expire-rows-lost`, the write as it sent it, the base it was made from and the version and fingerprint the answer gave.
+When the server answers a write from a device that changes an item, an edge or a row, a device MUST keep, for as long as it keeps the answer (`device/receipt-shown-kept`, `device/receipt-unshown-kept`, `device/receipt-unshown-unlimited`), the write as it sent it, the base it was made from and the version and fingerprint the answer gave.
 
 **Reason:** after a restore the device decides how to put back a lost write by the base it was made from and the chain of answers after it (`device/restored-release-exact`, `device/restored-release-merge`, `device/receipt-chain-broken`), and the copy holds only the latest state. A kept answer is evidence of a write this device made, read under the access the device had then, and grants no access: what the device sends again is judged under the access its key holds now.
 
