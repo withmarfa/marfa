@@ -1244,7 +1244,7 @@ fn queue_tag(tx: &Connection, held: &Item, tag: &str, depends_on: &[String]) -> 
     .id)
 }
 
-// Every lifecycle write names the state, version and fingerprint the server held when the copy was compared (`device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded`, `device/restored-state-guarded`).
+// Every lifecycle write names the state, version and fingerprint the server held when the copy was compared, or for an archive behind a restore the state the restore leaves (`device/restored-own-metadata`, `device/restored-archive-from-bin`, `device/restored-delete-transition`, `device/restored-restore-guarded`, `device/restored-state-guarded`).
 fn queue_state(
     tx: &Connection,
     server: &Item,
