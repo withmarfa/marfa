@@ -1254,7 +1254,7 @@ When a device drops from the folder's record of a file a generation whose versio
 
 **Reason:** once one of the two generations is dropped, the one left would read as proof of which content the line stood for, though a buffer of the dropped one can still be open.
 
-**Tests:** waiting on #3373.
+**Tests:** waiting on #3936.
 
 ### `folder-documents/version-record-seeded`
 
@@ -1286,7 +1286,7 @@ If a device cannot establish what an edit from a file changes from the content `
 
 **Reason:** a save the device cannot compare with the content the edit sent, such as one whose kept content was lost or that the device cannot read as fields, may undo the other writer's change or the person's own, and nothing shows which.
 
-**Tests:** waiting on #3373.
+**Tests:** waiting on #3937.
 
 ### `folder-documents/version-buffer-identified`
 
@@ -1318,7 +1318,7 @@ If the server answers an edit from a file `409 ancestor_unavailable`, then a dev
 
 **Reason:** a thinned version, a restore and a second server on a copy of the data all answer the same, and sending the edit again on the copy's version would overwrite content the file was never made from.
 
-**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`.
+**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`, `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note it set aside whose version the server no longer holds, and keeps it as a copy rather than send it on another version`.
 
 ### `folder-documents/fingerprints-withheld-version-only`
 

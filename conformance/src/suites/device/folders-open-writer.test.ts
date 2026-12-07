@@ -446,6 +446,56 @@ describe("a file a program holds open for writing", () => {
     expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
   });
 
+  it.each([
+    ["a pull stopped after moving the note out", "out"],
+    ["the device stopped after moving the note back", "back"],
+  ] as const)(
+    "sends what a program wrote to a .txt note it set aside on the version the folder held, where %s",
+    async (_, stopped) => {
+      const { harness, door, noteId, editElsewhere } =
+        await textNoteEditedElsewhere("folder-open-writer-text-stopped");
+      const before = sentUpdates(harness).length;
+      holdOpen(harness, "Note.txt");
+      editElsewhere("their edit\n");
+      if (stopped === "out") {
+        expect((await harness.folder.device().catchUp()).ok).toBe(true);
+        await expect(
+          withFault("writers-unknown,crash-after-exchange=Note.txt", () =>
+            harness.folder.pull(),
+          ),
+        ).rejects.toThrow(/could not be run/);
+        // The next pass settles what the stopped pull moved out.
+        await setAsideUnknown(harness);
+        expect(keptNames(harness)).toHaveLength(1);
+      } else {
+        await pullAside(harness);
+      }
+
+      write("the program's line\n");
+      close();
+      if (stopped === "back") {
+        await expect(
+          withFault("crash-after-put-back=Note.txt", () =>
+            harness.folder.push(),
+          ),
+        ).rejects.toThrow(/could not be run/);
+        expect(read(harness, "Note.txt")).toContain("the program's line\n");
+        expect(keptNames(harness)).toEqual([]);
+      }
+      await push(harness);
+
+      expect(
+        sentUpdates(harness)
+          .slice(before)
+          .map((update) => update.body.version),
+        "what a program wrote over version 1 was sent as an edit of version 2",
+      ).toEqual([1]);
+      expect(door().rows.get(noteId)?.properties.body).toBe("their edit\n");
+      // The witness: the program's text reached the server, in the copy.
+      expect(copiedBodies(door())).toEqual(["as read\nthe program's line\n"]);
+    },
+  );
+
   it("holds what a program wrote to a .txt note set aside under a record an earlier release kept with no base, and keeps it as a copy", async () => {
     const { harness, door, noteId, editElsewhere } =
       await textNoteEditedElsewhere("folder-open-writer-text-no-base");

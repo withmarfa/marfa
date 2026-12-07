@@ -1350,7 +1350,39 @@ When a device sends what a program wrote to a file with a `marfa_version` line t
 
 **Reason:** what the program wrote is based on the file it held, not on the file the pull wrote, so an edit another machine made since then meets it as any concurrent edit does, and neither is lost.
 
-**Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a file it set aside as an edit of the version the file held, so another machine's edit meanwhile is kept`, `› keeps a file it set aside where it cannot tell whether a program writes to it, and puts back what the program wrote`.
+**Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a file it set aside as an edit of the version the file held, so another machine's edit meanwhile is kept`, `› keeps a file it set aside where it cannot tell whether a program writes to it, and puts back what the program wrote`, `› sends what a program wrote to a document set aside under a record an earlier release kept with no base as an edit of the version its line names`.
+
+### `folder-files/write-retained-base-apart`
+
+When a device moves a `.txt` note or a file item out to a name of the form `.marfa-kept-<id>.tmp`, a device MUST keep the version and fingerprint the folder's record held for it apart from the base it records for the file a pull writes in its place.
+
+**Reason:** the kept file and its replacement are two generations of the item, and the program's buffer was made from the first, so recording the replacement's base over it would send the buffer as an edit of a version it never saw. The device keeps them before it moves the file, so a device that stops part way still has them.
+
+**Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a .txt note it set aside as an edit of the version and fingerprint the folder held, so another machine's edit meanwhile is kept`, `› keeps what a program wrote to a file item it set aside as a conflicted copy, where another machine changed its bytes meanwhile`, `› sends what a program wrote to a .txt note it set aside on the version the folder held, where %s`.
+
+### `folder-files/write-retained-put-back-kinds`
+
+When a device sends what a program wrote to a `.txt` note or a file item that it moved back from a name of the form `.marfa-kept-<id>.tmp`, a device MUST send it as an edit of the version and fingerprint the folder's record held for the file when the device moved it out.
+
+**Reason:** neither carries a `marfa_version` line, so the record is the only mark of the version the program's buffer was made from. An edit another machine made since then meets the program's as any concurrent edit does: the server merges the two, or keeps both texts where both changed the note's body (`versions/auto-keep-both`).
+
+**Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a .txt note it set aside as an edit of the version and fingerprint the folder held, so another machine's edit meanwhile is kept`, `› sends what a program wrote to a .txt note it set aside on the version the folder held, where %s`.
+
+### `folder-files/write-retained-put-back-bytes`
+
+If a program wrote to a file item that a device moved out to a name of the form `.marfa-kept-<id>.tmp`, and another writer changed the item's bytes since the version the folder's record held for the file when the device moved it out, then a device MUST keep what the program wrote as a conflicted copy of the item, as `folder-files/unproven-different-copy` keeps a file.
+
+**Reason:** a file item's bytes take the last writer's under its type's merge policy (`types/merge-policy`), so an edit of the older version would replace the other writer's bytes, which would then survive only in the item's history.
+
+**Tests:** `device/folders-open-writer.test.ts › keeps what a program wrote to a file item it set aside as a conflicted copy, where another machine changed its bytes meanwhile`.
+
+### `folder-files/write-retained-put-back-no-base`
+
+If a device moves a `.txt` note or a file item back from a name of the form `.marfa-kept-<id>.tmp` under a record that holds no version the file was moved out at, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
+
+**Reason:** a record an earlier release wrote, or one kept for a file whose own record named no generation, leaves nothing that proves which version the program's buffer was made from, and the version a pull wrote since is not it.
+
+**Tests:** `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note set aside under a record an earlier release kept with no base, and keeps it as a copy`.
 
 ### `folder-files/write-retained-beside`
 
