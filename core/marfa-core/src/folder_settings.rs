@@ -698,7 +698,7 @@ mod tests {
                 "id": FOLDER, "type": FOLDER_TYPE, "properties": settings, "state": state,
                 "tier": "library", "version": version, "schema_version": 0, "source": "test",
                 "occurred_at": "2026-01-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z",
-                "updated_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z", "last_activity_at": "2026-01-01T00:00:00Z",
             },
             "metadata": { "item_id": FOLDER, "tags": [] },
         })

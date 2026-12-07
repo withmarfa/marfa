@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 20] = [
+const SHAPES: [&str; 21] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -876,6 +876,7 @@ const SHAPES: [&str; 20] = [
     "c685da5762f5268d",
     "dff6caef5e8de14d",
     "3248f0a2baa811c8",
+    "b134c0fc74b16b5d",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -1550,4 +1551,170 @@ fn a_store_upgraded_from_schema_18_keeps_its_receipts_unproven_and_takes_the_mad
         )
         .unwrap();
     assert_eq!(kept, (None, None));
+}
+
+fn last_activity(conn: &Connection) -> Vec<(String, String, String)> {
+    conn.prepare("SELECT id, updated_at, last_activity_at FROM items ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn a_complete_copy_upgraded_from_schema_20_stands_in_with_each_items_change_and_owes_a_refill() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+    built_copy(&path);
+    {
+        let conn = open(&path).unwrap();
+        for (id, at) in [
+            ("a", "2026-01-02T00:00:00.000Z"),
+            ("b", "2026-01-01T00:00:00.000Z"),
+        ] {
+            let mut item = wire_item(id, "core.note", "active", at, serde_json::json!({}));
+            item.last_activity_at = "2026-05-01T00:00:00.000Z".into();
+            upsert_item(&conn, &item, None, &Default::default()).unwrap();
+        }
+        // The witness: this build holds the server's value, which the upgrade cannot know.
+        assert_eq!(
+            last_activity(&conn)[0].2,
+            "2026-05-01T00:00:00.000Z".to_string()
+        );
+        assert_eq!(refill(&conn).unwrap(), None);
+    }
+    as_schema_20(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        let kept = r#"{"id":"a","type":"core.note","properties":{},"state":"active","tier":null,"version":1,"schema_version":1,"source":"test","source_id":null,"occurred_at":"2026-01-02T00:00:00.000Z","created_at":"2026-01-02T00:00:00.000Z","updated_at":"2026-01-02T00:00:00.000Z","capture_latitude":null,"capture_longitude":null,"trashed_at":null,"restored_at":null,"read_only":false,"tags":[]}"#;
+        conn.execute(
+            "INSERT INTO beneath (subject, id, row) VALUES ('item', 'a', ?1)",
+            [kept],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO held_back (subject, id, row) VALUES ('item', 'a', ?1)",
+            [kept],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase) VALUES ('q1', 'a', ?1, 'c', 'kept')",
+            [kept],
+        )
+        .unwrap();
+        conn.execute("UPDATE queue SET read = ?1 WHERE id = 'q1'", [kept])
+            .unwrap();
+    }
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    assert_eq!(
+        last_activity(&conn),
+        [
+            (
+                "a".into(),
+                "2026-01-02T00:00:00.000Z".into(),
+                "2026-01-02T00:00:00.000Z".into()
+            ),
+            (
+                "b".into(),
+                "2026-01-01T00:00:00.000Z".into(),
+                "2026-01-01T00:00:00.000Z".into()
+            ),
+        ]
+    );
+    assert_eq!(
+        refill(&conn).unwrap(),
+        Some(Refill {
+            instance: "instance".into(),
+            reach: "a".repeat(64),
+            cursor: "7".into(),
+        })
+    );
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+    let stand_in = "2026-01-02T00:00:00.000Z".to_string();
+    assert_eq!(
+        beneath_item(&conn, "a").unwrap().unwrap().last_activity_at,
+        stand_in
+    );
+    assert_eq!(
+        restored::held_back(&conn).unwrap().0[0].last_activity_at,
+        stand_in
+    );
+    assert_eq!(
+        restored::recovery(&conn, "q1")
+            .unwrap()
+            .unwrap()
+            .copy
+            .unwrap()
+            .last_activity_at,
+        stand_in
+    );
+    let read: crate::wire::WireItem =
+        serde_json::from_str(&read_of(&conn, "q1").unwrap().unwrap()).unwrap();
+    assert_eq!(read.last_activity_at, stand_in);
+    drop(conn);
+
+    // A copy that stops before its refill sorts by the stand-in, marked stale.
+    let core = crate::Core::open(&path, None).unwrap();
+    for (direction, order) in [
+        (crate::SortDirection::Descending, ["a", "b"]),
+        (crate::SortDirection::Ascending, ["b", "a"]),
+    ] {
+        let listed = core
+            .list_ids(
+                &crate::ListFilters::default(),
+                Some(crate::Sort {
+                    field: crate::SortField::LastActivityAt,
+                    direction,
+                }),
+            )
+            .unwrap();
+        assert_eq!(listed.completeness, crate::Completeness::Stale);
+        assert_eq!(listed.rows, order);
+    }
+}
+
+#[test]
+fn an_empty_store_upgraded_from_schema_20_takes_the_made_shape_and_owes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&path).unwrap());
+    as_schema_20(&path);
+    assert_eq!(version(&Connection::open(&path).unwrap()).unwrap(), 20);
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    assert!(last_activity(&conn).is_empty());
+    assert_eq!(refill(&conn).unwrap(), None);
+}
+
+#[test]
+fn a_folders_complete_copy_upgraded_from_schema_20_owes_no_refill() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    {
+        let conn = open(&path).unwrap();
+        let item = wire_item(
+            "a",
+            "core.note",
+            "active",
+            "2026-01-02T00:00:00.000Z",
+            serde_json::json!({}),
+        );
+        upsert_item(&conn, &item, None, &Default::default()).unwrap();
+        meta_set(&conn, crate::folder::settings_file::META_FOLDER, "folder").unwrap();
+    }
+
+    as_schema_20(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert!(hydrated(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
+    assert_eq!(last_activity(&conn)[0].2, "2026-01-02T00:00:00.000Z");
 }

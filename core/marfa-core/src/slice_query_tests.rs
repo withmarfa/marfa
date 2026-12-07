@@ -114,7 +114,7 @@ fn row(id: &str, version: i64, state: &str, props: Value) -> Value {
         "id": id, "type": NOTE, "properties": props, "state": state,
         "tier": "library", "version": version, "schema_version": 1, "source": "test",
         "occurred_at": "2026-01-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z",
-        "updated_at": format!("2026-01-0{version}T00:00:00Z"),
+        "updated_at": format!("2026-01-0{version}T00:00:00Z"), "last_activity_at": format!("2026-01-0{version}T00:00:00Z"),
     })
 }
 
@@ -776,7 +776,7 @@ fn edge_json(id: &str, source: &str, target: &str, version: i64) -> Value {
         "id": id, "from_id": source, "to_id": target, "edge_type": PARENT_OF,
         "properties": {}, "version": version,
         "created_at": "2026-01-01T00:00:00Z",
-        "updated_at": format!("2026-01-0{version}T00:00:00Z"),
+        "updated_at": format!("2026-01-0{version}T00:00:00Z"), "last_activity_at": format!("2026-01-0{version}T00:00:00Z"),
     })
 }
 

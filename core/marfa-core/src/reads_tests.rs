@@ -300,7 +300,7 @@ fn edge_event(kind: &str, id: &str, source: &str, target: &str, version: i64) ->
         "edge": {
             "id": id, "from_id": source, "to_id": target, "edge_type": "references",
             "properties": {}, "version": version,
-            "created_at": "2026-01-01T00:00:00Z", "updated_at": format!("2026-01-0{version}T00:00:00Z"),
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": format!("2026-01-0{version}T00:00:00Z"), "last_activity_at": format!("2026-01-0{version}T00:00:00Z"),
         },
     })
     .to_string()

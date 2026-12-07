@@ -523,7 +523,7 @@ pub fn stream_live(cursor: Option<&str>) -> String {
 
 pub fn item_payload(event: &str, id: &str, r#type: &str, version: i64) -> String {
     format!(
-        r#"{{"event_type":"{event}","item":{{"id":"{id}","type":"{type}","properties":{{"title":"{id}"}},"state":"active","tier":"library","version":{version},"schema_version":1,"source":"test","occurred_at":"2026-01-01T00:00:00Z","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}},"metadata":{{"tags":[]}}}}"#
+        r#"{{"event_type":"{event}","item":{{"id":"{id}","type":"{type}","properties":{{"title":"{id}"}},"state":"active","tier":"library","version":{version},"schema_version":1,"source":"test","occurred_at":"2026-01-01T00:00:00Z","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","last_activity_at":"2026-01-01T00:00:00Z"}},"metadata":{{"tags":[]}}}}"#
     )
 }
 

@@ -27,6 +27,11 @@ fn held(
     let mut row = store::testing::wire_item(id, type_id, state, stamp.2, properties);
     row.created_at = stamp.0.into();
     row.updated_at = stamp.1.into();
+    // Rows last changed in April, a month after the item, with c and e changed at once.
+    row.last_activity_at = match id {
+        "c" => "2026-04-05T00:00:00Z".into(),
+        _ => stamp.2.replace("-03-", "-04-"),
+    };
     if state == "trashed" {
         row.trashed_at = Some(stamp.1.into());
     }
@@ -200,6 +205,8 @@ fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() 
         sorted(SortField::OccurredAt, SortDirection::Descending),
         sorted(SortField::TrashedAt, SortDirection::Ascending),
         sorted(SortField::TrashedAt, SortDirection::Descending),
+        sorted(SortField::LastActivityAt, SortDirection::Ascending),
+        sorted(SortField::LastActivityAt, SortDirection::Descending),
         sorted(
             SortField::property("rank").unwrap(),
             SortDirection::Ascending,
@@ -252,7 +259,7 @@ fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() 
             }
         }
     }
-    assert_eq!(compared, 4 * 11 * 5);
+    assert_eq!(compared, 4 * 13 * 5);
     // A witness that the comparison is not of empty lists or of one order.
     let all = ListFilters {
         all_states: true,
@@ -268,6 +275,32 @@ fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() 
         .rows;
     assert_eq!(by_created.len(), 9);
     assert_ne!(by_created, by_updated);
+}
+
+#[test]
+fn a_list_sorted_by_last_activity_breaks_ties_by_id_in_its_direction() {
+    let server = Scripted::start();
+    let core = varied(&server);
+    let all = ListFilters {
+        all_states: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        row_ids(
+            &core,
+            &all,
+            sorted(SortField::LastActivityAt, SortDirection::Ascending)
+        ),
+        ["d", "a", "i", "c", "e", "f", "g", "h", "b"]
+    );
+    assert_eq!(
+        row_ids(
+            &core,
+            &all,
+            sorted(SortField::LastActivityAt, SortDirection::Descending)
+        ),
+        ["b", "h", "g", "f", "e", "c", "i", "a", "d"]
+    );
 }
 
 #[test]
@@ -314,10 +347,6 @@ fn list_ids_refuses_what_list_refuses() {
             (listed, ids) => panic!("list answered {listed:?} and list_ids {ids:?}"),
         }
     };
-    refused(
-        &ListFilters::default(),
-        sorted(SortField::LastActivityAt, SortDirection::Descending),
-    );
     refused(
         &ListFilters {
             types: Some(Vec::new()),

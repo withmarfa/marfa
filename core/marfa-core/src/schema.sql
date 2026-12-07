@@ -34,17 +34,26 @@ CREATE TABLE IF NOT EXISTS items (
   capture_longitude REAL,
   trashed_at TEXT,
   read_only INTEGER NOT NULL DEFAULT 0,
-  restored_at TEXT
+  restored_at TEXT,
+  last_activity_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS items_type_created ON items (type, created_at);
 CREATE INDEX IF NOT EXISTS items_type_updated ON items (type, updated_at);
 CREATE INDEX IF NOT EXISTS items_type_occurred_at ON items (type, occurred_at);
+CREATE INDEX IF NOT EXISTS items_type_last_activity ON items (type, last_activity_at);
 -- A list's default order, newest created first with the id breaking ties,
 -- read in index order rather than sorted, so a list of the whole copy needs
 -- no sort that spills to disk. The second also narrows by state, which
 -- every list does unless it asks for all states.
 CREATE INDEX IF NOT EXISTS items_created ON items (created_at, id);
 CREATE INDEX IF NOT EXISTS items_state_created ON items (state, created_at, id);
+-- The same for each other time a list sorts by.
+CREATE INDEX IF NOT EXISTS items_updated ON items (updated_at, id);
+CREATE INDEX IF NOT EXISTS items_state_updated ON items (state, updated_at, id);
+CREATE INDEX IF NOT EXISTS items_occurred ON items (occurred_at, id);
+CREATE INDEX IF NOT EXISTS items_state_occurred ON items (state, occurred_at, id);
+CREATE INDEX IF NOT EXISTS items_last_activity ON items (last_activity_at, id);
+CREATE INDEX IF NOT EXISTS items_state_last_activity ON items (state, last_activity_at, id);
 CREATE INDEX IF NOT EXISTS items_tier ON items (tier);
 CREATE INDEX IF NOT EXISTS items_read_only ON items (source, type, read_only);
 

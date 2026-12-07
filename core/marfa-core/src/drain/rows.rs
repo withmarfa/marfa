@@ -425,6 +425,9 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
         let mut conn = core.conn()?;
         let tx = conn.transaction()?;
         same_attempt(&tx, row)?;
+        if let (Some(item), Some(at)) = (row.item_id.as_deref(), at) {
+            store::move_last_activity(&tx, item, at)?;
+        }
         if let (Some(batch), Some(at)) = (batch.as_deref(), at) {
             let seen = crate::restored_rows::batch_seen(&tx, batch)?;
             crate::restored_rows::keep_receipts(&tx, row, batch, at, results, seen)?;
@@ -551,6 +554,9 @@ fn taken(
             .as_ref()
             .and_then(|read| read.last_activity_at.as_ref())
             .and_then(Value::as_str);
+        if let Some(at) = at {
+            store::move_last_activity(&tx, item, at)?;
+        }
         for (write, results) in writes.iter().zip(&shares) {
             if let (Some(batch), Some(at)) = (batch, at) {
                 crate::restored_rows::keep_receipts(&tx, write, batch, at, results, seen)?;

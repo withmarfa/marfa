@@ -35,7 +35,25 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+pub fn as_schema_20(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX items_type_last_activity;
+             DROP INDEX items_updated;
+             DROP INDEX items_state_updated;
+             DROP INDEX items_occurred;
+             DROP INDEX items_state_occurred;
+             DROP INDEX items_last_activity;
+             DROP INDEX items_state_last_activity;
+             ALTER TABLE items DROP COLUMN last_activity_at;
+             PRAGMA user_version = 20;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_19(path: &std::path::Path) {
+    as_schema_20(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(
@@ -232,6 +250,7 @@ pub fn wire_item(id: &str, type_: &str, state: &str, occurred_at: &str, props: V
         occurred_at: occurred_at.into(),
         created_at: occurred_at.into(),
         updated_at: occurred_at.into(),
+        last_activity_at: occurred_at.into(),
         capture_latitude: None,
         capture_longitude: None,
         trashed_at: (state == "trashed").then(|| occurred_at.into()),

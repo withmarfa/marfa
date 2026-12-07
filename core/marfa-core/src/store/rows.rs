@@ -30,8 +30,8 @@ pub fn upsert_item(
     crate::body::rule::item_changing(conn, &item.id, Some(item))?;
     let before = attachments_before(conn, &[&item.id])?;
     conn.prepare_cached(
-        "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+        "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at, last_activity_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, max(?18, ?11))
          ON CONFLICT (id) DO UPDATE SET
            type = excluded.type, state = excluded.state, tier = excluded.tier,
            version = excluded.version, schema_version = excluded.schema_version,
@@ -42,7 +42,8 @@ pub fn upsert_item(
            capture_longitude = excluded.capture_longitude,
            trashed_at = excluded.trashed_at,
            read_only = excluded.read_only,
-           restored_at = excluded.restored_at",
+           restored_at = excluded.restored_at,
+           last_activity_at = excluded.last_activity_at",
     )?
     .execute(params![
             item.id,
@@ -62,6 +63,7 @@ pub fn upsert_item(
             item.trashed_at,
             item.read_only,
             item.restored_at,
+            item.last_activity_at,
     ])?;
     if let Some(tags) = tags {
         conn.prepare_cached("DELETE FROM tags WHERE item_id = ?1")?
@@ -78,6 +80,27 @@ pub fn upsert_item(
         .query_row([&item.id], |row| row.get(0))?;
     index_row(conn, seq, &item.id, &item.state, &item.properties, indexing)?;
     attachments_changed(conn, &[&item.id], before)
+}
+
+/// Moves a held item's `last_activity_at` forward to `at`, never back; whether it moved.
+pub(crate) fn move_last_activity(
+    conn: &Connection,
+    item: &str,
+    at: &str,
+) -> Result<bool, CoreError> {
+    // The server's row beneath waiting writes moves too, or laying them again would move it back.
+    conn.prepare_cached(
+        "UPDATE beneath SET row = json_set(row, '$.last_activity_at', ?2)
+          WHERE subject = 'item' AND id = ?1 AND json_valid(row)
+            AND json_extract(row, '$.last_activity_at') < ?2",
+    )?
+    .execute(params![item, at])?;
+    Ok(conn
+        .prepare_cached(
+            "UPDATE items SET last_activity_at = ?2 WHERE id = ?1 AND last_activity_at < ?2",
+        )?
+        .execute(params![item, at])?
+        > 0)
 }
 
 pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Result<(), CoreError> {

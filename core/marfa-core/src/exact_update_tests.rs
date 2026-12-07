@@ -24,7 +24,7 @@ fn server_item(version: i64, title: &str, tier: &str) -> Value {
         "source": "test",
         "occurred_at": AT,
         "created_at": AT,
-        "updated_at": AT,
+        "updated_at": AT, "last_activity_at": AT,
     })
 }
 
