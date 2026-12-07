@@ -51,6 +51,7 @@ test("view writes preserve settings, versions, keys, and structured refusals acr
             occurred_at: AT,
             created_at: AT,
             updated_at: AT,
+            last_activity_at: AT,
             properties:
               req.method === "PATCH"
                 ? { ...settings, title: "Changed" }

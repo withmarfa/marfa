@@ -1571,6 +1571,81 @@ marfa edge-types delete [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The edge type id. |
 
+## transfers
+
+Transfers: start a spreadsheet import on the server, read it, confirm what it previewed and cancel it.
+
+### marfa transfers
+
+```text
+marfa transfers [OPTIONS] <COMMAND>
+```
+
+### marfa transfers start
+
+Start a spreadsheet import on the server from the request body, an `import` object naming the file, its target and its options. Without `confirm: true` the transfer stops at `previewed` and saves nothing.
+
+```text
+marfa transfers start [OPTIONS]
+```
+
+| Option | Description |
+| --- | --- |
+| `--file <PATH>` | A file holding the JSON body; `-` reads stdin. |
+| `--body <JSON>` | The JSON body inline. |
+
+### marfa transfers show
+
+A transfer's phase, progress, preview and report. Only the key that started it reads it.
+
+```text
+marfa transfers show [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+### marfa transfers confirm
+
+Write a previewed transfer. Refused on any other phase.
+
+```text
+marfa transfers confirm [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+### marfa transfers cancel
+
+Stop a transfer: nothing more is sent, what was saved stands and the report says what was not attempted.
+
+```text
+marfa transfers cancel [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+### marfa transfers file
+
+Fetch a finished export's file. Only the key that started it reads it.
+
+```text
+marfa transfers file [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+| Option | Description |
+| --- | --- |
+| `--output <PATH>` | Where to write the file. Omitted, it goes to stdout. |
+
 ## hosts
 
 Connector hosts, the machines that run connectors: make one and print its one-time link, list, read, link again and remove them.
@@ -3902,7 +3977,7 @@ marfa device items list [OPTIONS]
 | `--source <SOURCE>` | Only the items stamped with this source. |
 | `--updated-after <TIME>` | Inclusive lower bound on the time the item was last changed, RFC 3339. Orders the list by that time, then id, oldest first; another `--sort` or `--direction` is refused with it. |
 | `--updated-before <TIME>` | Exclusive upper bound on the time the item was last changed, RFC 3339. |
-| `--sort <SORT>` | The field to order by: `created-at` (the default), `updated-at`, `occurred-at` or `properties.<name>`. A property orders numbers and booleans first, then text, and items without it last; ties go by id. |
+| `--sort <SORT>` | The field to order by: `created-at` (the default), `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`. A property orders numbers and booleans first, then text, and items without it last; ties go by id. |
 | `--direction <DIRECTION>` | Descending (the default) or ascending. One of `asc`, `desc`. |
 | `--limit <LIMIT>` | How many items at most. |
 | `--offset <OFFSET>` | How many items to skip first. |
@@ -4623,8 +4698,11 @@ marfa device search [OPTIONS] <QUERY>
 | `--type <TYPE>` | A type identifier, with its subtypes; repeat it for more, up to ten. To find a hidden item (`system.*` or `app.*`), name its type or a hidden ancestor exactly. |
 | `--tier <TIER>` | Only hits at this tier. One of `library`, `feed`. |
 | `--tag <TAG>` | Hits must carry every tag given. |
+| `--source <SOURCE>` | Only hits stamped with this source. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
+| `--updated-after <TIME>` | Inclusive lower bound on the time the item was last changed, RFC 3339. Hits stay in the order of their rank. |
+| `--updated-before <TIME>` | Exclusive upper bound on the time the item was last changed, RFC 3339. |
 | `--filter <EXPR>` | An expression in the server's listing grammar, answered as the server answers `filter`; a `backref` condition is refused unless the copy holds its edge type whole. |
 | `--beneath <ID>` | Only this item and what it reaches along `parent-of` edges. |
 | `--limit <LIMIT>` | How many hits at most. Default: `20`. |

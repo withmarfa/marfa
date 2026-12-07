@@ -340,7 +340,7 @@ fn a_narrow_pull_shows_the_title_of_an_end_it_pinned() {
                     "version": 1, "schema_version": 1, "source": "test",
                     "occurred_at": "2026-01-01T00:00:00Z",
                     "created_at": "2026-01-01T00:00:00Z",
-                    "updated_at": "2026-01-01T00:00:00Z"
+                    "updated_at": "2026-01-01T00:00:00Z", "last_activity_at": "2026-01-01T00:00:00Z"
                 }],
                 "metadata": [{ "item_id": X, "tags": [] }]
             })
@@ -389,7 +389,7 @@ fn a_name_a_pinned_end_takes_reaches_the_files_that_name_it_on_the_next_pull() {
                     "version": 1, "schema_version": 1, "source": "test",
                     "occurred_at": "2026-01-01T00:00:00Z",
                     "created_at": "2026-01-01T00:00:00Z",
-                    "updated_at": "2026-01-01T00:00:00Z"
+                    "updated_at": "2026-01-01T00:00:00Z", "last_activity_at": "2026-01-01T00:00:00Z"
                 }],
                 "metadata": [{ "item_id": X, "tags": [] }]
             })

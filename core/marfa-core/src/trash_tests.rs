@@ -412,7 +412,7 @@ fn a_trash_offline_fails_with_the_network_error_and_the_events_settle_a_lost_ans
         "item": {
             "id": "a", "type": NOTE, "properties": {"title": "a"}, "state": "trashed",
             "tier": "library", "version": 2, "schema_version": 1, "source": "test",
-            "occurred_at": AT, "created_at": AT, "updated_at": "2026-03-01T00:00:00Z",
+            "occurred_at": AT, "created_at": AT, "updated_at": "2026-03-01T00:00:00Z", "last_activity_at": "2026-03-01T00:00:00Z",
         },
         "metadata": {"tags": []}, "listed": true,
     })
@@ -1217,7 +1217,7 @@ fn a_cut_preview_leaves_a_new_view_or_folder_alone() {
         json!({"item": {
             "id": id, "type": kind, "properties": settings, "state": "active",
             "tier": "library", "version": 1, "schema_version": 0, "source": "test",
-            "occurred_at": AT, "created_at": AT, "updated_at": AT
+            "occurred_at": AT, "created_at": AT, "updated_at": AT, "last_activity_at": AT
         }, "metadata": {"item_id": id, "tags": []}, "listed": true})
         .to_string()
     };

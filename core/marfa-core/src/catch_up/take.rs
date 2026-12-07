@@ -129,16 +129,17 @@ pub(super) fn take(
         operation.check(&tx)?;
         reach::cursor(id).ok_or_else(reach::invalid)?;
         if let Some(rows) = &payload.rows {
+            let moved = store::move_last_activity(&tx, &rows.item.id, &rows.last_activity_at)?;
             let applied = crate::tables::apply(&tx, rows, read_rows.as_ref())?;
             store::restored::receipts_seen(&tx, kind, payload)?;
-            let behind = leave_skipped && applied == crate::tables::Applied::Nothing;
+            let behind = leave_skipped && !moved.held && applied == crate::tables::Applied::Nothing;
             if !behind {
                 store::meta_set(&tx, store::META_EVENT_CURSOR, id)?;
                 store::restored::set_anchor(&tx, id, &store::restored::event_print(kind, payload))?;
             }
             tx.commit()?;
             return Ok(Taken {
-                change: (applied == crate::tables::Applied::Changed)
+                change: (moved.shown || applied == crate::tables::Applied::Changed)
                     .then(|| rows_changed(rows.item.id.clone())),
                 rows: Vec::new(),
                 behind,

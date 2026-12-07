@@ -557,6 +557,7 @@ mod tests {
             occurred_at: occurred_at.into(),
             created_at: created_at.into(),
             updated_at: created_at.into(),
+            last_activity_at: created_at.into(),
             capture_latitude: None,
             capture_longitude: None,
             trashed_at: None,

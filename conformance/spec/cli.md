@@ -4032,6 +4032,40 @@ If the items a view or a filter selects are of more than one type, then the CLI 
 
 **Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
+## Transfers on the server
+
+`marfa transfers start`, `show`, `confirm`, `cancel` and `file` are the command line's reach to the server's transfers, whose contract is in "Transfers". Each but `file` prints the transfer as the API answers it.
+
+### `cli/transfers-start-confirm-report`
+
+When a caller runs `marfa transfers start` with a request body, then `show`, `confirm` and `show` again with the transfer's id, the CLI MUST send `POST /transfers`, `GET /transfers/{id}`, `POST /transfers/{id}/confirm` and `GET /transfers/{id}` and print each answer.
+
+**Reason:** every app and agent reaches an import through the server, so the command line has no import of its own to keep in step.
+
+**Tests:** `cli/transfers.test.ts › starts an import with a body, shows its preview, confirms it and reads its report`.
+
+### `cli/transfers-cancel`
+
+When a caller runs `marfa transfers cancel` with the id of a previewed transfer, the CLI MUST send `POST /transfers/{id}/cancel` and print the transfer.
+
+**Tests:** `cli/transfers.test.ts › cancels a previewed import and saves nothing`.
+
+### `cli/transfers-file`
+
+When a caller runs `marfa transfers file` with the id of a completed export, the CLI MUST send `GET /transfers/{id}/file` and write the file's bytes to the path of `--output`, or to standard output when there is none.
+
+**Reason:** an export's file is served through its transfer, so the command line reaches it by the transfer's id.
+
+**Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.
+
+### `cli/transfers-file-refused`
+
+If the server refuses `GET /transfers/{id}/file`, then the CLI MUST leave no file at the path of `--output`.
+
+**Reason:** a file moved into place only when whole is never mistaken for an export.
+
+**Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.
+
 ## Linking imported items
 
 `marfa items import --link HEADER=EDGE_TYPE:TARGET` links each record's item to the item the record's cell under `HEADER` names, with an edge of `EDGE_TYPE` from the first to the second. `TARGET` is `TYPE`, `TYPE/FIELD` or `import:TYPE/NAME`. The import's source is `import:TYPE/NAME` of `--type` and `--as`.

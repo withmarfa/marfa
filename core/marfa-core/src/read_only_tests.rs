@@ -18,7 +18,7 @@ fn row(id: &str, version: i64, read_only: Option<bool>) -> Value {
     let mut row = json!({
         "id": id, "type": NOTE, "properties": {"title": id}, "state": "active",
         "tier": "library", "version": version, "schema_version": 1, "source": "test",
-        "occurred_at": AT, "created_at": AT, "updated_at": AT,
+        "occurred_at": AT, "created_at": AT, "updated_at": AT, "last_activity_at": AT,
     });
     if let Some(read_only) = read_only {
         row["read_only"] = json!(read_only);

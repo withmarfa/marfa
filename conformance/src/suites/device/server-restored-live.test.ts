@@ -2491,6 +2491,8 @@ describe("a write queued before the device kept fingerprints", () => {
       expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
       value(await w.device.catchUp());
       asStoreBeforeFingerprints(w.device.store);
+      // The upgrade owes the copy a fill in place, which keeps the queue as it stands.
+      value(await w.device.hydrate(["core.note"], "library"));
 
       const queued = await queue(w.device);
       const of = (id: string) => queued.find((write) => write.item_id === id);

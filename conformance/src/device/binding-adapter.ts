@@ -17,6 +17,8 @@ export interface BindingItem {
   version: number;
   tags: string[];
   readOnly: boolean;
+  updatedAt: string;
+  lastActivityAt: string;
 }
 
 export interface BindingHydrateReport {
@@ -51,7 +53,7 @@ export interface BindingDrainVerdict {
   kind: string;
   itemId?: string;
   edgeId?: string;
-  verdict?: string;
+  verdict?: { verdict: string };
   refusals: number;
   replayed: boolean;
 }
@@ -84,6 +86,7 @@ export interface BindingQueuedWrite {
   answer?: string;
   refusals: number;
   seq: number;
+  queuedAt: string;
   answeredAfterSeq?: number;
 }
 

@@ -56,7 +56,7 @@ fn row(id: &str, version: i64, state: &str, title: &str, updated_at: &str) -> Va
         "id": id, "type": NOTE, "properties": {"title": title}, "state": state,
         "tier": "library", "version": version, "schema_version": 1, "source": "test",
         "occurred_at": "2026-01-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z",
-        "updated_at": updated_at,
+        "updated_at": updated_at, "last_activity_at": updated_at,
     })
 }
 
@@ -68,7 +68,7 @@ fn edge(id: &str, source: &str, target: &str, version: i64) -> Value {
     json!({
         "id": id, "from_id": source, "to_id": target, "edge_type": "core.related",
         "properties": {"version": version}, "version": version,
-        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "last_activity_at": "2026-01-01T00:00:00Z",
     })
 }
 

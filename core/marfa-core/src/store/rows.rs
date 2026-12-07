@@ -13,25 +13,15 @@ use crate::model::{BlockedReason, ItemState, QueuedWrite, Subject, Verdict, Writ
 use crate::wire::{WireEdge, WireItem};
 use marfa_rules::catalog::Indexing;
 use marfa_rules::number;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::Value;
 
-pub fn upsert_item(
-    conn: &Connection,
-    item: &WireItem,
-    tags: Option<&[String]>,
-    indexing: &Indexing,
-) -> Result<(), CoreError> {
-    ItemState::from_str_checked(&item.state)?;
-    if let Some(served) = &item.fingerprint {
-        super::note_fingerprint_answered(conn, served.is_some())?;
-    }
-    crate::body::rule::rows_changed(conn)?;
-    crate::body::rule::item_changing(conn, &item.id, Some(item))?;
-    let before = attachments_before(conn, &[&item.id])?;
-    conn.prepare_cached(
-        "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+macro_rules! upsert_item_sql {
+    ($server:literal) => {
+        concat!(
+            "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at, server_last_activity_at, last_activity_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, max(?18, ?11),
+           max(?18, ?11, coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), '')))
          ON CONFLICT (id) DO UPDATE SET
            type = excluded.type, state = excluded.state, tier = excluded.tier,
            version = excluded.version, schema_version = excluded.schema_version,
@@ -42,26 +32,86 @@ pub fn upsert_item(
            capture_longitude = excluded.capture_longitude,
            trashed_at = excluded.trashed_at,
            read_only = excluded.read_only,
-           restored_at = excluded.restored_at",
-    )?
-    .execute(params![
-            item.id,
-            item.r#type,
-            item.state,
-            item.tier,
-            item.version,
-            item.schema_version,
-            item.source,
-            item.source_id,
-            item.occurred_at,
-            item.created_at,
-            item.updated_at,
-            number::object(&item.properties),
-            item.capture_latitude,
-            item.capture_longitude,
-            item.trashed_at,
-            item.read_only,
-            item.restored_at,
+           restored_at = excluded.restored_at,
+           server_last_activity_at = ",
+            $server,
+            ",
+           last_activity_at = max(",
+            $server,
+            ", coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), ''))"
+        )
+    };
+}
+
+/// For an item this device lays or makes: an item held keeps the server's `last_activity_at`; a new one takes the given item's.
+pub fn upsert_item(
+    conn: &Connection,
+    item: &WireItem,
+    tags: Option<&[String]>,
+    indexing: &Indexing,
+) -> Result<(), CoreError> {
+    upsert_any_item(
+        conn,
+        item,
+        tags,
+        indexing,
+        upsert_item_sql!("server_last_activity_at"),
+    )
+}
+
+/// For an item as the server answered it: a new version replaces the server's `last_activity_at` held, the same version takes the later.
+pub fn upsert_served_item(
+    conn: &Connection,
+    item: &WireItem,
+    tags: Option<&[String]>,
+    indexing: &Indexing,
+) -> Result<(), CoreError> {
+    upsert_any_item(
+        conn,
+        item,
+        tags,
+        indexing,
+        upsert_item_sql!(
+            "CASE WHEN excluded.version = version
+              THEN max(server_last_activity_at, excluded.server_last_activity_at)
+              ELSE excluded.server_last_activity_at END"
+        ),
+    )
+}
+
+fn upsert_any_item(
+    conn: &Connection,
+    item: &WireItem,
+    tags: Option<&[String]>,
+    indexing: &Indexing,
+    sql: &str,
+) -> Result<(), CoreError> {
+    ItemState::from_str_checked(&item.state)?;
+    if let Some(served) = &item.fingerprint {
+        super::note_fingerprint_answered(conn, served.is_some())?;
+    }
+    crate::body::rule::rows_changed(conn)?;
+    crate::body::rule::item_changing(conn, &item.id, Some(item))?;
+    let before = attachments_before(conn, &[&item.id])?;
+    conn.prepare_cached(sql)?.execute(params![
+        item.id,
+        item.r#type,
+        item.state,
+        item.tier,
+        item.version,
+        item.schema_version,
+        item.source,
+        item.source_id,
+        item.occurred_at,
+        item.created_at,
+        item.updated_at,
+        number::object(&item.properties),
+        item.capture_latitude,
+        item.capture_longitude,
+        item.trashed_at,
+        item.read_only,
+        item.restored_at,
+        item.last_activity_at,
     ])?;
     if let Some(tags) = tags {
         conn.prepare_cached("DELETE FROM tags WHERE item_id = ?1")?
@@ -78,6 +128,53 @@ pub fn upsert_item(
         .query_row([&item.id], |row| row.get(0))?;
     index_row(conn, seq, &item.id, &item.state, &item.properties, indexing)?;
     attachments_changed(conn, &[&item.id], before)
+}
+
+pub(crate) struct Moved {
+    pub(crate) held: bool,
+    pub(crate) shown: bool,
+}
+
+/// Moves the server's `last_activity_at` held for the item to `at` if later.
+pub(crate) fn move_last_activity(
+    conn: &Connection,
+    item: &str,
+    at: &str,
+) -> Result<Moved, CoreError> {
+    conn.prepare_cached(
+        "UPDATE beneath SET row = json_set(row, '$.last_activity_at', ?2)
+          WHERE subject = 'item' AND id = ?1 AND json_valid(row)
+            AND json_extract(row, '$.last_activity_at') < ?2",
+    )?
+    .execute(params![item, at])?;
+    let held = conn
+        .prepare_cached(
+            "UPDATE items SET server_last_activity_at = ?2
+              WHERE id = ?1 AND server_last_activity_at < ?2",
+        )?
+        .execute(params![item, at])?
+        > 0;
+    let shown = held
+        && conn
+            .prepare_cached(
+                "UPDATE items SET last_activity_at = max(server_last_activity_at,
+                   coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), ''))
+                  WHERE id = ?1 AND last_activity_at IS NOT max(server_last_activity_at,
+                   coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), ''))",
+            )?
+            .execute([item])?
+            > 0;
+    Ok(Moved { held, shown })
+}
+
+pub(crate) fn server_last_activity(
+    conn: &Connection,
+    item: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT server_last_activity_at FROM items WHERE id = ?1")?
+        .query_row([item], |row| row.get(0))
+        .optional()?)
 }
 
 pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Result<(), CoreError> {

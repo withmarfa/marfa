@@ -112,8 +112,11 @@ fn search_filters_cross_whole() {
         types: Some(vec!["core.note".into(), "core.task".into()]),
         tier: Some(Tier::Feed),
         tags: vec!["a".into(), "b".into()],
+        source: Some("notes".into()),
         occurred_after: Some("after".into()),
         occurred_before: Some("before".into()),
+        updated_after: Some("changed after".into()),
+        updated_before: Some("changed before".into()),
         filter: Some("tags exists".into()),
         beneath: Some("root".into()),
     }
@@ -129,8 +132,11 @@ fn search_filters_cross_whole() {
             types: Some(vec!["core.note".into(), "core.task".into()]),
             tier: Some(marfa_core::Tier::Feed),
             tags: vec!["a".into(), "b".into()],
+            source: Some("notes".into()),
             occurred_after: Some("after".into()),
             occurred_before: Some("before".into()),
+            updated_after: Some("changed after".into()),
+            updated_before: Some("changed before".into()),
             filter: Some("tags exists".into()),
             beneath: Some("root".into()),
         }
@@ -254,4 +260,48 @@ fn list_ids_and_list_tags_cross_the_swift_boundary() {
         ),
         Err(MarfaError::Validation { .. })
     ));
+}
+
+#[test]
+fn a_list_sorts_by_last_activity_and_each_item_crosses_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite").display().to_string();
+    let core = Core::open(path, None, None, None).unwrap();
+    let made = core
+        .create_item(draft("core.note", r#"{"title":"first"}"#))
+        .unwrap();
+    let first = made.item_id.clone().unwrap();
+    let second = core
+        .create_item(draft("core.note", r#"{"title":"second"}"#))
+        .unwrap()
+        .item_id
+        .unwrap();
+    assert_eq!(
+        core.get(first.clone()).unwrap().unwrap().last_activity_at,
+        made.queued_at,
+        "a waiting create shows the time it was queued"
+    );
+    for (direction, expected) in [
+        (SortDirection::Ascending, [first.clone(), second.clone()]),
+        (SortDirection::Descending, [second.clone(), first.clone()]),
+    ] {
+        let sort = || {
+            Some(Sort {
+                field: Some(SortField::LastActivityAt),
+                direction: Some(direction),
+            })
+        };
+        let listed: Vec<String> = core
+            .list(ListFilters::default(), sort())
+            .unwrap()
+            .items()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(listed, expected);
+        assert_eq!(
+            core.list_ids(ListFilters::default(), sort()).unwrap().ids,
+            expected
+        );
+    }
 }

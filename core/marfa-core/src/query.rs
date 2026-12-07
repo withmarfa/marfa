@@ -78,10 +78,7 @@ fn selection(
         clauses.push("tier = ?".into());
         values.push(Value::String(tier.as_str().into()));
     }
-    if let Some(source) = &filters.source {
-        clauses.push("source = ?".into());
-        values.push(Value::String(source.clone()));
-    }
+    narrow_by_source(filters.source.as_deref(), &mut clauses, &mut values)?;
     narrow_by_tags(&filters.tags, &mut clauses, &mut values)?;
     narrow_by_own_time(
         filters.occurred_after.as_deref(),
@@ -89,22 +86,12 @@ fn selection(
         &mut clauses,
         &mut values,
     )?;
-    // The lower end is inclusive, so a caller resuming from the latest
-    // `updated_at` it holds misses no row that shares the instant.
-    if let Some(after) = &filters.updated_after {
-        clauses.push("updated_at >= ?".into());
-        values.push(Value::String(marfa_rules::time::normalize_bound(
-            after,
-            "updated_after",
-        )?));
-    }
-    if let Some(before) = &filters.updated_before {
-        clauses.push("updated_at < ?".into());
-        values.push(Value::String(marfa_rules::time::normalize_bound(
-            before,
-            "updated_before",
-        )?));
-    }
+    narrow_by_change_time(
+        filters.updated_after.as_deref(),
+        filters.updated_before.as_deref(),
+        &mut clauses,
+        &mut values,
+    )?;
     filter::narrow(
         filters.filter.as_deref(),
         filters.beneath.as_deref(),
@@ -152,6 +139,44 @@ fn ordered(filters: &ListFilters, sort: Option<Sort>) -> Result<Sort> {
     }
 }
 
+/// The items stamped with exactly this source (`search-and-filters/source-narrows`); a blank one is refused.
+pub(crate) fn narrow_by_source(
+    source: Option<&str>,
+    clauses: &mut Vec<String>,
+    values: &mut Vec<Value>,
+) -> Result<()> {
+    if let Some(source) = source {
+        rules::refuse_blank_source(source)?;
+        clauses.push("items.source = ?".into());
+        values.push(Value::String(source.into()));
+    }
+    Ok(())
+}
+
+/// The lower end is inclusive, so a caller resuming from the latest `updated_at` it holds misses no row that shares the instant; the upper end is exclusive.
+pub(crate) fn narrow_by_change_time(
+    after: Option<&str>,
+    before: Option<&str>,
+    clauses: &mut Vec<String>,
+    values: &mut Vec<Value>,
+) -> Result<()> {
+    if let Some(after) = after {
+        clauses.push("items.updated_at >= ?".into());
+        values.push(Value::String(marfa_rules::time::normalize_bound(
+            after,
+            "updated_after",
+        )?));
+    }
+    if let Some(before) = before {
+        clauses.push("items.updated_at < ?".into());
+        values.push(Value::String(marfa_rules::time::normalize_bound(
+            before,
+            "updated_before",
+        )?));
+    }
+    Ok(())
+}
+
 /// Both ends exclusive, as on the server: the row sitting on a bound is left
 /// out. One end alone narrows by that end.
 pub(crate) fn narrow_by_own_time(
@@ -196,8 +221,6 @@ pub(crate) fn list_where(
     )
 }
 
-pub(crate) const NO_LAST_ACTIVITY: &str = "A device does not hold when an item's rows last changed, so it does not sort by last_activity_at.";
-
 pub(crate) fn list_where_with(
     conn: &Connection,
     clauses: &[String],
@@ -227,9 +250,6 @@ fn selection_where(
     // here whoever built the sort.
     if let SortField::Property(name) = &sort.field {
         SortField::property(name)?;
-    }
-    if sort.field == SortField::LastActivityAt {
-        return Err(marfa_rules::error::RuleError::validation(NO_LAST_ACTIVITY).into());
     }
     let order_sql = match &sort.field {
         // Rows with no scalar there go last in either direction, and ties
@@ -1084,5 +1104,66 @@ mod tests {
         assert_eq!(during.len(), before.len() - 1);
         crate::reach::set_listed(&conn, "a", true).unwrap();
         assert_eq!(listed(&conn), before);
+    }
+
+    fn plan(
+        conn: &Connection,
+        filters: &ListFilters,
+        field: SortField,
+        direction: SortDirection,
+    ) -> String {
+        let catalog = crate::catalog::load(conn).unwrap();
+        let chosen = selection(conn, &catalog, filters, Some(Sort { field, direction })).unwrap();
+        let sql = format!(
+            "EXPLAIN QUERY PLAN SELECT id FROM items WHERE {} {} {}",
+            chosen.where_sql, chosen.order_sql, chosen.limit_sql
+        );
+        let values: Vec<_> = chosen.values.iter().map(store::sql_value).collect();
+        let mut statement = conn.prepare(&sql).unwrap();
+        statement
+            .query_map(rusqlite::params_from_iter(values), |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("; ")
+    }
+
+    #[test]
+    fn a_list_by_a_time_is_read_in_index_order() {
+        let conn = seeded();
+        let typed = ListFilters {
+            types: Some(vec!["core.note".into()]),
+            ..Default::default()
+        };
+        let mut planned = Vec::new();
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            for field in [
+                SortField::UpdatedAt,
+                SortField::OccurredAt,
+                SortField::LastActivityAt,
+            ] {
+                planned.push(plan(&conn, &ListFilters::default(), field, direction));
+            }
+            planned.push(plan(&conn, &typed, SortField::LastActivityAt, direction));
+        }
+        for steps in &planned {
+            assert!(steps.contains("USING INDEX items_state_"), "{steps}");
+            assert!(!steps.contains("TEMP B-TREE"), "{steps}");
+        }
+        // The witness: without its index the same list is sorted apart.
+        conn.execute_batch("DROP INDEX items_state_last_activity")
+            .unwrap();
+        let unindexed = plan(
+            &conn,
+            &ListFilters::default(),
+            SortField::LastActivityAt,
+            SortDirection::Descending,
+        );
+        assert!(
+            unindexed.contains("USE TEMP B-TREE FOR ORDER BY"),
+            "{unindexed}"
+        );
     }
 }

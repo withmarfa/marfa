@@ -165,6 +165,8 @@ pub struct Item {
     pub occurred_at: String,
     pub created_at: String,
     pub updated_at: String,
+    /// When the item or any of its rows last changed, as the server last told the copy, or later while a write this device queued to it or its rows waits; never before `updated_at`.
+    pub last_activity_at: String,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     /// When the item went to the bin, or a `system.*` item was revoked; absent outside that state, and for a row an archive restored to the bin without the time.
@@ -192,6 +194,7 @@ impl Item {
             occurred_at: item.occurred_at,
             created_at: item.created_at,
             updated_at: item.updated_at,
+            last_activity_at: item.last_activity_at,
             capture_latitude: item.capture_latitude,
             capture_longitude: item.capture_longitude,
             trashed_at: item.trashed_at,
@@ -226,6 +229,7 @@ impl Item {
             occurred_at: self.occurred_at.clone(),
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
+            last_activity_at: self.last_activity_at.clone(),
             properties: self.properties.clone(),
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
@@ -319,9 +323,15 @@ pub struct SearchFilters {
     pub all_states: bool,
     pub tier: Option<Tier>,
     pub tags: Vec<String>,
+    /// Only items stamped with exactly this source; a blank one is refused `validation`.
+    pub source: Option<String>,
     /// Both ends of the own-time range are exclusive.
     pub occurred_after: Option<String>,
     pub occurred_before: Option<String>,
+    /// Only items changed at or after this time, inclusive. A search stays in the order of its rank.
+    pub updated_after: Option<String>,
+    /// Only items changed before this time, exclusive.
+    pub updated_before: Option<String>,
     pub filter: Option<String>,
     pub beneath: Option<String>,
 }
@@ -775,7 +785,8 @@ impl Draft {
             source_id: self.source_id.clone(),
             occurred_at: at.clone(),
             created_at: at.clone(),
-            updated_at: at,
+            updated_at: at.clone(),
+            last_activity_at: at,
             properties: self.properties.clone(),
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,

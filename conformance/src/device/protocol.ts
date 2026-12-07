@@ -37,6 +37,7 @@ export interface Item {
   occurred_at: string;
   created_at: string;
   updated_at: string;
+  last_activity_at: string;
   capture_latitude?: number | null;
   capture_longitude?: number | null;
   trashed_at: string | null;
@@ -470,8 +471,11 @@ export interface SearchFilters {
   type?: string | string[];
   tier?: Tier;
   tags?: string[];
+  source?: string;
   occurredAfter?: string;
   occurredBefore?: string;
+  updatedAfter?: string;
+  updatedBefore?: string;
   filter?: string;
   beneath?: string;
 }
@@ -488,7 +492,12 @@ export interface ListFilters {
   source?: string;
   updatedAfter?: string;
   updatedBefore?: string;
-  sort?: "created_at" | "updated_at" | "occurred_at" | `properties.${string}`;
+  sort?:
+    | "created_at"
+    | "updated_at"
+    | "occurred_at"
+    | "last_activity_at"
+    | `properties.${string}`;
   direction?: "asc" | "desc";
   filter?: string;
   beneath?: string;

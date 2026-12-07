@@ -34,7 +34,7 @@ impl Core {
         })
     }
 
-    /// The ids `list` answers for the same filters and sort, in its order, marked as `list` is, without reading properties or body. A list the copy refuses, such as one sorted by `last_activity_at`, is refused here.
+    /// The ids `list` answers for the same filters and sort, in its order, marked as `list` is, without reading properties or body.
     pub fn list_ids(
         &self,
         filters: &ListFilters,

@@ -2816,6 +2816,38 @@ When a local search names `occurred_after` or `occurred_before`, a device MUST a
 
 **Tests:** `device/item-fields-live.test.ts › narrows a list and a search by a range of own time from either end, leaving both bounds out`.
 
+### `device/search-source`
+
+When a local search names a `source`, a device MUST answer only the items stamped with exactly that source.
+
+**Reason:** the server's search narrows the same way (`search-and-filters/source-narrows`), and a source that no item carries answers no item.
+
+**Tests:** `device/item-fields-live.test.ts › searches by source as the server does`.
+
+### `device/search-updated-range`
+
+When a local search names `updated_after` or `updated_before`, a device MUST answer only the items whose `updated_at` is at or after the `updated_after` bound and before the `updated_before` bound, narrowing by one bound alone when only one is named.
+
+**Reason:** the server's search takes the same bounds (`search-and-filters/updated-after`, `search-and-filters/updated-before`), reads each as the instant it names whatever offset it is spelled in (`search-and-filters/search-updated-instant`), and the item on a bound is the one that tells the two readings apart.
+
+**Tests:** `device/item-fields-live.test.ts › searches by a change-time range as the server does, leaving the order of the rank`.
+
+### `device/search-updated-after-rank`
+
+When a local search names `updated_after`, a device MUST answer it in the order of its rank, as it answers a search that names none.
+
+**Reason:** the server's search does not take the order of `updated_at` that its listing takes beside `updated_after` (`search-and-filters/search-updated-after-order`), so a device that reordered the hits would answer another order than the server.
+
+**Tests:** `device/item-fields-live.test.ts › searches by a change-time range as the server does, leaving the order of the rank`.
+
+### `device/search-source-time-refused`
+
+If a local search names an `updated_after` or `updated_before` that is not a time the server reads, or a `source` that holds no value or only blanks and commas, then a device MUST refuse it `validation`, carrying `validation_error`.
+
+**Reason:** the server refuses the same (`search-and-filters/bound-not-instant`, `search-and-filters/empty-narrowing`), and a device that read a bad time as no bound would answer items the server refuses to.
+
+**Tests:** `device/item-fields-live.test.ts › refuses a search by a bad change time or a blank source as the server does`.
+
 ### `device/sort-property`
 
 When a local list names the sort `properties.<field>`, a device MUST order the items as the server does for the same sort (`search-and-filters/sort-property`): numbers and booleans first, strings after with a string that reads as a datetime placed by its instant (`search-and-filters/sort-property-datetime`), items whose property is missing, null, an object or an array last in either direction, and equal values by id ascending in both directions.
@@ -2827,6 +2859,52 @@ When a local list names the sort `properties.<field>`, a device MUST order the i
 If a local list names the sort `properties.<field>` with a field outside `^[a-z0-9_]+$`, then a device MUST refuse it `validation`, carrying `validation_error`.
 
 **Tests:** `device/item-fields-live.test.ts › refuses a property sort the server's grammar refuses`.
+
+### `device/sort-last-activity`
+
+When a local list names the sort `last_activity_at`, a device MUST order the items by the `last_activity_at` it holds in the direction the list names, a tie by item ID in the same direction.
+
+**Reason:** the server answers the same (`tables/last-activity-sort`).
+
+**Tests:** `device/last-activity-live.test.ts › lists and lists IDs by last_activity_at in the server's order, a tie by id in the sort's direction`.
+
+### `device/last-activity-held`
+
+When a device takes an item the server gave in a read, an event or a write's answer, at a version other than the one it holds, a device MUST hold the item's `last_activity_at` as the server gave it.
+
+**Tests:** `device/last-activity-live.test.ts › holds the last_activity_at the server answered for each item it hydrated`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `device/binding-last-activity.test.ts › holds the last_activity_at the server gave with an item at a later version, though earlier than the one it held`.
+
+### `device/last-activity-same-version`
+
+When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave.
+
+**Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer.
+
+**Tests:** `device/binding-last-activity.test.ts › keeps the later last_activity_at when it takes an item at the version it holds`.
+
+### `device/last-activity-moves`
+
+When a device takes a row batch answer, an undo answer or a `rows.changed` event for an item it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the `last_activity_at` the answer or the event gave.
+
+**Reason:** a batch's time can be earlier than the item's own (`tables/rows-batch-time`), and the server keeps the later (`tables/last-activity`).
+
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`.
+
+### `device/last-activity-unsent`
+
+While a write a device queued to an item's fields, state, tags or rows waits, a device MUST show as the item's `last_activity_at` the later of the value it holds from the server and the latest time it queued such a write.
+
+**Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers. A blocked or dead write still waits, to be released. A write to an edge or an extension moves nothing on the server, and an undo changes nothing in the copy until its answer.
+
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `› shows no time from a waiting edge write, extension write or undo, and the time of a waiting tag or state write, though the device clock runs ahead`.
+
+### `device/last-activity-settled`
+
+While no write a device queued to an item's fields, state, tags or rows waits, a device MUST show as the item's `last_activity_at` the value it holds from the server, whatever its own clock reads.
+
+**Reason:** a device's clock can run ahead of the server's, and a time the device stamped would place the item out of the server's order once the server has answered.
+
+**Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`.
 
 ### `device/time-bound-server`
 
@@ -4976,11 +5054,11 @@ When a device opens as a writer a store that records an earlier schema version t
 
 ### `device/schema-upgrade-refill`
 
-When a device upgrades a store, other than a folder's, whose items held no `restored_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
+When a device upgrades a store, other than a folder's, whose items held no `last_activity_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
 
-**Reason:** an item such a store holds reads `restored_at` as `null`, which says it never left the bin, until the copy reads it again. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from `restored_at`, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
+**Reason:** until the copy reads an item again, the device holds the item's `updated_at` as its `last_activity_at`, which is earlier than the server's for an item whose rows changed since. The same holds for `restored_at`, which such a store also lacks when it is older still: an item reads it as `null`, which says it never left the bin. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from either field, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
 
-**Tests:** `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
+**Tests:** `device/last-activity-live.test.ts › holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
 ### `device/schema-upgrade-refill-compares`
 
@@ -4992,11 +5070,11 @@ If the server's event log holds, at the id of the last event a copy took before 
 
 ### `device/schema-upgrade-restarts-fill`
 
-When a device hydrates a store, other than a folder's, upgraded from one whose items held no `restored_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
+When a device hydrates a store, other than a folder's, upgraded from one whose items held no `last_activity_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
 
-**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without the field. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
+**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it with their `updated_at` as their `last_activity_at`, and, from a store older still, without `restored_at`. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
 
-**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`.
+**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held last_activity_at`.
 
 ### `device/schema-upgrade-keeps-queue`
 
@@ -6888,11 +6966,11 @@ When a caller reads a view sorted by an own field, a device MUST order the items
 
 ### `device/view-sort-last-activity`
 
-If a view sorts by `last_activity_at`, then a device MUST refuse its item list `invalid`, naming `last_activity_at`.
+When a view sorts by `last_activity_at`, a device MUST order its items by the `last_activity_at` it holds in the key's direction, a tie by item ID in the same direction.
 
-**Reason:** a device does not hold when an item's rows last changed, so an order it made would differ from the server's with no signal.
+**Reason:** the server orders a view's items the same (`device/view-sort-keys`, `tables/last-activity-sort`).
 
-**Tests:** `device/views.test.ts › refuses a view sorted by last_activity_at, which the copy does not hold`.
+**Tests:** `device/views.test.ts › sorts a view by last_activity_at as the server does, a tie by id in the sort's direction`.
 
 ### `device/view-sort-keys`
 

@@ -64,6 +64,7 @@ pub(crate) fn item(item: marfa_core::Item, shown: marfa_core::Shown) -> Item {
         occurred_at: item.occurred_at,
         created_at: item.created_at,
         updated_at: item.updated_at,
+        last_activity_at: item.last_activity_at,
         tags: item.tags,
         capture_latitude: item.capture_latitude,
         capture_longitude: item.capture_longitude,

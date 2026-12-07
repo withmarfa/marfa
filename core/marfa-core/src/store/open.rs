@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_VERSION: i64 = 21;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -27,7 +27,70 @@ pub(super) const UPGRADES: &[&str] = &[
     ITEM_RESTORED_AT,
     FINGERPRINTS,
     FOLDER_BASES,
+    LAST_ACTIVITY,
 ];
+
+macro_rules! fill_read_last_activity {
+    () => {
+        "
+UPDATE queue SET read = json_set(read, '$.last_activity_at', json_extract(read, '$.updated_at'))
+  WHERE json_valid(read) AND json_type(read, '$.updated_at') = 'text';
+"
+    };
+}
+
+// Each item stands in with its own last change until the refill reads it again.
+const LAST_ACTIVITY: &str = concat!(
+    "
+ALTER TABLE items ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE items ADD COLUMN server_last_activity_at TEXT NOT NULL DEFAULT '';
+UPDATE items SET server_last_activity_at = updated_at;
+UPDATE beneath SET row = json_set(row, '$.last_activity_at', json_extract(row, '$.updated_at'))
+  WHERE subject = 'item' AND json_valid(row);
+UPDATE held_back SET row = json_set(row, '$.last_activity_at', json_extract(row, '$.updated_at'))
+  WHERE subject = 'item' AND json_valid(row);
+UPDATE recoveries SET copy = json_set(copy, '$.last_activity_at', json_extract(copy, '$.updated_at'))
+  WHERE json_valid(copy);
+",
+    fill_read_last_activity!(),
+    "
+CREATE VIEW waiting_activity AS
+  SELECT item_id, queued_at FROM queue
+   WHERE (verdict IS NULL OR verdict IN ('blocked', 'dead'))
+     AND kind IN ('create_item', 'update_item', 'delete_item', 'trash_named_item',
+       'restore_item', 'transition_item', 'replace_tags', 'add_tag', 'remove_tag',
+       'write_rows');
+CREATE TRIGGER queue_activity_insert AFTER INSERT ON queue
+  WHEN NEW.item_id IS NOT NULL BEGIN
+  UPDATE items SET last_activity_at = max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''))
+   WHERE id = NEW.item_id AND last_activity_at IS NOT max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
+END;
+CREATE TRIGGER queue_activity_update
+  AFTER UPDATE OF verdict, item_id, kind, queued_at ON queue BEGIN
+  UPDATE items SET last_activity_at = max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''))
+   WHERE id IN (OLD.item_id, NEW.item_id) AND last_activity_at IS NOT max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
+END;
+CREATE TRIGGER queue_activity_delete AFTER DELETE ON queue
+  WHEN OLD.item_id IS NOT NULL BEGIN
+  UPDATE items SET last_activity_at = max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''))
+   WHERE id = OLD.item_id AND last_activity_at IS NOT max(server_last_activity_at,
+      coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
+END;
+UPDATE items SET last_activity_at = max(server_last_activity_at,
+    coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = items.id), ''));
+CREATE INDEX IF NOT EXISTS items_updated ON items (updated_at, id);
+CREATE INDEX IF NOT EXISTS items_state_updated ON items (state, updated_at, id);
+CREATE INDEX IF NOT EXISTS items_occurred ON items (occurred_at, id);
+CREATE INDEX IF NOT EXISTS items_state_occurred ON items (state, occurred_at, id);
+CREATE INDEX IF NOT EXISTS items_last_activity ON items (last_activity_at, id);
+CREATE INDEX IF NOT EXISTS items_state_last_activity ON items (state, last_activity_at, id);
+"
+);
 
 // Left NULL, so a folder seeds each binding from its copy before its first catch-up.
 const FOLDER_BASES: &str = "ALTER TABLE folder_files ADD COLUMN bases TEXT;";
@@ -248,13 +311,13 @@ BEGIN
 END;
 ";
 
-// A column added to `items` is empty on every row held until the row is read again.
-// A folder reads no `restored_at`, and a stale copy would stop its offline scan.
+// A column added to `items` is empty or a stand-in on every row held until the row is read again.
+// A folder reads neither added column, and a stale copy would stop its offline scan.
 fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
     if from < 19 {
         super::prove_queued(conn)?;
     }
-    if from < 18 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
+    if from < 21 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
         crate::reach::owe_refill(conn)?;
     }
     Ok(())
@@ -263,12 +326,14 @@ fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
     if found == SCHEMA_VERSION {
         Some((&[], ""))
-    } else if (15..SCHEMA_VERSION).contains(&found) {
-        Some((&["base_fingerprint"], ""))
+    } else if (19..SCHEMA_VERSION).contains(&found) {
+        Some((&[], fill_read_last_activity!()))
+    } else if (15..19).contains(&found) {
+        Some((&["base_fingerprint"], fill_read_last_activity!()))
     } else if found == 14 {
         Some((
             &["unanswered_sent_at", "claim_anchor", "base_fingerprint"],
-            "",
+            fill_read_last_activity!(),
         ))
     } else if upgraded(found) {
         Some((
@@ -281,7 +346,7 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "claim_anchor",
                 "base_fingerprint",
             ],
-            fill_made_for!(),
+            concat!(fill_made_for!(), fill_read_last_activity!()),
         ))
     } else {
         None

@@ -21,7 +21,7 @@ fn wire(version: i64, title: &str, state: &str) -> Value {
         "id": ITEM, "type": "core.note",
         "properties": { "title": title, "body": "" },
         "state": state, "tier": "library", "version": version, "schema_version": 1,
-        "source": "test", "occurred_at": AT, "created_at": AT, "updated_at": AT,
+        "source": "test", "occurred_at": AT, "created_at": AT, "updated_at": AT, "last_activity_at": AT,
     })
 }
 
@@ -268,6 +268,12 @@ fn upgraded(server: &Scripted, queue: impl FnOnce(&Core)) -> (Arc<Core>, tempfil
         }),
     )
     .unwrap();
+    {
+        let conn = core.conn().unwrap();
+        assert!(store::refill(&conn).unwrap().is_some());
+        // These tests read the queue after the upgrade, not the refill it owes.
+        store::meta_delete(&conn, store::META_REFILL).unwrap();
+    }
     (scripted_copy(server, core), dir)
 }
 

@@ -483,7 +483,10 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     let old = opened.conn.as_ref();
     let mut conn = store::open(made)?;
     let columns = columns(&conn, "queue")?;
-    let (read, fill) = old.map_or_else(|| (Read::none(), ""), |old| read_queue(old, &columns));
+    let (read, added, fill) = old.map_or_else(
+        || (Read::none(), &[][..], ""),
+        |old| read_queue(old, &columns),
+    );
     let meta = old.map_or_else(Meta::none, Meta::read);
     let tx = conn.transaction()?;
     let id_at = read.columns.iter().position(|column| column == "id");
@@ -534,7 +537,7 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         }
     }
     if !fill.is_empty() {
-        fill_columns(&tx, old, &meta, fill)?;
+        fill_columns(&tx, old, &meta, fill, added.contains(&"made_for"))?;
     }
     for (id, kind) in &carried {
         let mut known = true;
@@ -797,8 +800,13 @@ fn fill_columns(
     old: Option<&Connection>,
     meta: &Meta,
     fill: &str,
+    made_for: bool,
 ) -> Result<(), CoreError> {
     const CARRIED_FOR: &str = "carried_for_instance";
+    if !made_for {
+        tx.execute_batch(fill)?;
+        return Ok(());
+    }
     let instance = meta.get(old, store::META_INSTANCE_ID);
     let carried_for = meta.get(old, CARRIED_FOR);
     if let Said::Known(Some(value)) = &carried_for {
@@ -849,9 +857,12 @@ fn columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
 /// Reads the old queue by the columns of this build's it holds, with the
 /// SQL that fills the others. Intact indexes can identify rows that a
 /// damaged table scan misses.
-fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
+fn read_queue(
+    old: &Connection,
+    columns: &[String],
+) -> (Read, &'static [&'static str], &'static str) {
     let Some((added, fill)) = store::version(old).ok().and_then(store::queue_since) else {
-        return (Read::none(), "");
+        return (Read::none(), &[], "");
     };
     let columns: Vec<String> = columns
         .iter()
@@ -859,7 +870,7 @@ fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
         .cloned()
         .collect();
     if columns_of_queue(old).as_deref() != Some(&columns[..]) {
-        return (Read::none(), "");
+        return (Read::none(), &[], "");
     }
     let mut found: BTreeMap<i64, Option<String>> = BTreeMap::new();
     let mut whole = walk(old, "SELECT seq, NULL FROM queue NOT INDEXED", &mut found);
@@ -901,7 +912,7 @@ fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
         }
     }
     read.columns = columns;
-    (read, fill)
+    (read, added, fill)
 }
 
 fn columns_of_queue(old: &Connection) -> Option<Vec<String>> {

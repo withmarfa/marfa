@@ -225,12 +225,22 @@ pub enum DeviceCommand {
         /// Hits must carry every tag given.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
+        /// Only hits stamped with this source.
+        #[arg(long)]
+        source: Option<String>,
         /// Exclusive lower bound on the item's own time, RFC 3339.
         #[arg(long = "occurred-after", value_name = "TIME")]
         occurred_after: Option<String>,
         /// Exclusive upper bound on the item's own time, RFC 3339.
         #[arg(long = "occurred-before", value_name = "TIME")]
         occurred_before: Option<String>,
+        /// Inclusive lower bound on the time the item was last changed, RFC 3339.
+        /// Hits stay in the order of their rank.
+        #[arg(long = "updated-after", value_name = "TIME")]
+        updated_after: Option<String>,
+        /// Exclusive upper bound on the time the item was last changed, RFC 3339.
+        #[arg(long = "updated-before", value_name = "TIME")]
+        updated_before: Option<String>,
         /// An expression in the server's listing grammar, answered as the
         /// server answers `filter`; a `backref` condition is refused unless the copy holds its edge type whole.
         #[arg(long, value_name = "EXPR")]
@@ -243,7 +253,7 @@ pub enum DeviceCommand {
         limit: usize,
         /// Only what this view's query selects; refused with a reason where
         /// the copy cannot answer the query whole.
-        #[arg(long, value_name = "ID", conflicts_with_all = ["state", "type_", "tier", "tags", "occurred_after", "occurred_before", "filter", "beneath"])]
+        #[arg(long, value_name = "ID", conflicts_with_all = ["state", "type_", "tier", "tags", "source", "occurred_after", "occurred_before", "updated_after", "updated_before", "filter", "beneath"])]
         view: Option<String>,
     },
     /// Every queued write, the body it carries and what became of it.
@@ -1106,7 +1116,7 @@ pub struct ListArgs {
     #[arg(long = "updated-before", value_name = "TIME")]
     pub updated_before: Option<String>,
     /// The field to order by: `created-at` (the default), `updated-at`,
-    /// `occurred-at` or `properties.<name>`. A property orders numbers and
+    /// `occurred-at`, `last-activity-at` or `properties.<name>`. A property orders numbers and
     /// booleans first, then text, and items without it last; ties go by id.
     #[arg(long, value_parser = parse_sort_field)]
     pub sort: Option<marfa_core::SortField>,
@@ -1913,8 +1923,11 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             type_,
             tier,
             tags,
+            source,
             occurred_after,
             occurred_before,
+            updated_after,
+            updated_before,
             filter,
             beneath,
             limit,
@@ -1934,8 +1947,11 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 types: given(type_),
                 tier: tier.map(Into::into),
                 tags,
+                source,
                 occurred_after,
                 occurred_before,
+                updated_after,
+                updated_before,
                 filter,
                 beneath,
             };
