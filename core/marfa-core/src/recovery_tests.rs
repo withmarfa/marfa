@@ -1260,3 +1260,140 @@ fn an_edge_this_device_made_and_then_changed_is_judged_held_by_its_later_answer_
         }
     }
 }
+
+fn in_state(version: i64, title: &str, state: &str) -> Item {
+    Item::from_wire(
+        serde_json::from_value(wire(version, title, state)).unwrap(),
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+/// A copy that held the item archived by this device's own answered transition, where the server, when compared, held it in `server_state`.
+fn kept_archived(server: &Scripted, server_state: &str) -> Arc<Core> {
+    let core = copy(server);
+    holding_a_catalog(&core);
+    {
+        let conn = core.conn().unwrap();
+        conn.execute(
+            "INSERT INTO answer_receipts
+               (write_id, subject, id, version, updated_at, removal, answered_at, seen, kind, body, base)
+             VALUES ('archived', 'item', ?1, 1, '2026-01-02T00:00:00Z', 0, ?2, 1,
+                     'transition_item', '{\"state\":\"archived\"}', 'unproven')",
+            rusqlite::params![ITEM, store::now_millis()],
+        )
+        .unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let at_compare = in_state(1, "base", server_state);
+        store::put_server_item(&conn, &at_compare.as_wire(), Some(&[]), &catalog).unwrap();
+        crate::restored::keep(
+            &conn,
+            &catalog,
+            Some(crate::restored::Lost::updating(
+                in_state(1, "base", "archived"),
+                at_compare,
+            )),
+        )
+        .unwrap();
+    }
+    core
+}
+
+fn moved(version: i64, state: &str) -> Answer {
+    certified(scripted::json(
+        200,
+        &json!({ "item": wire(version, "base", state) }).to_string(),
+    ))
+}
+
+#[test]
+fn an_item_held_archived_that_the_server_holds_in_the_bin_goes_back_as_a_restore_then_an_archive() {
+    let server = Scripted::start();
+    let core = kept_archived(&server, "trashed");
+    let queue = core.queue().unwrap();
+    let kinds: Vec<_> = queue.iter().map(|write| write.kind).collect();
+    assert_eq!(
+        kinds,
+        [WriteKind::RestoreItem, WriteKind::TransitionItem],
+        "{queue:?}"
+    );
+    let (restore, archive) = (&queue[0], &queue[1]);
+    assert_eq!(archive.body["state"], "archived");
+    assert_eq!(archive.body["from"], "active");
+    assert_eq!(archive.depends_on, [restore.id.clone()]);
+    for write in &queue {
+        assert_eq!(write.base_version, Some(1));
+        assert_eq!(write.blocked_reason(), Some(BlockedReason::ServerRestored));
+    }
+    server.on(&format!("{}/restore", door()), vec![moved(1, "active")]);
+    server.on(&format!("{}/transition", door()), vec![moved(1, "archived")]);
+    server.on(
+        &door(),
+        vec![read(1, "base", "active"), read(1, "base", "archived")],
+    );
+
+    assert_eq!(
+        core.release_reason(BlockedReason::ServerRestored).unwrap(),
+        2
+    );
+    let drained = core.drain();
+    assert!(drained.is_ok(), "{drained:?} {:?}", server.paths());
+
+    let order: Vec<_> = server
+        .paths()
+        .into_iter()
+        .filter(|path| path.ends_with("/restore") || path.ends_with("/transition"))
+        .collect();
+    assert_eq!(
+        order,
+        [format!("{}/restore", door()), format!("{}/transition", door())]
+    );
+    let transitions = sent(&server, "POST", &format!("{}/transition", door()));
+    assert_eq!(transitions[0].1["state"], "archived");
+    assert_eq!(transitions[0].1["from"], "active");
+    assert_eq!(verdict(&core, &restore.id).0, Some(Verdict::Accepted));
+    assert_eq!(verdict(&core, &archive.id).0, Some(Verdict::Accepted));
+}
+
+#[test]
+fn an_archive_kept_behind_a_restore_is_not_sent_while_the_restore_is_blocked_or_refused() {
+    let server = Scripted::start();
+    let core = kept_archived(&server, "trashed");
+    let queue = core.queue().unwrap();
+    assert_eq!(queue.len(), 2, "{queue:?}");
+    let (restore, archive) = (queue[0].id.clone(), queue[1].id.clone());
+    server.on(
+        &format!("{}/restore", door()),
+        vec![
+            certified(scripted::refusal(400, "invalid_transition")),
+            certified(scripted::refusal(422, "validation_failed")),
+        ],
+    );
+    server.on(&door(), vec![read(1, "base", "active")]);
+
+    core.release_reason(BlockedReason::ServerRestored).unwrap();
+    core.drain().unwrap();
+    assert_eq!(verdict(&core, &restore).0, Some(Verdict::Blocked));
+    assert_eq!(verdict(&core, &archive).0, Some(Verdict::Blocked));
+
+    core.release(&restore).unwrap();
+    let _ = core.drain();
+    assert_eq!(verdict(&core, &restore).0, Some(Verdict::Refused));
+    assert_eq!(verdict(&core, &archive).0, Some(Verdict::Refused));
+    assert!(
+        sent(&server, "POST", &format!("{}/transition", door())).is_empty(),
+        "{:?}",
+        server.paths()
+    );
+}
+
+#[test]
+fn an_item_held_archived_that_the_server_holds_active_goes_back_as_one_archive() {
+    let server = Scripted::start();
+    let core = kept_archived(&server, "active");
+    let queue = core.queue().unwrap();
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert_eq!(queue[0].kind, WriteKind::TransitionItem);
+    assert_eq!(queue[0].body["from"], "active");
+    assert!(queue[0].depends_on.is_empty());
+}

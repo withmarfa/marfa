@@ -945,9 +945,9 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 }
                 show_item(tx, catalog, server)?;
                 let alone = back != TrashBack::Whole;
-                kept.push(queue_state(tx, server, ItemState::Trashed, alone)?);
+                kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
                 for held in &named {
-                    kept.push(queue_state(tx, held, ItemState::Trashed, true)?);
+                    kept.extend(queue_state(tx, held, ItemState::Trashed, true)?);
                 }
             }
         }
@@ -1215,7 +1215,7 @@ fn keep_update(
         kept.push(queue_tag(tx, held, &tag, &[])?);
     }
     if let Some(state) = own_state_lost(tx, held, server)? {
-        kept.push(queue_state(tx, server, state, false)?);
+        kept.extend(queue_state(tx, server, state, false)?);
     }
     Ok(())
 }
@@ -1245,7 +1245,32 @@ fn queue_tag(tx: &Connection, held: &Item, tag: &str, depends_on: &[String]) -> 
 }
 
 // Every lifecycle write names the state, version and fingerprint the server held when the copy was compared (`device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded`, `device/restored-state-guarded`).
-fn queue_state(tx: &Connection, server: &Item, state: ItemState, alone: bool) -> Result<String> {
+fn queue_state(
+    tx: &Connection,
+    server: &Item,
+    state: ItemState,
+    alone: bool,
+) -> Result<Vec<String>> {
+    // `device/restored-archive-from-bin`: the bin has no transition to archived.
+    if server.state == ItemState::Trashed && state == ItemState::Archived {
+        let restore = queue_step(tx, server, ItemState::Active, false, None)?;
+        let restored = Item {
+            state: ItemState::Active,
+            ..server.clone()
+        };
+        let archive = queue_step(tx, &restored, state, false, Some(&restore))?;
+        return Ok(vec![restore, archive]);
+    }
+    Ok(vec![queue_step(tx, server, state, alone, None)?])
+}
+
+fn queue_step(
+    tx: &Connection,
+    server: &Item,
+    state: ItemState,
+    alone: bool,
+    after: Option<&str>,
+) -> Result<String> {
     let from = server.state.as_str();
     let (kind, payload) = match (server.state, state) {
         (_, ItemState::Trashed) if alone => (
@@ -1258,7 +1283,8 @@ fn queue_state(tx: &Connection, server: &Item, state: ItemState, alone: bool) ->
             serde_json::json!({ "state": state.as_str(), "from": from }).to_string(),
         ),
     };
-    let depends_on = store::untaken_creates_for_item(tx, &server.id)?;
+    let mut depends_on = store::untaken_creates_for_item(tx, &server.id)?;
+    depends_on.extend(after.map(str::to_string));
     store::hold_beneath_item(tx, &server.id)?;
     let queued = store::enqueue(
         tx,
