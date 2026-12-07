@@ -53,7 +53,7 @@ pub(crate) fn kept(table: &str, shown: usize, unshown: usize) -> String {
     )
 }
 
-/// What [`kept`] keeps, with the same parameters, written so each side can use an index.
+/// What [`kept`] lets go, with the same parameters, written so each side can use an index.
 pub(crate) fn not_kept(table: &str, shown: usize, unshown: usize) -> String {
     format!(
         "({table}.answered_at < ?{unshown} OR ({table}.seen = 1 AND {table}.answered_at < ?{shown}))"
