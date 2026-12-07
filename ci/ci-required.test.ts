@@ -1997,6 +1997,7 @@ describe("what a job reads reaches it", () => {
       "marfa-rules",
       "marfa-server",
       "marfa-telemetry",
+      "marfa-transfer",
     ]);
     const { jobs } = workflow("ci.yml");
     const hooked = jobs["rust-contract"]?.steps ?? [];
