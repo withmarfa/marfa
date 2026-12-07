@@ -335,3 +335,80 @@ fn a_release_by_reason_releases_that_reason_and_no_other() {
         None
     );
 }
+
+#[test]
+fn a_released_delete_goes_on_the_base_each_refusal_carried_and_an_edit_keeps_its_own() {
+    let core = held_copy();
+    let edit = core
+        .update_item(
+            "row",
+            &Edit {
+                properties: serde_json::json!({ "title": "mine" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                base_version: Some(3),
+                ..Edit::default()
+            },
+        )
+        .unwrap();
+    let delete = core.delete_item("row").unwrap();
+    let refuse = |id: &str, current: serde_json::Value| {
+        let answer = serde_json::json!({
+            "error": { "code": "version_conflict", "message": "the item moved" },
+            "current": current,
+        })
+        .to_string();
+        store::record_verdict(
+            &core.conn().unwrap(),
+            id,
+            &store::Answered {
+                verdict: Verdict::Blocked,
+                reason: Some(BlockedReason::ConflictUnresolved.as_str()),
+                answer: Some(&answer),
+                conflicted_copy_id: None,
+            },
+        )
+        .unwrap();
+    };
+    let base = |id: &str| {
+        let conn = core.conn().unwrap();
+        (
+            store::queued_write(&conn, id).unwrap().unwrap().base_version,
+            store::base_fingerprint(&conn, id).unwrap(),
+        )
+    };
+    let held_print = base(&delete.id).1;
+    assert_eq!(base(&delete.id).0, Some(3));
+
+    for (current, expected) in [
+        (
+            serde_json::json!({ "id": "other", "version": 9, "fingerprint": "f9" }),
+            (Some(3), held_print.clone()),
+        ),
+        (
+            serde_json::json!({ "id": "row", "version": 4, "fingerprint": "f4" }),
+            (Some(4), Some("f4".to_string())),
+        ),
+        (
+            serde_json::json!({ "id": "row", "version": 5, "fingerprint": null }),
+            (Some(5), None),
+        ),
+    ] {
+        refuse(&delete.id, current);
+        assert!(core.release(&delete.id).unwrap());
+        assert_eq!(base(&delete.id), expected);
+    }
+
+    let edit_base = base(&edit.id);
+    refuse(
+        &edit.id,
+        serde_json::json!({ "id": "row", "version": 6, "fingerprint": "f6" }),
+    );
+    assert!(core.release(&edit.id).unwrap());
+    assert_eq!(
+        base(&edit.id),
+        edit_base,
+        "an edit is laid on its own base, and only a delete on the one its refusal carried"
+    );
+}

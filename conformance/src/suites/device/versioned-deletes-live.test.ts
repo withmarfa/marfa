@@ -297,3 +297,75 @@ it("replays a lost delete answer without deleting a restored newer item", async 
     rmSync(dirname(store), { recursive: true, force: true });
   }
 });
+
+it.each(["trash", "trash-named", "edit", "archive"] as const)(
+  "takes the %s another writer's edit raced, a trash once released on the version and fingerprint the refusal carried",
+  async (write) => {
+    const made = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      tier: "library",
+      properties: { title: `released ${write}`, body: "held" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    const id = made.data.item.id;
+    const version = made.data.item.version;
+    trackItem(ctx, id);
+    const store = newStore("released-lifecycle");
+    const device = new CliDevice({
+      binary: requireBinary(),
+      store,
+      url: apiUrl,
+      key: apiKey,
+    });
+    try {
+      value(await device.hydrate(["core.note"], "library"));
+      const queued = value(
+        write === "trash"
+          ? await device.deleteItem(id)
+          : write === "trash-named"
+            ? await device.trashNamedItem(id)
+            : write === "edit"
+              ? await device.update(id, {
+                  version,
+                  properties: { body: "mine" },
+                })
+              : await device.transitionItem(id, "archived"),
+      );
+      const changed = await client.updateItem(id, {
+        version,
+        properties: { body: "theirs" },
+      });
+      expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+      const first = value(await device.drain()).verdicts.find(
+        (row) => row.id === queued.id,
+      );
+      // The witnesses: the same race never stops an edit, which the server
+      // keeps as a conflicted copy, or an archive, which names no version.
+      if (write === "edit" || write === "archive") {
+        expect(first, "the race stopped the write").toMatchObject({
+          verdict: write === "edit" ? "conflicted" : "accepted",
+        });
+        return;
+      }
+      expect(first, "the race did not stop the write").toMatchObject({
+        verdict: "blocked",
+        reason: "conflict_unresolved",
+      });
+
+      expect(value(await device.release({ id: queued.id }))).toBe(1);
+      const second = value(await device.drain()).verdicts.find(
+        (row) => row.id === queued.id,
+      );
+      expect(
+        second,
+        "the released write named the version the race moved the item from again, so the server refuses it on every release",
+      ).toMatchObject({ verdict: "accepted" });
+      const read = await client.getItem(id, "any");
+      expect(read.ok, JSON.stringify(read.error)).toBe(true);
+      expect(read.data.item.state).toBe("trashed");
+    } finally {
+      rmSync(dirname(store), { recursive: true, force: true });
+    }
+  },
+);
