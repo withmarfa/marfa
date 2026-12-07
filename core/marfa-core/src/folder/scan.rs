@@ -342,6 +342,11 @@ impl Folder {
         let peers = Peers::of(self, scan.doubt.take());
         let (claims, waiting) = self.claim_scanned(&mut scan, &peers)?;
         self.follow_embeds_of_documents(&mut scan, &claims)?;
+        #[cfg(debug_assertions)]
+        {
+            crate::fault::hold(|| "folder-scan-read");
+            crate::fault::gate("gate-folder-scan-read");
+        }
         let work = match self.queue_scanned(&mut scan, claims, waiting)? {
             ControlFlow::Break(()) => return Ok(scan.report),
             ControlFlow::Continue(work) => work,
@@ -572,6 +577,7 @@ impl Folder {
         for left in state_left {
             let _ = self.state_dir.unlink(&left);
         }
+        let removing = self.settle_taken(walked.met().filter(|_| scoped.is_none()).as_ref())?;
         report.flagged.extend(self.kept_report(&walked.kept)?);
         report.directories = walked.directories.clone();
         report.secrets = walked.secrets.clone();
@@ -639,7 +645,7 @@ impl Folder {
             files: Vec::new(),
             stale: HashMap::new(),
             held_carried: HashMap::new(),
-            removing: HashMap::new(),
+            removing,
         }))
     }
 
@@ -1129,7 +1135,6 @@ impl Folder {
         claims: Vec<Option<Claim>>,
         mut waiting: Waiting,
     ) -> Result<ControlFlow<(), Vec<EdgeWork>>> {
-        scan.removing = self.settle_taken()?;
         let (mode, settle) = (scan.mode, scan.settle);
         let reread_embeds = scan.reread_embeds;
         // Before the additions are counted, so a waiting file spends no allowance.

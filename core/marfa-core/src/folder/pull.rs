@@ -221,8 +221,19 @@ pub(super) enum TakenNow {
 
 pub(super) const REMOVING: &str = "removing";
 
+enum Settles {
+    Clear,
+    End(String),
+    Held(String),
+}
+
+const LINKED: &str = "a directory on its path is a symbolic link or no longer a directory";
+const UNREAD: &str = "Marfa cannot read its record of the removal, so it cannot tell whether the file at its path is the one it was removing";
+const UNWALKED: &str = "Marfa stopped while it took this file away. Its path is empty, and Marfa has not yet read every directory of the folder to check that the file did not move. Its item is not deleted. It settles at the next scan that reads every directory, such as `marfa folders scan <DIR>`";
+const MOVED: &str = "Marfa stopped while it took this file away, and the file is now at another path in the folder. Its item is not deleted. It settles once a scan moves the item to that path";
+
 fn held_removal(why: &str) -> String {
-    if why == Folder::UNTOLD || why == "another file is at its path" {
+    if why == Folder::UNTOLD || why == "another file is at its path" || why == UNREAD {
         return format!(
             "{why}. To keep the local file, move it outside the synced folder and run `marfa folders scan <DIR>`. The item stays in Marfa."
         );
@@ -1897,10 +1908,7 @@ impl Folder {
     const UNTOLD: &str =
         "Marfa cannot tell whether the file at its path is the one it was removing";
 
-    pub(super) fn taken_now(&self, path: &str, taken: Option<&state::Taken>) -> TakenNow {
-        let Some(taken) = taken else {
-            return TakenNow::Unsure("Marfa cannot read its record of the removal".into());
-        };
+    pub(super) fn taken_now(&self, path: &str, taken: &state::Taken) -> TakenNow {
         let path = self.root.join(path);
         match self.removal_file(&path) {
             Ok(Some(file)) => self
@@ -1910,9 +1918,7 @@ impl Folder {
                 }),
             Ok(None) => TakenNow::Unsure("something other than a file is at its path".into()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => TakenNow::Absent,
-            Err(error) if beyond_a_link(&error) => TakenNow::Unsure(
-                "a directory on its path is a symbolic link or no longer a directory".into(),
-            ),
+            Err(error) if beyond_a_link(&error) => TakenNow::Unsure(LINKED.into()),
             Err(error) => TakenNow::Unsure(format!("Marfa cannot look at it: {error}")),
         }
     }
@@ -1972,7 +1978,8 @@ impl Folder {
         }
     }
 
-    pub(super) fn settle_taken(&self) -> Result<HashMap<String, String>> {
+    /// Settles each stopped removal before a scan reads the folder's files, so what the scan sends was read after the decision.
+    pub(super) fn settle_taken(&self, met: Option<&super::Met>) -> Result<HashMap<String, String>> {
         let taken = state::taken(&*self.core.conn()?)?;
         let mut unsettled = HashMap::new();
         if let Some(gone) = self.root_gone() {
@@ -1982,45 +1989,94 @@ impl Folder {
             return Ok(unsettled);
         }
         for (path, record) in taken {
-            match self.taken_now(&path, record.as_ref()) {
-                TakenNow::Present => state::clear_taken(&*self.core.conn()?, &path)?,
-                TakenNow::Absent => {
-                    let conn = self.core.conn()?;
-                    let tx = conn.unchecked_transaction()?;
-                    if let Some(record) = &record
-                        && state::bound_at(&tx, &path)?
-                            .is_some_and(|bound| bound.item_id == record.item_id)
-                    {
-                        state::unbind(&tx, &path)?;
-                        state::journal_clear(&tx, &path, &record.item_id)?;
-                    }
-                    state::clear_taken(&tx, &path)?;
-                    tx.commit()?;
+            let conn = self.core.conn()?;
+            let tx = conn.unchecked_transaction()?;
+            match self.taken_settles(&tx, &path, record.as_ref(), met)? {
+                Settles::Clear => {}
+                Settles::End(item_id) => {
+                    state::unbind(&tx, &path)?;
+                    state::journal_clear(&tx, &path, &item_id)?;
                 }
-                TakenNow::Unsure(why) => {
-                    unsettled.insert(path, held_removal(&why));
+                Settles::Held(why) => {
+                    unsettled.insert(path, why);
+                    continue;
+                }
+            }
+            state::clear_taken(&tx, &path)?;
+            tx.commit()?;
+        }
+        Ok(unsettled)
+    }
+
+    /// For status, which writes nothing: `None` is a record the next scan clears.
+    pub(super) fn taken_unsettled(
+        &self,
+        met: Option<&super::Met>,
+    ) -> Result<HashMap<String, Option<String>>> {
+        let taken = state::taken(&*self.core.conn()?)?;
+        let gone = self.root_gone();
+        let conn = self.core.conn()?;
+        let mut unsettled = HashMap::new();
+        for (path, record) in taken {
+            if let Some(gone) = &gone {
+                unsettled.insert(path, Some(held_removal(gone)));
+                continue;
+            }
+            match self.taken_settles(&conn, &path, record.as_ref(), met)? {
+                Settles::Clear => {}
+                Settles::End(_) => {
+                    unsettled.insert(path, None);
+                }
+                Settles::Held(why) => {
+                    unsettled.insert(path, Some(why));
                 }
             }
         }
         Ok(unsettled)
     }
 
-    pub(super) fn taken_unsettled(&self) -> Result<HashMap<String, Option<String>>> {
-        let taken = state::taken(&*self.core.conn()?)?;
-        let gone = self.root_gone();
-        Ok(taken
-            .into_iter()
-            .filter_map(|(path, record)| {
-                if let Some(gone) = &gone {
-                    return Some((path, Some(held_removal(gone))));
+    /// The binding ends only where a walk that read every directory met no file with its identity.
+    fn taken_settles(
+        &self,
+        conn: &rusqlite::Connection,
+        path: &str,
+        record: Option<&state::Taken>,
+        met: Option<&super::Met>,
+    ) -> Result<Settles> {
+        let Some(bound) = state::bound_at(conn, path)?
+            .filter(|bound| record.is_none_or(|record| record.item_id == bound.item_id))
+        else {
+            return Ok(Settles::Clear);
+        };
+        let met_at = |inode: u64, born: Option<u128>| met.map(|met| met.holds(inode, born));
+        let empty = |met_at: Option<bool>| match met_at {
+            Some(false) => Settles::End(bound.item_id.clone()),
+            Some(true) => Settles::Held(MOVED.into()),
+            None => Settles::Held(UNWALKED.into()),
+        };
+        let Some(record) = record else {
+            return Ok(match self.removal_file(&self.root.join(path)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // A binding with no identity is never moved by one, so no file can be it.
+                    empty(
+                        match bound.identity.as_deref().and_then(identity::unplaced_of) {
+                            Some((inode, born)) => met_at(inode, Some(born)),
+                            None => met.map(|_| false),
+                        },
+                    )
                 }
-                match self.taken_now(&path, record.as_ref()) {
-                    TakenNow::Present => None,
-                    TakenNow::Absent => Some((path, None)),
-                    TakenNow::Unsure(why) => Some((path, Some(held_removal(&why)))),
+                Err(error) if beyond_a_link(&error) => Settles::Held(held_removal(LINKED)),
+                Err(error) => {
+                    Settles::Held(held_removal(&format!("Marfa cannot look at it: {error}")))
                 }
-            })
-            .collect())
+                Ok(_) => Settles::Held(held_removal(UNREAD)),
+            });
+        };
+        Ok(match self.taken_now(path, record) {
+            TakenNow::Present => Settles::Clear,
+            TakenNow::Absent => empty(met_at(record.at.1, record.born)),
+            TakenNow::Unsure(why) => Settles::Held(held_removal(&why)),
+        })
     }
 
     pub(super) fn changed_while_missing(

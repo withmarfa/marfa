@@ -1,12 +1,18 @@
 import { execFile } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
+  mkdirSync,
+  mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -26,7 +32,7 @@ import {
   scriptFolderWrites,
   sentUpdates,
 } from "./folders.shared.js";
-import { withFault } from "../../utils/device-faults.js";
+import { Gate, withFault } from "../../utils/device-faults.js";
 
 const execute = promisify(execFile);
 
@@ -182,6 +188,51 @@ finally:
     },
   );
   return { output: stdout };
+}
+
+async function stoppedBeforeTakeAway(made: FolderHarness): Promise<void> {
+  await expect(
+    withFault("crash-before-take-away=Note 1.md", () =>
+      made.folder.removeUnmatched({ yes: true }),
+    ),
+    "the removal did not stop where the fault asks, so nothing below is about a stopped one",
+  ).rejects.toThrow(/crashing at .*Note 1\.md/);
+}
+
+function aside(): string {
+  const dir = mkdtempSync(join(tmpdir(), "marfa-unmatched-aside-"));
+  asideDirs.push(dir);
+  return dir;
+}
+
+const asideDirs: string[] = [];
+afterEach(() => {
+  for (const dir of asideDirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+async function itemWrites(
+  made: FolderHarness,
+): Promise<Array<{ kind: string; item_id: string | null }>> {
+  const queue = await made.folder.device().queue();
+  expect(queue.ok, JSON.stringify(queue)).toBe(true);
+  if (!queue.ok) return [];
+  return queue.value
+    .filter((row) =>
+      ["create_item", "update_item", "delete_item"].includes(row.kind),
+    )
+    .map((row) => ({ kind: row.kind, item_id: row.item_id }));
+}
+
+async function removingIn(
+  made: FolderHarness,
+): Promise<Array<{ path: string; reason: string | null }>> {
+  const status = await made.folder.status();
+  expect(status.ok, JSON.stringify(status)).toBe(true);
+  if (!status.ok) return [];
+  return status.value.files
+    .filter((file) => file.flag === "removing")
+    .map((file) => ({ path: file.path, reason: file.reason ?? null }));
 }
 
 describe("a folder's unmatched files", () => {
@@ -555,6 +606,142 @@ describe("a folder's unmatched files", () => {
         reason: expect.stringMatching(/another file is at its path/),
       }),
     ]);
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(door.get(note(1).id)?.version, "the item was changed").toBe(2);
+  });
+
+  it("settles a stopped removal before it reads the folder's files, so it never sends a file that held the path as it read", async () => {
+    const { harness: made, door } = await unmatchedFolder(
+      "unmatched-stopped-settled-first",
+      2,
+    );
+    await stoppedBeforeTakeAway(made);
+    const away = aside();
+    renameSync(join(made.dir, "Note 1.md"), join(away, "Note 1.md"));
+    writeFileSync(join(made.dir, "Note 1.md"), "replacement text\n");
+    const gate = new Gate(aside(), "gate-folder-scan-read");
+    const scanning = withFault(`${gate.fault}=${gate.path}`, () =>
+      made.folder.scan(),
+    );
+    await vi.waitFor(() => expect(gate.reached()).toBe(1), {
+      timeout: 15_000,
+      interval: 50,
+    });
+    renameSync(join(away, "Note 1.md"), join(made.dir, "Note 1.md"));
+    gate.release("all");
+    const scanned = await scanning;
+    expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await itemWrites(made)).toEqual([]);
+    expect(await removingIn(made)).toEqual([]);
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(JSON.stringify(sentUpdates(made))).not.toContain("replacement text");
+    expect(door.get(note(1).id)?.version, "the item was changed").toBe(2);
+    // The witness: an edit of the same file, once settled, is sent.
+    appendFileSync(join(made.dir, "Note 1.md"), "edited after\n");
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await itemWrites(made)).toEqual([
+      { kind: "update_item", item_id: note(1).id },
+    ]);
+  });
+
+  it("follows a file whose removal stopped to the path it was moved to in the folder, and never creates or deletes an item", async () => {
+    const { harness: made } = await unmatchedFolder(
+      "unmatched-stopped-moved-inside",
+      2,
+    );
+    await stoppedBeforeTakeAway(made);
+    mkdirSync(join(made.dir, "Moved"));
+    renameSync(
+      join(made.dir, "Note 1.md"),
+      join(made.dir, "Moved", "Note 1.md"),
+    );
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await itemWrites(made)).toEqual([]);
+    expect(await removingIn(made)).toEqual([]);
+    const listed = await made.folder.unmatched();
+    expect(listed.ok, JSON.stringify(listed)).toBe(true);
+    if (!listed.ok) return;
+    expect(
+      listed.value.unmatched.map((file) => [file.path, file.item_id]),
+    ).toContainEqual(["Moved/Note 1.md", note(1).id]);
+  });
+
+  it("holds the binding of a file whose removal stopped and that left its path while a directory cannot be read, until it can tell", async () => {
+    const { harness: made } = await unmatchedFolder(
+      "unmatched-stopped-unwalked",
+      2,
+    );
+    const locked = join(made.dir, "Locked");
+    mkdirSync(locked);
+    await stoppedBeforeTakeAway(made);
+    const away = aside();
+    renameSync(join(made.dir, "Note 1.md"), join(away, "Note 1.md"));
+    chmodSync(locked, 0o000);
+    try {
+      expect((await made.folder.scan()).ok).toBe(true);
+      expect(await removingIn(made)).toEqual([
+        {
+          path: "Note 1.md",
+          reason: expect.stringMatching(/has not yet read every directory/),
+        },
+      ]);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+    renameSync(join(away, "Note 1.md"), join(made.dir, "Note 1.md"));
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await removingIn(made)).toEqual([]);
+    expect(await itemWrites(made)).toEqual([]);
+  });
+
+  it("settles a stopped removal whose record it cannot read once a scan that reads every directory finds its path empty, and never deletes its item", async () => {
+    const { harness: made, door } = await unmatchedFolder(
+      "unmatched-stopped-unread-record",
+      2,
+    );
+    await stoppedBeforeTakeAway(made);
+    const db = new DatabaseSync(join(made.dir, ".marfa", "core.sqlite"));
+    try {
+      const changed = db
+        .prepare(
+          "UPDATE meta SET value = 'unreadable' WHERE key LIKE 'folder_taken:%'",
+        )
+        .run();
+      expect(changed.changes, "there was no removal record to spoil").toBe(1);
+    } finally {
+      db.close();
+    }
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await removingIn(made)).toEqual([
+      {
+        path: "Note 1.md",
+        reason: expect.stringMatching(
+          /cannot read its record.*`marfa folders scan <DIR>`/,
+        ),
+      },
+    ]);
+    rmSync(join(made.dir, "Note 1.md"));
+    // The witness: the same folder sends a delete for a file a person deleted.
+    rmSync(join(made.dir, "Note 2.md"));
+    const graceStarted = Date.now();
+    await vi.waitFor(
+      async () => {
+        expect((await made.folder.scan()).ok).toBe(true);
+        expect(
+          (Date.now() - graceStarted) / 1000,
+          "the rename grace has not run out, so a missing file would not be a delete yet",
+        ).toBeGreaterThan(6);
+        expect(await itemWrites(made)).toEqual([
+          { kind: "delete_item", item_id: note(2).id },
+        ]);
+      },
+      { timeout: 25_000, interval: 1_000 },
+    );
+    expect(await removingIn(made)).toEqual([]);
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     expect(door.get(note(1).id)?.version, "the item was changed").toBe(2);
