@@ -226,7 +226,7 @@ Where a credential holds `instance.maintain`, the server MUST let it cancel a tr
 
 ### `transfers/chain-scopes`
 
-Where an app's access token started a transfer, the server MUST NOT send a request for the transfer that reaches beyond the scopes of the starting token, of any access token of its refresh chain that has read, confirmed or canceled the transfer, or of the chain's newest access token when the request is sent.
+Where an app's access token started a transfer, the server MUST NOT send a request for the transfer that reaches beyond the scopes of the starting token, of any access token of its refresh chain that has read, confirmed or canceled the transfer or asked for its file, or of the chain's newest access token when the request is sent.
 
 **Reason:** a refresh may narrow a token, and a narrowed token must never lead to writes beyond it. The transfer keeps the narrowest scopes it has seen, so a later, wider token of the chain never widens it again.
 
@@ -250,7 +250,7 @@ If the key that started a transfer is revoked or expires, or the refresh chain o
 
 ## Exporting
 
-An export writes a spreadsheet file from what the instance holds. It is started with `POST /transfers` and an `export` in place of an `import`, and it runs through the same queue as an import. It reads records through the same door as an import, as the credential that started it. Its file is kept with the transfer and read with `GET /transfers/{id}/file`.
+An export writes a spreadsheet file from what the instance holds. It is started with `POST /transfers` and an `export` in place of an `import`, and it runs through the same queue as an import. It reads records through the same door as an import, as the key or the refresh chain that holds it (`transfers/chain-scopes`). Its file is kept with the transfer and read with `GET /transfers/{id}/file`.
 
 ### `transfers/export-starts`
 
@@ -392,15 +392,15 @@ When a file an export wrote is imported again to the same target, the server MUS
 
 ### `transfers/file-served`
 
-When the credential that started a completed export sends `GET /transfers/{id}/file`, the server MUST answer the bytes of the file with a `Content-Type` for its format and a `Content-Disposition` that names the file.
+When the key that started a completed export, or an access token of the refresh chain whose token started it, sends `GET /transfers/{id}/file`, the server MUST answer the bytes of the file with a `Content-Type` for its format and a `Content-Disposition` that names the file.
 
-**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`.
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`, `compliance/transfers-credential.test.ts › answers its file to the token a refresh issued once the token that started it is revoked`.
 
 ### `transfers/file-starter-only`
 
-When any other credential sends `GET /transfers/{id}/file`, the server MUST answer `404 transfer_not_found`, even for a credential that may maintain the instance.
+If a credential sends `GET /transfers/{id}/file` for an export that neither it nor another access token of its refresh chain started, then the server MUST answer `404 transfer_not_found`, even for a credential that may maintain the instance.
 
-**Tests:** `compliance/transfers-export.test.ts › answers the file only to the credential that started the export`.
+**Tests:** `compliance/transfers-export.test.ts › answers the file only to the credential that started the export`, `compliance/transfers-credential.test.ts › answers 404 transfer_not_found to a token of another refresh chain of the same app that asks for its file`.
 
 ### `transfers/file-none`
 
@@ -410,11 +410,11 @@ If an export is canceled or fails, or the transfer is an import, or the export i
 
 ### `transfers/file-readable`
 
-If the credential that started a completed export no longer may read the type of the items the file holds, or the item whose table the file holds, then the server MUST answer its `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
+If the key that started a completed export, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type of the items the file holds, or the item whose table the file holds, then the server MUST answer `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
 
-**Reason:** a file is a copy of records, so it is given only to a credential that may still read them.
+**Reason:** a file is a copy of records, so it is given only while its holder may still read them, and a token of the chain that asks for it with fewer scopes narrows what the transfer keeps, as a read does.
 
-**Tests:** `compliance/transfers-export.test.ts › answers the file only while the credential that started the export may still read what it holds`.
+**Tests:** `compliance/transfers-export.test.ts › answers the file only while the credential that started the export may still read what it holds`, `compliance/transfers-credential.test.ts › answers no file to a token refreshed without the type, nor after to a wider token of its chain`.
 
 ### `transfers/file-unreferenced`
 
@@ -450,9 +450,9 @@ When a caller cancels an export that is reading, the server MUST end it as `canc
 
 ### `transfers/export-credential-revoked`
 
-If the credential that started an export is revoked while it reads, then the server MUST read no more and end the export as `failed` with no file.
+If the key that started an export is revoked, or the refresh chain of the access token that started it ends, while it reads, then the server MUST read no more and end the export as `failed` with no file.
 
-**Tests:** `compliance/transfers-export-lifecycle.test.ts › reads no more once its key is revoked, and keeps no file`.
+**Tests:** `compliance/transfers-export-lifecycle.test.ts › reads no more once its key is revoked, and keeps no file`, `compliance/transfers-credential.test.ts › reads no more once its grant is withdrawn while it reads, and keeps no file`.
 
 ### `transfers/export-source-removed`
 

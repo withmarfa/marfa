@@ -27,12 +27,14 @@ import {
 import {
   bookType,
   clientOf,
+  endedExport,
   ENDED,
   HOLD,
   itemsOf,
   settled,
   sourceOf,
   start,
+  startExport,
 } from "../../utils/transfers.js";
 
 // A server of its own: an app's token needs the owner's approval, and a held runner and a moved clock reach every transfer on the instance.
@@ -598,5 +600,120 @@ describe("a write whose progress is being saved", () => {
     await server.clearFault(PROGRESS);
     expect((await withdrawing).status).toBe(200);
     await expectRevoked(made.id, as, signal);
+  });
+});
+
+describe("an export an app's access token starts", () => {
+  // The export reads the type's items as the app, so each test writes one of its own first.
+  async function completedExport(
+    as: Approved,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const written = await client.bulkItems({
+      items: [{ type: book, properties: { title: name("exported") } }],
+      mode: "create_only",
+    });
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
+    const made = await startExport(asToken(as.accessToken), {
+      type: book,
+      format: "csv",
+    });
+    const ended = await endedExport(asToken(as.accessToken), made.id, signal);
+    expect(ended.phase, JSON.stringify(ended.error)).toBe("completed");
+    return made.id;
+  }
+
+  async function fileText(as: string, id: string): Promise<string> {
+    const file = await asToken(as).getTransferFile(id);
+    expect(file.status, JSON.stringify(file.error)).toBe(200);
+    return new TextDecoder().decode(file.data);
+  }
+
+  it("answers its file to the token a refresh issued once the token that started it is revoked", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const id = await completedExport(held, signal);
+    const first = await fileText(held.accessToken, id);
+    expect(first).toContain("title");
+
+    const next = await refreshed(held);
+    await revokeToken(held, held.accessToken);
+    // The witness that the starting token is gone: it is refused, so only the chain can be what answers next.
+    expect((await asToken(held.accessToken).getTransferFile(id)).status).toBe(
+      401,
+    );
+    expect(await fileText(next.accessToken, id)).toBe(first);
+  });
+
+  it("answers 404 transfer_not_found to a token of another refresh chain of the same app that asks for its file", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const other = await signedIn(held.app, WRITE_SCOPE());
+    const id = await completedExport(held, signal);
+    // The witness: the starting chain is given the file.
+    await fileText(held.accessToken, id);
+
+    const refused = await asToken(other.accessToken).getTransferFile(id);
+    expect(refused.status).toBe(404);
+    expect(refused.error?.error.code).toBe("transfer_not_found");
+  });
+
+  it("reads no more once its grant is withdrawn while it reads, and keeps no file", async ({
+    signal,
+  }) => {
+    // The witness: the same export, held and released with its grant standing, completes with a file.
+    const kept = await approved();
+    await server.setFault(HOLD.betweenPages);
+    const witness = await startExport(asToken(kept.accessToken), {
+      type: book,
+      format: "csv",
+    });
+    await server.waitForHold(HOLD.betweenPages, signal);
+    await server.clearFault(HOLD.betweenPages);
+    const done = await endedExport(
+      asToken(kept.accessToken),
+      witness.id,
+      signal,
+    );
+    expect(done.phase, JSON.stringify(done.error)).toBe("completed");
+
+    const held = await approved();
+    const grant = await grantOf(held);
+    await server.setFault(HOLD.betweenPages);
+    const made = await startExport(asToken(held.accessToken), {
+      type: book,
+      format: "csv",
+    });
+    await server.waitForHold(HOLD.betweenPages, signal);
+    expect((await withdraw(grant.id)).status).toBe(200);
+    await server.clearFault(HOLD.betweenPages);
+    const ended = await waitEnded(made.id, signal);
+    expect(ended.phase).toBe("failed");
+    expect(ended.error?.code).toBe("credential_revoked");
+    expect((await maintainer().getTransferFile(made.id)).status).toBe(404);
+  });
+
+  it("answers no file to a token refreshed without the type, nor after to a wider token of its chain", async ({
+    signal,
+  }) => {
+    const shelf = await bookType(client, `xfer-cred-shelf-${randomUUID()}`);
+    const scope = `${book}:write ${shelf}:read offline_access`;
+    const held = await approved(scope);
+    const id = await completedExport(held, signal);
+    // The witness: the chain with the type is given the file.
+    await fileText(held.accessToken, id);
+
+    const narrowed = await refreshed(held, `${shelf}:read offline_access`);
+    const withheld = await asToken(narrowed.accessToken).getTransferFile(id);
+    expect(withheld.status).toBe(404);
+    expect(withheld.error?.error.code).toBe("transfer_file_not_found");
+
+    // A refresh that names no scope takes the scopes the chain started with, but the transfer keeps the narrowest it has seen.
+    const widened = await refreshed(narrowed);
+    const still = await asToken(widened.accessToken).getTransferFile(id);
+    expect(still.status).toBe(404);
+    expect(still.error?.error.code).toBe("transfer_file_not_found");
   });
 });

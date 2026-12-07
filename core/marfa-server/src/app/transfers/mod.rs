@@ -574,7 +574,7 @@ fn file_not_found() -> Refusal {
 
 pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
     let (caller, clock, asked) = (caller.clone(), app.clock.clone(), id.clone());
-    let (exported, narrows) = app
+    let (answer, narrows) = app
         .db
         .read(move |tx| {
             let at = clock.stamp();
@@ -591,10 +591,14 @@ pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
                 },
                 (holder, _) => holder.clone(),
             };
-            let reader = standing_transfer_holder(tx, &judged, &at)?.ok_or_else(file_not_found)?;
-            exported(tx, &reader, &held).map(|exported| (exported, narrows))
+            let answer = match standing_transfer_holder(tx, &judged, &at)? {
+                Some(reader) => exported(tx, &reader, &held),
+                None => Err(file_not_found()),
+            };
+            Ok((answer, narrows))
         })
         .await?;
+    // A token that is refused the file still narrows the transfer.
     if let Some(scopes) = narrows {
         app.db
             .write(Write::own(), move |tx| {
@@ -602,7 +606,7 @@ pub async fn file(app: &App, caller: &Caller, id: String) -> Result<Exported> {
             })
             .await?;
     }
-    Ok(exported)
+    answer
 }
 
 fn exported(
