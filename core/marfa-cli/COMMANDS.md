@@ -1571,6 +1571,65 @@ marfa edge-types delete [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The edge type id. |
 
+## transfers
+
+Transfers: start a spreadsheet import on the server, read it, confirm what it previewed and cancel it.
+
+### marfa transfers
+
+```text
+marfa transfers [OPTIONS] <COMMAND>
+```
+
+### marfa transfers start
+
+Start a spreadsheet import on the server from the request body, an `import` object naming the file, its target and its options. Without `confirm: true` the transfer stops at `previewed` and saves nothing.
+
+```text
+marfa transfers start [OPTIONS]
+```
+
+| Option | Description |
+| --- | --- |
+| `--file <PATH>` | A file holding the JSON body; `-` reads stdin. |
+| `--body <JSON>` | The JSON body inline. |
+
+### marfa transfers show
+
+A transfer's phase, progress, preview and report. Only the key that started it reads it.
+
+```text
+marfa transfers show [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+### marfa transfers confirm
+
+Write a previewed transfer. Refused on any other phase.
+
+```text
+marfa transfers confirm [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
+### marfa transfers cancel
+
+Stop a transfer: nothing more is sent, what was saved stands and the report says what was not attempted.
+
+```text
+marfa transfers cancel [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The transfer id. |
+
 ## hosts
 
 Connector hosts, the machines that run connectors: make one and print its one-time link, list, read, link again and remove them.

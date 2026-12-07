@@ -30569,11 +30569,11 @@
             }
           },
           "403": {
-            "description": "`forbidden`: your credential can't read files.",
+            "description": "- `forbidden`: your credential can't read files.\n- `type_not_permitted`: the caller is the owner's browser session or the local control socket, which hold no write on any type, so the transfer would only fail. Start it with an API key or an app's access token.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                  "$ref": "#/components/schemas/ForbiddenOrTypeNotPermittedRefusal"
                 }
               }
             },

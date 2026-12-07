@@ -39,6 +39,7 @@ pub mod status;
 pub mod tables;
 pub mod tags;
 pub mod transfer;
+pub mod transfers;
 pub mod types;
 pub mod update;
 pub mod views;

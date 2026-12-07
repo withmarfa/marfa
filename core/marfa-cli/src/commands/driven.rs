@@ -292,6 +292,9 @@ fn file_body(words: &[String]) -> &'static str {
         ["edges", "bulk"] => r#"{"edges":[]}"#,
         ["rows", "write"] => r#"{"operations":[]}"#,
         ["rows" | "items", "import"] => "Name\nx\n",
+        ["transfers", "start"] => {
+            r#"{"import":{"content":"Name\nx\n","format":"csv","type":"user.note","name":"notes"}}"#
+        }
         ["connectors", "agreements", "write"] => r#"{"clear":[]}"#,
         ["types", "register"] | ["types", "normalize"] | ["edge-types", "register"] => {
             r#"{"id":"user.x"}"#

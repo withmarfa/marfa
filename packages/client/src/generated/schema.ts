@@ -18347,7 +18347,10 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description `forbidden`: your credential can't read files. */
+            /**
+             * @description - `forbidden`: your credential can't read files.
+             *     - `type_not_permitted`: the caller is the owner's browser session or the local control socket, which hold no write on any type, so the transfer would only fail. Start it with an API key or an app's access token.
+             */
             403: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18356,7 +18359,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                    "application/json": components["schemas"]["ForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
             /** @description `blob_not_found`: no file you uploaded or can read has this hash. */
