@@ -246,7 +246,10 @@ describe("pausing and running a connector", () => {
     const listed = await owner.listMappingPreviews(`bare-${part}`);
     expect(listed.status).toBe(404);
     expect(listed.error?.error.code).toBe("plugin_connector_not_found");
-    const missingPreview = await owner.getMappingPreview(`bare-${part}`, fresh());
+    const missingPreview = await owner.getMappingPreview(
+      `bare-${part}`,
+      fresh(),
+    );
     expect(missingPreview.status).toBe(404);
     expect(missingPreview.error?.error.code).toBe("plugin_connector_not_found");
   });
