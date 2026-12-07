@@ -2138,7 +2138,8 @@ impl Http {
             }
             return Err(self.refused(status, named, &text, retry_after, request_id));
         }
-        let log_days = header(&response, EVENT_LOG_RETENTION_HEADER).and_then(|days| days_of(&days));
+        let log_days =
+            header(&response, EVENT_LOG_RETENTION_HEADER).and_then(|days| days_of(&days));
         Ok(EventStream {
             body: Box::new(response.into_body().into_reader()),
             log_days,

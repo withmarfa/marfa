@@ -1776,8 +1776,11 @@ mod tests {
         let removals = removal_receipts(&conn).unwrap();
         let read = started.elapsed();
         assert_eq!(removals.len(), rows.div_ceil(2));
+        let started = std::time::Instant::now();
+        let unseen = unseen_receipts(&conn, i64::MAX).unwrap().len();
+        let checked = started.elapsed();
         println!(
-            "{rows} receipts: keep one {kept:?}, settle one {settled:?}, read the removals {read:?}"
+            "{rows} receipts: keep one {kept:?}, settle one {settled:?}, read the removals {read:?}, read the {unseen} unseen {checked:?}"
         );
     }
 

@@ -278,15 +278,18 @@ fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>)
               ORDER BY id, ord, answered_at",
             kept("row_receipts", 3, 5)
         ))?
-        .query_map(params![item, table, floors.shown, only, floors.unshown], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })?
+        .query_map(
+            params![item, table, floors.shown, only, floors.unshown],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
     for (id, removal, patch, fingerprint, at) in receipts {
@@ -633,7 +636,8 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
     let floors = Floors::now(conn)?;
     let rows: Option<bool> = conn
         .query_row_cached(
-            &format!("SELECT t.state IN ('filling', 'whole') OR t.rows > 0
+            &format!(
+                "SELECT t.state IN ('filling', 'whole') OR t.rows > 0
                FROM item_tables t JOIN items i ON i.id = t.item_id
               WHERE t.item_id = ?1 AND t.name = ?2 AND t.state <> 'online'
                 AND i.type NOT LIKE 'system.%'
@@ -644,7 +648,8 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
                                  WHERE q.item_id = ?1 AND q.row_table = ?2
                                    AND q.kind IN ('write_rows', 'undo_rows')
                                    AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead'))))",
-                kept("r", 3, 4)),
+                kept("r", 3, 4)
+            ),
             params![item, table, floors.shown, floors.unshown],
             |row| row.get(0),
         )
@@ -667,7 +672,9 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
               WHERE {}",
             kept("r", 1, 2)
         ))?
-        .query_map([floors.shown, floors.unshown], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([floors.shown, floors.unshown], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     for (item, table) in tables {
         let Some(rows) = holdable(conn, &item, &table)? else {
