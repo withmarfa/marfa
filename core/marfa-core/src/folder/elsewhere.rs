@@ -497,6 +497,15 @@ impl<'a> From<&'a state::Bound> for Lost<'a> {
     }
 }
 
+/// Where another directory of the folder stands with a file that left here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Handover {
+    /// It holds the file and has not bound it yet.
+    Waiting,
+    /// It has bound the file, so it carries the file's copy, or the person's withdrawal of it.
+    Bound,
+}
+
 /// Another directory's record of a file bound there to a conflicted copy, which has moved here.
 pub(super) struct MovedCopy {
     pub record: state::Bound,
@@ -822,23 +831,26 @@ impl<'a> Peers<'a> {
         })
     }
 
-    /// folder-files/unproven-copy-moved: whether another directory of the folder `same` on this machine holds the file `bound` records, and has not bound it yet.
-    pub(super) fn taking(&self, bound: &state::Bound, same: &str) -> bool {
-        let Some(identity) = bound.identity.as_deref() else {
-            return false;
-        };
-        self.all()
-            .iter()
-            .filter(|peer| {
-                peer.folder
-                    .as_ref()
-                    .is_some_and(|folder| folder.folder == same)
-            })
-            .any(|peer| {
-                peer.files().iter().any(|file| {
-                    file.mark.as_deref() == Some(identity) && !peer.bound().contains_key(&file.key)
-                })
-            })
+    /// folder-files/unproven-copy-moved: whether another directory of the folder `same` on this machine holds the file `bound` records, and whether it has bound it.
+    pub(super) fn handover(&self, bound: &state::Bound, same: &str) -> Option<Handover> {
+        let identity = bound.identity.as_deref()?;
+        let mut arrival = None;
+        for peer in self.all().iter().filter(|peer| {
+            peer.folder
+                .as_ref()
+                .is_some_and(|folder| folder.folder == same)
+        }) {
+            for file in peer.files() {
+                if file.mark.as_deref() != Some(identity) {
+                    continue;
+                }
+                if !peer.bound().contains_key(&file.key) {
+                    return Some(Handover::Waiting);
+                }
+                arrival = Some(Handover::Bound);
+            }
+        }
+        arrival
     }
 
     pub(super) fn moved_to(

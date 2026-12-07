@@ -5,6 +5,7 @@ use crate::Seen;
 
 use super::beneath::PendingBeneath;
 use super::default_edges::default_edges_of;
+use super::elsewhere::Handover;
 use super::push::{admission_hold, file_item_draft, new_document};
 use super::scoped::{Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
 use super::settings::OutsideQuery;
@@ -2002,11 +2003,12 @@ impl Folder {
             // A copy not yet sent is withdrawn before a drain can send it for a file that is gone.
             let copy_bound = state::bound_at(&*self.core.conn()?, &path)?
                 .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some());
-            if let Some(bound) = copy_bound
-                && !peers.taking(&bound, &self.folder)
-                && self.copy_unsent(&bound)?
-            {
-                self.let_go_copy_asked(&bound, Letting::Sweep)?;
+            if let Some(bound) = copy_bound {
+                let arrival = peers.handover(&bound, &self.folder);
+                let handed = arrival == Some(Handover::Bound);
+                if arrival != Some(Handover::Waiting) && (handed || self.copy_unsent(&bound)?) {
+                    self.let_go_copy_asked(&bound, Letting::Sweep, handed)?;
+                }
             }
             report.missing += 1;
         }
@@ -3349,8 +3351,11 @@ impl Folder {
             .as_ref()
             .filter(|bound| bound.bases.copy_of.is_some() && bound.bases.waiting())
         {
+            let arrival = (letting != Letting::Trash)
+                .then(|| peers.handover(bound, &self.folder))
+                .flatten();
             // folder-files/unproven-copy-moved: kept for the directory the file moved to, which asks for the copy again.
-            if letting != Letting::Trash && peers.taking(bound, &self.folder) {
+            if arrival == Some(Handover::Waiting) {
                 state::journal_keep(
                     &*self.core.conn()?,
                     path,
@@ -3359,7 +3364,7 @@ impl Folder {
                 )?;
                 return Ok(Missing::Arriving);
             }
-            return self.let_go_copy_asked(bound, letting);
+            return self.let_go_copy_asked(bound, letting, arrival == Some(Handover::Bound));
         }
         let mut leaves = true;
         let missing = if let Some(item) = held.filter(|item| item.state != ItemState::Trashed) {
@@ -3567,7 +3572,13 @@ impl Folder {
     }
 
     /// folder-files/unproven-copy-bound: a file gone before its copy was answered bins nothing; an unsent copy is withdrawn, and one the server may have made is kept.
-    fn let_go_copy_asked(&self, bound: &state::Bound, letting: Letting) -> Result<Missing> {
+    /// folder-files/unproven-copy-moved-handed: with `handed`, every request for the copy goes, sent or not.
+    fn let_go_copy_asked(
+        &self,
+        bound: &state::Bound,
+        letting: Letting,
+        handed: bool,
+    ) -> Result<Missing> {
         let conn = self.core.conn()?;
         let tx = conn.unchecked_transaction()?;
         let mut asked = Vec::new();
@@ -3575,7 +3586,9 @@ impl Folder {
             let Some(write) = crate::store::queued_write(&tx, &id)? else {
                 continue;
             };
-            if !state::unsent(&write) || crate::store::last_sent_seq(&tx, &id)?.is_some() {
+            if !handed
+                && (!state::unsent(&write) || crate::store::last_sent_seq(&tx, &id)?.is_some())
+            {
                 drop(tx);
                 if letting != Letting::Trash {
                     state::journal_keep(&conn, &bound.path, &bound.item_id, None)?;
