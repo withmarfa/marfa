@@ -165,6 +165,7 @@ describe("a transfer an app's access token starts", () => {
       signal,
     );
     expect(done.phase).toBe("completed");
+    expect(done.progress.created).toBe(ROWS);
     expect(await itemsOf(client, book, sourceOf(book, wide))).toHaveLength(
       ROWS,
     );
@@ -173,8 +174,10 @@ describe("a transfer an app's access token starts", () => {
     const narrow = name("narrow");
     const refused = await start(asToken(readOnly), writing(narrow));
     const ended = await settled(asToken(readOnly), refused.id, ENDED, signal);
-    expect(ended.phase).toBe("failed");
-    expect(ended.error?.code).toBe("credential_refused");
+    // The API refuses the token's one write, so every record is listed as failed.
+    expect(ended.progress.created).toBe(0);
+    expect(ended.progress.failed).toBe(ROWS);
+    expect(ended.report?.complete).toBe(false);
     expect(await itemsOf(client, book, sourceOf(book, narrow))).toEqual([]);
   });
 

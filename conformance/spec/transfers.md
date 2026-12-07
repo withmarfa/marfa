@@ -208,12 +208,6 @@ Where an app's access token started a transfer, the server MUST send each of the
 
 **Tests:** `compliance/transfers-credential.test.ts › writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing`.
 
-### `transfers/credential-refused`
-
-If the API refuses a transfer's write as forbidden or unauthorized and records remain to be sent, then the server MUST send none of them and end the transfer as `failed` with the error code `credential_refused`.
-
-**Tests:** `compliance/transfers-credential.test.ts › writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing`.
-
 ### `transfers/credential-revoked`
 
 If the credential that started a transfer ends while the transfer runs, then the server MUST send no further request for the transfer and end it as `failed` with the error code `credential_revoked`.
