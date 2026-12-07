@@ -9,6 +9,7 @@ use marfa_transfer::read::{self, Format, Limits, ReadOptions};
 use marfa_transfer::{
     Answer, Formats, Import, Link, Machine, Method, Options, Request, Step, Target,
 };
+use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::store;
@@ -19,7 +20,9 @@ use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
     FAIL_TRANSFER_END, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
+    HOLD_TRANSFER_PROGRESS,
 };
+use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
 
@@ -43,6 +46,7 @@ pub(super) struct Unsaved {
     phase: &'static str,
     report: Option<Value>,
     error: Option<Value>,
+    sent: Option<i64>,
 }
 
 /// How a transfer ended, as the transfer's `error` and the log say.
@@ -280,21 +284,49 @@ async fn fail_unreadable(app: &Arc<App>, id: &str, refusal: &crate::app::refusal
     }
 }
 
-async fn caller_of(
-    app: &App,
-    held: &store::Transfer,
-) -> std::result::Result<Option<Caller>, Failure> {
-    let holder = held.holder.clone();
-    let at = app.clock.stamp();
-    app.db
-        .read(move |tx| standing_transfer_holder(tx, &holder, &at))
+fn check_failed<E>(_: E) -> Failure {
+    Failure::new(
+        READ_FAILED,
+        "The credential of this transfer could not be checked.",
+    )
+}
+
+// The holder is read again each time: a confirm or an earlier request may have narrowed it.
+fn standing_of(
+    tx: &Transaction<'_>,
+    id: &str,
+    at: &str,
+) -> Result<Option<(Caller, Option<ScopeSet>)>> {
+    let Some(holder) = store::holder(tx, id)? else {
+        return Ok(None);
+    };
+    Ok(standing_transfer_holder(tx, &holder, at)?.map(|caller| {
+        let narrows = caller.narrows_transfer(&holder);
+        (caller, narrows)
+    }))
+}
+
+async fn caller_of(app: &App, id: &str) -> std::result::Result<Option<Caller>, Failure> {
+    let (asked, at) = (id.to_string(), app.clock.stamp());
+    let found = app
+        .db
+        .read(move |tx| standing_of(tx, &asked, &at))
         .await
-        .map_err(|_| {
-            Failure::new(
-                READ_FAILED,
-                "The credential of this transfer could not be checked.",
-            )
+        .map_err(check_failed)?;
+    let Some((caller, narrows)) = found else {
+        return Ok(None);
+    };
+    if let Some(scopes) = narrows {
+        patiently(app, || {
+            let (id, scopes) = (id.to_string(), scopes.clone());
+            app.db.write(Write::own(), move |tx| {
+                store::narrow_holder(tx, &id, &scopes)
+            })
         })
+        .await
+        .map_err(check_failed)?;
+    }
+    Ok(Some(caller))
 }
 
 /// What a transfer sends goes out as the credential that started it, found again for each request.
@@ -306,7 +338,9 @@ struct Acting<'a> {
 
 impl Acting<'_> {
     async fn caller(&self) -> std::result::Result<Caller, Failure> {
-        caller_of(self.app, self.held).await?.ok_or_else(revoked)
+        caller_of(self.app, &self.held.id)
+            .await?
+            .ok_or_else(revoked)
     }
 
     async fn send(&self, request: &Request) -> std::result::Result<Answer, Failure> {
@@ -724,10 +758,12 @@ async fn save(app: &App, id: &str, sent: i64, report: &Value, before_write: bool
     }
     let (id, report, at) = (id.to_string(), report.clone(), app.clock.stamp());
     patiently(app, || {
-        let (id, report, at) = (id.clone(), report.clone(), at.clone());
+        let (id, report, at, faults) = (id.clone(), report.clone(), at.clone(), app.faults.clone());
         app.db.write(Write::own(), move |tx| {
             if before_write {
-                store::mark_in_flight(tx, &id, sent, &report, &at)
+                let marked = store::mark_in_flight(tx, &id, sent, &report, &at)?;
+                faults.hold_writing(HOLD_TRANSFER_PROGRESS);
+                Ok(marked)
             } else {
                 store::progress(tx, &id, sent, &report, &at).map(|()| true)
             }
@@ -743,11 +779,23 @@ async fn end(
     report: Option<Value>,
     error: Option<Value>,
 ) {
+    end_sent(app, id, phase, report, error, None).await;
+}
+
+async fn end_sent(
+    app: &App,
+    id: &str,
+    phase: &'static str,
+    report: Option<Value>,
+    error: Option<Value>,
+    sent: Option<i64>,
+) {
     let unsaved = Unsaved {
         id: id.to_string(),
         phase,
         report,
         error,
+        sent,
     };
     if !save_end(app, &unsaved).await {
         app.transfers.keep_unsaved(unsaved);
@@ -766,8 +814,11 @@ async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
                 unsaved.error.clone(),
                 app.clock.stamp(),
             );
-            let phase = unsaved.phase;
+            let (phase, sent) = (unsaved.phase, unsaved.sent);
             app.db.write(Write::own(), move |tx| {
+                if let Some(sent) = sent {
+                    store::unsent(tx, &id, sent)?;
+                }
                 store::end(tx, &id, phase, &at, report.as_ref(), error.as_ref())
             })
         })
@@ -833,6 +884,41 @@ async fn cut(app: &App, id: &str) -> Option<Cut> {
     }
 }
 
+enum Cleared {
+    Live(Caller),
+    Cut(Cut),
+}
+
+// Read on the writer, not a reader: a cancel or a revocation queued behind the progress save
+// commits before this runs, so it is seen before the write is sent.
+async fn cleared(app: &App, id: &str) -> std::result::Result<Cleared, Failure> {
+    if app.transfers.stopping() {
+        return Ok(Cleared::Cut(Cut::Stopping));
+    }
+    let checked = patiently(app, || {
+        let (id, at) = (id.to_string(), app.clock.stamp());
+        app.db.write(Write::own(), move |tx| {
+            if store::cancel_asked(tx, &id)? {
+                return Ok(None);
+            }
+            let Some((caller, narrows)) = standing_of(tx, &id, &at)? else {
+                return Ok(Some(None));
+            };
+            if let Some(scopes) = narrows {
+                store::narrow_holder(tx, &id, &scopes)?;
+            }
+            Ok(Some(Some(caller)))
+        })
+    })
+    .await
+    .map_err(check_failed)?;
+    match checked {
+        None => Ok(Cleared::Cut(Cut::Canceled)),
+        Some(Some(caller)) => Ok(Cleared::Live(caller)),
+        Some(None) => Err(revoked()),
+    }
+}
+
 fn refused_access(answer: &Answer) -> bool {
     matches!(
         answer,
@@ -868,34 +954,41 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
             app.faults.hold(HOLD_TRANSFER_BETWEEN_WRITES, None).await;
         }
         if let Some(cut) = cut(app, id).await {
-            return stopped_by(app, id, machine, cut).await;
+            return stopped_by(app, id, machine, cut, None).await;
         }
         if request.delay_secs > 0
             && let Some(cut) = wait_out(app, id, request.delay_secs).await
         {
-            return stopped_by(app, id, machine, cut).await;
+            return stopped_by(app, id, machine, cut, None).await;
         }
-        let caller = match acting.caller().await {
-            Ok(current) => current,
-            Err(failure) => return stopped_unsent(app, id, machine, &failure).await,
-        };
         let writing = is_write(&request);
-        if writing {
+        let caller = if writing {
             sent += 1;
             let marked = report_json(&machine.progress(), true, Some(LISTED));
             match save(app, id, sent, &marked, true).await {
                 Ok(true) => {}
-                Ok(false) => return stopped_by(app, id, machine, Cut::Canceled).await,
+                Ok(false) => return stopped_by(app, id, machine, Cut::Canceled, None).await,
                 Err(refusal) => {
                     tracing::error!(
                         code = refusal.code.wire(),
                         "A transfer's progress could not be saved before a write"
                     );
                     let failure = Failure::new("progress_not_saved", PROGRESS_NOT_SAVED);
-                    return stopped_unsent(app, id, machine, &failure).await;
+                    return stopped_unsent(app, id, machine, &failure, None).await;
                 }
             }
-        }
+            let unsent = Some(sent - 1);
+            match cleared(app, id).await {
+                Ok(Cleared::Live(caller)) => caller,
+                Ok(Cleared::Cut(cut)) => return stopped_by(app, id, machine, cut, unsent).await,
+                Err(failure) => return stopped_unsent(app, id, machine, &failure, unsent).await,
+            }
+        } else {
+            match acting.caller().await {
+                Ok(current) => current,
+                Err(failure) => return stopped_unsent(app, id, machine, &failure, None).await,
+            }
+        };
         let answer = acting.door.send(caller, &request).await;
         let refused = refused_access(&answer);
         let (next, stepped) = match feed(machine, answer).await {
@@ -907,6 +1000,16 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         };
         machine = next;
         step = stepped;
+        if refused && matches!(caller_of(app, id).await, Ok(None)) {
+            let failure = revoked();
+            let report = match step {
+                Step::Done(report) => *report,
+                Step::Send(_) => machine.interrupt_unsent(failure.message.clone()),
+            };
+            let value = report_json(&report, true, Some(LISTED));
+            end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
+            return Ran::Done;
+        }
         if refused && let Step::Send(_) = &step {
             let message = "The credential that started this transfer was refused, so nothing further was sent.";
             let report = machine.interrupt_unsent(message.into());
@@ -928,26 +1031,54 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
 }
 
 /// The transfer ends with its next request unsent, and the report says why.
-async fn stopped_unsent(app: &Arc<App>, id: &str, mut machine: Machine, failure: &Failure) -> Ran {
+async fn stopped_unsent(
+    app: &Arc<App>,
+    id: &str,
+    mut machine: Machine,
+    failure: &Failure,
+    sent: Option<i64>,
+) -> Ran {
     let report = machine.interrupt_unsent(failure.message.clone());
     let value = report_json(&report, true, Some(LISTED));
-    end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
+    end_sent(
+        app,
+        id,
+        store::FAILED,
+        Some(value),
+        Some(failure.json()),
+        sent,
+    )
+    .await;
     Ran::Done
 }
 
-async fn stopped_by(app: &Arc<App>, id: &str, mut machine: Machine, cut: Cut) -> Ran {
+async fn stopped_by(
+    app: &Arc<App>,
+    id: &str,
+    mut machine: Machine,
+    cut: Cut,
+    sent: Option<i64>,
+) -> Ran {
     match cut {
         Cut::Canceled => {
             let report = machine.interrupt_unsent(CANCELED_TEXT.into());
             let value = report_json(&report, true, Some(LISTED));
-            end(app, id, store::CANCELED, Some(value), None).await;
+            end_sent(app, id, store::CANCELED, Some(value), None, sent).await;
             Ran::Done
         }
         Cut::Stopping => {
             let report = machine.interrupt_unsent(SERVER_STOPPED.into());
             let value = report_json(&report, true, Some(LISTED));
             let failure = Failure::new("server_stopped", SERVER_STOPPED);
-            end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
+            end_sent(
+                app,
+                id,
+                store::FAILED,
+                Some(value),
+                Some(failure.json()),
+                sent,
+            )
+            .await;
             Ran::Stopped
         }
     }

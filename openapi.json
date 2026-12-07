@@ -7081,6 +7081,42 @@
         ],
         "description": "An error response."
       },
+      "BlobNotFoundOrTransferNotFoundRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "blob_not_found",
+                  "transfer_not_found"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "RangeNotSatisfiableRefusal": {
         "type": "object",
         "properties": {
@@ -30437,7 +30473,7 @@
         },
         "responses": {
           "202": {
-            "description": "Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. The transfer acts for your credential as it stands, and a revoked credential ends it `failed`.",
+            "description": "Returns the transfer. Poll `GET /transfers/{id}` until `phase` is `previewed` or ended. A key's transfer acts for the key as it stands. An app's acts for the token that started it and tokens refreshed from it, with no more access than the starting token, the newest token, or any token that has read, confirmed or canceled it. Revoking the key or ending the app's grant ends it `failed`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30590,11 +30626,11 @@
             }
           },
           "404": {
-            "description": "`blob_not_found`: no file you uploaded or can read has this hash.",
+            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BlobNotFoundRefusal"
+                  "$ref": "#/components/schemas/BlobNotFoundOrTransferNotFoundRefusal"
                 }
               }
             },
@@ -30867,7 +30903,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the credential that created it can read it.",
+            "description": "Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31027,7 +31063,7 @@
             }
           },
           "404": {
-            "description": "`transfer_not_found`: no transfer you created has this ID.",
+            "description": "`transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31190,7 +31226,7 @@
           "Transfers"
         ],
         "summary": "Confirm a transfer",
-        "description": "Writes what a previewed transfer's preview shows. Marfa writes it for your credential as it stands.",
+        "description": "Writes what a previewed transfer's preview shows. Marfa writes it for the key or the app token that started it, as it stands. When an app confirms with a token that holds less access than the transfer has, the transfer keeps only what both hold.",
         "security": [
           {
             "bearerAuth": []
@@ -31336,7 +31372,7 @@
             }
           },
           "404": {
-            "description": "`transfer_not_found`: no transfer you created has this ID.",
+            "description": "`transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31548,7 +31584,7 @@
           "Transfers"
         ],
         "summary": "Cancel a transfer",
-        "description": "Stops a transfer from sending anything more. The credential that created it, or one with `instance.maintain`, can cancel it.",
+        "description": "Stops a transfer from sending anything more. The key or the app token that started it, a token refreshed from that token, or a credential with `instance.maintain` can cancel it.",
         "security": [
           {
             "bearerAuth": []
@@ -31749,7 +31785,7 @@
             }
           },
           "404": {
-            "description": "`transfer_not_found`: no transfer has this ID, or another credential created it and yours lacks `instance.maintain`.",
+            "description": "`transfer_not_found`: no transfer has this ID, or another credential started it and yours lacks `instance.maintain`.",
             "content": {
               "application/json": {
                 "schema": {

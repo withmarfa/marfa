@@ -29,6 +29,10 @@ const MAX_KEPT_BYTES: usize = 1_048_576;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "need", rename_all = "snake_case")]
 pub enum Need {
+    // The first request came from this refresh chain, and a replay from another chain of the app is refused.
+    Chain {
+        id: String,
+    },
     Reach,
     Purge,
     ItemRef {
@@ -87,7 +91,7 @@ impl Need {
     /// hears only that, before anything that would name its source.
     fn rank(&self) -> u8 {
         match self {
-            Need::Reach | Need::Purge => 0,
+            Need::Chain { .. } | Need::Reach | Need::Purge => 0,
             Need::ItemRef { .. } | Need::EdgeSource { .. } => 1,
             Need::Item { .. } | Need::BlockingEnd { .. } => 2,
             Need::Type { .. } => 3,
@@ -374,6 +378,14 @@ fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Res
     needs.sort_by_key(Need::rank);
     for need in needs {
         match need {
+            Need::Chain { id } => {
+                if caller.chain_id() != Some(id.as_str()) {
+                    return Err(Refusal::new(
+                        Code::TransferNotFound,
+                        "This app started a transfer under this Idempotency-Key with a token of another refresh chain, so nothing was started. Send the start with a new key.",
+                    ));
+                }
+            }
             Need::Reach => caller.require_reach()?,
             Need::Purge => caller.require(Permission::ItemsPurge)?,
             Need::ItemRef { id } => {

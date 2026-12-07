@@ -1,0 +1,602 @@
+import { randomUUID } from "node:crypto";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
+import { MarfaClient } from "../../client/api.js";
+import type { Transfer, TransferImport } from "../../client/types.js";
+import { controlRequest } from "../../utils/control-request.js";
+import {
+  bootFreshServer,
+  FRESH_SERVER_TIMEOUT_MS,
+  type FreshServer,
+} from "../../utils/fresh-server.js";
+import { HOUR_MS } from "../../utils/moved-clock.js";
+import {
+  issuerOrigin,
+  registerApp,
+  signIn,
+  connect,
+  token,
+  type App,
+} from "../../utils/signed-in.js";
+import {
+  bookType,
+  clientOf,
+  ENDED,
+  HOLD,
+  itemsOf,
+  settled,
+  sourceOf,
+  start,
+} from "../../utils/transfers.js";
+
+// A server of its own: an app's token needs the owner's approval, and a held runner and a moved clock reach every transfer on the instance.
+let server: FreshServer;
+let origin: string;
+let cookie: string;
+let client: MarfaClient;
+let book: string;
+
+const ROWS = 40;
+const MOST_OPEN = 4;
+const PROGRESS = "hold:transfer:progress";
+
+function many(rows: number): string {
+  const lines = ["ID,Title"];
+  for (let at = 1; at <= rows; at++)
+    lines.push(`${String(at)},Book ${String(at)}`);
+  return `${lines.join("\n")}\n`;
+}
+
+const name = (label: string): string => `${label}-${randomUUID()}`;
+
+const importing = (as: string, confirm: boolean): TransferImport => ({
+  type: book,
+  name: as,
+  match_key: "ID",
+  content: many(ROWS),
+  format: "csv",
+  confirm,
+});
+
+const writing = (as: string): TransferImport => importing(as, true);
+const previewing = (as: string): TransferImport => importing(as, false);
+
+const maintainer = (): MarfaClient =>
+  new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.managementKey });
+
+const asToken = (accessToken: string): MarfaClient =>
+  new MarfaClient({ baseUrl: server.apiUrl, apiKey: accessToken });
+
+interface Approved {
+  app: App;
+  accessToken: string;
+  refreshToken: string;
+}
+
+const WRITE_SCOPE = (): string => `${book}:write offline_access`;
+
+async function signedIn(app: App, scope: string): Promise<Approved> {
+  const issued = await connect(server, origin, cookie, app, scope);
+  expect(issued.access_token).toBeTruthy();
+  expect(issued.refresh_token).toBeTruthy();
+  return {
+    app,
+    accessToken: issued.access_token!,
+    refreshToken: issued.refresh_token!,
+  };
+}
+
+async function approved(scope = WRITE_SCOPE()): Promise<Approved> {
+  return signedIn(await registerApp(server, scope), scope);
+}
+
+// A refresh issues the chain's next access token and refresh token, and may narrow what the access token holds.
+async function refreshed(held: Approved, scope?: string): Promise<Approved> {
+  const answer = await token(server, {
+    grant_type: "refresh_token",
+    refresh_token: held.refreshToken,
+    client_id: held.app.clientId,
+    ...(scope === undefined ? {} : { scope }),
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  if (scope !== undefined) expect(answer.body.scope).toBe(scope);
+  return {
+    app: held.app,
+    accessToken: answer.body.access_token!,
+    refreshToken: answer.body.refresh_token!,
+  };
+}
+
+async function revokeToken(held: Approved, issued: string): Promise<void> {
+  const response = await fetch(`${server.apiUrl}/oauth/revoke`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token: issued, client_id: held.app.clientId }),
+  });
+  expect(response.status).toBe(200);
+}
+
+async function grantOf(
+  held: Approved,
+): Promise<{ id: string; scopes: string[] }> {
+  const listed = await fetch(`${server.apiUrl}/grants`, {
+    headers: { authorization: `Bearer ${server.managementKey}` },
+  });
+  expect(listed.status).toBe(200);
+  const body = (await listed.json()) as {
+    data: { id: string; client_id: string; scopes: string[] }[];
+  };
+  const grant = body.data.find((row) => row.client_id === held.app.clientId);
+  expect(grant, "the approved app is not listed").toBeDefined();
+  return grant!;
+}
+
+function withdraw(grantId: string): Promise<Response> {
+  return fetch(`${server.apiUrl}/grants/${grantId}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${server.managementKey}` },
+  });
+}
+
+async function mintedKey(label: string): Promise<{ id: string; key: string }> {
+  const minted = await controlRequest(server.controlSocket, "/keys", {
+    method: "POST",
+    body: {
+      label,
+      source: label,
+      type_permissions: { [book]: "write" },
+      edge_permissions: {},
+      metadata_permissions: {},
+      permissions: [],
+    },
+  });
+  expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+  return { id: minted.body.id as string, key: minted.body.key as string };
+}
+
+// The runner takes one transfer at a time, so a later transfer reaching previewed shows the earlier one ended. A cancel of an ended transfer answers it unchanged, which is how a transfer whose credential is gone is read.
+async function waitEnded(id: string, signal: AbortSignal): Promise<Transfer> {
+  const sentinel = await start(client, previewing(name("sentinel")));
+  await settled(client, sentinel.id, ["previewed"], signal);
+  expect((await client.cancelTransfer(sentinel.id)).status).toBe(200);
+  const answer = await maintainer().cancelTransfer(id);
+  expect(answer.status).toBe(200);
+  expect(ENDED).toContain(answer.data.phase);
+  return answer.data;
+}
+
+async function expectRevoked(
+  id: string,
+  as: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const ended = await waitEnded(id, signal);
+  expect(ended.phase).toBe("failed");
+  expect(ended.error?.code).toBe("credential_revoked");
+  expect(ended.progress.sent).toBe(0);
+  expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+}
+
+async function expectWritten(
+  as: Approved,
+  id: string,
+  named: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const done = await settled(asToken(as.accessToken), id, ENDED, signal);
+  expect(done.phase).toBe("completed");
+  expect(done.progress.created).toBe(ROWS);
+  expect(await itemsOf(client, book, sourceOf(book, named))).toHaveLength(ROWS);
+}
+
+beforeAll(async () => {
+  server = await bootFreshServer("transfers-credential");
+  origin = await issuerOrigin(server);
+  cookie = await signIn(server, origin);
+  client = clientOf(server);
+  book = await bookType(client, "xfer-cred");
+}, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+afterAll(async () => {
+  await server.stop();
+}, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+describe("a transfer an app's access token starts", () => {
+  it("writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing", async ({
+    signal,
+  }) => {
+    const held = await approved();
+
+    // The witness: the token the owner approved to write does write.
+    const wide = name("wide");
+    const written = await start(asToken(held.accessToken), writing(wide));
+    await expectWritten(held, written.id, wide, signal);
+
+    const readOnly = await refreshed(held, `${book}:read`);
+    const narrow = name("narrow");
+    const refused = await start(asToken(readOnly.accessToken), writing(narrow));
+    const ended = await settled(
+      asToken(readOnly.accessToken),
+      refused.id,
+      ENDED,
+      signal,
+    );
+    // The API refuses the token's one write, so every record is listed as failed.
+    expect(ended.progress.created).toBe(0);
+    expect(ended.progress.failed).toBe(ROWS);
+    expect(ended.report?.complete).toBe(false);
+    expect(await itemsOf(client, book, sourceOf(book, narrow))).toEqual([]);
+  });
+
+  it("is read and confirmed by the token a refresh issued after its preview, and completes", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const as = name("refreshed-confirm");
+    const made = await start(asToken(held.accessToken), previewing(as));
+    await settled(asToken(held.accessToken), made.id, ["previewed"], signal);
+
+    const next = await refreshed(held);
+    const read = await asToken(next.accessToken).getTransfer(made.id);
+    expect(read.status).toBe(200);
+    expect(read.data.phase).toBe("previewed");
+    const confirmed = await asToken(next.accessToken).confirmTransfer(made.id);
+    expect(confirmed.status, JSON.stringify(confirmed.error)).toBe(202);
+    await expectWritten(next, made.id, as, signal);
+  });
+
+  it("writes nothing when a token refreshed to read only confirms it, and writes when confirmed with the scopes it started with", async ({
+    signal,
+  }) => {
+    const held = await approved();
+
+    // The witness: the same preview confirmed with the starting token's scopes writes.
+    const kept = name("confirm-wide");
+    const witness = await start(asToken(held.accessToken), previewing(kept));
+    await settled(asToken(held.accessToken), witness.id, ["previewed"], signal);
+    expect(
+      (await asToken(held.accessToken).confirmTransfer(witness.id)).status,
+    ).toBe(202);
+    await expectWritten(held, witness.id, kept, signal);
+
+    const as = name("confirm-narrow");
+    const made = await start(asToken(held.accessToken), previewing(as));
+    await settled(asToken(held.accessToken), made.id, ["previewed"], signal);
+    const readOnly = await refreshed(held, `${book}:read`);
+    // A refresh that names no scope takes the scopes the chain started with, so its newest token writes again and only the confirm narrows the transfer.
+    const widened = await refreshed(readOnly);
+    expect(
+      (await asToken(widened.accessToken).getTransfer(made.id)).status,
+    ).toBe(200);
+    const confirmed = await asToken(readOnly.accessToken).confirmTransfer(
+      made.id,
+    );
+    expect(confirmed.status, JSON.stringify(confirmed.error)).toBe(202);
+    const ended = await settled(
+      asToken(widened.accessToken),
+      made.id,
+      ENDED,
+      signal,
+    );
+    expect(ended.progress.created).toBe(0);
+    expect(ended.progress.failed).toBe(ROWS);
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("writes nothing once its refresh chain is refreshed to read only while it writes, and writes when released unrefreshed", async ({
+    signal,
+  }) => {
+    // The witness: released with no refresh, the import writes.
+    const kept = await approved();
+    const written = name("refresh-kept");
+    await server.setFault(HOLD.betweenWrites);
+    const witness = await start(asToken(kept.accessToken), writing(written));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await server.clearFault(HOLD.betweenWrites);
+    await expectWritten(kept, witness.id, written, signal);
+
+    const held = await approved();
+    const as = name("refresh-narrowed");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    const readOnly = await refreshed(held, `${book}:read`);
+    await server.clearFault(HOLD.betweenWrites);
+    const ended = await settled(
+      asToken(readOnly.accessToken),
+      made.id,
+      ENDED,
+      signal,
+    );
+    expect(ended.progress.created).toBe(0);
+    expect(ended.progress.failed).toBe(ROWS);
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("answers 404 to a token of another refresh chain of the same app that reads, confirms or cancels it", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const other = await signedIn(held.app, WRITE_SCOPE());
+    const made = await start(
+      asToken(held.accessToken),
+      previewing(name("chain")),
+    );
+    await settled(asToken(held.accessToken), made.id, ["previewed"], signal);
+
+    const stranger = asToken(other.accessToken);
+    for (const answer of [
+      await stranger.getTransfer(made.id),
+      await stranger.confirmTransfer(made.id),
+      await stranger.cancelTransfer(made.id),
+    ]) {
+      expect(answer.status).toBe(404);
+      expect(answer.error?.error.code).toBe("transfer_not_found");
+    }
+    // The witness: the chain that started it reads it, still previewed.
+    const own = await asToken(held.accessToken).getTransfer(made.id);
+    expect(own.status).toBe(200);
+    expect(own.data.phase).toBe("previewed");
+    expect(
+      (await asToken(held.accessToken).cancelTransfer(made.id)).status,
+    ).toBe(200);
+  });
+});
+
+describe("a start repeated under its Idempotency-Key", () => {
+  it("answers the token a refresh issued with the same transfer, which that token reads", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const key = randomUUID();
+    const body = previewing(name("replay-refreshed"));
+    const first = await asToken(held.accessToken).createTransfer(body, {
+      idempotencyKey: key,
+    });
+    expect(first.status).toBe(202);
+
+    const next = await refreshed(held);
+    const again = await asToken(next.accessToken).createTransfer(body, {
+      idempotencyKey: key,
+    });
+    expect(again.status, JSON.stringify(again.error)).toBe(202);
+    expect(again.headers.get("idempotency-replayed")).toBe("true");
+    expect(again.data.id).toBe(first.data.id);
+    await settled(
+      asToken(next.accessToken),
+      first.data.id,
+      ["previewed"],
+      signal,
+    );
+    expect(
+      (await asToken(next.accessToken).cancelTransfer(first.data.id)).status,
+    ).toBe(200);
+  });
+
+  it("refuses a token of another refresh chain of the same app 404 transfer_not_found and starts no second", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const other = await signedIn(held.app, WRITE_SCOPE());
+    const opened: string[] = [];
+    // Previews left open would hold the limit against the tests after this one, and against its retry.
+    onTestFinished(async () => {
+      for (const id of opened) await maintainer().cancelTransfer(id);
+    });
+    const key = randomUUID();
+    const body = previewing(name("replay-other"));
+    const first = await asToken(held.accessToken).createTransfer(body, {
+      idempotencyKey: key,
+    });
+    expect(first.status).toBe(202);
+    opened.push(first.data.id);
+    await settled(
+      asToken(held.accessToken),
+      first.data.id,
+      ["previewed"],
+      signal,
+    );
+    for (let open = 1; open < MOST_OPEN; open++) {
+      const filler = await start(client, previewing(name("replay-filler")));
+      opened.push(filler.id);
+      await settled(client, filler.id, ["previewed"], signal);
+    }
+
+    // The witness: with the open transfers at their limit, a start that runs is refused 409.
+    const fresh = await asToken(other.accessToken).createTransfer(
+      previewing(name("replay-fresh")),
+    );
+    expect(fresh.status).toBe(409);
+    expect(fresh.error?.error.code).toBe("transfer_limit_reached");
+
+    const replayed = await asToken(other.accessToken).createTransfer(body, {
+      idempotencyKey: key,
+    });
+    expect(replayed.status).toBe(404);
+    expect(replayed.error?.error.code).toBe("transfer_not_found");
+    const own = await asToken(held.accessToken).createTransfer(body, {
+      idempotencyKey: key,
+    });
+    expect(own.status).toBe(202);
+    expect(own.data.id).toBe(first.data.id);
+  });
+});
+
+describe("a transfer whose refresh chain ends", () => {
+  it("sends nothing once its grant is withdrawn before it reads, and the same import without the withdrawal writes", async ({
+    signal,
+  }) => {
+    // The witness: released with its grant standing, the import writes.
+    const kept = await approved();
+    const written = name("claimed-kept");
+    await server.setFault(HOLD.claimed);
+    const witness = await start(asToken(kept.accessToken), writing(written));
+    await server.waitForHold(HOLD.claimed, signal);
+    await server.clearFault(HOLD.claimed);
+    await expectWritten(kept, witness.id, written, signal);
+
+    const held = await approved();
+    const as = name("claimed-withdrawn");
+    await server.setFault(HOLD.claimed);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.claimed, signal);
+    expect((await withdraw((await grantOf(held)).id)).status).toBe(200);
+    await server.clearFault(HOLD.claimed);
+    await expectRevoked(made.id, as, signal);
+  });
+
+  it("sends nothing more once its grant is narrowed below its refresh chain while it writes", async ({
+    signal,
+  }) => {
+    // The witness: released with its grant unchanged, the import writes.
+    const kept = await approved();
+    const written = name("narrow-kept");
+    await server.setFault(HOLD.betweenWrites);
+    const witness = await start(asToken(kept.accessToken), writing(written));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await server.clearFault(HOLD.betweenWrites);
+    await expectWritten(kept, witness.id, written, signal);
+
+    const held = await approved();
+    const as = name("narrow-grant");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    const grant = await grantOf(held);
+    const narrowed = await controlRequest(
+      server.controlSocket,
+      `/grants/${grant.id}`,
+      {
+        method: "PATCH",
+        body: { expected_scopes: grant.scopes, scopes: [`${book}:read`] },
+      },
+    );
+    expect(narrowed.status, JSON.stringify(narrowed.body)).toBe(200);
+    await server.clearFault(HOLD.betweenWrites);
+    await expectRevoked(made.id, as, signal);
+  });
+
+  it("sends nothing more once its refresh token is revoked while it writes", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const as = name("refresh-revoked");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await revokeToken(held, held.refreshToken);
+    await server.clearFault(HOLD.betweenWrites);
+    await expectRevoked(made.id, as, signal);
+  });
+
+  it("goes on when only the access token that started it is revoked while it writes", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const as = name("access-revoked");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await revokeToken(held, held.accessToken);
+    // The witness: the revoked token no longer authenticates, so it is the chain that holds the transfer.
+    expect((await asToken(held.accessToken).getTransfer(made.id)).status).toBe(
+      401,
+    );
+    await server.clearFault(HOLD.betweenWrites);
+    const next = await refreshed(held);
+    await expectWritten(next, made.id, as, signal);
+  });
+
+  it("completes when the access token that started it expires while it writes, while its refresh chain stands", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const as = name("token-expired");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    // An access token lasts an hour, so the clock passes its end while the runner is held.
+    await server.advanceClock(HOUR_MS);
+    // The owner's browser session lapses with the move too, and the later tests approve apps through it.
+    cookie = await signIn(server, origin);
+    // The witness: the starting token has expired.
+    expect((await asToken(held.accessToken).getTransfer(made.id)).status).toBe(
+      401,
+    );
+    await server.clearFault(HOLD.betweenWrites);
+    const next = await refreshed(held);
+    await expectWritten(next, made.id, as, signal);
+  });
+});
+
+describe("a write whose progress is being saved", () => {
+  it("is sent when nothing comes during the save, and not sent when a cancel comes during it", async ({
+    signal,
+  }) => {
+    // The witness: released with nothing queued behind the save, the write goes out.
+    const sent = name("save-sent");
+    await server.setFault(PROGRESS);
+    const witness = await start(client, writing(sent));
+    await server.waitForHold(PROGRESS, signal);
+    await server.clearFault(PROGRESS);
+    expect((await settled(client, witness.id, ENDED, signal)).phase).toBe(
+      "completed",
+    );
+    expect(await itemsOf(client, book, sourceOf(book, sent))).toHaveLength(
+      ROWS,
+    );
+
+    const as = name("save-canceled");
+    await server.setFault(PROGRESS);
+    const made = await start(client, writing(as));
+    await server.waitForHold(PROGRESS, signal);
+    const canceling = client.cancelTransfer(made.id);
+    await server.waitForQueuedWrite("transfers.cancel", signal);
+    await server.clearFault(PROGRESS);
+    const answer = await canceling;
+    expect(answer.status).toBe(200);
+    expect(answer.data.phase).toBe("canceled");
+    expect(answer.data.progress.sent).toBe(0);
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("is not sent when the key that started the transfer is revoked during the save", async ({
+    signal,
+  }) => {
+    const minted = await mintedKey(`xfer-save-key-${randomUUID()}`);
+    const as = name("save-key-revoked");
+    await server.setFault(PROGRESS);
+    const made = await start(
+      new MarfaClient({ baseUrl: server.apiUrl, apiKey: minted.key }),
+      writing(as),
+    );
+    await server.waitForHold(PROGRESS, signal);
+    const revoking = maintainer().revokeKey(minted.id);
+    await server.waitForQueuedWrite("key.revoke", signal);
+    await server.clearFault(PROGRESS);
+    expect((await revoking).ok).toBe(true);
+    await expectRevoked(made.id, as, signal);
+  });
+
+  it("is not sent when the grant of the app that started the transfer is withdrawn during the save", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const grant = await grantOf(held);
+    const as = name("save-grant-withdrawn");
+    await server.setFault(PROGRESS);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(PROGRESS, signal);
+    const withdrawing = withdraw(grant.id);
+    await server.waitForQueuedWrite("auth.grant.revoked", signal);
+    await server.clearFault(PROGRESS);
+    expect((await withdrawing).status).toBe(200);
+    await expectRevoked(made.id, as, signal);
+  });
+});
