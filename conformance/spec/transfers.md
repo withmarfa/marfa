@@ -392,7 +392,7 @@ When a file an export wrote is imported again to the same target, the server MUS
 
 ### `transfers/file-served`
 
-When the key that started a completed export, or an access token of the refresh chain whose token started it, sends `GET /transfers/{id}/file`, the server MUST answer the bytes of the file with a `Content-Type` for its format and a `Content-Disposition` that names the file.
+When the key that started a completed export sends `GET /transfers/{id}/file` while it may still read what the file holds, or an access token of the refresh chain whose token started it sends that request while the scopes `transfers/chain-scopes` keeps for that token may still read what the file holds, the server MUST answer the bytes of the file with a `Content-Type` for its format and a `Content-Disposition` that names the file.
 
 **Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`, `compliance/transfers-credential.test.ts › answers its file to the token a refresh issued once the token that started it is revoked`.
 
