@@ -16,7 +16,7 @@ pub const PASSKEY_ADVICE: &str = ", or use a passkey";
 pub const ACCESS_CHANGED: &str =
     "This app’s access changed after this page opened. Check what to allow, then try again.";
 
-/// The refusal's words up to its full stop; a page that adds more words after them ends them itself.
+// No closing full stop: a page that adds more words ends the sentence itself.
 pub fn too_many_attempts(wait: Option<&dyn Display>) -> String {
     format!("Too many attempts. {}", wait::try_again(wait))
 }
@@ -28,8 +28,7 @@ pub fn too_many_attempts_for(wait: Option<Wait>) -> String {
     }
 }
 
-/// What the page script says, which every page carries once so the script holds no words of its own.
-/// A `{wait}` or `{minutes}` stands for what the script learns from the server's answer.
+// `{wait}` and `{minutes}` are filled in by the script from the server's answer.
 pub fn words_json() -> String {
     let wait: &dyn Display = &"{wait}";
     let many = |advice: &str| format!("{}{advice}.", too_many_attempts(Some(wait)));

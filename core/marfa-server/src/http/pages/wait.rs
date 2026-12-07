@@ -31,7 +31,6 @@ pub fn many_minutes(minutes: impl fmt::Display) -> String {
     format!("{minutes} minutes")
 }
 
-/// What to do after a refusal: wait the time the server named, or later when it named none.
 pub fn try_again(wait: Option<&dyn fmt::Display>) -> String {
     match wait {
         Some(wait) => format!("Try again in {wait}"),

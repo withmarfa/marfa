@@ -168,9 +168,10 @@ describe("the page script's parts, on a page with a menu that is not a passkey's
 
   it("still draws the code field, and the menu opens", async () => {
     const page = openPageWithScript(menu, SCRIPT, async () => answer(200));
-    const input = page.document.getElementById(
-      "code",
-    ) as unknown as HTMLInputElement;
+    const input = page.document.getElementById("code") as unknown as {
+      value: string;
+      dispatchEvent(event: unknown): boolean;
+    };
     input.value = "ab12";
     input.dispatchEvent(new page.window.Event("input"));
     const cells = [...page.document.querySelectorAll(".cell")].map(
@@ -189,12 +190,13 @@ describe("the page script's parts, on a page with a menu that is not a passkey's
       async () => answer(200),
     );
     page.window.addEventListener("error", (event) => {
-      faults.push(event.error);
+      faults.push((event as unknown as { error: unknown }).error);
       event.preventDefault();
     });
-    const input = page.document.getElementById(
-      "code",
-    ) as unknown as HTMLInputElement;
+    const input = page.document.getElementById("code") as unknown as {
+      value: string;
+      dispatchEvent(event: unknown): boolean;
+    };
     input.value = "ab12";
     input.dispatchEvent(new page.window.Event("input"));
     await new Promise((resolve) => setTimeout(resolve, 10));

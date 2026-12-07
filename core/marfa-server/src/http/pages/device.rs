@@ -10,7 +10,6 @@ pub enum DeviceProblem {
     /// Unknown, or expired and already removed: the page cannot tell which.
     InvalidCode,
     ExpiredCode,
-    /// The form was sent with nothing in the field.
     MissingCode,
     TooManyAttempts(Option<Wait>),
     Other,

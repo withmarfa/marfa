@@ -56,7 +56,6 @@ impl Row {
         format!("{}-now", self.id)
     }
 
-    /// Every line under the title, so a screen reader reads them with the pop-up.
     fn described_by(&self) -> String {
         let lines = (0..self.lines.len()).map(|index| self.line_id(index));
         let ident = self.ident.iter().map(|ident| ident.id.clone());
