@@ -5,7 +5,11 @@ import { dirname } from "node:path";
 import type { TestContext } from "../../client/types.js";
 import { MarfaClient } from "../../client/api.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
-import type { ListFilters, Outcome, SearchFilters } from "../../device/protocol.js";
+import type {
+  ListFilters,
+  Outcome,
+  SearchFilters,
+} from "../../device/protocol.js";
 import {
   cleanup,
   createSecondClient,
@@ -319,15 +323,21 @@ it("searches by a change-time range as the server does, leaving the order of the
   expect((await searched({ updatedAfter: foreignUpdated })).served).toEqual([
     foreign,
   ]);
-  expect(
-    (await searched({ updatedBefore: first.updated })).served,
-  ).toEqual([]);
+  expect((await searched({ updatedBefore: first.updated })).served).toEqual([]);
 });
 
 it("refuses a search by a bad change time or a blank source as the server does", async () => {
   const cases: [string, SearchFilters, Record<string, string>][] = [
-    ["a bad updated_after", { updatedAfter: "yesterday" }, { updated_after: "yesterday" }],
-    ["a bad updated_before", { updatedBefore: "2026-13-01" }, { updated_before: "2026-13-01" }],
+    [
+      "a bad updated_after",
+      { updatedAfter: "yesterday" },
+      { updated_after: "yesterday" },
+    ],
+    [
+      "a bad updated_before",
+      { updatedBefore: "2026-13-01" },
+      { updated_before: "2026-13-01" },
+    ],
     ["a blank source", { source: "" }, { source: "" }],
   ];
   for (const [name, filters, query] of cases) {
