@@ -363,8 +363,10 @@ fn stopped_put_back_rewritten() -> (Moved, std::fs::Metadata) {
     let path = moved.root.join(TEXT);
     let put_back = std::fs::metadata(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    std::fs::remove_file(&path).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
+    // Both files exist at once, so the new one cannot take the freed inode, as Linux would after a delete.
+    let rewriting = moved.root.join("a.txt.rewriting");
+    std::fs::write(&rewriting, &bytes).unwrap();
+    std::fs::rename(&rewriting, &path).unwrap();
     let rewritten = std::fs::metadata(&path).unwrap();
     assert_ne!(put_back.ino(), rewritten.ino(), "the file kept its inode");
     (moved, rewritten)

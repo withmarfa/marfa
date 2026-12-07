@@ -5,7 +5,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
-  rmSync,
+  renameSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -515,9 +515,10 @@ describe("a file a program holds open for writing", () => {
     const putBack = statSync(path).ino;
     const bytes = readFileSync(path);
     expect(bytes.toString()).toBe("as read\nthe program's line\n");
-    // Saved again as a new file, as an editor's safe save does, before the next pass.
-    rmSync(path);
-    writeFileSync(path, bytes);
+    // Saved again as a new file, as an editor's safe save does, before the next pass. Both files exist at once, so the new one cannot take the freed inode, as Linux would after a delete.
+    const saving = join(harness.dir, "Note.txt.saving");
+    writeFileSync(saving, bytes);
+    renameSync(saving, path);
     expect(statSync(path).ino).not.toBe(putBack);
 
     await push(harness);
