@@ -412,27 +412,51 @@ When a file a device holds under `folder-files/unproven-held` is moved into anot
 
 ### `folder-files/unproven-copy-moved`
 
-When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is moved into another directory of the same folder on the device, a device MUST keep the file bound to that copy in that directory, asking for no other copy, whether the request for the copy is unanswered, refused or answered.
+When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is moved into another directory of the same folder on the device, and the directory it left holds the request for the copy unanswered when the directory it moved to judges the file, a device MUST bind the file to that copy in that directory, asking for no other copy.
 
-**Reason:** the copy holds the file's content, or will once its request is answered, so a second copy would hold the same text twice. That directory asks for the copy again under the same ID until it holds the copy, and the server answers a repeat with the copy as it stands (`versions/copy-asked-repeat`). That directory asks for the copy as the directory the file left knew it, so its own record, the bytes it notes and the request agree, and a save made after the copy was asked for goes after the copy as an edit of it. The directory the file left keeps its request, held under `folder-files/unproven-copy-moved-waits`, so the move is not a delete under `folder-files/unproven-copy-deleted`, and its pull writes no other file at the path the file left; once that directory binds the file, `folder-files/unproven-copy-moved-handed` applies. Where another file holds the path in that directory, no item goes to the bin: the moved file keeps its copy under a free name, and the item whose file it replaced is written back.
+**Reason:** the copy holds the file's content once its request is answered, so a second copy would hold the same text twice. That directory asks for the copy again under the same ID, and the server answers a repeat with the copy as it stands (`versions/copy-asked-repeat`).
 
-**Tests:** `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`, `› keeps an edit %s after its copy was asked for, when the file then moves while the server is busy`, `› keeps the copy asked for and not yet sent when the directory the file left notices the move first%s`, `› asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move`, `› keeps its copy when moved while one folder watch runs over both directories`, `› keeps its copy when moved into a directory below the other directory's root`, `› keeps its copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and %s looks first`, `› keeps its copy when saved in the other directory with a type this Mac does not hold before that directory looks`.
+**Tests:** `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`, `› asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move`, `› keeps its copy when moved while one folder watch runs over both directories`, `› keeps its copy when moved into a directory below the other directory's root`, `› keeps its copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and the directory it moved to looks first`, `› keeps its copy when saved in the other directory with a type this Mac does not hold before that directory looks`.
 
-### `folder-files/unproven-copy-moved-waits`
+### `folder-files/unproven-copy-moved-edit`
 
-While another directory of the same folder on the device holds a file that left a directory where it was bound to a conflicted copy under `folder-files/unproven-copy-bound`, and has not bound it, a device MUST NOT send that directory's request for the copy.
+When a file saved after it was bound to a conflicted copy under `folder-files/unproven-copy-bound` is moved into another directory of the same folder on the device, a device MUST keep the saved text in that directory and send it, as an edit of the copy or in a conflicted copy of its own.
 
-**Reason:** the directory that holds the file asks for the copy under the same ID once it binds it, and may hold the person's withdrawal of it instead (`folder-files/unproven-copy-withdrawn`). A request sent from where the file was, before that directory binds it, could make a copy the person withdrew. The request is kept, not withdrawn, so a copy the server may already have made is not lost.
+**Reason:** the save is the person's latest text. A second copy that holds it can be deleted; a save written over by the copy cannot be got back.
 
-**Tests:** `device/folders-unproven-moved.test.ts › makes no copy the person withdrew in the directory the file moved to, when the directory it left noticed the move first`, `› keeps the copy asked for and not yet sent when the directory the file left notices the move first%s`.
+**Tests:** `device/folders-unproven-moved.test.ts › keeps an edit %s after its copy was asked for, when the file then moves while the server is busy`, `› keeps an edit queued behind the request for its copy when the copy lands before the file moves and before a pull writes the copy's id`.
+
+### `folder-files/unproven-copy-moved-afresh`
+
+When a file whose ID line names the original of a conflicted copy it was bound to under `folder-files/unproven-copy-bound` is moved into another directory of the same folder on the device, and the directory it left does not hold the request for the copy unanswered when the directory it moved to judges the file, a device MUST judge the file in that directory as a file it holds under `folder-files/unproven-held`, even where that asks for a second copy of the same text.
+
+**Reason:** once the directory the file left has its answer, or has withdrawn the request under `folder-files/unproven-copy-deleted`, the move does not prove the file's base. A second copy is kept rather than risk writing the copy over the file.
+
+**Tests:** `device/folders-unproven-moved.test.ts › keeps its text in a second copy when moved once the copy landed and before a pull wrote its id into the file`, `› makes one copy under a new ID when the directory the file left notices the move before it sent the request for the copy%s`, `› keeps its text in a second copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and the directory it left looks first`.
+
+### `folder-files/unproven-copy-moved-over`
+
+When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is moved over a file that another directory of the same folder on the device holds, a device MUST keep both texts, writing the moved file under a free name and the replaced file's item at the path, with no item put in the bin.
+
+**Reason:** the move replaced a file the person did not mean to delete.
+
+**Tests:** `device/folders-unproven-moved.test.ts › keeps its copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and the directory it moved to looks first`, `› keeps its text in a second copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and the directory it left looks first`.
 
 ### `folder-files/unproven-copy-moved-handed`
 
-When another directory of the same folder on the device binds a file that moved there from a directory where it was bound to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST withdraw every request for the copy that the directory the file left holds, sent or not.
+When a directory of the same folder that the device's list of folders names binds a file that moved there from a directory where it was bound to a conflicted copy under `folder-files/unproven-copy-bound`, to that copy or to its original after the person withdrew the copy there, while the directory the file left holds the request for the copy unanswered, a device MUST withdraw every request for the copy that the directory the file left holds, sent or not.
 
-**Reason:** the directory that bound the file asks for the copy under the same ID, or holds the person's withdrawal of it (`folder-files/unproven-copy-withdrawn`). A request kept where the file was would be sent or released for a file no longer there, and could make a copy the person withdrew.
+**Reason:** the directory that bound the file asks for the copy under the same ID, or holds the person's withdrawal of it (`folder-files/unproven-copy-withdrawn`), so a request kept where the file was could make a copy the person withdrew.
 
-**Tests:** `device/folders-unproven-moved.test.ts › goes back to the original, held, when the copy is withdrawn in the directory the file moved to`, `› asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move`, `› makes no copy the person withdrew in the directory the file moved to, when the directory it left noticed the move first`.
+**Tests:** `device/folders-unproven-moved.test.ts › goes back to the original, held, when the copy is withdrawn in the directory the file moved to`, `› asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move`, `› makes no copy the person withdrew in the directory the file moved to, when the directory it left noticed the move first`, `› makes no copy the person withdrew in the directory the file moved to, when a later look of the directory it left no longer reaches the folder the file was in`.
+
+### `folder-files/unproven-copy-moved-kept`
+
+When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` leaves the directory after the device sent the request for the copy, and no directory of the same folder that the device's list of folders names has bound it under `folder-files/unproven-copy-moved-handed`, a device MUST keep the request and send it until it is answered.
+
+**Reason:** the request may have made the copy, which then holds the file's text, so it is never held back for a directory that may not take the file. A request sent before the device looks again can make a copy the person withdrew elsewhere, which the person can delete.
+
+**Tests:** `device/folders-unproven-moved.test.ts › sends the request for its copy when moved %s`, `› at worst makes a copy the person withdrew, and loses no text, when the directory the file left sends its request before it looks again`.
 
 ### `folder-files/unproven-adds-only`
 
