@@ -834,7 +834,7 @@ If `PUT /plugins/{name}/connector` names no `host`, or a `host` that is neither 
 
 ## A connector's settings
 
-Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`), except the refresh token a sign-in holds, which no request reads (`connectors/settings-refresh-token-withheld`).
+Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`), except the refresh token and client secret a sign-in holds, which no request reads (`connectors/settings-refresh-token-withheld`, `connectors/settings-client-secret-withheld`).
 
 `GET /plugins/{name}/connector/settings` judges the caller's permission, the plugin, then its connector. `PATCH /plugins/{name}/connector/settings` judges the caller's permission, the body, the plugin, its connector, then each setting the body names.
 
@@ -1090,11 +1090,19 @@ When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/s
 
 ### `plugins/sign-in-status-words`
 
-When the server answers `GET /plugins/{name}/connector/sign-in`, the server MUST answer `status` as `none` when no sign-in was started for the plugin's connector, `pending` while the latest is pending, `signed_in` once its callback stored the refresh token, `expired` once its ten minutes passed with no callback ending it, and `failed` once it ended any other way.
+When the server answers `GET /plugins/{name}/connector/sign-in`, the server MUST answer `status` as `none` when no sign-in was started for the plugin's connector, `pending` while the latest is pending, `signed_in` once its callback stored the refresh token and the setting `token_setting` names still holds a value the server can read, `expired` once its ten minutes passed with no callback ending it, and `failed` once it ended any other way.
 
 **Reason:** an app or the command line waiting on the owner's browser reads here whether this sign-in finished, which a token already set from an earlier sign-in cannot tell it.
 
 **Tests:** `compliance/connector-sign-in.test.ts › answers the latest sign-in's status: none, pending, signed in, failed and expired`.
+
+### `plugins/sign-in-status-no-grant`
+
+While the latest sign-in for the plugin's connector ended by storing a refresh token and the setting `token_setting` names holds no value the server can read, when the server answers `GET /plugins/{name}/connector/sign-in`, the server MUST answer `status` as `none`.
+
+**Reason:** an owner or an app that reads the status to decide whether to sign in again is told the connector is signed in only while the server can still open the refresh token.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers the sign-in as none once the refresh token is cleared, where it was signed in`, `› answers the sign-in as none once an update names another token setting, where it was signed in`.
 
 ### `plugins/sign-in-status-reason`
 
@@ -1186,19 +1194,19 @@ When the server answers `GET /connect/oauth/callback` with an HTML page, the ser
 
 The server MUST NOT include the code a provider sent or a token the provider answered in any answer, page, `Location` or refusal, nor the client secret in any of them other than an answer to `GET /connectors/{id}/settings` from the key `connectors/settings-read` names.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token and no client secret`.
 
 ### `plugins/sign-in-not-logged`
 
 The server MUST NOT write the code a provider sent, a token the provider answered or the client secret to its log or its standard error.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token and no client secret`.
 
 ### `plugins/sign-in-not-audited`
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in an audit entry.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token and no client secret`.
 
 ### `plugins/sign-in-audited`
 
@@ -1288,7 +1296,7 @@ The server MUST NOT include text the provider sent in an answer, a page, a `Loca
 
 **Reason:** a provider's `error_description` and its other text are the provider's to write, so the owner reads only words Marfa fixes.
 
-**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token and no client secret`.
 
 ### `plugins/sign-in-removed`
 

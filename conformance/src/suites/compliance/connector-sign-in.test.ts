@@ -183,14 +183,7 @@ async function tokenForConnector(
   expect(registered.status, JSON.stringify(registered.error)).toBe(201);
   const own = await key.client.readOwnConnectorSettings(registered.data.id);
   expect(own.status, JSON.stringify(own.error)).toBe(200);
-  // The connector's own key is the one reader of the client secret, so it is left out of what is shown.
-  shown.push(
-    JSON.stringify(
-      (own.data.settings as Entry[]).filter(
-        (entry) => entry.name !== "client_secret",
-      ),
-    ),
-  );
+  shown.push(JSON.stringify(own.data.settings));
   const scripted = provider.answer;
   provider.answer = () => ({
     status: 200,
@@ -857,7 +850,7 @@ describe("what a sign-in shows and keeps", () => {
     expect(expired.ended_at).toBeNull();
   });
 
-  it("shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token", async () => {
+  it("shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token and no client secret", async () => {
     const { name, clientSecret } = await ready("nowhere");
     const code = `4/code-${randomUUID()}`;
     const failedCode = `4/failed-${randomUUID()}`;
@@ -899,6 +892,12 @@ describe("what a sign-in shows and keeps", () => {
     // The witnesses: the provider was given the code and is sent the stored token for the connector.
     expect(
       provider.asked.some((asked) => asked.form.get("code") === code),
+    ).toBe(true);
+    // The witness: the provider was sent the client secret, which no answer holds.
+    expect(
+      provider.asked.some(
+        (asked) => asked.form.get("client_secret") === clientSecret,
+      ),
     ).toBe(true);
     expect(await tokenForConnector(name, seen)).toBe(body.refresh_token);
 

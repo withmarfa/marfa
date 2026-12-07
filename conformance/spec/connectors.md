@@ -420,7 +420,7 @@ If an app token lacking `connectors.manage` sends `GET /connectors/{id}` or `GET
 
 ## A plugin connector's settings
 
-A plugin's connector reads its settings, its secrets opened, from its own registration, except the refresh token a sign-in holds (`connectors/settings-refresh-token-withheld`). The owner sets them through `PATCH /plugins/{name}/connector/settings` (`plugins/settings-set`). `GET /connectors/{id}/settings` judges the credential, the registration, the caller's key, then the plugin.
+A plugin's connector reads its settings, its secrets opened, from its own registration, except the refresh token and client secret a sign-in holds (`connectors/settings-refresh-token-withheld`, `connectors/settings-client-secret-withheld`). The owner sets them through `PATCH /plugins/{name}/connector/settings` (`plugins/settings-set`). `GET /connectors/{id}/settings` judges the credential, the registration, the caller's key, then the plugin.
 
 ### `connectors/settings-read`
 
@@ -430,7 +430,7 @@ When the key a connector host minted for a plugin's connector, and under which t
 
 ### `connectors/settings-secret-opened`
 
-When the server answers `GET /connectors/{id}/settings`, the server MUST answer a secret setting's `value` as the value set for it, or `null` while none is set, unless `connectors/settings-refresh-token-withheld` names the setting.
+When the server answers `GET /connectors/{id}/settings`, the server MUST answer a secret setting's `value` as the value set for it, or `null` while none is set, unless `connectors/settings-refresh-token-withheld` or `connectors/settings-client-secret-withheld` names the setting.
 
 **Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
 
@@ -440,7 +440,15 @@ Where the plugin's connector section declares `sign_in`, when the server answers
 
 **Reason:** a connector host that leaks its secrets leaks only an access token that expires within the hour (`connectors/access-token-answer`), never the refresh token that makes more, and `set` still tells the connector whether its owner has signed in.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers a signed-in connector's own key no refresh token, set true beside every other secret opened, and still answers an access token`.
+**Tests:** `compliance/connector-access-token.test.ts › answers a signed-in connector's own key no refresh token and no client secret, set true beside every other secret opened, and still answers an access token`.
+
+### `connectors/settings-client-secret-withheld`
+
+Where the plugin's connector section declares `sign_in`, when the server answers `GET /connectors/{id}/settings`, the server MUST answer the setting that `client_secret_setting` names with `value` `null`, and with `set` and `unreadable` as it would for any secret setting.
+
+**Reason:** a connector host that leaks its secrets leaks only an access token that expires within the hour (`connectors/access-token-answer`), never the client secret that asks the provider for one, and `set` still tells the connector the owner has set it.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers a signed-in connector's own key no refresh token and no client secret, set true beside every other secret opened, and still answers an access token`.
 
 ### `connectors/settings-unreadable`
 
@@ -478,7 +486,7 @@ If the key a registration was made under is revoked before its waiting `GET /con
 
 The server MUST NOT include the value of a secret setting of a plugin's connector in an answer to any request other than `GET /connectors/{id}/settings` from the key `connectors/settings-read` names, refusals included.
 
-**Reason:** the owner, an app holding `connectors.manage`, the private socket, a connector host's key and another connector's key are not trusted with a credential the owner gave one connector. The refresh token a sign-in holds is answered to no request at all (`connectors/settings-refresh-token-withheld`).
+**Reason:** the owner, an app holding `connectors.manage`, the private socket, a connector host's key and another connector's key are not trusted with a credential the owner gave one connector. The refresh token and client secret a sign-in holds are answered to no request at all (`connectors/settings-refresh-token-withheld`, `connectors/settings-client-secret-withheld`).
 
 **Tests:** `compliance/connector-settings.test.ts › is shown back nowhere: no answer, refusal, audit entry, log, export, backup or database page holds a connector's secret, where a setting that is no secret is shown`, `› answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
 

@@ -397,10 +397,11 @@ struct Latest {
 }
 
 pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
+    let sealer = app.settings.shared_sealer();
     connectors::reading(app, caller, move |tx, caller, at| {
         caller.require(Permission::ConnectorsManage)?;
         let connector = connector_settings::for_sign_in(tx, &plugin)?;
-        declared(&connector, &plugin)?;
+        let sign_in = declared(&connector, &plugin)?;
         let (refused_reason, refused_at) = refusal(tx, &plugin)?.unzip();
         let latest = tx
             .prepare_cached(
@@ -448,7 +449,7 @@ pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value>
             (Some("failed"), None) | (_, Some(_)) => return Err(unread()),
             _ => None,
         };
-        let status = match outcome.as_deref() {
+        let mut status = match outcome.as_deref() {
             Some("signed_in") => "signed_in",
             Some("failed") => "failed",
             Some(_) => return Err(unread()),
@@ -465,6 +466,9 @@ pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value>
                 }
             }
         };
+        if status == "signed_in" && connector.text(&sign_in.token_setting, &sealer)?.is_none() {
+            status = "none";
+        }
         Ok(json!({
             "plugin": plugin,
             "status": status,

@@ -185,7 +185,9 @@ impl Held {
         let mut settings = Vec::new();
         for setting in &self.declared {
             let now = self.now(setting, sealer)?;
-            let withheld = sign_in.is_some_and(|held| setting.name == held.token_setting);
+            let withheld = sign_in.is_some_and(|held| {
+                setting.name == held.token_setting || setting.name == held.client_secret_setting
+            });
             let value = match &now {
                 Now::Plain(value) => value.clone(),
                 Now::Opened(_) if withheld => Value::Null,
