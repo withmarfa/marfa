@@ -44,6 +44,8 @@ pub struct Bases {
 pub enum CopyPlacement {
     /// The copy's own placement request is not yet answered or given way.
     Due,
+    /// The copy gave way to the server's placement, and the move to its file's path is not yet queued.
+    Taken,
     /// The queued write that moves the placement the copy took to its file's path.
     Moving(String),
 }

@@ -13,6 +13,7 @@ import { folderHarness } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
 import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
+import { withFault } from "../../utils/device-faults.js";
 import {
   EdgeDoor,
   put,
@@ -699,9 +700,11 @@ async function restoreHoldCopy(
     restoredAt,
     third = false,
     refusing,
+    stopping = false,
   }: {
     restoredAt: string;
     third?: boolean;
+    stopping?: boolean;
     refusing?:
       | "the move of its placement"
       | "every change to its placement"
@@ -835,6 +838,16 @@ async function restoreHoldCopy(
   expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
   down = false;
   const h = harness;
+  if (stopping) {
+    // The pass that gives way to the server's placement for the copy stops before it moves that placement.
+    const cut = await withFault("copy-placement-move-fails", () =>
+      h.folder.push(),
+    ).catch((error: unknown) => error);
+    expect(
+      cut instanceof Error || !(cut as { ok: boolean }).ok,
+      JSON.stringify(cut),
+    ).toBe(true);
+  }
   for (let pass = 0; pass < 2; pass += 1) {
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
@@ -912,6 +925,37 @@ describe("a conflicted copy a restore hold keeps", () => {
       expect(standing(ID), "the original's placements").toEqual([
         "Elsewhere.md",
       ]);
+    },
+  );
+
+  it.each(RESTORE_ROWS)(
+    "keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after giving way to the copy's placement and before it moves it",
+    async (_kind, waits, restoredVersion) => {
+      const { copy, onDisk, standing, h } = await restoreHoldCopy(
+        rowLabel("unproven-copy-stopped", restoredVersion, waits),
+        restoredVersion,
+        waits,
+        { restoredAt: "Elsewhere.md", stopping: true },
+      );
+      expect(onDisk[copy], "where the person's file is").toBe("Note.md");
+      expect(read(h, "Note.md")).toContain(
+        waits === "the file's own edit" ? "mine\n" : "three\n",
+      );
+      expect(existsSync(join(h.dir, "Elsewhere (2).md"))).toBe(false);
+      expect(onDisk[ID], "where the original is written").toBe("Elsewhere.md");
+      expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
+      expect(standing(ID), "the original's placements").toEqual([
+        "Elsewhere.md",
+      ]);
+      expect(
+        h.server.requests
+          .filter(
+            (request) =>
+              request.method === "PATCH" && request.body.includes('"path":'),
+          )
+          .map((request) => JSON.parse(request.body).properties.path),
+        "the moves of a placement the device sent",
+      ).toEqual(["Note.md"]);
     },
   );
 

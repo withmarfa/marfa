@@ -370,6 +370,14 @@ When a device gives way to the server's placement in answer to its first request
 
 **Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path, while %s waits`, `› places the copy at the numbered path when the server is put back %s with the original placed at another path and a third item placed ahead at the person's file's path`, `› follows another Mac's later move of a settled copy's placement as it follows the original's, when the server was put back %s with the original placed at another path`, `device/folders-unproven-moved.test.ts › places its copy at the file's path in the directory it moved to while its request is unanswered, where the original is placed at another path`.
 
+### `folder-files/unproven-copy-placed-stopped`
+
+If a device stops after it gives way to the server's placement for a conflicted copy under `folder-files/unproven-copy-placed` and before it asks to move that placement, then a device MUST ask to move that placement to the path of the copy's file on a later pass, keeping the copy's file at its path until then.
+
+**Reason:** giving way and asking for the move are two steps, and a device can stop or fail between them. The device records the move it owes in the same step as the give-way, so a later pass neither settles the copy on the placement taken from its original nor writes the person's file at a number of the original's path.
+
+**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after giving way to the copy's placement and before it moves it`.
+
 ### `folder-files/unproven-copy-placed-unread`
 
 While a device's first request to place a conflicted copy it asked for under `folder-files/unproven-copy-bound` is unanswered, or refused for a placement the device has not read, and the copy holds a placement in the folder naming a path other than the path of the copy's file, a device MUST keep the copy's file at its path.

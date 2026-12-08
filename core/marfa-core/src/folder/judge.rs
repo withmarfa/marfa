@@ -1027,7 +1027,12 @@ impl Folder {
                 )?;
                 continue;
             }
-            self.settle_copy_placement(&bound)?;
+            if self.settle_copy_placement(&bound)? == Some(CopyPlacement::Taken)
+                && bound.held.is_none()
+            {
+                placed |= self.move_taken_copy(&bound)?;
+                continue;
+            }
             if bound.held.is_some()
                 || !crate::store::item_held(&*self.core.conn()?, &bound.item_id)?
                 || self.placement(&bound.item_id)?.is_some()
