@@ -1,18 +1,30 @@
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
-import { refusal, wireEdge } from "../../device/marfa-answers.js";
+import {
+  copyItemEvent,
+  copyLiveReplay,
+  refusal,
+  wireEdge,
+  wireItem,
+} from "../../device/marfa-answers.js";
 import type { FolderDoor, DoorItem } from "../../device/folder-door.js";
 import { CONFLICTED_COPY_TAG } from "../../device/folder-door.js";
 import { pastTheGrace } from "../../utils/core-waits.js";
 import { withFault } from "../../utils/device-faults.js";
-import { asStoreBeforeFolderBases } from "./harness.js";
+import {
+  asStoreBeforeFingerprints,
+  asStoreBeforeFolderBases,
+  folderHarness,
+} from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import {
   edit,
   frontOf,
+  put,
   read,
   saveAtomically,
+  scriptFolderWrites,
   sentEdgeWrites,
   sentUpdates,
 } from "./folders.shared.js";
@@ -648,4 +660,111 @@ describe("a folder across a restore", () => {
       ).toEqual(shown);
     },
   );
+});
+
+describe("a folder across an upgrade", () => {
+  /** A save from a buffer of version 1, made after another machine retitled the note, merged to version 3 and drained with no pull after it, so the folder has not yet taken its answer. */
+  async function mergedUntaken(label: string, id: string) {
+    const harness = kept(
+      await folderHarness(label, {
+        items: {
+          "core.note": [
+            {
+              item: {
+                id,
+                version: 1,
+                properties: {
+                  title: "Note",
+                  body: "as read\n",
+                  status: "draft",
+                },
+              },
+            },
+          ],
+        },
+        events: [
+          copyLiveReplay("2", [
+            copyItemEvent(
+              "2",
+              "item.updated",
+              wireItem({
+                id,
+                version: 2,
+                properties: {
+                  title: "NOTE",
+                  body: "as read\n",
+                  status: "draft",
+                },
+              }),
+            ),
+          ]),
+        ],
+      }),
+    );
+    let door: FolderDoor | undefined;
+    const rows = scriptFolderWrites(harness, {
+      door: (made) => {
+        door = made;
+      },
+    });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const buffer = read(harness, "Note.md");
+    door!.update(id, { properties: { title: "NOTE" }, version: 1 });
+    await pushed(harness);
+    const done = buffer.replace("status: draft", "status: done");
+    put(harness, "Note.md", done);
+    expect((await harness.folder.scan()).ok).toBe(true);
+    expect((await harness.folder.device().drain()).ok).toBe(true);
+    expect(rows.get(id)).toMatchObject({
+      version: 3,
+      properties: { title: "NOTE", status: "done" },
+    });
+    return {
+      harness,
+      rows,
+      again: done.replace("status: done", "status: review"),
+    };
+  }
+
+  it("holds a save on a merged edit's answer an upgrade kept no sent content for, and sends it as a diff where the content was kept", async () => {
+    // The witness: with the content the edit sent kept, the next save from the buffer is a diff of it.
+    const compared = await mergedUntaken(
+      "merged-kept",
+      "01a00000-0000-7000-8000-0000000c0f01",
+    );
+    put(compared.harness, "Note.md", compared.again);
+    await pushed(compared.harness);
+    expect(
+      sentUpdates(compared.harness)
+        .slice(1)
+        .map((update) => [update.body.version, update.body.properties]),
+    ).toEqual([[3, { status: "review" }]]);
+
+    const id = "01a00000-0000-7000-8000-0000000c0f02";
+    const made = await mergedUntaken("merged-unkept-upgrade", id);
+    asStoreBeforeFingerprints(join(made.harness.dir, ".marfa", "core.sqlite"));
+    put(made.harness, "Note.md", made.again);
+    const result = await made.harness.folder.push();
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(
+      sentUpdates(made.harness).slice(1),
+      "a save with nothing kept to compare it with was sent, taking back the other machine's title",
+    ).toEqual([]);
+    expect(
+      result.ok &&
+        result.value.scan.flagged.map((file) => [file.path, file.flag]),
+    ).toEqual([["Note.md", "unproven"]]);
+    expect(made.rows.get(id)?.properties).toEqual({
+      title: "NOTE",
+      body: "as read\n",
+      status: "done",
+    });
+    const texts = Object.keys(filesIn(made.harness)).map((name) =>
+      read(made.harness, name),
+    );
+    expect(
+      texts.some((text) => text.includes("status: review")),
+      "the person's save left the disk",
+    ).toBe(true);
+  });
 });
