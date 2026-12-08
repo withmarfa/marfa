@@ -810,6 +810,7 @@ impl Folder {
             // folder-guards/unmatched-remove-held-unwritten
             if let Some(path) = std::iter::once(entry.want.as_str())
                 .chain(entry.bound.as_ref().map(|bound| bound.path.as_str()))
+                .filter(|_| !removing.is_empty())
                 .find(|path| removing.contains(&marfa_rules::names::folded(path)))
             {
                 report.not_written(
