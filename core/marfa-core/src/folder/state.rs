@@ -261,24 +261,6 @@ pub fn hash(bytes: &[u8]) -> String {
     format!("{:016x}", hash_chunk(HASH_START, bytes))
 }
 
-pub(super) fn hash_reader(reader: impl std::io::Read) -> std::io::Result<String> {
-    use std::io::BufRead;
-    let mut reader = std::io::BufReader::new(reader);
-    let mut sum = HASH_START;
-    loop {
-        let bytes = match reader.fill_buf() {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result?,
-        };
-        if bytes.is_empty() {
-            return Ok(format!("{sum:016x}"));
-        }
-        sum = hash_chunk(sum, bytes);
-        let consumed = bytes.len();
-        reader.consume(consumed);
-    }
-}
-
 /// A `content_hash` no file's bytes hash to: the file holds a save the server did not take.
 pub const UNTAKEN: &str = "untaken";
 
@@ -392,7 +374,6 @@ pub(crate) struct Taken {
     pub(crate) item_id: String,
     pub(crate) at: (u64, u64),
     pub(crate) born: Option<u128>,
-    pub(crate) hash: Option<String>,
 }
 
 pub(crate) fn set_taken(conn: &Connection, path: &str, taken: &Taken) -> Result<(), CoreError> {

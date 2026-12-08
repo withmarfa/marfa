@@ -737,6 +737,69 @@ mod tests {
     }
 
     #[cfg(debug_assertions)]
+    fn edited_in_place(root: &Path, path: &str) {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(root.join(path))
+            .unwrap()
+            .write_all(b"edited in place\n")
+            .unwrap();
+    }
+
+    // The witness that another file stays held is `a_removal_stopped_before_the_move_aside_holds_another_file_at_its_path`.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_removal_stopped_before_the_move_aside_sends_an_edit_in_place() {
+        let (dir, folder, id) = removable();
+        let root = dir.path().to_path_buf();
+        let folder = stopped_at(folder, &root, "new.md", "crash-before-take-away");
+        edited_in_place(&root, "new.md");
+
+        folder.scan().unwrap();
+
+        if !births_kept(&root, "new.md") {
+            return held_until_removed(&folder, &root, "new.md");
+        }
+        {
+            let conn = folder.core.conn().unwrap();
+            assert!(state::taken(&conn).unwrap().is_empty());
+            let bound = state::bound_at(&conn, "new.md").unwrap();
+            assert_eq!(bound.map(|bound| bound.item_id), Some(id));
+        }
+        assert!(
+            sent_saying(&folder, "edited in place"),
+            "{:?}",
+            updates_and_deletes(&folder)
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn an_edit_in_place_after_a_stopped_removal_with_no_recorded_birth_is_held_as_untold() {
+        let (dir, folder, _) = removable();
+        let root = dir.path();
+        let folder = stopped_at(folder, root, "new.md", "crash-before-take-away");
+        let conn = folder.core.conn().unwrap();
+        let (path, record) = state::taken(&conn).unwrap().pop().unwrap();
+        let mut record = record.unwrap();
+        record.born = None;
+        state::set_taken(&conn, &path, &record).unwrap();
+        drop(conn);
+        edited_in_place(root, &path);
+
+        folder.scan().unwrap();
+
+        assert!(held_saying(
+            &folder,
+            &path,
+            "Marfa cannot tell whether the file at its path is the one it was removing"
+        ));
+        assert!(!held_saying(&folder, &path, "another file"));
+        held_until_removed(&folder, root, &path);
+    }
+
+    #[cfg(debug_assertions)]
     #[test]
     fn a_removal_stopped_before_the_move_aside_holds_a_file_behind_a_link_until_it_is_back() {
         let (dir, folder, _) = removable_at("sub/new.md");
@@ -1386,7 +1449,6 @@ mod tests {
             item_id: id,
             at: (1, 2),
             born: None,
-            hash: None,
         };
         let recorded = |conn: &rusqlite::Connection| !state::taken(conn).unwrap().is_empty();
 

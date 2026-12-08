@@ -502,21 +502,24 @@ impl Folder {
             }
             files.push(file);
         }
-        files.extend(moved.into_values().flatten().map(|(path, mark, unread)| {
-            KeptFile {
-                path,
-                reason: unread.unwrap_or_else(|| {
-                    left_reason(
-                        mark.left
-                            .as_deref()
-                            .unwrap_or("Marfa stopped as it discarded it"),
-                    )
+        files.extend(
+            moved
+                .into_values()
+                .flatten()
+                .map(|(path, mark, unread)| KeptFile {
+                    path,
+                    reason: unread.unwrap_or_else(|| {
+                        left_reason(
+                            mark.left
+                                .as_deref()
+                                .unwrap_or("Marfa stopped as it discarded it"),
+                        )
+                    }),
+                    from: mark.from,
+                    writers: "unknown",
+                    until: None,
                 }),
-                from: mark.from,
-                writers: "unknown",
-                until: None,
-            }
-        }));
+        );
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }

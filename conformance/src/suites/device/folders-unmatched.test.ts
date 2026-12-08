@@ -7,6 +7,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -229,13 +230,19 @@ async function boundUnmatched(
 
 async function removingIn(
   made: FolderHarness,
-): Promise<Array<{ path: string; reason: string | null }>> {
+): Promise<
+  Array<{ path: string; item_id: string | null; reason: string | null }>
+> {
   const status = await made.folder.status();
   expect(status.ok, JSON.stringify(status)).toBe(true);
   if (!status.ok) return [];
   return status.value.files
     .filter((file) => file.flag === "removing")
-    .map((file) => ({ path: file.path, reason: file.reason ?? null }));
+    .map((file) => ({
+      path: file.path,
+      item_id: file.item_id ?? null,
+      reason: file.reason ?? null,
+    }));
 }
 
 async function unmatchedLive(
@@ -684,6 +691,44 @@ describe("a folder's unmatched files", () => {
     expect(door.get(note(1).id)?.version, "the item was changed").toBe(2);
   });
 
+  // The witness that another file stays held is `holds the binding of a file whose removal stopped where another file took its path, and never deletes its item`.
+  it("sends an edit made in place to a file whose removal stopped before it took the file, and keeps its binding", async () => {
+    const { harness: made } = await unmatchedFolder(
+      "unmatched-stopped-edited",
+      2,
+    );
+    await stoppedBeforeTakeAway(made);
+    appendFileSync(join(made.dir, "Note 1.md"), "edited in place\n");
+
+    expect((await made.folder.scan()).ok).toBe(true);
+
+    if (statSync(join(made.dir, "Note 1.md")).birthtimeMs <= 0) {
+      // With no birth time a reused inode cannot be told from the same file.
+      expect(await removingIn(made)).toEqual([
+        {
+          path: "Note 1.md",
+          item_id: note(1).id,
+          reason: expect.stringMatching(
+            /^Marfa cannot tell whether the file at its path is the one it was removing/,
+          ),
+        },
+      ]);
+      expect(await itemWrites(made)).toEqual([]);
+      return;
+    }
+    expect(await removingIn(made)).toEqual([]);
+    expect(await boundUnmatched(made)).toContainEqual([
+      "Note 1.md",
+      note(1).id,
+    ]);
+    expect(await itemWrites(made)).toEqual([
+      { kind: "update_item", item_id: note(1).id },
+    ]);
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(JSON.stringify(sentUpdates(made))).toContain("edited in place");
+  });
+
   it("settles a stopped removal before it reads the folder's files, so it never sends a file that held the path as it read", async () => {
     const { harness: made, door } = await unmatchedFolder(
       "unmatched-stopped-settled-first",
@@ -759,6 +804,7 @@ describe("a folder's unmatched files", () => {
       expect(await removingIn(made)).toEqual([
         {
           path: "Note 1.md",
+          item_id: note(1).id,
           reason: expect.stringMatching(/has not yet read every directory/),
         },
       ]);
@@ -812,6 +858,7 @@ describe("a folder's unmatched files", () => {
     expect(await removingIn(made)).toEqual([
       {
         path: "Note 1.md",
+        item_id: note(1).id,
         reason: expect.stringMatching(
           /cannot read its record.*`marfa folders scan <DIR>`/,
         ),
@@ -865,6 +912,7 @@ describe("a folder's unmatched files", () => {
     expect(await removingIn(made)).toEqual([
       {
         path: "Note 1.md",
+        item_id: note(1).id,
         reason: expect.stringMatching(/another file is at its path/),
       },
     ]);
@@ -922,6 +970,7 @@ describe("a folder's unmatched files", () => {
     expect(await removingIn(made)).toEqual([
       {
         path: "Note 1.md",
+        item_id: note(1).id,
         reason: expect.stringMatching(/another file is at its path/),
       },
     ]);

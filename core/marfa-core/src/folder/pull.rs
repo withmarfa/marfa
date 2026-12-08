@@ -1897,7 +1897,6 @@ impl Folder {
                     item_id: row.item_id.clone(),
                     at: landing::identity(&metadata),
                     born: identity::born(&metadata),
-                    hash: row.written_hash.clone(),
                 };
                 state::set_taken(&conn, &row.path, &taken)?;
                 #[cfg(debug_assertions)]
@@ -2031,12 +2030,7 @@ impl Folder {
         ) {
             return Ok(another());
         }
-        let Some(expected) = &taken.hash else {
-            return Ok(TakenNow::Unsure(Self::UNTOLD.into()));
-        };
-        if state::hash_reader(&file)? != *expected {
-            return Ok(another());
-        }
+        // Some file systems reuse an inode number at once, so only a birth time proves the file.
         let born = identity::born(&metadata);
         if !super::same_birth(taken.born, born) {
             return Ok(match (taken.born.filter(|birth| *birth > 0), born) {
@@ -2044,10 +2038,7 @@ impl Folder {
                 _ => TakenNow::Unsure(Self::UNTOLD.into()),
             });
         }
-        let named = self.metadata(path)?;
-        if !super::same_file(&metadata, &named)
-            || super::changed_at(&metadata) != super::changed_at(&named)
-        {
+        if !super::same_file(&metadata, &self.metadata(path)?) {
             return Ok(TakenNow::Unsure(Self::UNTOLD.into()));
         }
         Ok(TakenNow::Present)

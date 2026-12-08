@@ -1,4 +1,4 @@
-use super::walk::within_settle;
+use super::walk::{changed_at, within_settle};
 use super::*;
 
 #[cfg(unix)]

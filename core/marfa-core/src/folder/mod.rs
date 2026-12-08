@@ -126,8 +126,8 @@ use pull::{Departing, PullPlan};
 pub use registry::{REGISTRY_ENV, Registered, Registry};
 use scan::{Missing, Sweep};
 use walk::{
-    Captured, Met, Unchanged, WalkRoute, Walked, captured_identities, changed_at, is_loop,
-    same_birth, same_file, take_file, walk,
+    Captured, Met, Unchanged, WalkRoute, Walked, captured_identities, is_loop, same_birth,
+    same_file, take_file, walk,
 };
 
 pub use settings::{FOLDER_TYPE, OutsideQuery, Settings};
