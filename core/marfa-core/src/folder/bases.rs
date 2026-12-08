@@ -28,6 +28,9 @@ pub struct Bases {
     /// folder-files/unproven-copy-bound: the original a file bound to its conflicted copy still names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<String>,
+    /// folder-files/unproven-copy-lines-kept: the edge lines buffers naming `copy_of` have shown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub original_lines: Vec<super::state::Line>,
     /// folder-files/unproven-copy-edges: the file's edge lines wait to be added to its copy once it lands.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub edges_due: bool,

@@ -1,8 +1,11 @@
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use marfa_rules::names::folded;
 
 use super::bases::{Bases, Generation, Since};
 use super::elsewhere::MovedCopy;
+use super::placement::{PLACEMENT_EDGE, beside, cleaned, path_of, rank_of};
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
     BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
@@ -10,7 +13,7 @@ use super::{
     carries_frontmatter, document, executable, fields, identity, is_document,
     local_admission_refusal, state,
 };
-use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
+use crate::model::{BlockedReason, Edge, QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireSnapshot;
 
 /// The words a file shows while the conflicted copy asked for it is withdrawn.
@@ -1029,9 +1032,40 @@ impl Folder {
             {
                 continue;
             }
-            placed |= self.place(&bound.item_id, &bound.path, &self.withheld()?)?;
+            let path = self.copy_path(&bound)?;
+            placed |= self.place(&bound.item_id, &path, &self.withheld()?)?;
         }
         Ok(placed)
+    }
+
+    /// folder-files/unproven-copy-placed: the path the pull writes the copy's file at once it lands.
+    fn copy_path(&self, copy: &state::Bound) -> Result<String> {
+        let mut first: HashMap<String, Edge> = HashMap::new();
+        for edge in self.core.edges_to(&self.folder)? {
+            if edge.edge_type != PLACEMENT_EDGE || edge.from_id == copy.item_id {
+                continue;
+            }
+            match first.get(&edge.from_id) {
+                Some(held) if rank_of(held) <= rank_of(&edge) => {}
+                _ => {
+                    first.insert(edge.from_id.clone(), edge);
+                }
+            }
+        }
+        let claimed: HashSet<String> = first
+            .values()
+            .filter_map(|edge| path_of(edge).and_then(cleaned))
+            .map(|path| folded(&path))
+            .collect();
+        if !claimed.contains(&folded(&copy.path)) {
+            return Ok(copy.path.clone());
+        }
+        let lists = self.settings()?.lists()?;
+        Ok(beside(&copy.path, |candidate| {
+            claimed.contains(&folded(candidate))
+                || !self.writes_at(&lists, candidate)
+                || candidate != copy.path && self.exists(self.root.join(candidate))
+        }))
     }
 
     /// folder-files/id-checkout: an unbound file naming an item no other file here is bound to is held until the folder judges it.

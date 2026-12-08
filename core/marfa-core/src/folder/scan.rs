@@ -1815,6 +1815,11 @@ impl Folder {
                     reason,
                 });
             }
+            let mut bases = bound.bases.clone();
+            if pending.names_original && bound.item_id == pending.item_id && bases.copy_of.is_some()
+            {
+                bases.original_lines.clone_from(&outcome.lines);
+            }
             state::bind(
                 &conn,
                 &state::Bound {
@@ -1823,6 +1828,7 @@ impl Folder {
                     lines: outcome.lines,
                     held,
                     writes,
+                    bases,
                     ..bound
                 },
             )?;

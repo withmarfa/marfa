@@ -27,6 +27,8 @@ pub(super) struct EdgeWork {
     pub had_embeds: Vec<String>,
     pub had_unattached: Vec<String>,
     pub had_lines: Vec<Line>,
+    /// The file names the original of the conflicted copy it is bound to.
+    pub names_original: bool,
     pub embeds: Vec<(String, Target)>,
     pub refused_lookups: BTreeMap<String, String>,
 }

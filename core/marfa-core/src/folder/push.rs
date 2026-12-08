@@ -771,10 +771,7 @@ impl Folder {
         let standing = match bound {
             Some(bound) => standing_of(
                 &bound.bases,
-                (
-                    file.line,
-                    bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id,
-                ),
+                (file.line, super::names_original(bound, file)),
                 &held,
                 print.as_deref(),
                 withheld,
@@ -1031,6 +1028,11 @@ impl Folder {
                         let removing = bound.filter(|_| !queued.is_empty()).map(|bound| {
                             let mut kept = bound.clone();
                             kept.lines.retain(|line| !removed.contains(line));
+                            if super::names_original(bound, file) {
+                                kept.bases
+                                    .original_lines
+                                    .retain(|line| !removed.contains(line));
+                            }
                             kept.writes
                                 .queued
                                 .extend(queued.drain(..).map(|(id, line)| state::Queued {
