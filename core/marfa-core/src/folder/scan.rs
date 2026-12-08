@@ -3587,7 +3587,7 @@ impl Folder {
     }
 
     /// folder-files/unproven-copy-bound: a file gone before its copy was answered bins nothing; an unsent copy is withdrawn, and one the server may have made is kept.
-    // folder-files/unproven-copy-moved-handed: with `handed`, every request for the copy goes, sent or not.
+    // folder-files/unproven-copy-moved-handed, folder-files/unproven-copy-moved-handed-waiting: with `handed`, every request for the copy goes, sent or not, with the copy's writes waiting on it.
     fn let_go_copy_asked(
         &self,
         bound: &state::Bound,
@@ -3615,7 +3615,14 @@ impl Folder {
             asked.push(write);
         }
         for write in asked.iter().rev() {
-            let held = crate::store::held_for(&tx, &write.id)?;
+            let (own, held): (Vec<_>, Vec<_>) = crate::store::held_for(&tx, &write.id)?
+                .into_iter()
+                .partition(|waiting| {
+                    handed && waiting.item_id.as_deref() == Some(bound.item_id.as_str())
+                });
+            for waiting in own.iter().rev() {
+                crate::store::withdraw(&tx, waiting, &[])?;
+            }
             crate::store::withdraw(&tx, write, &held)?;
         }
         crate::row_writes::flush(&tx)?;

@@ -225,6 +225,35 @@ describe("a file bound to a conflicted copy, moved into another directory of the
     expect(made.rows.get(ID)?.properties.body).toBe("three\n");
   });
 
+  it("keeps both texts in two copies when a file is saved at the path it left before the directory it moved to looks", async () => {
+    const made = await pendingCopy("copy-moved-resaved");
+    const { first, second } = made;
+    renameSync(join(first.dir, "Note.md"), join(second.dir, "Moved.md"));
+    // An editor that did not follow the move saves its buffer back where the file was.
+    writeFileSync(join(first.dir, "Note.md"), lined(2, "mine, saved again\n"));
+    await pushed(second);
+    made.stopFailing();
+    for (const directory of [first, second, first, second]) {
+      await pushed(directory);
+    }
+    // Something stands at the path the file left, so the move proves nothing and the moved file is judged afresh.
+    const { copies: twice, originalEdits, removals } = settled(made);
+    expect(twice).toHaveLength(2);
+    expect(twice).toContain(made.copy);
+    const moved = filesIn(second)["Moved.md"];
+    const saved = filesIn(first)["Note.md"];
+    expect(moved?.body).toBe("mine\n");
+    expect(saved?.body).toBe("mine, saved again\n");
+    expect([moved?.id, saved?.id].sort()).toEqual([...twice].sort());
+    expect(made.rows.get(String(moved?.id))?.properties.body).toBe("mine\n");
+    expect(made.rows.get(String(saved?.id))?.properties.body).toBe(
+      "mine, saved again\n",
+    );
+    expect(originalEdits, "the original was edited").toEqual([]);
+    expect(removals, "an item went to the bin").toEqual([]);
+    expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+  });
+
   it.each(edits)(
     "keeps an edit %s after its copy was asked for, when the file then moves while the server is busy",
     async (when, edit) => {
@@ -344,6 +373,59 @@ describe("a file waiting on its conflicted copy, moved into another directory of
     expect(made.rows.get(ID)?.properties.body).toBe("three\n");
     expect(settled(made).removals).toEqual([]);
   });
+
+  it.each([
+    ["", false],
+    [", with an edit queued behind the request", true],
+  ] as const)(
+    "leaves no refused write in the directory the file left once the directory it moved to takes its copy%s",
+    async (_, edited) => {
+      const made = await pendingCopy(
+        edited ? "copy-handed-edited" : "copy-handed",
+      );
+      const { first, second } = made;
+      const body = edited ? "mine, edited\n" : "mine\n";
+      if (edited) {
+        // In place, so the moved file keeps the identity the first directory recorded.
+        writeFileSync(join(first.dir, "Note.md"), lined(2, body));
+        await pushed(first);
+      }
+      const refused = async () => {
+        const queue = await first.folder.device().queue();
+        expect(queue.ok, JSON.stringify(queue)).toBe(true);
+        return (queue.ok ? queue.value : []).filter(
+          (write) => write.verdict === "refused",
+        );
+      };
+      // The witness: the directory the file leaves holds its request, and the edit waits behind it.
+      expect(await asking(first, made.copy)).toHaveLength(1);
+      const queued = await first.folder.device().queue();
+      expect(
+        (queued.ok ? queued.value : []).filter(
+          (write) =>
+            write.kind === "update_item" && write.item_id === made.copy,
+        ),
+      ).toHaveLength(edited ? 1 : 0);
+      renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
+      await pushed(second);
+      await pushed(first);
+      expect(
+        await asking(first, made.copy),
+        "the directory the file left still asks for the copy",
+      ).toEqual([]);
+      expect(await refused()).toEqual([]);
+      made.stopFailing();
+      for (const directory of [second, first, second, first]) {
+        await pushed(directory);
+      }
+      expect(await refused()).toEqual([]);
+      expect(settled(made).copies).toEqual([made.copy]);
+      expect(made.rows.get(made.copy)?.properties.body).toBe(body);
+      expect(filesIn(second)["Note.md"]).toEqual({ id: made.copy, body });
+      expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+      expect(settled(made).removals).toEqual([]);
+    },
+  );
 
   it("goes back to the original, held, when the copy is withdrawn in the directory the file moved to", async () => {
     const made = await pendingCopy("copy-moved-withdrawn");
