@@ -1514,6 +1514,8 @@ async fn the_schema_endpoint_offers_each_tool_only_to_a_credential_that_may_use_
         "marfa_find",
         "marfa_get",
         "marfa_read_rows",
+        "marfa_export",
+        "marfa_transfer",
     ];
     let reader = instance
         .key(json!({ "type_permissions": { "core.note": "read" } }))
