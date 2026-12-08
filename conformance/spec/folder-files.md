@@ -1438,7 +1438,7 @@ When a device sends what a program wrote to a `.txt` note or a file item that it
 
 **Reason:** neither carries a `marfa_version` line, so the record is the only mark of the version the program's buffer was made from. An edit another machine made since then meets the program's as any concurrent edit does: the server merges the two, or keeps both texts where both changed the note's body (`versions/auto-keep-both`). A buffer read from the device's own edit is read from the version that edit made, which only the answer names.
 
-**Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a .txt note it set aside as an edit of the version and fingerprint the folder held, so another machine's edit meanwhile is kept`, `› sends what a program wrote to a .txt note it set aside on the version the folder held, where %s`.
+**Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a .txt note it set aside as an edit of the version and fingerprint the folder held, so another machine's edit meanwhile is kept`, `› sends what a program wrote to a .txt note it set aside on the version the folder held, where %s`, `device/folders-put-back-live.test.ts › keeps the other writer's edit and the program's text, as a conflicted copy where both changed the note`, `› sends the program's save as a plain edit where no other writer changed the note`.
 
 ### `folder-files/write-retained-put-back-bytes`
 
