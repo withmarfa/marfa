@@ -189,13 +189,16 @@ finally:
   return { output: stdout };
 }
 
-async function stoppedBeforeTakeAway(made: FolderHarness): Promise<void> {
+async function stoppedBeforeTakeAway(
+  made: FolderHarness,
+  name = "Note 1",
+): Promise<void> {
   await expect(
-    withFault("crash-before-take-away=Note 1.md", () =>
+    withFault(`crash-before-take-away=${name}.md`, () =>
       made.folder.removeUnmatched({ yes: true }),
     ),
     "the removal did not stop where the fault asks, so nothing below is about a stopped one",
-  ).rejects.toThrow(/crashing at .*Note 1\.md/);
+  ).rejects.toThrow(new RegExp(`crashing at .*${name}\\.md`));
 }
 
 function aside(): string {
@@ -213,6 +216,15 @@ async function itemWrites(
       ["create_item", "update_item", "delete_item"].includes(row.kind),
     )
     .map((row) => ({ kind: row.kind, item_id: row.item_id }));
+}
+
+async function boundUnmatched(
+  made: FolderHarness,
+): Promise<Array<[string, string | undefined]>> {
+  const listed = await made.folder.unmatched();
+  expect(listed.ok, JSON.stringify(listed)).toBe(true);
+  if (!listed.ok) return [];
+  return listed.value.unmatched.map((file) => [file.path, file.item_id]);
 }
 
 async function removingIn(
@@ -680,6 +692,10 @@ describe("a folder's unmatched files", () => {
           reason: expect.stringMatching(/has not yet read every directory/),
         },
       ]);
+      expect(await boundUnmatched(made)).toContainEqual([
+        "Note 1.md",
+        note(1).id,
+      ]);
     } finally {
       chmodSync(locked, 0o700);
     }
@@ -687,6 +703,22 @@ describe("a folder's unmatched files", () => {
     expect((await made.folder.scan()).ok).toBe(true);
     expect(await removingIn(made)).toEqual([]);
     expect(await itemWrites(made)).toEqual([]);
+    expect(await boundUnmatched(made)).toContainEqual([
+      "Note 1.md",
+      note(1).id,
+    ]);
+    // The witness: with every directory readable, the same stop and move end the binding (Note 1 waits on its ended placement, so the stop reaches Note 2).
+    expect(await boundUnmatched(made)).toContainEqual([
+      "Note 2.md",
+      note(2).id,
+    ]);
+    await stoppedBeforeTakeAway(made, "Note 2");
+    renameSync(join(made.dir, "Note 2.md"), join(away, "Note 2.md"));
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await boundUnmatched(made)).not.toContainEqual([
+      "Note 2.md",
+      note(2).id,
+    ]);
   });
 
   it("settles a stopped removal whose record it cannot read once a scan that reads every directory finds its path empty, and never deletes its item", async () => {
