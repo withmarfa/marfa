@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { MarfaClient } from "../../client/api.js";
+import { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -10,6 +10,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { clientOf, HOLD } from "../../utils/transfers.js";
+import { pollUntil } from "../../utils/wait.js";
 import { Cli, once, requireBinary, unique } from "./harness.js";
 import type { ItemEnvelope } from "./harness.js";
 import { STOP_FAULT, interrupter, transferKit } from "./transfer-support.js";
@@ -23,6 +24,7 @@ interface Row {
 // A server of its own: a held runner holds every transfer on the instance.
 let server: FreshServer;
 let client: MarfaClient;
+let audit: MarfaClient;
 let cli: Cli;
 let k: Kit;
 let ledgerType: string;
@@ -65,7 +67,7 @@ const manyRows = (): string => {
 
 /**
  * Runs a command while the server holds its transfer at `hold`, sends Ctrl-C once the command is
- * waiting there, and releases the hold once the command's cancel has reached the server.
+ * waiting there, and releases the hold once the server shows the command's cancel recorded.
  */
 async function stoppedAt(
   hold: string,
@@ -76,16 +78,30 @@ async function stoppedAt(
   const name = hold.split("=")[0]!;
   await server.setFault(hold);
   let canceled: string | undefined;
+  let released: Promise<void> | undefined;
   const proxy = await k.front({
     before: async (method, path) => {
       const asked = /^\/transfers\/([^/]+)\/cancel$/.exec(path);
-      if (method !== "POST" || asked === null) return;
-      canceled = asked[1];
-      // The server holds a cancel's answer until the transfer ends, so the hold is released
-      // only after the cancel is forwarded and recorded, or the held write would be sent first.
-      setTimeout(() => {
-        void server.clearFault(name);
-      }, 500);
+      if (method !== "POST" || asked === null || released !== undefined)
+        return;
+      const id = asked[1]!;
+      canceled = id;
+      // The server answers a cancel only once the transfer ends, so the hold is released once the
+      // cancel's audit entry, written with the cancel, shows it recorded, or the held write would go first.
+      released = (async () => {
+        await pollUntil(
+          `the cancel of ${id} recorded`,
+          async () => {
+            const page = await audit.listAudit({
+              action: "transfers.cancel",
+              resource_id: id,
+            });
+            return page.data.data.length > 0 ? true : undefined;
+          },
+          signal,
+        );
+        await server.clearFault(name);
+      })();
     },
   });
   const child = cli.at(proxy).withEnv(STOP_FAULT).hold(command, { json });
@@ -102,6 +118,7 @@ async function stoppedAt(
   await interrupt();
   const code = await once(child, "close");
   expect(canceled).toBeDefined();
+  await released;
   const transfer = await client.getTransfer(canceled!);
   return { code, stdout, stderr, transfer: transfer.data };
 }
@@ -118,6 +135,10 @@ const afterFirstWrite = (args: string[], signal: AbortSignal, json = true) =>
 beforeAll(async () => {
   server = await bootFreshServer("cli-transfer-stops");
   client = clientOf(server);
+  audit = new MarfaClient({
+    baseUrl: server.apiUrl,
+    apiKey: server.managementKey,
+  });
   cli = new Cli(requireBinary(), server.apiUrl, server.workingKey);
   dir = tempFolder("marfa-cli-transfer-stops-");
   k = transferKit({ apiUrl: server.apiUrl }, dir);
