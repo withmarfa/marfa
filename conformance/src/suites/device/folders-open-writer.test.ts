@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
   writeSync,
@@ -987,6 +988,79 @@ describe("a file a program holds open for writing", () => {
     expect(existsSync(moved), "forgetting the record deleted the file").toBe(
       true,
     );
+  });
+
+  // The witness is `stops listing a file a stopped discard left once it is gone from the directory the discard used`.
+  it.each(["a symbolic link to it", "a symbolic link loop", "a file"] as const)(
+    "keeps listing a file a stopped discard left once %s takes its directory's path, until the owner forgets it",
+    async (replacement) => {
+      const { harness, left } = await stoppedDiscardIn(
+        `folder-discard-unproved-${replacement.replaceAll(" ", "-")}`,
+        "Notes",
+      );
+      renameSync(join(harness.dir, "Notes"), join(harness.dir, "Elsewhere"));
+      if (replacement === "a symbolic link to it") {
+        symlinkSync(join(harness.dir, "Elsewhere"), join(harness.dir, "Notes"));
+      } else if (replacement === "a symbolic link loop") {
+        symlinkSync("Notes", join(harness.dir, "Notes"));
+      } else {
+        writeFileSync(join(harness.dir, "Notes"), "a file\n");
+      }
+
+      expect((await harness.folder.scan()).ok).toBe(true);
+
+      expect(await keptList(harness)).toContainEqual({
+        path: left,
+        reason: expect.stringMatching(
+          /directory Marfa set it aside in is no longer at its path.*`marfa folders kept <DIR> --forget <PATH>`/,
+        ),
+      });
+      const moved = join(harness.dir, "Elsewhere", left.replace("Notes/", ""));
+      expect(await forgotten(harness, [left])).toEqual({
+        forgotten: [left],
+        refused: [],
+      });
+      expect((await keptList(harness)).map((file) => file.path)).not.toContain(
+        left,
+      );
+      expect(existsSync(moved), "forgetting the record deleted the file").toBe(
+        true,
+      );
+    },
+  );
+
+  it("keeps listing a file a stopped discard left while it cannot read the directory the discard used, and forgets its record only once it can", async () => {
+    const { harness, left } = await stoppedDiscardIn(
+      "folder-discard-unreadable-directory",
+      "Notes",
+    );
+    const notes = join(harness.dir, "Notes");
+    chmodSync(notes, 0o000);
+    try {
+      expect((await harness.folder.scan()).ok).toBe(true);
+      expect(await keptList(harness)).toContainEqual({
+        path: left,
+        reason: expect.stringMatching(
+          /cannot read the directory it set the file aside in/,
+        ),
+      });
+      expect(await forgotten(harness, [left])).toEqual({
+        forgotten: [],
+        refused: [
+          expect.stringMatching(/cannot read the directory this path is in/),
+        ],
+      });
+    } finally {
+      chmodSync(notes, 0o700);
+    }
+    expect(existsSync(join(harness.dir, left))).toBe(true);
+    expect(await forgotten(harness, [left])).toEqual({
+      forgotten: [],
+      refused: [expect.stringMatching(/a file is at this path/)],
+    });
+    rmSync(join(harness.dir, left));
+    expect((await harness.folder.scan()).ok).toBe(true);
+    expect(await keptList(harness)).toEqual([]);
   });
 
   it("lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone", async () => {

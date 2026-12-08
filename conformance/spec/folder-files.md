@@ -1552,25 +1552,33 @@ If a discard stops after it moved a kept file to a name of its own, then a devic
 
 ### `folder-files/write-retained-discard-unproved-listed`
 
-If a device cannot prove that the file a stopped discard left is gone, as when another directory has the name of the one the discard used or the device cannot read its record of the discard, then a device MUST list the file's path in `folders kept` with a reason that names `marfa folders kept --forget`.
+If a device cannot prove that the file a stopped discard left is gone, as when the directory the discard used is no longer at its path, another directory has that directory's name or the device cannot read its record of the discard, then a device MUST list the file's path in `folders kept` with a reason that names `marfa folders kept --forget`.
 
-**Reason:** the owner can find and delete the file, and only the owner can say the record is no longer needed.
+**Reason:** the owner can find and delete the file, and only the owner can say the record is no longer needed. A file, a symbolic link or a symbolic link loop at the directory's path means the directory is no longer at its path: the device follows no link there.
 
-**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`.
+**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› keeps listing a file a stopped discard left once %s takes its directory's path, until the owner forgets it`, `› lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`.
+
+### `folder-files/write-retained-discard-unreadable-listed`
+
+If a device cannot read the directory a stopped discard used, then a device MUST list the file the discard left in `folders kept` with a reason that says the device cannot read that directory.
+
+**Reason:** the directory is still at its path, so the file may still be in it. The owner learns what stops the device from settling the record, and once the device can read the directory it settles the record as `folder-files/write-retained-discard-proved-gone` says.
+
+**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left while it cannot read the directory the discard used, and forgets its record only once it can`.
 
 ### `folder-files/write-retained-forget`
 
-When the owner confirms `folders kept --forget` for a path, a device MUST clear its record of a stopped discard at that path only where `folders kept` lists that record and nothing is at the path.
+When the owner confirms `folders kept --forget` for a path, a device MUST clear its record of a stopped discard at that path only where `folders kept` lists that record and the device finds nothing at the path.
 
-**Reason:** a path that holds a file, or that names a file the device still keeps, is not a record the owner can drop without losing track of a file.
+**Reason:** a path that holds a file, or that names a file the device still keeps, is not a record the owner can drop without losing track of a file. Where the directory the path names is no longer at its path, nothing is at the path. Where the device cannot read that directory, it cannot find that nothing is there, so it refuses with that reason.
 
-**Tests:** `device/folders-open-writer.test.ts › lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`, `› forgets no file it keeps and no path it holds no record for`, `› keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`.
+**Tests:** `device/folders-open-writer.test.ts › lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`, `› forgets no file it keeps and no path it holds no record for`, `› keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› keeps listing a file a stopped discard left once %s takes its directory's path, until the owner forgets it`, `› keeps listing a file a stopped discard left while it cannot read the directory the discard used, and forgets its record only once it can`.
 
 ### `folder-files/write-retained-forget-no-delete`
 
 When the owner confirms `folders kept --forget`, a device MUST NOT delete any file.
 
-**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› forgets no file it keeps and no path it holds no record for`.
+**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› keeps listing a file a stopped discard left once %s takes its directory's path, until the owner forgets it`, `› forgets no file it keeps and no path it holds no record for`.
 
 ## Deletion, purges and missing directories
 

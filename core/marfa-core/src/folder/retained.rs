@@ -91,6 +91,18 @@ fn unread_file(row: &state::Unread) -> KeptFile {
 
 const UNREAD_MARK: &str = "Marfa could not read its record of discarding this file. Delete the file when it is not needed; then `marfa folders kept <DIR> --forget <PATH>` clears the record";
 const UNREAD_MARK_EMPTY: &str = "Marfa could not read its record of discarding a file it set aside under this name, and no file is at this path now; `marfa folders kept <DIR> --forget <PATH>` clears the record";
+
+fn unread_mark_unseen(error: &std::io::Error) -> String {
+    format!(
+        "Marfa could not read its record of discarding a file it set aside under this name, and it cannot read the directory this path is in ({error}), so it cannot tell whether a file is here. Once Marfa can read that directory, `marfa folders kept <DIR> --forget <PATH>` clears the record if no file is here"
+    )
+}
+
+fn unread_aside_reason(error: &std::io::Error) -> String {
+    format!(
+        "Marfa stopped as it discarded a file it set aside under this name, and it cannot read the directory it set the file aside in ({error}), so it cannot tell whether that file is gone. Marfa looks again once it can read that directory; until then `marfa folders kept <DIR> --forget <PATH>` cannot clear the record"
+    )
+}
 const ASIDE_GONE: &str = "the directory Marfa set it aside in is no longer at its path";
 const ASIDE_REPLACED: &str = "another directory now has the name of the one Marfa set it aside in";
 const ASIDE_UNTOLD: &str = "no file is at this path, and Marfa cannot tell whether this directory is the one it set the file aside in";
@@ -106,7 +118,15 @@ enum MarkAt {
     Found(Directory),
     Gone,
     Unproved(&'static str),
-    Unread,
+    Unread(std::io::Error),
+}
+
+// A symbolic link at a directory's path is never followed, so it too means the directory is not there.
+fn not_at_its_path(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    ) || super::is_loop(error)
 }
 
 fn left_reason(left: &str) -> String {
@@ -420,15 +440,27 @@ impl Folder {
     /// The files this folder keeps because a program might still write to them, in path order.
     pub fn kept_files(&self) -> Result<Vec<KeptFile>> {
         let conn = self.core.conn()?;
-        let mut moved: std::collections::HashMap<String, Vec<(String, state::Discarding)>> =
-            std::collections::HashMap::new();
+        let mut moved: std::collections::HashMap<
+            String,
+            Vec<(String, state::Discarding, Option<String>)>,
+        > = std::collections::HashMap::new();
         let mut files = Vec::new();
         for (path, mark) in state::discarding(&conn)? {
             match mark {
                 Some(mark) => match self.discard_mark(&mark) {
                     MarkAt::Gone => {}
-                    MarkAt::Found(_) | MarkAt::Unread => {
-                        moved.entry(mark.id.clone()).or_default().push((path, mark));
+                    MarkAt::Found(_) => {
+                        moved
+                            .entry(mark.id.clone())
+                            .or_default()
+                            .push((path, mark, None));
+                    }
+                    MarkAt::Unread(error) => {
+                        moved.entry(mark.id.clone()).or_default().push((
+                            path,
+                            mark,
+                            Some(unread_aside_reason(&error)),
+                        ));
                     }
                     MarkAt::Unproved(why) => files.push(KeptFile {
                         path,
@@ -441,7 +473,8 @@ impl Folder {
                 None => {
                     let reason = match self.mark_found(&path) {
                         Ok(false) => UNREAD_MARK_EMPTY.to_string(),
-                        _ => UNREAD_MARK.to_string(),
+                        Ok(true) => UNREAD_MARK.to_string(),
+                        Err(error) => unread_mark_unseen(&error),
                     };
                     files.push(KeptFile {
                         path,
@@ -461,22 +494,24 @@ impl Folder {
             let first = moved
                 .get_mut(id)
                 .and_then(|marks| (!marks.is_empty()).then(|| marks.remove(0)));
-            if let Some((path, mark)) = first {
+            if let Some((path, mark, unread)) = first {
                 file.path = path;
-                if let Some(left) = &mark.left {
-                    file.reason = left_reason(left);
+                if let Some(reason) = unread.or_else(|| mark.left.as_deref().map(left_reason)) {
+                    file.reason = reason;
                 }
             }
             files.push(file);
         }
-        files.extend(moved.into_values().flatten().map(|(path, mark)| {
+        files.extend(moved.into_values().flatten().map(|(path, mark, unread)| {
             KeptFile {
                 path,
-                reason: left_reason(
-                    mark.left
-                        .as_deref()
-                        .unwrap_or("Marfa stopped as it discarded it"),
-                ),
+                reason: unread.unwrap_or_else(|| {
+                    left_reason(
+                        mark.left
+                            .as_deref()
+                            .unwrap_or("Marfa stopped as it discarded it"),
+                    )
+                }),
                 from: mark.from,
                 writers: "unknown",
                 until: None,
@@ -583,10 +618,8 @@ impl Folder {
     fn discard_mark(&self, mark: &state::Discarding) -> MarkAt {
         let aside = match self.place_dir(&mark.aside) {
             Ok(aside) => aside,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return MarkAt::Unproved(ASIDE_GONE);
-            }
-            Err(_) => return MarkAt::Unread,
+            Err(error) if not_at_its_path(&error) => return MarkAt::Unproved(ASIDE_GONE),
+            Err(error) => return MarkAt::Unread(error),
         };
         if let Some(at) = mark.aside_at {
             match aside.metadata() {
@@ -597,7 +630,7 @@ impl Folder {
                         device(&self.root_dir),
                     ) => {}
                 Ok(_) => return MarkAt::Unproved(ASIDE_REPLACED),
-                Err(_) => return MarkAt::Unread,
+                Err(error) => return MarkAt::Unread(error),
             }
         }
         match aside.entry_kind(Path::new(&mark.private)) {
@@ -606,11 +639,11 @@ impl Folder {
                 Some(_) => MarkAt::Gone,
                 None => MarkAt::Unproved(ASIDE_UNTOLD),
             },
-            Err(_) => MarkAt::Unread,
+            Err(error) => MarkAt::Unread(error),
         }
     }
 
-    // Whether anything is at a mark's path in whatever directory has the name now; a missing directory holds nothing.
+    // Whether anything is at a mark's path in whatever directory has the name now; a directory not at its path holds nothing.
     fn mark_found(&self, path: &str) -> std::io::Result<bool> {
         let path = Path::new(path);
         let (Some(place), Some(name)) = (path.parent(), path.file_name()) else {
@@ -621,7 +654,7 @@ impl Folder {
         };
         let aside = match self.place_dir(&place.to_string_lossy()) {
             Ok(aside) => aside,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if not_at_its_path(&error) => return Ok(false),
             Err(error) => return Err(error),
         };
         match aside.entry_kind(Path::new(name)) {
@@ -674,7 +707,7 @@ impl Folder {
                     "a file is at this path; delete it when it is not needed, then forget its record".into(),
                 )),
                 Err(error) => done.not_forgotten.push(refused(format!(
-                    "Marfa cannot look at this path: {error}"
+                    "Marfa cannot read the directory this path is in ({error}), so it cannot tell whether a file is here; it forgets the record once it can read the directory and no file is here"
                 ))),
             }
         }
@@ -701,7 +734,7 @@ impl Folder {
                     state::clear_discarding_at(conn, &path)?;
                     continue;
                 }
-                MarkAt::Unproved(_) | MarkAt::Unread => continue,
+                MarkAt::Unproved(_) | MarkAt::Unread(_) => continue,
             };
             let private = Path::new(&mark.private);
             if !rows.contains(&mark.id) {
@@ -1468,6 +1501,50 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
+    fn a_discard_mark_whose_directory_is_no_longer_a_directory_is_listed_and_forgotten() {
+        for replaced_by in ["a link to it", "a link loop", "a file"] {
+            let (_dir, root, private) = stopped_discard(false);
+            let folder = Folder::open(&root, None).unwrap();
+            let elsewhere = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
+            std::fs::rename(root.join("Notes"), elsewhere.path().join("Notes")).unwrap();
+            match replaced_by {
+                "a link to it" => {
+                    std::os::unix::fs::symlink(elsewhere.path().join("Notes"), root.join("Notes"))
+                        .unwrap();
+                }
+                "a link loop" => std::os::unix::fs::symlink("Notes", root.join("Notes")).unwrap(),
+                _ => std::fs::write(root.join("Notes"), "a file\n").unwrap(),
+            }
+
+            folder.scan().unwrap();
+
+            assert_eq!(marks(&folder).len(), 1, "{replaced_by}");
+            let path = format!("Notes/{private}");
+            let kept = folder.kept_files().unwrap();
+            let listed: Vec<&super::KeptFile> =
+                kept.iter().filter(|file| file.path == path).collect();
+            assert_eq!(listed.len(), 1, "{replaced_by}: {kept:?}");
+            assert!(
+                listed[0].reason.contains("no longer at its path")
+                    && listed[0].reason.contains("--forget"),
+                "{replaced_by}: {kept:?}"
+            );
+            let done = forgotten(&folder, &path);
+            assert_eq!(
+                done.forgotten,
+                std::slice::from_ref(&path),
+                "{replaced_by}: {done:?}"
+            );
+            assert!(marks(&folder).is_empty(), "{replaced_by}");
+            assert!(
+                elsewhere.path().join("Notes").join(&private).is_file(),
+                "{replaced_by}: it deleted the file"
+            );
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
     fn a_discard_mark_stays_while_its_directory_cannot_be_read() {
         let (dir, root, private) = stopped_discard(false);
         let folder = Folder::open(&root, None).unwrap();
@@ -1476,15 +1553,22 @@ mod tests {
             let _locked = crate::test_folders::locked(root.join("Notes"), 0o000);
             folder.scan().unwrap();
             assert_eq!(marks(&folder).len(), 1);
+            let kept = folder.kept_files().unwrap();
+            let listed: Vec<&super::KeptFile> =
+                kept.iter().filter(|file| file.path == path).collect();
+            assert_eq!(listed.len(), 1, "{kept:?}");
             assert!(
-                folder
-                    .kept_files()
-                    .unwrap()
-                    .iter()
-                    .any(|file| file.path == path)
+                listed[0].reason.contains("cannot read the directory"),
+                "{kept:?}"
             );
             let done = forgotten(&folder, &path);
             assert!(done.forgotten.is_empty(), "{done:?}");
+            assert!(
+                done.not_forgotten[0]
+                    .reason
+                    .contains("cannot read the directory"),
+                "{done:?}"
+            );
             assert_eq!(marks(&folder).len(), 1);
         }
         assert!(root.join(&path).is_file());
@@ -1565,6 +1649,22 @@ mod tests {
             .unwrap();
         assert_eq!(changed, 1);
         let path = format!("Notes/{private}");
+        {
+            let _locked = crate::test_folders::locked(root.join("Notes"), 0o000);
+            assert!(listed_saying(
+                &folder,
+                &path,
+                "cannot read the directory this path is in"
+            ));
+            let done = forgotten(&folder, &path);
+            assert!(done.forgotten.is_empty(), "{done:?}");
+            assert!(
+                done.not_forgotten[0]
+                    .reason
+                    .contains("cannot read the directory"),
+                "{done:?}"
+            );
+        }
         assert!(listed_saying(
             &folder,
             &path,
