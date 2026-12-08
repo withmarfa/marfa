@@ -116,7 +116,7 @@ If a device cannot tell at a scan whether the file of a stopped removal is still
 
 **Reason:** some file systems give a new file the inode number of one just deleted, so a matching inode with no birth time does not prove the file is the one the device was removing.
 
-**Tests:** `device/folders-unmatched.test.ts › holds the binding of a file whose removal stopped where another file took its path, and never deletes its item`, `› sends an edit made in place to a file whose removal stopped before it took the file, and keeps its binding`.
+**Tests:** `device/folders-unmatched.test.ts › holds the binding of a file whose removal stopped where another file took its path, and never deletes its item`.
 
 ### `folder-guards/unmatched-remove-stopped-unsent`
 
