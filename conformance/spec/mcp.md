@@ -2640,7 +2640,7 @@ If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an 
 
 ### `mcp/file-attach-failed-saved`
 
-If `marfa_create` creates or changes an item and the server then refuses the `attached-to` edge that `attach_to` names, then the server MUST answer the edge write's tool error with the item's `id` in `saved.id`.
+If `marfa_create` creates an item or writes to the item it lands on, and the server then refuses the `attached-to` edge that `attach_to` names, then the server MUST answer the edge write's tool error with the item's `id` in `saved.id`.
 
 **Reason:** the item stands, so the agent attaches the file to it with `marfa_update` rather than saving it again.
 
@@ -2648,9 +2648,9 @@ If `marfa_create` creates or changes an item and the server then refuses the `at
 
 ### `mcp/file-attach-failed-unchanged`
 
-If `marfa_create` writes nothing to the item it lands on, and the server then refuses the `attached-to` edge that `attach_to` names, then the server MUST answer the edge write's tool error with the item's `id` in `item.id` and no `saved`.
+If `marfa_create` writes nothing to the item it lands on, and the server then answers the refusal of the `attached-to` edge that `attach_to` names as a tool error, then the server MUST carry the item's `id` in `item.id` of that error and no `saved`.
 
-**Reason:** the call wrote nothing, so the answer does not say it saved the item, and an app's refusal for a scope it lacks is answered with the challenge of `keys-and-oauth/mcp-challenge-scope`.
+**Reason:** the call wrote nothing, so the answer does not say it saved the item. An app refused for a scope it lacks is answered with the challenge of `keys-and-oauth/mcp-challenge-scope` instead.
 
 **Tests:** `compliance/mcp-scripted.test.ts › names the saved item when an attach fails after the save wrote, and the item as it stands when the save wrote nothing`.
 
