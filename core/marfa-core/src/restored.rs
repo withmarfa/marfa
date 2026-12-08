@@ -640,7 +640,111 @@ fn metadata_lost(conn: &Connection, held: &Item, server: &Item) -> Result<bool> 
     )
 }
 
+const LOG_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `device/restored-purge-read`: a read that fails proves nothing, so what it set aside stays.
+fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
+    let (from, unfilled) = {
+        let conn = core.conn()?;
+        let Some(from) = store::restored::purges_from(&conn)? else {
+            return Ok(());
+        };
+        let (items, edges) = store::restored::held_back(&conn)?;
+        let mut unfilled = HashSet::new();
+        for item in items {
+            if filled_item(&conn, &item.id)?.is_none() {
+                unfilled.insert((Subject::Item, item.id));
+            }
+        }
+        for edge in edges {
+            if filled_edge(&conn, &edge.id)?.is_none() {
+                unfilled.insert((Subject::Edge, edge.id));
+            }
+        }
+        (from, unfilled)
+    };
+    if unfilled.is_empty() {
+        return Ok(());
+    }
+    let mut shown = Vec::new();
+    match read_log_naming(http, stop, &from, &unfilled, &mut shown) {
+        Err(CoreError::Canceled) => return Err(CoreError::Canceled),
+        Err(error) => crate::telemetry::degraded!(&error),
+        Ok(()) => {}
+    }
+    if shown.is_empty() {
+        return Ok(());
+    }
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    for (kind, payload) in &shown {
+        store::restored::receipts_seen(&tx, kind, payload)?;
+        store::restored::release_purged(&tx, kind, payload)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Collects the events after `from`, up to the head the stream opens with, that name a row in `named`, until the log says no more.
+fn read_log_naming(
+    http: &Http,
+    stop: &AtomicBool,
+    from: &str,
+    named: &HashSet<(Subject, String)>,
+    shown: &mut Vec<(String, EventPayload)>,
+) -> Result<()> {
+    let asked = from.to_string();
+    let reader = ask_unless_stopped(stop, http, move |http| {
+        http.open_events(Some(&asked), LOG_READ_TIMEOUT)
+    })?;
+    let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
+    let mut head = None;
+    loop {
+        crate::catch_up::refuse_if_stopped(stop)?;
+        let frame = frames
+            .next_frame()
+            .map_err(|error| CoreError::Network(error.to_string()))?;
+        crate::catch_up::refuse_if_stopped(stop)?;
+        let (id, name, data) = match frame {
+            Some(crate::sse::Frame::Event { id, name, data }) => (id, name, data),
+            Some(_) => continue,
+            None => return Ok(()),
+        };
+        let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+        let kind = name.unwrap_or_else(|| payload.event_type.clone());
+        // A marker after the first says the log is live, aged out, behind, reached anew or cut short.
+        let Some(at) = id.as_deref() else {
+            match (kind.as_str(), head) {
+                ("stream_cursor", None) => {
+                    head = Some(
+                        payload
+                            .cursor
+                            .as_deref()
+                            .and_then(crate::reach::cursor)
+                            .ok_or_else(crate::reach::invalid)?,
+                    );
+                    continue;
+                }
+                _ => return Ok(()),
+            }
+        };
+        let at = crate::reach::cursor(at).ok_or_else(crate::reach::invalid)?;
+        if head.is_none_or(|head| at > head) {
+            return Ok(());
+        }
+        let row = match (&payload.item, &payload.edge) {
+            (Some(item), _) => (Subject::Item, item.id.clone()),
+            (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
+            (None, None) => continue,
+        };
+        if named.contains(&row) {
+            shown.push((kind, payload));
+        }
+    }
+}
+
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
+    release_purged_since(core, http, stop)?;
     let (held_items, held_edges, removals, restored) = {
         let conn = core.conn()?;
         if !store::restored::comparing(&conn)? {

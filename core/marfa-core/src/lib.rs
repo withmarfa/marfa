@@ -98,6 +98,8 @@ mod request_limit_tests;
 #[cfg(test)]
 mod resend_tests;
 mod restored;
+#[cfg(test)]
+mod restored_purge_tests;
 mod restored_rows;
 #[cfg(test)]
 mod restored_trash_tests;

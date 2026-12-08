@@ -178,6 +178,7 @@ pub(super) fn take(
             None => Vec::new(),
         };
         store::restored::receipts_seen(&tx, kind, payload)?;
+        store::restored::release_purged(&tx, kind, payload)?;
         // The last id applied, never the highest seen: where an event is not
         // applied, a high-water mark would step over it forever.
         let behind = leave_skipped && !applied && reread.is_empty();
