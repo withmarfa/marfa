@@ -733,16 +733,10 @@ mod tests {
 
     const KEY: &str = "marfa_k1_profile_witness_7f3a";
 
-    fn folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!(
-            "marfa-profiles-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
-        folder
+    fn folder(name: &str) -> crate::scratch::Scratch {
+        let scratch = crate::scratch::scratch(&format!("marfa-profiles-{name}-"));
+        std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700)).unwrap();
+        scratch
     }
 
     fn file(folder: &Path, mode: u32, text: &str) -> PathBuf {
@@ -807,7 +801,6 @@ mod tests {
             assert!(refused.contains("chmod go-w"), "{refused}");
             assert!(!refused.contains("127.0.0.1"), "{refused}");
         }
-        std::fs::remove_dir_all(at).unwrap();
     }
 
     #[test]
@@ -832,7 +825,6 @@ mod tests {
         assert!(read(&path).is_err());
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(read(&path).is_ok());
-        std::fs::remove_dir_all(at).unwrap();
     }
 
     #[test]
@@ -853,8 +845,6 @@ mod tests {
                 .unwrap_err()
                 .contains("can be changed by other users")
         );
-        std::fs::remove_dir_all(real).unwrap();
-        std::fs::remove_dir_all(linked).unwrap();
     }
 
     #[cfg(target_os = "macos")]
@@ -877,7 +867,9 @@ mod tests {
             assert!(status.success());
         };
         let at = folder("acl");
+        let _unlock_folder = marfa_acl::testing::unlocked_after(&at);
         let path = file(&at, 0o600, DEMO);
+        let _unlock_file = marfa_acl::testing::unlocked_after(&path);
         // Witness: macOS ships `~/Library` with a deny entry like these.
         chmod("everyone deny delete", &path);
         chmod("everyone deny delete", &at);
@@ -896,7 +888,6 @@ mod tests {
         assert!(refused.contains("access control entry"), "{refused}");
         // The deny entry keeps even the owner from deleting.
         clear(&at);
-        std::fs::remove_dir_all(at).unwrap();
     }
 
     #[test]
@@ -905,7 +896,6 @@ mod tests {
         let refused = read(&at.join(FILE_NAME)).unwrap_err();
         assert!(refused.starts_with("no profile file at "), "{refused}");
         assert!(refused.contains(FILE_NAME), "{refused}");
-        std::fs::remove_dir_all(at).unwrap();
     }
 
     #[test]
@@ -1088,7 +1078,6 @@ mod tests {
             !marker.exists(),
             "a process the command started outlived it"
         );
-        std::fs::remove_dir_all(at).unwrap();
     }
 
     #[test]
@@ -1152,7 +1141,6 @@ mod tests {
                 !marker.exists(),
                 "{name}: a process the command started outlived it"
             );
-            std::fs::remove_dir_all(at).unwrap();
         }
     }
 
@@ -1211,6 +1199,5 @@ mod tests {
             ));
         }
         assert_eq!(std::fs::read_to_string(&count).unwrap(), "x\nx\n");
-        std::fs::remove_dir_all(at).unwrap();
     }
 }

@@ -1579,9 +1579,11 @@ mod tests {
     #[test]
     fn the_telemetry_file_is_current_only_when_text_mode_owner_and_type_are_right() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = std::env::temp_dir().join(format!("marfa-autostart-file-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-autostart-file-")
+            .tempdir()
+            .expect("dir");
+        let dir = scratch.path();
         let path = dir.join("folder-watch.env");
         // Nothing carried: absent is current, anything there is not.
         assert!(telemetry_file_is(&path, None).expect("checked"));
@@ -1600,7 +1602,6 @@ mod tests {
         let link = dir.join("link.env");
         std::os::unix::fs::symlink(&path, &link).expect("link");
         assert!(!telemetry_file_is(&link, Some("a=b\n")).expect("checked"));
-        std::fs::remove_dir_all(dir).ok();
     }
 
     fn asked_manager(dir: &Path, manager: Manager, held: bool) -> (Place, PathBuf) {
@@ -1723,11 +1724,11 @@ mod tests {
 
     #[test]
     fn the_binary_is_recorded_by_the_path_it_was_run_by_where_that_leads_to_it() {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("marfa-cli-invoked-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-cli-invoked-")
+            .tempdir()
+            .unwrap();
+        let root = scratch.path().canonicalize().unwrap();
         std::fs::create_dir_all(root.join("real")).unwrap();
         std::fs::create_dir_all(root.join("bin")).unwrap();
         let real = root.join("real").join("marfa");
@@ -1747,7 +1748,6 @@ mod tests {
         assert_eq!(run(Some(other.to_str().unwrap())), real);
         assert_eq!(run(Some("absent")), real);
         assert_eq!(run(None), real);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1802,9 +1802,11 @@ mod tests {
 
     #[test]
     fn the_launchd_output_file_is_made_for_its_owner_alone_in_a_directory_that_may_not_exist() {
-        let root =
-            std::env::temp_dir().join(format!("marfa-cli-launchd-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-cli-launchd-log-")
+            .tempdir()
+            .unwrap();
+        let root = scratch.path();
         let mut made = agent("/bin/marfa");
         made.log = root.join("new").join("folder-watch.log");
         made.make_launchd_log().unwrap();
@@ -1816,7 +1818,6 @@ mod tests {
         std::fs::write(&file, "kept\n").unwrap();
         made.make_launchd_log().unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept\n");
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

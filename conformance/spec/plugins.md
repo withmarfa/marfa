@@ -1402,7 +1402,7 @@ If a caller that neither holds `connectors.manage` nor is the plugin's connector
 
 ### `plugins/mapping-not-found`
 
-If a caller holding `connectors.manage` sends a request under `/plugins/{name}/connector/` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin whose bundle holds no `connector` object naming a `source` and `kinds` as this section describes, `404 plugin_connector_not_found`.
+If a caller holding `connectors.manage` sends `GET` or `PUT` to `/plugins/{name}/connector/mapping`, or `POST` to `/plugins/{name}/connector/mapping/rewrite`, for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin whose bundle holds no `connector` object naming a `source` and `kinds` as this section describes, `404 plugin_connector_not_found`.
 
 **Reason:** a stored `connector` object that does not read is no connector to map.
 
@@ -1964,7 +1964,15 @@ If `POST /plugins/{name}/connector/mapping/rewrite/done` sends a body that does 
 
 If a caller other than the plugin's connector key or local authority sends `POST /plugins/{name}/connector/mapping/rewrite/done`, then the server MUST answer `403 forbidden` and keep the request.
 
-**Tests:** `compliance/connector-mapping.test.ts › stores each rewrite request under its own number, which the connector clears one at a time, and refuses another key clearing one`.
+**Tests:** `compliance/connector-mapping.test.ts › stores each rewrite request under its own number, which the connector clears one at a time, and refuses another key clearing one`, `› answers 404 plugin_not_found for a plugin not installed and 404 plugin_connector_not_found for one with no connector`.
+
+### `plugins/rewrite-done-not-found`
+
+If local authority sends `POST /plugins/{name}/connector/mapping/rewrite/done` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Reason:** a plugin with no connector has no connector key, so every key is refused first (`plugins/rewrite-done-key`), and only local authority reaches the plugin.
+
+**Tests:** `compliance/connector-mapping.test.ts › answers 404 plugin_not_found for a plugin not installed and 404 plugin_connector_not_found for one with no connector`.
 
 ## Pausing and running a connector
 
@@ -1972,11 +1980,11 @@ The owner pauses a plugin's connector, resumes it, asks it to run now, or sets h
 
 ### `plugins/control-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, and `run_every_minutes_set` holding the owner's choice or `null`.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, `run_every_minutes_set` holding the owner's choice or `null`, and `held_sources` holding every source a connector holds (`plugins/reach-owner-source`), sorted in ascending code-point order.
 
 **Reason:** a connector checks one door each run, and an app draws the connector's page from the same answer.
 
-**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`.
+**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`, `› lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement or an inbound endpoint keeps`.
 
 ### `plugins/control-read-permission`
 
@@ -1987,6 +1995,12 @@ If a caller that neither holds `connectors.manage` nor is the plugin's connector
 ### `plugins/control-not-found`
 
 If a caller holding `connectors.manage` sends `GET /plugins/{name}/connector` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.
+
+### `plugins/control-act-not-found`
+
+If a caller holding `connectors.manage` sends `POST` to `/plugins/{name}/connector/pause`, `/resume`, `/run` or `/previews`, or `GET` to `/plugins/{name}/connector/previews` or `/plugins/{name}/connector/previews/{id}`, for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
 
 **Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.
 
@@ -2158,19 +2172,19 @@ The server MUST set a preview's `expires_at` to 10 minutes after its `created_at
 
 ### `plugins/preview-gone`
 
-If a request names a preview the plugin does not hold, or one whose `expires_at` has passed, then the server MUST answer `404 connector_preview_not_found`.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if a `GET`, or from the plugin's connector key or local authority a `POST`, to `/plugins/{name}/connector/previews/{id}` names a preview the plugin does not hold, or one whose `expires_at` has passed, then the server MUST answer `404 connector_preview_not_found`.
 
 **Tests:** `compliance/connector-control.test.ts › answers 404 connector_preview_not_found for a preview once 10 minutes have passed, and lists it no longer`.
 
 ### `plugins/preview-shape`
 
-If `POST /plugins/{name}/connector/previews` sends a body with no `kind`, a `kind` the plugin's `connector` does not name, an `item_id` that is not text, a `mapping` that is not an object, or another member, then the server MUST answer `400 validation_error` with `details.errors` naming each `path`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` sends a body with no `kind`, a `kind` the plugin's `connector` does not name, an `item_id` that is not text, a `mapping` that is not an object, or another member, then the server MUST answer `400 validation_error` with `details.errors` naming each `path`, and store nothing.
 
 **Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
 
 ### `plugins/preview-item`
 
-If `POST /plugins/{name}/connector/previews` names an `item_id` that no item whose `source` is the connector's source holds, then the server MUST answer `400 validation_error` with `details.errors` naming the path `item_id`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` names an `item_id` that no item whose `source` is the connector's source holds, then the server MUST answer `400 validation_error` with `details.errors` naming the path `item_id`, and store nothing.
 
 **Reason:** the connector renders a preview from one of its own items. The answer is the same for an item that does not exist and for one under another source, so it reveals neither.
 
@@ -2178,7 +2192,7 @@ If `POST /plugins/{name}/connector/previews` names an `item_id` that no item who
 
 ### `plugins/preview-draft`
 
-If `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `mapping` in place of `kinds.<kind>`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `mapping` in place of `kinds.<kind>`, and store nothing.
 
 **Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
 
@@ -2278,4 +2292,12 @@ If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends is lon
 
 If a caller other than the plugin's connector key or local authority sends `POST /plugins/{name}/connector/previews/{id}`, then the server MUST answer `403 forbidden` and change nothing.
 
-**Tests:** `compliance/connector-control.test.ts › refuses an answer of the wrong shape, an oversized result and an answer from another key, and changes nothing`.
+**Tests:** `compliance/connector-control.test.ts › refuses an answer of the wrong shape, an oversized result and an answer from another key, and changes nothing`, `› answers 404 for the door of a plugin not installed and of one with no connector`.
+
+### `plugins/preview-answer-not-found`
+
+If local authority sends `POST /plugins/{name}/connector/previews/{id}` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Reason:** a plugin with no connector has no connector key, so every key is refused first (`plugins/preview-answer-key`), and only local authority reaches the plugin.
+
+**Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.

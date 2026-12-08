@@ -6,9 +6,14 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::path::Path;
 
 use door::{Answer, Door};
+use scratch_dir::Scratch;
 use serde_json::{Value, json};
 
 struct Ran {
@@ -17,11 +22,8 @@ struct Ran {
     stderr: String,
 }
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("marfa-flags-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(dir).unwrap()
+fn scratch(name: &str) -> Scratch {
+    scratch_dir::canonical(&format!("marfa-flags-{name}-"))
 }
 
 fn run(home: &Path, url: &str, args: &[&str]) -> Ran {

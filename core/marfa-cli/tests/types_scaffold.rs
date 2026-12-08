@@ -6,11 +6,15 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::io::Write;
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use scratch_dir::Scratch;
 use serde_json::{Value, json};
 
 struct Ran {
@@ -51,13 +55,8 @@ impl Listener {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "marfa-types-scaffold-{}-{name}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> Scratch {
+    scratch_dir::canonical(&format!("marfa-types-scaffold-{name}-"))
 }
 
 fn marfa(args: &[&str], env: &[(&str, &str)]) -> Ran {
@@ -395,7 +394,6 @@ fn a_working_copy_declares_what_it_printed_unchanged() {
         &[],
     );
     assert_eq!(refused.code, 1, "{}", refused.stderr);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -443,7 +441,6 @@ fn a_working_copy_reads_a_status_field_with_every_word_its_chain_gives_it() {
         "{}",
         read.stdout
     );
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -489,5 +486,4 @@ fn a_working_copy_refuses_a_definition_with_a_whole_number_a_float_would_change(
         );
         assert!(refused.stderr.contains(&expected), "{}", refused.stderr);
     }
-    std::fs::remove_dir_all(folder).unwrap();
 }

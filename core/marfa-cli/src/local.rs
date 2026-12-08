@@ -183,17 +183,14 @@ impl Transport for LocalTransport {
 mod tests {
     use super::*;
     use crate::remote::{Remote, request::Request};
+    use crate::scratch::Scratch;
     use marfa_acl::testing::{Grant, let_another_account};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
     #[test]
     fn local_transport_reaches_the_socket_without_authorization() {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("marfa-local-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::scratch::canonical("marfa-local-");
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -214,19 +211,14 @@ mod tests {
             .unwrap();
         assert_eq!(result["claimed"], false);
         serving.join().unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A connection that never comes fails the serving thread after five seconds rather than hanging the test.
     fn serve_once(
         label: &str,
         answer: impl FnOnce(&str) -> (&'static str, &'static str, &'static str) + Send + 'static,
-    ) -> (PathBuf, PathBuf, std::thread::JoinHandle<()>) {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("marfa-local-{label}-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+    ) -> (Scratch, PathBuf, std::thread::JoinHandle<()>) {
+        let root = crate::scratch::canonical(&format!("marfa-local-{label}-"));
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -299,7 +291,7 @@ mod tests {
 
     #[test]
     fn a_streamed_request_reaches_the_socket_without_authorization() {
-        let (root, path, serving) = serve_once("stream", |head| {
+        let (_root, path, serving) = serve_once("stream", |head| {
             assert!(head.starts_with("GET /blobs/sha256:abc "), "{head}");
             ("200 OK", "application/octet-stream", "streamed bytes")
         });
@@ -312,12 +304,11 @@ mod tests {
         assert_eq!(content_type, "application/octet-stream");
         assert_eq!(bytes, "streamed bytes");
         serving.join().unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_write_through_the_socket_is_announced_by_its_path_and_a_read_is_not() {
-        let (root, path, serving) = serve_once("read", |head| {
+        let (_root, path, serving) = serve_once("read", |head| {
             assert!(head.starts_with("GET /_control/setup/status "), "{head}");
             ("200 OK", "application/json", r#"{"claimed":true}"#)
         });
@@ -327,7 +318,7 @@ mod tests {
             .unwrap();
         serving.join().unwrap();
         assert_eq!(crate::writing::announced(), Vec::<String>::new());
-        let (written, path, serving) = serve_once("write", |head| {
+        let (_written, path, serving) = serve_once("write", |head| {
             assert!(head.starts_with("POST /items/trash "), "{head}");
             ("200 OK", "application/json", r#"{"data":[]}"#)
         });
@@ -338,8 +329,6 @@ mod tests {
             crate::writing::announced(),
             vec![format!("unix:{}", path.display())]
         );
-        std::fs::remove_dir_all(root).unwrap();
-        std::fs::remove_dir_all(written).unwrap();
     }
 
     const UNAUTHORIZED: &str =
@@ -375,7 +364,7 @@ mod tests {
     #[test]
     fn a_401_through_the_socket_says_the_operation_needs_a_key() {
         for streamed in [false, true] {
-            let (root, path, serving) = serve_once("refused", |_| {
+            let (_root, path, serving) = serve_once("refused", |_| {
                 ("401 Unauthorized", "application/json", UNAUTHORIZED)
             });
             let remote = Remote::local(&path).unwrap();
@@ -391,7 +380,6 @@ mod tests {
             };
             assert_needs_a_key(error);
             serving.join().unwrap();
-            std::fs::remove_dir_all(root).unwrap();
         }
     }
 
@@ -572,13 +560,8 @@ mod tests {
         assert!(Remote::local(Path::new("/no-such-marfa-control/control.sock")).is_err());
     }
 
-    fn socket_folder(label: &str) -> (PathBuf, PathBuf, UnixListener) {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("marfa-verify-{}-{label}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+    fn socket_folder(label: &str) -> (Scratch, PathBuf, UnixListener) {
+        let root = crate::scratch::canonical(&format!("marfa-verify-{label}-"));
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -588,9 +571,8 @@ mod tests {
 
     #[test]
     fn a_private_socket_path_is_accepted() {
-        let (root, path, _listener) = socket_folder("plain");
+        let (_root, path, _listener) = socket_folder("plain");
         verify(&path).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -598,12 +580,10 @@ mod tests {
         let (root, path, _listener) = socket_folder("acl");
         if !let_another_account(&root, Grant::Read) {
             crate::errln!("skipped: this file system keeps no ACLs");
-            std::fs::remove_dir_all(root).unwrap();
             return;
         }
         let said = verify(&path).unwrap_err().to_string();
         assert!(said.contains("access ACL"), "{said}");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -641,6 +621,5 @@ mod tests {
                 checked.unwrap();
             }
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
