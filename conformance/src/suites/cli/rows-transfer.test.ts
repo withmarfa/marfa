@@ -1,14 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, trackItem, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import { cliContext, once, unique } from "./harness.js";
+import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
-import { STOP_FAULT, interrupter, transferKit } from "./transfer-support.js";
-import type { Exported, Hooks, Kit, Run } from "./transfer-support.js";
+import { atConfirm, transferKit } from "./transfer-support.js";
+import type { Exported, Hooks, Kit } from "./transfer-support.js";
 
 interface Row {
   id: string;
@@ -290,25 +289,18 @@ describe("rows import into a table that holds rows", () => {
       "--values",
       JSON.stringify({ price: 12 }),
     ]);
-    const proxy = await front({
-      before: async (method, path) => {
-        if (method === "POST" && path.endsWith("/tables/table/rows")) {
-          hooked.count += 1;
-          if (hooked.count === 1) {
-            await c.cli.json([
-              "rows",
-              "patch",
-              table,
-              "table",
-              chianti.id,
-              "--values",
-              JSON.stringify({ price: 13 }),
-            ]);
-          }
-        }
-      },
+    const edit = atConfirm(async () => {
+      await c.cli.json([
+        "rows",
+        "patch",
+        table,
+        "table",
+        chianti.id,
+        "--values",
+        JSON.stringify({ price: 13 }),
+      ]);
     });
-    const hooked = { count: 0 };
+    const proxy = await front(edit.hooks);
     const { code, run } = await importing(c.cli.at(proxy), [
       table,
       "table",
@@ -317,7 +309,7 @@ describe("rows import into a table that holds rows", () => {
       "Name",
       "--yes",
     ]);
-    expect(hooked.count).toBeGreaterThan(0);
+    expect(edit.confirms()).toBe(1);
     expect(code).toBe(1);
     expect(run.preview.counts.changed).toBe(1);
     expect(run.report!.updated).toBe(0);
@@ -348,23 +340,18 @@ describe("rows import into a table that holds rows", () => {
       "--values",
       JSON.stringify({ price: 12 }),
     ]);
-    const edited = { done: false };
-    const proxy = await front({
-      before: async (method, path) => {
-        if (method === "POST" && path.endsWith("/tables/table/rows")) {
-          edited.done = true;
-          await c.cli.json([
-            "rows",
-            "patch",
-            table,
-            "table",
-            chianti.id,
-            "--values",
-            JSON.stringify({ region: "Tuscany" }),
-          ]);
-        }
-      },
+    const edit = atConfirm(async () => {
+      await c.cli.json([
+        "rows",
+        "patch",
+        table,
+        "table",
+        chianti.id,
+        "--values",
+        JSON.stringify({ region: "Tuscany" }),
+      ]);
     });
+    const proxy = await front(edit.hooks);
     const { code, run } = await importing(c.cli.at(proxy), [
       table,
       "table",
@@ -373,7 +360,7 @@ describe("rows import into a table that holds rows", () => {
       "Name",
       "--yes",
     ]);
-    expect(edited.done).toBe(true);
+    expect(edit.confirms()).toBe(1);
     expect(code).toBe(0);
     expect(run.report).toMatchObject({
       updated: 1,
@@ -392,20 +379,17 @@ describe("rows import into a table that holds rows", () => {
 
   it("adds a second row for a key that another writer added after the preview", async () => {
     const item = await ledger();
-    const proxy = await front({
-      before: async (method, path) => {
-        if (method === "POST" && path.endsWith("/tables/lines/rows")) {
-          await c.cli.json([
-            "rows",
-            "put",
-            item,
-            "lines",
-            "--values",
-            JSON.stringify({ code: "K1", name: "From another writer" }),
-          ]);
-        }
-      },
+    const added = atConfirm(async () => {
+      await c.cli.json([
+        "rows",
+        "put",
+        item,
+        "lines",
+        "--values",
+        JSON.stringify({ code: "K1", name: "From another writer" }),
+      ]);
     });
+    const proxy = await front(added.hooks);
     const { code, run } = await importing(c.cli.at(proxy), [
       item,
       "lines",
@@ -414,6 +398,7 @@ describe("rows import into a table that holds rows", () => {
       "Code",
       "--yes",
     ]);
+    expect(added.confirms()).toBe(1);
     expect(code).toBe(0);
     expect(run.report).toMatchObject({ created: 1, complete: true });
     const same = (await rowsOf(item, "lines")).filter(
@@ -480,41 +465,30 @@ describe("rows import into a table that holds rows", () => {
   it("refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing", async () => {
     const item = await ledger();
     const file = write("k.csv", "Code,Name\nK1,One\n");
-    const writes: string[] = [];
-    const proxy = await front({
-      before: async (method, path) => {
-        if (method !== "GET") writes.push(`${method} ${path}`);
-      },
-    });
-    const both = await c.cli
-      .at(proxy)
-      .refused([
-        "rows",
-        "import",
-        item,
-        "lines",
-        file,
-        "--match-key",
-        "Code",
-        "--match-id",
-        "Code",
-        "--yes",
-      ]);
+    const both = await c.cli.refused([
+      "rows",
+      "import",
+      item,
+      "lines",
+      file,
+      "--match-key",
+      "Code",
+      "--match-id",
+      "Code",
+      "--yes",
+    ]);
     expect(both.code).toBe(1);
-    const fresh = await c.cli
-      .at(proxy)
-      .refused([
-        "rows",
-        "import",
-        "--new-table",
-        unique("Ids"),
-        file,
-        "--match-id",
-        "Code",
-        "--yes",
-      ]);
+    const fresh = await c.cli.refused([
+      "rows",
+      "import",
+      "--new-table",
+      unique("Ids"),
+      file,
+      "--match-id",
+      "Code",
+      "--yes",
+    ]);
     expect(fresh.code).toBe(2);
-    expect(writes).toEqual([]);
     expect(await rowsOf(item, "lines")).toEqual([]);
   });
 
@@ -668,603 +642,6 @@ describe("rows import without a person at the keys", () => {
   });
 });
 
-describe("rows import when an answer is lost", () => {
-  it("sends a batch whose answer never came again under its key, and adds no row twice", async () => {
-    const item = await ledger();
-    let dropped = 0;
-    const proxy = await front({
-      after: async (method, path) => {
-        if (
-          method === "POST" &&
-          path.endsWith("/tables/lines/rows") &&
-          dropped === 0
-        ) {
-          dropped += 1;
-          return true;
-        }
-      },
-    });
-    const { code, run } = await importing(c.cli.at(proxy), [
-      item,
-      "lines",
-      write("k.csv", "Code,Name\nK1,One\nK2,Two\nK3,Three\n"),
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(dropped).toBe(1);
-    expect(code).toBe(0);
-    expect(run.report).toMatchObject({ complete: true, failed: [] });
-    const held = await rowsOf(item, "lines");
-    expect(held.map((row) => row.values.code).sort()).toEqual([
-      "K1",
-      "K2",
-      "K3",
-    ]);
-  });
-});
-
-describe("rows import when an answer is lost and none of the write was saved", () => {
-  it("sends a write again under the same key and body when its answer was lost and none of it was saved", async () => {
-    const item = await ledger();
-    const posts: { key: string | undefined; body: string }[] = [];
-    const proxy = await front({
-      before: async (method, path, sent) => {
-        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
-        posts.push({
-          key: sent.headers["idempotency-key"] as string | undefined,
-          body: sent.body,
-        });
-        // The first send goes nowhere, so Marfa keeps no answer for its key.
-        return posts.length === 1;
-      },
-    });
-    const { code, run } = await importing(c.cli.at(proxy), [
-      item,
-      "lines",
-      write("lost.csv", "Code,Name\nK1,One\nK2,Two\nK3,Three\n"),
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(code).toBe(0);
-    expect(posts).toHaveLength(2);
-    expect(posts[0]!.key).toBeTruthy();
-    expect(posts[1]).toEqual(posts[0]);
-    expect(run.report).toMatchObject({ created: 3, failed: [], unsettled: [] });
-    expect(await rowsOf(item, "lines")).toHaveLength(3);
-  });
-});
-
-describe("rows import when the key is refused", () => {
-  it("records the rows of a write the key may not make as failed, sends no more, and saves nothing", async () => {
-    const item = await ledger();
-    const lines = ["Code,Name"];
-    for (let n = 1; n <= 1100; n++)
-      lines.push(`C${String(n)},Row ${String(n)}`);
-    let posts = 0;
-    const proxy = await front({
-      reply: async (method, path) => {
-        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
-        posts += 1;
-        return {
-          status: 403,
-          body: {
-            error: { code: "forbidden", message: "This key may not write." },
-          },
-        };
-      },
-    });
-    const out = await c.cli
-      .at(proxy)
-      .run([
-        "--json",
-        "rows",
-        "import",
-        item,
-        "lines",
-        write("many.csv", `${lines.join("\n")}\n`),
-        "--match-key",
-        "Code",
-        "--yes",
-      ]);
-    expect(posts).toBe(1);
-    expect(out.code).toBe(1);
-    expect(out.stderr).toContain("This key may not write.");
-    const run = JSON.parse(out.stdout) as Run;
-    expect(run.report!.failed).toHaveLength(1000);
-    expect(run.report!.unsettled).toEqual([]);
-    expect(run.report).toMatchObject({
-      created: 0,
-      not_attempted: 100,
-      complete: false,
-    });
-    expect(await rowsOf(item, "lines")).toEqual([]);
-  });
-});
-
-describe("rows import when the resend of a lost write is refused", () => {
-  it("leaves the rows of a saved write unsettled where its resend is refused for the credential, the contract or the key", async () => {
-    for (const [status, refusal] of [
-      [401, "unauthorized"],
-      [403, "forbidden"],
-      [412, "contract_mismatch"],
-      [422, "idempotency_key_reused"],
-    ] as const) {
-      const item = await ledger();
-      let sent = 0;
-      let answered = 0;
-      const rows = (method: string, path: string) =>
-        method === "POST" && path.endsWith("/tables/lines/rows");
-      const proxy = await front({
-        // The first send is saved and its answer dropped.
-        after: async (method, path) => {
-          if (!rows(method, path)) return;
-          answered += 1;
-          return answered === 1;
-        },
-        reply: async (method, path) => {
-          if (!rows(method, path)) return;
-          sent += 1;
-          if (sent === 1) return;
-          return {
-            status,
-            body: { error: { code: refusal, message: "Refused." } },
-          };
-        },
-      });
-      const out = await c.cli
-        .at(proxy)
-        .run([
-          "--json",
-          "rows",
-          "import",
-          item,
-          "lines",
-          write("resent.csv", "Code,Name\nK1,One\nK2,Two\n"),
-          "--match-key",
-          "Code",
-          "--yes",
-        ]);
-      expect(sent, refusal).toBe(2);
-      expect(out.code, refusal).not.toBe(0);
-      const run = JSON.parse(out.stdout) as Run;
-      expect(run.report!.unsettled, refusal).toHaveLength(2);
-      expect(run.report!.failed, refusal).toEqual([]);
-      // The witness: the write the refusal followed had been saved.
-      expect(await rowsOf(item, "lines"), refusal).toHaveLength(2);
-    }
-  });
-});
-
-describe("rows import when Marfa asks it to wait", () => {
-  const limited = (seconds: number, times: number): Hooks => {
-    let sent = 0;
-    return {
-      reply: async (method, path) => {
-        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
-        if (sent >= times) return;
-        sent += 1;
-        return {
-          status: 429,
-          headers: { "retry-after": String(seconds) },
-          body: { error: { code: "rate_limited", message: "Slow down." } },
-        };
-      },
-    };
-  };
-  const options = (item: string, file: string) => [
-    "rows",
-    "import",
-    item,
-    "lines",
-    file,
-    "--match-key",
-    "Code",
-    "--yes",
-  ];
-
-  it("prints each wait, and sends the batch again after it", async () => {
-    const item = await ledger();
-    const proxy = await front(limited(1, 1));
-    const out = await c.cli
-      .at(proxy)
-      .run(["--json", ...options(item, write("k.csv", "Code,Name\nK1,One\n"))]);
-    expect(out.code).toBe(0);
-    expect(out.stderr).toContain("Waiting 1 s before sending again.");
-    expect(await rowsOf(item, "lines")).toHaveLength(1);
-  });
-
-  it("stops when Marfa asks it to wait more than 5 minutes, and says what it asked", async () => {
-    const item = await ledger();
-    const proxy = await front(limited(301, 1));
-    const started = Date.now();
-    const out = await c.cli
-      .at(proxy)
-      .run(["--json", ...options(item, write("k.csv", "Code,Name\nK1,One\n"))]);
-    expect(Date.now() - started).toBeLessThan(60_000);
-    expect(out.code).toBe(1);
-    expect(out.stderr).not.toContain("Waiting");
-    const run = JSON.parse(out.stdout) as Run;
-    expect(run.report!.stopped).toContain("301 s");
-    expect(run.report).toMatchObject({ created: 0, not_attempted: 1 });
-    expect(await rowsOf(item, "lines")).toEqual([]);
-  });
-
-  it("ends a wait at Ctrl-C, and sends no more", async () => {
-    const item = await ledger();
-    const proxy = await front(limited(120, 1));
-    const child = c.cli
-      .at(proxy)
-      .hold(options(item, write("k.csv", "Code,Name\nK1,One\n")));
-    let stdout = "";
-    child.stdout!.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    await new Promise<void>((resolve, reject) => {
-      const limit = setTimeout(() => {
-        reject(new Error("the import never said it was waiting"));
-      }, 30_000);
-      child.stderr!.on("data", (chunk: Buffer) => {
-        if (chunk.toString().includes("Waiting 120 s")) {
-          clearTimeout(limit);
-          resolve();
-        }
-      });
-    });
-    child.kill("SIGINT");
-    const code = await once(child, "close");
-    expect(code).toBe(130);
-    const run = JSON.parse(stdout) as Run;
-    expect(run.report!.stopped).toContain("Ctrl-C");
-    expect(run.report).toMatchObject({ created: 0, not_attempted: 1 });
-    expect(await rowsOf(item, "lines")).toEqual([]);
-  });
-});
-
-describe("rows import stopped while the preview is read", () => {
-  it("ends a wait while the preview is read at Ctrl-C, and says nothing was saved", async () => {
-    const item = await ledger();
-    let waits = 0;
-    const proxy = await front({
-      reply: async (method, path) => {
-        if (method !== "GET" || !path.includes("/tables/lines/rows")) return;
-        waits += 1;
-        return {
-          status: 429,
-          headers: { "retry-after": "120" },
-          body: { error: { code: "rate_limited", message: "Slow down." } },
-        };
-      },
-    });
-    const child = c.cli
-      .at(proxy)
-      .hold([
-        "rows",
-        "import",
-        item,
-        "lines",
-        write("k.csv", "Code,Name\nK1,One\n"),
-        "--match-key",
-        "Code",
-        "--yes",
-      ]);
-    let stdout = "";
-    child.stdout!.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    await new Promise<void>((resolve, reject) => {
-      const limit = setTimeout(() => {
-        reject(new Error("the import never said it was waiting"));
-      }, 30_000);
-      child.stderr!.on("data", (chunk: Buffer) => {
-        if (chunk.toString().includes("Waiting 120 s")) {
-          clearTimeout(limit);
-          resolve();
-        }
-      });
-    });
-    child.kill("SIGINT");
-    const code = await once(child, "close");
-    expect(code).toBe(130);
-    expect(waits).toBe(1);
-    const run = JSON.parse(stdout) as Run;
-    expect(run.saved).toBe(false);
-    expect(run.report!.stopped).toContain("Ctrl-C");
-    expect(run.report!.stopped).toContain("Nothing was saved");
-    expect(run.report).toMatchObject({
-      created: 0,
-      updated: 0,
-      not_attempted: 1,
-    });
-    expect(await rowsOf(item, "lines")).toEqual([]);
-  });
-});
-
-describe("rows import of a large file that stops", () => {
-  const manyRows = (): string => {
-    const lines = ["Code,Name"];
-    for (let n = 1; n <= 1100; n++)
-      lines.push(`C${String(n)},Row ${String(n)}`);
-    return `${lines.join("\n")}\n`;
-  };
-
-  async function stoppedAfterFirstWrite(args: string[], json = true) {
-    let interrupt: (() => Promise<void>) | undefined;
-    let posts = 0;
-    const proxy = await front({
-      after: async (method, path) => {
-        if (method !== "POST" || !/\/tables\/(lines|table)\/rows$/.test(path))
-          return;
-        posts += 1;
-        // The answer goes back only once the command has its stop set.
-        if (posts === 1) await interrupt!();
-      },
-    });
-    let stdout = "";
-    const child = c.cli
-      .withEnv(STOP_FAULT)
-      .at(proxy)
-      .hold(["rows", "import", ...args, "--yes"], { json });
-    interrupt = interrupter(child);
-    child.stdout!.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    const code = await once(child, "close");
-    expect(posts).toBe(1);
-    return { code, stdout };
-  }
-
-  it("stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates", async () => {
-    const item = await ledger();
-    const file = write("many.csv", manyRows());
-    const options = [item, "lines", file, "--match-key", "Code"];
-
-    const { code, stdout } = await stoppedAfterFirstWrite(options);
-    expect(code).toBe(130);
-    const stopped = JSON.parse(stdout) as Run;
-    expect(stopped.report).toMatchObject({
-      created: 1000,
-      not_attempted: 100,
-      complete: false,
-    });
-    expect(stopped.report!.stopped).toContain("Ctrl-C");
-    expect(stopped.report!.undo.row_batches).toHaveLength(1);
-    expect(await rowsOf(item, "lines")).toHaveLength(1000);
-
-    const rerun = await importing(c.cli, [...options, "--yes"]);
-    expect(rerun.code).toBe(0);
-    expect(rerun.run.report).toMatchObject({
-      created: 100,
-      unchanged: 1000,
-      complete: true,
-    });
-    const held = await rowsOf(item, "lines");
-    expect(held).toHaveLength(1100);
-    expect(new Set(held.map((row) => row.values.code)).size).toBe(1100);
-  });
-
-  it("prints the command that runs a stopped import again when it holds a key, as text and as the report's finish", async () => {
-    const item = await ledger();
-    const file = write("many.csv", manyRows());
-    const options = [item, "lines", file, "--match-key", "Code"];
-
-    const asJson = await stoppedAfterFirstWrite(options);
-    const finish = (JSON.parse(asJson.stdout) as Run).report!.finish!;
-    expect(finish.command).toBe(
-      `marfa rows import ${item} lines ${file} --match-key Code --yes`,
-    );
-    expect(finish.note).toContain("found again by the key");
-
-    const other = await ledger();
-    const asText = await stoppedAfterFirstWrite(
-      [other, "lines", write("more.csv", manyRows()), "--match-key", "Code"],
-      false,
-    );
-    expect(asText.code).toBe(130);
-    expect(asText.stdout).toContain("Stopped:");
-    expect(asText.stdout).toMatch(
-      new RegExp(
-        `^  marfa rows import ${other} lines \\S+ --match-key Code --yes$`,
-        "m",
-      ),
-    );
-  });
-
-  it("says that a stopped import with no key would add the saved rows again, and prints no command", async () => {
-    const item = await ledger();
-    const { code, stdout } = await stoppedAfterFirstWrite([
-      item,
-      "lines",
-      write("many.csv", manyRows()),
-    ]);
-    expect(code).toBe(130);
-    const stopped = JSON.parse(stdout) as Run;
-    expect(stopped.report).toMatchObject({ created: 1000, not_attempted: 100 });
-    expect(stopped.report!.finish!.command).toBeNull();
-    expect(stopped.report!.finish!.note).toContain("would add them again");
-    expect(stopped.report!.finish!.note).toContain("--match-key");
-  });
-
-  it("prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header", async () => {
-    const file = write("many.csv", manyRows());
-    const { code, stdout } = await stoppedAfterFirstWrite([
-      "--new-table",
-      unique("Stopped"),
-      file,
-      "--match-key",
-      "Code",
-    ]);
-    expect(code).toBe(130);
-    const stopped = JSON.parse(stdout) as Run;
-    const table = stopped.report!.table!;
-    trackItem(c.ctx, table);
-    expect(stopped.report).toMatchObject({ created: 1000, not_attempted: 100 });
-    expect(stopped.report!.finish!.command).toBe(
-      `marfa rows import ${table} table ${file} --match-key Code --yes`,
-    );
-
-    const rerun = await importing(c.cli, [
-      table,
-      "table",
-      file,
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(rerun.code).toBe(0);
-    expect(rerun.run.report).toMatchObject({
-      created: 100,
-      unchanged: 1000,
-      complete: true,
-    });
-    expect(await rowsOf(table, "table")).toHaveLength(1100);
-  });
-
-  it("says to start again, and prints no command, when a stopped new table takes its row ids from the file's id column", async () => {
-    const lines = ["id,Name"];
-    for (let n = 1; n <= 1100; n++) lines.push(`${uuidv7()},Row ${String(n)}`);
-    const { code, stdout } = await stoppedAfterFirstWrite([
-      "--new-table",
-      unique("Ids"),
-      write("ids.csv", `${lines.join("\n")}\n`),
-    ]);
-    expect(code).toBe(130);
-    const stopped = JSON.parse(stdout) as Run;
-    trackItem(c.ctx, stopped.report!.table!);
-    expect(stopped.report).toMatchObject({ created: 1000, not_attempted: 100 });
-    expect(stopped.report!.finish!.command).toBeNull();
-    expect(stopped.report!.finish!.note).toContain("commands above");
-    expect(stopped.report!.finish!.note).toContain(
-      `marfa items trash ${stopped.report!.table!}`,
-    );
-    expect(stopped.report!.finish!.note).toContain("same command");
-  });
-
-  it("names a header too long to be found by its label, so a rerun against the table it made completes the import", async () => {
-    const long = `${"Quarterly ".repeat(12)}total`;
-    const lines = [`Code,${long}`];
-    for (let n = 1; n <= 1100; n++) lines.push(`C${String(n)},${String(n)}`);
-    const file = write("long.csv", `${lines.join("\n")}\n`);
-    const { code, stdout } = await stoppedAfterFirstWrite([
-      "--new-table",
-      unique("Long header"),
-      file,
-      "--match-key",
-      "Code",
-    ]);
-    expect(code).toBe(130);
-    const stopped = JSON.parse(stdout) as Run;
-    const table = stopped.report!.table!;
-    trackItem(c.ctx, table);
-    const command = stopped.report!.finish!.command!;
-    const named = /--map '([^']+)'/.exec(command);
-    expect(named).not.toBeNull();
-    expect(named![1]!.startsWith(long)).toBe(true);
-
-    const without = await importing(c.cli, [
-      table,
-      "table",
-      file,
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(without.code).not.toBe(0);
-    expect(without.run.report).toBeUndefined();
-
-    const rerun = await importing(c.cli, [
-      table,
-      "table",
-      file,
-      "--match-key",
-      "Code",
-      "--map",
-      named![1]!,
-      "--yes",
-    ]);
-    expect(rerun.code).toBe(0);
-    expect(rerun.run.report).toMatchObject({
-      created: 100,
-      unchanged: 1000,
-      complete: true,
-    });
-  });
-});
-
-describe("rows import when the table's make has no answer, or is refused", () => {
-  const FILE = "Code,Name\nK1,One\nK2,Two\n";
-
-  it("names the table as maybe made and says to check it, and prints no command, when no answer says whether it was", async () => {
-    let made = false;
-    const proxy = await front({
-      after: async (method, path) => {
-        if (method === "POST" && path === "/items" && !made) {
-          made = true;
-          return true;
-        }
-      },
-      before: async (method, path) => {
-        // Every read after the lost answer is lost too, so nothing settles it.
-        if (made && method === "GET" && path.startsWith("/items/")) return true;
-      },
-    });
-    const { code, run } = await importing(c.cli.at(proxy), [
-      "--new-table",
-      unique("Maybe"),
-      write("maybe.csv", FILE),
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(made).toBe(true);
-    expect(code).toBe(1);
-    const report = run.report!;
-    expect(report.table).toBeNull();
-    expect(report.table_maybe).not.toBeNull();
-    expect(report.finish!.command).toBeNull();
-    expect(report.finish!.note).toContain(
-      `marfa items get ${report.table_maybe!}`,
-    );
-    // The witness: the table the CLI could not confirm was made.
-    const held = await c.cli.json<ItemEnvelope>([
-      "items",
-      "get",
-      report.table_maybe!,
-    ]);
-    expect(held.item.id).toBe(report.table_maybe);
-  });
-
-  it("prints the command that makes the table again when Marfa refused to make it", async () => {
-    const proxy = await front({
-      reply: async (method, path) => {
-        if (method === "POST" && path === "/items")
-          return {
-            status: 422,
-            body: { error: { code: "validation_error", message: "Not now." } },
-          };
-      },
-    });
-    const file = write("refused.csv", FILE);
-    const { code, run } = await importing(c.cli.at(proxy), [
-      "--new-table",
-      "Refused list",
-      file,
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(code).toBe(1);
-    const report = run.report!;
-    expect(report.table).toBeNull();
-    expect(report.table_maybe).toBeNull();
-    expect(report.finish!.command).toBe(
-      `marfa rows import --new-table 'Refused list' ${file} --match-key Code --yes`,
-    );
-    expect(report.finish!.note).toContain("No table was made");
-  });
-});
-
 describe("rows export", () => {
   const formats = ["csv", "tsv", "json", "jsonl"] as const;
 
@@ -1386,7 +763,7 @@ describe("rows export", () => {
     }
   });
 
-  it("leaves the file it was asked to write as it was when a page of rows cannot be read", async () => {
+  it("leaves the file it was asked to write as it was when the export stops arriving partway", async () => {
     const item = await ledger();
     const lines = ["Code,Name"];
     for (let n = 1; n <= 1100; n++)
@@ -1415,13 +792,18 @@ describe("rows export", () => {
     expect(readFileSync(path, "utf8").split("\r\n")).toHaveLength(1102);
 
     writeFileSync(path, "kept");
+    let cut = 0;
     const proxy = await front({
-      before: async (method, url) =>
-        method === "GET" && url.includes("/rows") && url.includes("cursor="),
+      cut: (method, url) => {
+        const file = method === "GET" && /^\/transfers\/[^/]+\/file$/.test(url);
+        if (file) cut += 1;
+        return file;
+      },
     });
     const broken = await c.cli
       .at(proxy)
       .run(["rows", "export", item, "lines", "--output", path]);
+    expect(cut).toBe(1);
     expect(broken.code).not.toBe(0);
     expect(readFileSync(path, "utf8")).toBe("kept");
   });

@@ -1365,13 +1365,13 @@ const NOT_DRIVEN: Record<string, string> = {
   "server uninstall":
     "manages the server on this machine, with launchd, systemd or Docker; held by core/marfa-cli/tests/server.rs",
   "rows import":
-    "reads a file, then sends the reads and writes its preview plans, each held to the document by marfa-cli's driven.rs; held against a server by cli/rows-transfer.test.ts and cli/transfer-files.test.ts",
+    "uploads a file and runs a transfer on the server, each request held to the document by marfa-cli's driven.rs; held against a server by cli/rows-transfer.test.ts, cli/transfer-files.test.ts and cli/transfer-stops.test.ts",
   "rows export":
-    "pages a table's rows and writes a file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/rows-transfer.test.ts",
+    "runs an export transfer on the server and writes its file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/rows-transfer.test.ts and cli/transfer-stops.test.ts",
   "items import":
-    "reads a file, then sends the reads and writes its preview plans, each held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts and cli/transfer-files.test.ts",
+    "uploads a file and runs a transfer on the server, each request held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts and cli/transfer-files.test.ts",
   "items export":
-    "pages a type's, a filter's or a view's items and writes a file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts",
+    "runs an export transfer on the server for a type's, a filter's or a view's items and writes its file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts",
 };
 
 /** Named, so a subcommand added under any other command is its own to drive. */
