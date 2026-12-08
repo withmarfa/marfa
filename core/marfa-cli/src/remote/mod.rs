@@ -1532,12 +1532,11 @@ mod tests {
 
     #[test]
     fn a_key_command_runs_once_and_only_when_a_request_sends_the_key() {
-        let folder = std::env::temp_dir().join(format!(
-            "marfa-remote-key-command-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&folder).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-remote-key-command-")
+            .tempdir()
+            .unwrap();
+        let folder = scratch.path();
         let count = folder.join("count");
         let _ = std::fs::remove_file(&count);
         let door = Door::open(vec![
@@ -1569,7 +1568,6 @@ mod tests {
                 Some("Bearer marfa_k1_from_command")
             );
         }
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -1752,12 +1750,11 @@ mod tests {
         let _keychain = credentials::hold(&origin);
         credentials::keep(&origin, &kept).unwrap();
         let remote = Remote::holding(&door.url, kept).unwrap();
-        let dir = std::env::temp_dir().join(format!(
-            "marfa-session-{}-{}",
-            std::process::id(),
-            crate::auth::now_seconds()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-session-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let core = Core::open(
             dir.join("copy.sqlite"),
             Some(Server {
@@ -1789,7 +1786,6 @@ mod tests {
             received[3].header("authorization"),
             Some("Bearer marfa_at_new")
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1896,8 +1892,11 @@ mod tests {
 
     #[test]
     fn a_file_body_carries_its_type_once_and_its_bytes_whole() {
-        let dir = std::env::temp_dir().join(format!("marfa-remote-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-remote-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let path = dir.join("bytes.bin");
         std::fs::write(&path, b"PNG raw bytes").unwrap();
         let door = Door::open(vec![Answer::json("201 Created", r#"{"hash":"sha256:h"}"#)]);
@@ -1919,8 +1918,11 @@ mod tests {
     #[test]
     fn a_restore_refused_after_the_wait_for_100_has_ended_still_reports_the_refusal() {
         use std::io::{Read, Write};
-        let dir = std::env::temp_dir().join(format!("marfa-slow-refusal-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-slow-refusal-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let path = dir.join("archive.tar");
         std::fs::write(&path, vec![7u8; 16 * 1024 * 1024]).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1972,8 +1974,11 @@ mod tests {
 
     #[test]
     fn a_file_refused_for_an_expired_token_is_sent_again_once_renewed() {
-        let dir = std::env::temp_dir().join(format!("marfa-resend-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-resend-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let path = dir.join("bytes.bin");
         std::fs::write(&path, b"PNG raw bytes").unwrap();
         let door = Door::open(vec![

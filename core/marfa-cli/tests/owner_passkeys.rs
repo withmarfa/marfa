@@ -5,11 +5,14 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 fn command() -> Command {
     let mut cmd = quiet::marfa();
     cmd.env_remove("MARFA_API_URL")
@@ -45,16 +48,7 @@ fn every_passkey_command_asks_for_a_credential_off_the_socket() {
 #[test]
 fn add_uses_configured_url_without_a_browser_and_survives_opener_failure() {
     for no_browser in [true, false] {
-        let folder = std::env::temp_dir().join(format!(
-            "mp-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&folder).unwrap();
-        let folder = std::fs::canonicalize(folder).unwrap();
+        let folder = scratch_dir::canonical("mp-");
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = folder.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -114,6 +108,5 @@ fn add_uses_configured_url_without_a_browser_and_survives_opener_failure() {
             assert_eq!(std::fs::read_to_string(witness).unwrap(), url);
             assert!(String::from_utf8_lossy(&output.stderr).contains("Could not open a browser"));
         }
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

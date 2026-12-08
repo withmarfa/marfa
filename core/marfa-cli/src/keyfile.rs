@@ -155,11 +155,15 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn file(name: &str, mode: u32, text: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("marfa-keyfile-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn scratch() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("marfa-keyfile-")
+            .tempdir()
+            .unwrap()
+    }
+
+    fn file(dir: &std::path::Path, name: &str, mode: u32, text: &str) -> PathBuf {
         let path = dir.join(name);
-        let _ = std::fs::remove_file(&path);
         std::fs::write(&path, text).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         path
@@ -174,7 +178,9 @@ mod tests {
 
     #[test]
     fn the_address_and_key_are_read_from_lines_with_comments_quotes_and_export() {
+        let dir = scratch();
         let path = file(
+            dir.path(),
             "good",
             0o600,
             "# for the folder\nexport MARFA_API_URL=\"https://marfa.example\"\nMARFA_API_KEY='marfa_k_secret'\nOTHER=x\n",
@@ -189,8 +195,10 @@ mod tests {
 
     #[test]
     fn a_file_others_can_read_is_refused_by_its_mode_and_never_shows_the_key() {
+        let dir = scratch();
         for mode in [0o640, 0o604, 0o644, 0o660] {
             let path = file(
+                dir.path(),
                 "loose",
                 mode,
                 "MARFA_API_URL=https://m.example\nMARFA_API_KEY=marfa_k_secret\n",
@@ -202,6 +210,7 @@ mod tests {
         }
         // The witness: owner-only is read.
         let path = file(
+            dir.path(),
             "loose",
             0o600,
             "MARFA_API_URL=https://m.example\nMARFA_API_KEY=marfa_k_secret\n",
@@ -211,7 +220,9 @@ mod tests {
 
     #[test]
     fn a_link_a_missing_file_and_a_file_lacking_a_name_are_refused() {
+        let dir = scratch();
         let real = file(
+            dir.path(),
             "real",
             0o600,
             "MARFA_API_URL=https://m.example\nMARFA_API_KEY=k\n",
@@ -223,15 +234,27 @@ mod tests {
         assert!(
             said(read(&real.with_file_name("absent")).err().unwrap()).contains("does not exist")
         );
-        let no_key = file("nokey", 0o600, "MARFA_API_URL=https://m.example\n");
+        let no_key = file(
+            dir.path(),
+            "nokey",
+            0o600,
+            "MARFA_API_URL=https://m.example\n",
+        );
         assert!(said(read(&no_key).err().unwrap()).contains("no MARFA_API_KEY line"));
-        let no_url = file("nourl", 0o600, "MARFA_API_KEY=k\nMARFA_API_URL=\n");
+        let no_url = file(
+            dir.path(),
+            "nourl",
+            0o600,
+            "MARFA_API_KEY=k\nMARFA_API_URL=\n",
+        );
         assert!(said(read(&no_url).err().unwrap()).contains("no MARFA_API_URL line"));
     }
 
     #[test]
     fn a_hard_link_a_named_pipe_and_an_address_that_is_no_server_are_refused() {
+        let dir = scratch();
         let real = file(
+            dir.path(),
             "linked",
             0o600,
             "MARFA_API_URL=https://m.example\nMARFA_API_KEY=k\n",
@@ -253,6 +276,7 @@ mod tests {
         assert!(said(read(&pipe).err().unwrap()).contains("is not a file"));
 
         let bad = file(
+            dir.path(),
             "badurl",
             0o600,
             "MARFA_API_URL=not a url\nMARFA_API_KEY=secret-k\n",
@@ -267,7 +291,9 @@ mod tests {
 
     #[test]
     fn a_path_with_a_space_is_quoted_in_the_advice() {
+        let dir = scratch();
         let path = file(
+            dir.path(),
             "with space",
             0o644,
             "MARFA_API_URL=https://m.example\nMARFA_API_KEY=k\n",

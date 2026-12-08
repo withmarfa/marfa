@@ -249,8 +249,11 @@ mod tests {
 
     #[test]
     fn the_server_is_found_beside_marfa_and_nowhere_else() {
-        let dir = std::env::temp_dir().join(format!("marfa-find-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-find-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let (beside, elsewhere) = (dir.join("beside"), dir.join("elsewhere"));
         std::fs::create_dir_all(&beside).unwrap();
         std::fs::create_dir_all(&elsewhere).unwrap();

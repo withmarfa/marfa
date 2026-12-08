@@ -6,11 +6,16 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 
 use door::{Answer, Door};
+use scratch_dir::Scratch;
 
 struct Ran {
     code: i32,
@@ -18,11 +23,8 @@ struct Ran {
     stderr: String,
 }
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("marfa-answers-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(dir).unwrap()
+fn scratch(name: &str) -> Scratch {
+    scratch_dir::canonical(&format!("marfa-answers-{name}-"))
 }
 
 fn run(home: &Path, url: &str, args: &[&str]) -> Ran {
@@ -439,10 +441,11 @@ fn register(root: &Path, name: &str, folder: &Path) {
 fn an_install_in_another_folder_is_found_from_the_service_that_runs_it() {
     let home = scratch("elsewhere-home");
     let root = scratch("elsewhere-root");
-    let folder = scratch("elsewhere-folder").join("my server");
+    let parent = scratch("elsewhere-folder");
+    let folder = parent.join("my server");
     std::fs::create_dir_all(&folder).unwrap();
     register(&root, "work", &folder);
-    let more = [("MARFA_AUTOSTART_ROOT", root.as_path())];
+    let more = [("MARFA_AUTOSTART_ROOT", &*root)];
 
     let url = closed_port();
     let port = url.rsplit(':').next().unwrap().to_string();

@@ -6,10 +6,15 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use door::{Answer, Door};
+use scratch_dir::Scratch;
 use serde_json::{Value, json};
 
 const ID: &str = "01a1011e-87bd-7ab7-bbab-538453d75381";
@@ -23,11 +28,8 @@ struct Ran {
     stderr: String,
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("marfa-items-link-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(dir).unwrap()
+fn scratch(name: &str) -> Scratch {
+    scratch_dir::canonical(&format!("marfa-items-link-{name}-"))
 }
 
 fn item(state: &str) -> Value {
