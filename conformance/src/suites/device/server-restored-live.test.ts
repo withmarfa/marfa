@@ -963,6 +963,77 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
+    "keeps nothing of an item another client edited and then purged after this device edited it, through a hydration of another slice before any catch-up",
+    async () => {
+      const w = await world("purged-later-other-slice");
+      const held = await note(w.client(), "edited and purged elsewhere");
+      value(await w.device.catchUp());
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "edited here" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      const theirs = await w.client().updateItem(held.id, {
+        properties: { title: "edited elsewhere" },
+        version: held.version + 1,
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      expect((await w.client().deleteItem(held.id)).ok).toBe(true);
+      expect((await w.client().purgeItem(held.id)).ok).toBe(true);
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(
+        await keptBlocked(w.device),
+        "an item the log shows edited here, then edited and purged elsewhere, was kept as lost to a restore",
+      ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item another client wrote and purged past this device's edit on a server restored behind that edit, through a hydration of another slice before any catch-up",
+    async () => {
+      const w = await world("purged-restored-behind-edit");
+      const held = await note(w.client(), "restored behind the edit");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "edited here" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+
+      // Restored after the copy's cursor, so the log still holds the copy's last event; others then write the edit's version and past it.
+      await w.restore(image);
+      for (const [title, version] of [
+        ["theirs", held.version],
+        ["theirs, again", held.version + 1],
+      ] as const) {
+        const theirs = await w.client().updateItem(held.id, {
+          properties: { title },
+          version,
+        });
+        expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      }
+      expect((await w.client().deleteItem(held.id)).ok).toBe(true);
+      expect((await w.client().purgeItem(held.id)).ok).toBe(true);
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(
+        await keptBlocked(w.device),
+        "a purge past an edit the restored server never held let the edit go",
+      ).toEqual([["create_item", held.id]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps nothing of an item another client purged after the hydration brought it, where the replay carries the purge and the log cannot be read",
     async ({ signal }) => {
       const w = await world("purged-replayed");
