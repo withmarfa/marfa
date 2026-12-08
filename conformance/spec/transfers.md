@@ -66,7 +66,7 @@ When a file is Windows-1252 text or UTF-8 text that starts with a byte order mar
 
 If a workbook has several sheets and the start names none, then the server MUST end the transfer as `failed` with the error code `sheet_needed`.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails a workbook of several sheets with sheet_needed when none is named, and reads the sheet that is named`.
+**Tests:** `compliance/transfers-edges.test.ts › fails a workbook of several sheets with sheet_needed when none is named, and reads the sheet that is named`, `cli/transfer-files.test.ts › reads a workbook, asks for its sheet when it has several, and keeps a number and a text as they are`.
 
 ### `transfers/sheet-named`
 
@@ -78,13 +78,13 @@ When a start names a sheet of a workbook, the server MUST read that sheet.
 
 If a file holds more than 100000 records, then the server MUST end the transfer as `failed` with the error code `too_many_records` and save no item.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails a file of more than 100000 records with too_many_records and saves nothing`.
+**Tests:** `compliance/transfers-edges.test.ts › fails a file of more than 100000 records with too_many_records and saves nothing`, `cli/transfer-files.test.ts › refuses a file of more than 100,000 records before it saves any`.
 
 ### `transfers/size-limit`
 
 If a file is larger than 64 MiB, then the server MUST end the transfer as `failed` with the error code `file_too_large` and save no item.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails a file of more than 64 MiB with file_too_large and saves nothing`.
+**Tests:** `compliance/transfers-edges.test.ts › fails a file of more than 64 MiB with file_too_large and saves nothing`, `cli/transfer-files.test.ts › refuses a file of more than 64 MiB, and saves nothing`.
 
 ### `transfers/blob-held`
 
@@ -92,7 +92,227 @@ While a transfer is open, the server MUST keep the blob it reads from being purg
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › keeps a blob a transfer reads from being purged while the transfer is open`.
 
+### `transfers/import-formats`
+
+When an import names the format `csv`, `tsv`, `json`, `jsonl` or `xlsx`, the server MUST read the file as CSV, TSV, a JSON list of objects, JSON Lines or an Excel workbook.
+
+**Reason:** a person imports the file the spreadsheet or the other program wrote, without converting it first.
+
+**Tests:** `cli/transfer-files.test.ts › reads TSV, JSON and JSON Lines files by their extension, and a format that is named over a name that says none`, `› reads a workbook, asks for its sheet when it has several, and keeps a number and a text as they are`, `cli/items-transfer.test.ts › writes each format and reads each back as nothing to change`.
+
+### `transfers/encoding-named`
+
+When an import names an `encoding`, the server MUST read the file's text in that encoding.
+
+**Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
+
+### `transfers/text-invalid`
+
+If a file's text is not valid in the encoding it is read in, UTF-8 where the import names none, then the server MUST end the transfer as `failed` and save no record.
+
+**Reason:** a guessed encoding would store the wrong characters without saying so.
+
+**Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
+
+### `transfers/byte-order-mark`
+
+The server MUST NOT read a UTF-8 byte order mark at the start of a file as part of its first header.
+
+**Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
+
+### `transfers/header-refused`
+
+If a file's header row leaves a column unnamed or names two columns alike, then the server MUST end the transfer as `failed` and save no record.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a header row that leaves a column unnamed or names one twice, and saves nothing`.
+
+### `transfers/workbook-values`
+
+When an Excel cell holds a date, or a formula with a result the file saved, the server MUST read the date as an ISO date and the formula as its saved result.
+
+**Reason:** a person sees the date and the result in the spreadsheet, and the server never runs a formula.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+## Where the file's columns go
+
+Each header of the file goes to the field or column of its name, unless the import's `map` sends it elsewhere or its `skip` leaves it out.
+
+### `transfers/column-unmatched`
+
+If a header of the file goes to no field of the type or column of the table, and the import neither maps nor skips it, then the server MUST end the transfer as `failed` with the error code `invalid_choice` and save no record.
+
+**Reason:** a column that is dropped without a word is data a person thinks was imported.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/column-unmatched-named`
+
+If a header of the file goes to no field of the type or column of the table, and the import neither maps nor skips it, then the server MUST name the header in the error's `message`.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/map`
+
+Where an import's `map` sends a header to a field or column, the server MUST write the header's values to that field or column.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/skip`
+
+Where an import's `skip` names a header, the server MUST write none of the header's values.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/skip-shown`
+
+Where an import's `skip` names a header, the server MUST list the header in the preview's `columns` with `to` as `null`.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/new-table-kinds`
+
+When an import makes a new table, the server MUST give each column the kind the import's `kinds` names for its header, and otherwise the first kind every value of the column fits, and `string` where none fits.
+
+**Reason:** a column of codes such as 007 stays text, because reading it as a number would lose its leading zeros.
+
+**Tests:** `cli/transfer-files.test.ts › makes each column of the kind its values fit, or the kind --kind names, and keeps a leading zero`.
+
+### `transfers/column-hints`
+
+When an import that makes a new table proposes a text column whose every value reads as a date, the server MUST list the column in the preview's `column_hints` with its header, its column name and the layouts every value fits.
+
+**Reason:** the file may write dates two ways, so the server keeps the column as text until a person names the layout.
+
+**Tests:** `cli/transfer-files.test.ts › says how to make a text column that reads as dates a date column, and makes one under --kind and --date-format`.
+
+## Reading values
+
+### `transfers/value-refused-named`
+
+If a value in the file does not fit the field or column it goes to, then the server MUST name the field or column in the record's reasons.
+
+**Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
+
+### `transfers/workbook-refused`
+
+If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST list that record alone as refused.
+
+**Reason:** an error or a result that is not there has no value to store, and a value is never guessed.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `transfers/workbook-refused-named`
+
+If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST name the column and the reason in the record's reasons.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `transfers/date-two-ways`
+
+If a date in the file reads two ways, then the server MUST list the record as refused unless the import's `date_formats` names how its column writes dates.
+
+**Reason:** 03/04/2026 is the third of April or the fourth of March, and only the person knows which.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses a date that reads two ways, then reads it under a date format`.
+
+### `transfers/blanks-clear`
+
+Where an import sets `blanks` to `clear`, the server MUST clear a value an item or row holds when the file's cell for it is blank, other than an item's own time.
+
+**Tests:** `cli/transfer-files.test.ts › leaves a value a blank cell would clear as it is, unless --blanks clear says to clear it`.
+
+## Finding records again
+
+A `match_key` names the header whose value finds a record again, and a `match_id` the header that holds the ids of existing items or rows. An import of items writes under the source `import:TYPE/NAME` of its `type` and `name`.
+
+### `transfers/keyless-refused`
+
+If an import into a table that already holds rows names no `match_key` and the file has no column of row ids, then the server MUST save no row.
+
+**Reason:** importing the same file twice would otherwise add every record twice.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a file with no key for a table that already holds rows, rather than add every record again`.
+
+### `transfers/key-repeats`
+
+If two records of the file hold the same key, then the server MUST list each of them as refused.
+
+**Reason:** the file does not say which of the two the person means.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+
+### `transfers/key-and-ids`
+
+If an import names both a `match_key` and a `match_id`, then the server MUST end the transfer as `failed` with the error code `invalid_choice` and save no record.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing`.
+
+### `transfers/new-table-keyed`
+
+Where an import that makes a new table names a `match_key`, the server MUST write the file's records into the table it makes.
+
+**Reason:** an import that stops can be run again against the new table, which finds the saved rows by the key.
+
+**Tests:** `cli/rows-transfer.test.ts › makes a new table under a key, and a second run against that table finds its rows by the key`.
+
+### `transfers/new-table-rerun`
+
+When an import runs against a table that an earlier import made under a `match_key`, with the same file, the same key and a `map` for each header that is found by neither the name nor the label of a column, the server MUST find each saved row by its key and change none.
+
+**Reason:** a table's columns are found by name, then by label, and a label holds only the first 100 characters of its header.
+
+**Tests:** `cli/rows-transfer.test.ts › makes a new table under a key, and a second run against that table finds its rows by the key`, `cli/transfer-stops.test.ts › prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header`, `› names a header too long to be found by its label, so a rerun against the table it made completes the import`.
+
+### `transfers/items-source`
+
+When an import of items with a `type`, a `name` and a `match_key` creates an item, the server MUST write it with the source `import:TYPE/NAME` and the key's value as its source id.
+
+**Reason:** a later import finds the item again by that source and source id. An import source is bound to one type (`items/source-import-type`), so the same name under another type is another source.
+
+**Tests:** `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+
+### `transfers/items-names-apart`
+
+While two imports of items name different `name`s, the server MUST keep the items of one apart from the items of the other when their keys are alike.
+
+**Reason:** two files from different places can each number their records from 1.
+
+**Tests:** `cli/items-transfer.test.ts › keeps two files that both have an ID of 1 apart under different names, and finds an item again only under its own name`.
+
+### `transfers/items-name-refused`
+
+If an import of items names a `name` that cannot be a source name, then the server MUST end the transfer as `failed` with the error code `invalid_choice` and save no item.
+
+**Tests:** `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+
+### `transfers/rerun-unchanged`
+
+If every record of the file already holds what Marfa holds, then the server MUST change nothing.
+
+**Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+
+### `transfers/rerun-counted`
+
+If every record of the file already holds what Marfa holds, then the server MUST count each record as `unchanged`.
+
+**Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+
+### `transfers/rerun-no-undo`
+
+If every record of the file already holds what Marfa holds, then the server MUST list nothing to undo.
+
+**Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+
+### `transfers/rerun-after-stop`
+
+When an import with a `match_key` runs over the file of an earlier import with the same key that stopped partway, the server MUST write the records the earlier import did not and none a second time.
+
+**Tests:** `cli/transfer-stops.test.ts › cancels the transfer at Ctrl-C after the first write, reports what was saved, and a rerun completes it with no duplicates`.
+
 ## Writing what the preview listed
+
+An import cannot prevent three things: two writers adding a row with the same key (`transfers/same-key-added`), a change to a column the import does not write (`transfers/other-column-kept`, `transfers/other-column-unlisted`), and a write a working copy queued while offline, which lands when the copy next syncs, after an import that ran in the meantime, and which the import's report does not include.
 
 ### `transfers/confirm-writes`
 
@@ -122,13 +342,13 @@ If an item changed after the preview, then the server MUST leave it as it is and
 
 When a cell of the file is blank and the import does not set `blanks` to `clear`, the server MUST keep the value the item holds.
 
-**Tests:** `compliance/transfers.test.ts › keeps a value a blank cell holds unless the import clears blanks`.
+**Tests:** `compliance/transfers.test.ts › keeps a value a blank cell holds unless the import clears blanks`, `cli/transfer-files.test.ts › leaves a value a blank cell would clear as it is, unless --blanks clear says to clear it`.
 
 ### `transfers/refused-record`
 
 If a record holds a value its target cannot take, then the server MUST list the record as refused and save the others.
 
-**Tests:** `compliance/transfers.test.ts › lists a record that cannot be written as refused and saves the rest`.
+**Tests:** `compliance/transfers.test.ts › lists a record that cannot be written as refused and saves the rest`, `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`, `› reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`, `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
 
 ### `transfers/failed-record`
 
@@ -156,17 +376,325 @@ When a start names a new table with the kinds of its columns, the server MUST cr
 
 **Tests:** `compliance/transfers.test.ts › writes into a new table with the kinds named, and undoes the row batch the report lists`.
 
+### `transfers/row-changed-since`
+
+If a row's value in a column the import writes differs from what the preview read, then the server MUST leave the row as it is.
+
+**Reason:** the person agreed to a change from the value the preview showed, not from a newer one.
+
+**Tests:** `cli/rows-transfer.test.ts › leaves a row edited after the preview as it is, and reports it as changed since the preview`.
+
+### `transfers/row-changed-listed`
+
+If a row's value in a column the import writes differs from what the preview read, then the server MUST list the record under `changed_since_preview`.
+
+**Tests:** `cli/rows-transfer.test.ts › leaves a row edited after the preview as it is, and reports it as changed since the preview`.
+
+### `transfers/other-column-kept`
+
+If a row's value in a column the import does not write is changed after the preview, then the server MUST keep the change.
+
+**Reason:** the import only claims the columns it writes.
+
+**Tests:** `cli/rows-transfer.test.ts › keeps an edit to a column the import does not write, and does not report it`.
+
+### `transfers/other-column-unlisted`
+
+If a row's value in a column the import does not write is changed after the preview, then the server MUST NOT list the record under `changed_since_preview`.
+
+**Tests:** `cli/rows-transfer.test.ts › keeps an edit to a column the import does not write, and does not report it`.
+
+### `transfers/same-key-added`
+
+If another writer adds a row with the import's key after the preview, then the server MUST add the file's row as well.
+
+**Reason:** the server holds no unique key on a column, so two rows with one key can exist.
+
+**Tests:** `cli/rows-transfer.test.ts › adds a second row for a key that another writer added after the preview`.
+
+### `transfers/tags-replace`
+
+When a file sets an item's tags and no writer has changed them since the preview, the server MUST replace the item's tags with the file's.
+
+**Tests:** `cli/items-transfer.test.ts › replaces an item's tags with the file's when nobody tagged the item since the preview`.
+
+### `transfers/tags-guarded`
+
+If another writer changes an item's tags after the preview and the file's tags for the item differ from the tags the preview read, then the server MUST leave the item as it is.
+
+**Reason:** a tag added since the preview is another writer's, which the file never saw.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
+
+### `transfers/tags-listed`
+
+If another writer changes an item's tags after the preview and the file's tags for the item differ from the tags the preview read, then the server MUST list the record under `changed_since_preview`.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
+
+### `transfers/tags-same-kept`
+
+If another writer adds a tag to an item after the preview and the file's tags for the item are the tags the preview read, then the server MUST keep the added tag.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
+
+### `transfers/tags-same-fields`
+
+If another writer adds a tag to an item after the preview and the file's tags for the item are the tags the preview read, then the server MUST write the file's other fields for the item.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
+
+### `transfers/tags-same-unlisted`
+
+If another writer adds a tag to an item after the preview and the file's tags for the item are the tags the preview read, then the server MUST NOT list the record under `changed_since_preview`.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
+
+### `transfers/key-taken`
+
+If another writer creates an item under the import's source with a key the preview found no item for, then the server MUST leave that item as it is.
+
+**Reason:** the person agreed to add an item, not to replace one that was not there to read, and two items never share a natural key.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview`.
+
+### `transfers/key-taken-listed`
+
+If another writer creates an item under the import's source with a key the preview found no item for, then the server MUST list the file's record under `changed_since_preview`.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview`.
+
+## An item's own time
+
+### `transfers/time-column`
+
+When a file for an import of items has a header `occurred_at`, or a header the import's `map` sends to `occurred_at`, the server MUST set each item's own time, `occurred_at`, from that column.
+
+**Reason:** an item's own time is not one of its properties, and a type cannot declare a field of that name (`types/field-shadows-item`), so the column is not a field of the type.
+
+**Tests:** `cli/items-transfer.test.ts › reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property`.
+
+### `transfers/time-utc`
+
+When the server sets an item's own time from a file, the server MUST store it as an RFC 3339 instant in UTC with milliseconds.
+
+**Tests:** `cli/items-transfer.test.ts › reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property`.
+
+### `transfers/time-offset`
+
+When a cell for `occurred_at` holds a date and time with an offset, the server MUST set the item's own time to that instant.
+
+**Tests:** `cli/items-transfer.test.ts › reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property`.
+
+### `transfers/time-date-alone`
+
+When a cell for `occurred_at` holds a date alone and the import names a `time_zone`, the server MUST set the item's own time to midnight of that date in the zone.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`.
+
+### `transfers/time-zoneless`
+
+When a cell for `occurred_at` holds a date and time with no offset and the import names a `time_zone`, the server MUST read it in that zone.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`.
+
+### `transfers/time-zone-missing`
+
+If a cell for `occurred_at` holds a date alone, or a date and time with no offset, and the import names no `time_zone`, then the server MUST list that record as refused.
+
+**Reason:** a time with no zone is a different instant in each place, and only the person knows which.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`.
+
+### `transfers/time-date-format`
+
+Where the import's `date_formats` names a layout for the `occurred_at` column, the server MUST read the column's cells in that layout.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
+
+### `transfers/time-unclear`
+
+If a cell for `occurred_at` is not a date or a date and time in a form the server reads, then the server MUST list that record as refused.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
+
+### `transfers/time-unclear-column`
+
+If a cell for `occurred_at` is not a date or a date and time in a form the server reads, then the server MUST name the column in the record's reasons.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
+
+### `transfers/time-workbook`
+
+When an Excel cell for `occurred_at` holds a date, the server MUST read it as that date and time in the zone the import's `time_zone` names.
+
+**Tests:** `cli/items-transfer.test.ts › reads an Excel date as the item's own time in the zone --time-zone names`.
+
+### `transfers/time-blank-kept`
+
+While an import does not set `blanks` to `clear`, the server MUST leave an item's own time as it is when the file's cell for `occurred_at` is blank.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item's own time as it is when its cell is blank, under --blanks skip and --blanks clear`.
+
+### `transfers/time-blank-clear`
+
+Where an import sets `blanks` to `clear`, the server MUST leave an item's own time as it is when the file's cell for `occurred_at` is blank.
+
+**Reason:** an item always has an own time, so a blank cell has nothing to clear (`transfers/blanks-clear` clears the rest).
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item's own time as it is when its cell is blank, under --blanks skip and --blanks clear`.
+
+### `transfers/time-same-unchanged`
+
+If the file's `occurred_at` for an item is the instant the item holds, however it is written, then the server MUST count the item as unchanged for its time.
+
+**Reason:** `+00:00` and `Z`, or a fraction of a second, name one instant, and a person who exports, edits and imports must not see every item change.
+
+**Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
+### `transfers/time-differs-changed`
+
+If the file's `occurred_at` for an item is another instant than the item holds, then the server MUST count the item as changed.
+
+**Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
+### `transfers/time-differs-written`
+
+If the file's `occurred_at` for an item is another instant than the item holds, then the server MUST write the file's instant.
+
+**Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
+### `transfers/time-stale`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is another instant than the preview read, then the server MUST leave the item's own time as the other writer set it.
+
+**Reason:** the file never overwrites a newer time.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview, and reports the item as changed since the preview when the file sets another time`.
+
+### `transfers/time-stale-listed`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is another instant than the preview read, then the server MUST list the record under `changed_since_preview`.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview, and reports the item as changed since the preview when the file sets another time`.
+
+### `transfers/time-same-kept`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is the instant the preview read, then the server MUST keep the time the other writer set.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview and still writes the file's other fields when the file leaves the time as the preview read it`.
+
+### `transfers/time-same-fields`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is the instant the preview read, then the server MUST write the file's other fields for the item.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview and still writes the file's other fields when the file leaves the time as the preview read it`.
+
+## Linking imported items
+
+An import of items names each link as `HEADER=EDGE_TYPE:TARGET` in `links`. It writes an edge of `EDGE_TYPE` from each record's item to the item its cell under `HEADER` names. `TARGET` is `TYPE`, `TYPE/FIELD` or `import:TYPE/NAME`, and the import's source is `import:TYPE/NAME` of its `type` and `name`.
+
 ### `transfers/item-links`
 
 When a start names links, the server MUST write an edge from each imported item to the item its cell names and list the added links in the report.
 
-**Tests:** `compliance/transfers-edges.test.ts › links each imported item to the item its cell names, and reports them`.
+**Tests:** `compliance/transfers-edges.test.ts › links each imported item to the item its cell names, and reports them`, `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
 
 ### `transfers/link-type-unregistered`
 
 If a start names a link to a type that is not registered, then the server MUST end the transfer as `failed` with the error code `invalid_import` and a message that names the type, and save no item.
 
 **Tests:** `compliance/transfers-edges.test.ts › fails as invalid_import and names the type`.
+
+### `transfers/link-title`
+
+Where a link names a type alone, the server MUST take a cell to name the item of that type or a type beneath it whose title equals the cell under `items/titles-fold`.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `transfers/link-field`
+
+Where a link names `TYPE/FIELD`, the server MUST take a cell to name the item of that type or a type beneath it whose `FIELD` equals the cell.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `transfers/link-source`
+
+Where a link names `import:TYPE/NAME`, the server MUST take a cell to name the item whose `source_id` under that source equals the cell.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `transfers/link-unfound`
+
+If a record's linking cell names no item, then the server MUST list the record as refused in the preview.
+
+**Reason:** an import never guesses which item was meant, and never makes one.
+
+**Tests:** `cli/items-links.test.ts › refuses a record whose cell names no item or more than one, and saves the others`.
+
+### `transfers/link-several`
+
+If a record's linking cell names more than one item, then the server MUST list the record as refused in the preview.
+
+**Tests:** `cli/items-links.test.ts › refuses a record whose cell names no item or more than one, and saves the others`.
+
+### `transfers/link-preview`
+
+When an import names links, the server MUST list under each previewed record's `links` each link the import would add, move or remove.
+
+**Tests:** `cli/items-links.test.ts › moves or replaces the links it wrote when the file names another item, and leaves an edge it did not write`.
+
+### `transfers/link-mark`
+
+When the server writes a new edge for a link, the server MUST set the edge's `import_source` property to the import's source.
+
+**Reason:** a later import tells the edges it wrote from those a person or another program wrote.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `transfers/link-replaced`
+
+When a record's linking cell names another item than an edge of the linked type that carries the import's source, the server MUST leave no edge of that type from the record's item that carries the import's source and goes to the item named before.
+
+**Tests:** `cli/items-links.test.ts › moves or replaces the links it wrote when the file names another item, and leaves an edge it did not write`.
+
+### `transfers/link-others-kept`
+
+The server MUST NOT change or remove, for a link, an edge whose `import_source` is not the import's source.
+
+**Tests:** `cli/items-links.test.ts › moves or replaces the links it wrote when the file names another item, and leaves an edge it did not write`, `› removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `transfers/link-blank`
+
+While an import does not set `blanks` to `clear`, the server MUST leave a record's links as they are when its linking cell is blank.
+
+**Tests:** `cli/items-links.test.ts › removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `transfers/link-blank-clear`
+
+Where an import sets `blanks` to `clear`, when a record's linking cell is blank, the server MUST remove the edges of the linked type from the record's item that carry the import's source.
+
+**Tests:** `cli/items-links.test.ts › removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `transfers/link-removal-changed`
+
+If an edge that an import is removing for a link changed after the preview, then the server MUST leave the edge.
+
+**Reason:** the removal was decided on what the preview read, and the change is another writer's.
+
+**Tests:** `cli/items-links.test.ts › keeps a link edited after the preview, reports it as changed since the preview and removes the others`.
+
+### `transfers/link-held`
+
+If an edge type lets an item hold one edge, and a record's item holds one that does not carry the import's source and goes to another item than the cell names, then the server MUST list the record as refused in the preview.
+
+**Tests:** `cli/items-links.test.ts › refuses to name another item where an item holds one edge and the import did not write it`.
+
+### `transfers/link-refused`
+
+If a link of a record whose item the import saved is refused, then the server MUST list the record under `links_not_written`.
+
+**Tests:** `cli/items-links.test.ts › reports a link Marfa refuses beside the saved record, exits 1 and prints the command that finishes it`.
 
 ## Canceling
 
@@ -264,13 +792,13 @@ When a caller sends `POST /transfers` with an `export`, the server MUST answer `
 
 When an export names the format `csv`, `tsv`, `json` or `jsonl`, the server MUST write the file in that format.
 
-**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`.
+**Tests:** `compliance/transfers-export.test.ts › writes the items of a type in each format and answers the file with its type and name`, `cli/rows-transfer.test.ts › writes each format and reads each back as nothing to change`, `cli/items-transfer.test.ts › writes each format and reads each back as nothing to change`.
 
 ### `transfers/export-invalid`
 
 If a start names both an `import` and an `export`, names neither, names the format `xlsx` or another format that is not listed, names more than one selection, or sets `guard_formulas` with a format that is not CSV or TSV, then the server MUST answer `400` and start no transfer.
 
-**Tests:** `compliance/transfers-export.test.ts › answers 400 to an export with no valid format, selection or guard`.
+**Tests:** `compliance/transfers-export.test.ts › answers 400 to an export with no valid format, selection or guard`, `cli/rows-transfer.test.ts › refuses --guard-formulas for JSON and JSON Lines, and writes nothing`, `cli/transfer-files.test.ts › refuses to write a workbook, whether the format or the file name asks for one, and writes nothing`.
 
 ### `transfers/export-type`
 
@@ -282,13 +810,13 @@ When an export names a type, the server MUST write the items of that type, and w
 
 When an export names a saved view, the server MUST write the items of the view in the view's order.
 
-**Tests:** `compliance/transfers-export.test.ts › writes the items a filter matches, and a saved view's items in the view's order`.
+**Tests:** `compliance/transfers-export.test.ts › writes the items a filter matches, and a saved view's items in the view's order`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`.
 
 ### `transfers/export-view-types`
 
 If the items of a saved view are of more than one type and the export names no type, then the server MUST end the export as `failed` with the error code `invalid_export` naming the types, and keep no file.
 
-**Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`.
+**Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
 ### `transfers/export-no-type`
 
@@ -322,13 +850,13 @@ When an export names an item and one of its tables, the server MUST write the ro
 
 When an export selects items by type or filter, the server MUST write archived items.
 
-**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`, `cli/items-transfer.test.ts › writes archived items with the active ones and leaves out items in the bin`.
 
 ### `transfers/export-bin-left-out`
 
 When an export selects items by type or filter, the server MUST leave out items in the bin.
 
-**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+**Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`, `cli/items-transfer.test.ts › writes archived items with the active ones and leaves out items in the bin`.
 
 ### `transfers/export-bin-counted`
 
@@ -362,13 +890,13 @@ When an export names a type, or an item and a table, and nothing is selected, th
 
 When an export of CSV or TSV sets `guard_formulas`, the server MUST write a leading apostrophe before each cell that a spreadsheet may run as a formula, and count those cells in the report as `guarded_cells`.
 
-**Tests:** `compliance/transfers-export.test.ts › guards cells that start as formulas when asked and counts them, and writes them as they are when not`.
+**Tests:** `compliance/transfers-export.test.ts › guards cells that start as formulas when asked and counts them, and writes them as they are when not`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
 
 ### `transfers/export-formula-counted`
 
 When an export holds cells that a spreadsheet may run as formulas, the server MUST count them in the report as `formula_cells`, whether or not it guards them.
 
-**Tests:** `compliance/transfers-export.test.ts › guards cells that start as formulas when asked and counts them, and writes them as they are when not`.
+**Tests:** `compliance/transfers-export.test.ts › guards cells that start as formulas when asked and counts them, and writes them as they are when not`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
 
 ### `transfers/export-report`
 
@@ -388,7 +916,49 @@ When a file an export wrote is imported again to the same target, the server MUS
 
 **Reason:** a person can export, edit in a spreadsheet and import without every record showing as changed.
 
-**Tests:** `compliance/transfers-export.test.ts › reads back as nothing to change, for values with commas, quotes, line breaks and a leading equals sign`.
+**Tests:** `compliance/transfers-export.test.ts › reads back as nothing to change, for values with commas, quotes, line breaks and a leading equals sign`, `cli/rows-transfer.test.ts › writes each format and reads each back as nothing to change`, `cli/items-transfer.test.ts › writes each format and reads each back as nothing to change`.
+
+### `transfers/export-columns`
+
+When the server exports rows or items as CSV, the server MUST write the id first, then the columns or fields in their declared order, and for items the tags and then `occurred_at`.
+
+**Tests:** `cli/rows-transfer.test.ts › writes to standard output when no file is named, and the report to standard error`, `cli/items-transfer.test.ts › exports the items of a type to standard output, and the same to a file`.
+
+### `transfers/export-time`
+
+When the server exports items in any format, the server MUST write each item's own time, `occurred_at`, as an RFC 3339 instant in UTC.
+
+**Reason:** an import reads the column back as the same instant, so an exported file imports as unchanged (`transfers/time-same-unchanged`).
+
+**Tests:** `cli/items-transfer.test.ts › writes each format and reads each back as nothing to change`, `› exports the items of a type to standard output, and the same to a file`.
+
+### `transfers/export-filter`
+
+When an export names a filter and no type, and the items the filter matches are all of one type, the server MUST write those items.
+
+**Tests:** `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+
+### `transfers/export-filter-types`
+
+If an export names a filter and no type, and the items the filter matches are of more than one type, then the server MUST end the export as `failed` with the error code `invalid_export` naming the types, and keep no file.
+
+**Reason:** a file holds one type's fields, so a mixed selection has no single set of columns.
+
+**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+
+### `transfers/export-view-archived`
+
+When an export names a saved view, the server MUST write an archived item that the view lists.
+
+**Tests:** `cli/items-transfer.test.ts › writes the archived items a view lists and leaves out the states its saved query does not list`.
+
+### `transfers/export-view-states`
+
+When an export names a saved view, the server MUST NOT write an item whose state the view's saved query leaves out.
+
+**Reason:** the saved query decides which states a view lists, so the export adds none.
+
+**Tests:** `cli/items-transfer.test.ts › writes the archived items a view lists and leaves out the states its saved query does not list`.
 
 ### `transfers/file-served`
 
