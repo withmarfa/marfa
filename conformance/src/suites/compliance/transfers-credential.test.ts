@@ -581,29 +581,30 @@ describe("a transfer whose refresh chain ends", () => {
   it("writes nothing when an earlier token of its chain starts it after a refresh to read only, once the read-only token expires and is removed", async ({
     signal,
   }) => {
+    // Held at claim, before the runner checks any token of the chain, so only what the start stored binds it.
     // The witness: with no refresh, the same token, expiry and removal leave the import writing.
     const kept = await approved();
     const written = name("earlier-kept");
-    await server.setFault(HOLD.betweenWrites);
+    await server.setFault(HOLD.claimed);
     const witness = await start(asToken(kept.accessToken), writing(written));
-    await server.waitForHold(HOLD.betweenWrites, signal);
+    await server.waitForHold(HOLD.claimed, signal);
     await expiredAndRemoved(signal);
-    await server.clearFault(HOLD.betweenWrites);
+    await server.clearFault(HOLD.claimed);
     const done = await waitEnded(witness.id, signal);
     expect(done.progress.created).toBe(ROWS);
 
     const held = await approved();
     const readOnly = await refreshed(held, `${book}:read`);
     const as = name("earlier-narrowed");
-    await server.setFault(HOLD.betweenWrites);
+    await server.setFault(HOLD.claimed);
     const made = await start(asToken(held.accessToken), writing(as));
-    await server.waitForHold(HOLD.betweenWrites, signal);
+    await server.waitForHold(HOLD.claimed, signal);
     await expiredAndRemoved(signal);
     // Both tokens have expired, so only what the start stored still binds the import.
     expect(
       (await asToken(readOnly.accessToken).getTransfer(made.id)).status,
     ).toBe(401);
-    await server.clearFault(HOLD.betweenWrites);
+    await server.clearFault(HOLD.claimed);
     const ended = await waitEnded(made.id, signal);
     expect(ended.progress.created).toBe(0);
     expect(ended.progress.failed).toBe(ROWS);
