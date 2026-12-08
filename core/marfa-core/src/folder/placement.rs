@@ -28,6 +28,9 @@ pub(super) type Withheld = BTreeMap<String, Held>;
 pub(super) struct Held {
     path: String,
     at: Option<(String, i64)>,
+    // folder-files/placement-refusal-cleared: the path the placement named when its move was refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
 }
 
 const KEY_REREAD: Duration = Duration::from_secs(60);
@@ -62,6 +65,21 @@ struct Refused {
 }
 
 pub(super) type Rank = (bool, bool, bool, i64, String, String);
+
+enum CopyAsked {
+    Placed { copy: String, path: String },
+    Moved { copy: String, path: String },
+}
+
+fn asked_path(payload: &str) -> Option<String> {
+    serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|body| {
+            body.pointer("/properties/path")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+}
 
 impl Folder {
     pub(super) fn placement(&self, item_id: &str) -> Result<Option<Edge>> {
@@ -180,6 +198,60 @@ impl Folder {
     }
 
     pub(super) fn withheld(&self) -> Result<Withheld> {
+        let mut withheld = self.refused_placements()?;
+        self.hold_unsettled_copies(&mut withheld)?;
+        Ok(withheld)
+    }
+
+    // folder-files/unproven-copy-placed-unread
+    fn hold_unsettled_copies(&self, withheld: &mut Withheld) -> Result<()> {
+        let asked = store::read_writes(
+            &*self.core.conn()?,
+            "WHERE kind = ?1 AND to_id = ?2 AND (verdict IS NULL OR verdict IN (?3, ?4, ?5))",
+            [
+                WriteKind::CreateEdge.as_str(),
+                self.folder.as_str(),
+                Verdict::Blocked.as_str(),
+                Verdict::Dead.as_str(),
+                Verdict::Refused.as_str(),
+            ],
+        )?;
+        for row in asked {
+            let Some(copy) = row.item_id.as_deref() else {
+                continue;
+            };
+            if withheld.contains_key(copy)
+                || row.verdict == Some(Verdict::Refused) && !gives_way(&row)
+                || !self.places_by(&row)?
+            {
+                continue;
+            }
+            let Some(bound) = state::bound_to_item(&*self.core.conn()?, copy)? else {
+                continue;
+            };
+            if bound.bases.copy_of.is_none() || bound.held.is_some() {
+                continue;
+            }
+            if self
+                .placement(copy)?
+                .as_ref()
+                .and_then(path_of)
+                .is_some_and(|path| !marfa_rules::names::same(path, &bound.path))
+            {
+                withheld.insert(
+                    copy.to_string(),
+                    Held {
+                        path: bound.path,
+                        at: None,
+                        from: None,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn refused_placements(&self) -> Result<Withheld> {
         let Some(mut refused) = self.refused()? else {
             return Ok(Withheld::new());
         };
@@ -187,8 +259,7 @@ impl Folder {
         let mut kept = Withheld::new();
         let mut moved_on = Vec::new();
         for (item, held) in std::mem::take(&mut refused.placements) {
-            if store::item_held(&*self.core.conn()?, &item)? && self.placement_at(&item)? == held.at
-            {
+            if store::item_held(&*self.core.conn()?, &item)? && self.unmoved(&item, &held)? {
                 kept.insert(item, held);
             } else {
                 moved_on.push(item);
@@ -216,16 +287,22 @@ impl Folder {
         )?))
     }
 
-    fn placement_at(&self, item_id: &str) -> Result<Option<(String, i64)>> {
-        Ok(self
+    fn unmoved(&self, item_id: &str, held: &Held) -> Result<bool> {
+        let current = self
             .core
             .edges_from(item_id)?
             .into_iter()
             .filter(|edge| {
                 edge.edge_type == PLACEMENT_EDGE && edge.to_id == self.folder && edge.version > 0
             })
-            .min_by_key(rank_of)
-            .map(|edge| (edge.id, edge.version)))
+            .min_by_key(rank_of);
+        let at = current.as_ref().map(|edge| (edge.id.clone(), edge.version));
+        Ok(at == held.at
+            || matches!(
+                (&current, &held.at, &held.from),
+                (Some(edge), Some((id, _)), Some(from))
+                    if edge.id == *id && path_of(edge) == Some(from.as_str())
+            ))
     }
 
     fn keep_refused(&self, refused: &Refused) -> Result<()> {
@@ -319,16 +396,16 @@ impl Folder {
         &self,
         report: &mut DrainReport,
         watched: bool,
-    ) -> Result<(usize, HashSet<String>)> {
+    ) -> Result<(usize, HashSet<String>, bool)> {
         self.remember_refusals(report)?;
         if report.unavailable.is_some() || report.stopped.is_some() {
-            return Ok((0, HashSet::new()));
+            return Ok((0, HashSet::new(), false));
         }
-        let (gave_way, withdrawn) = self.give_way(watched)?;
+        let (gave_way, withdrawn, moved) = self.give_way(watched)?;
         report
             .verdicts
             .retain(|verdict| !withdrawn.contains(&verdict.id));
-        Ok((gave_way, withdrawn))
+        Ok((gave_way, withdrawn, moved))
     }
 
     pub(super) fn remember_refusals(&self, report: &DrainReport) -> Result<()> {
@@ -348,20 +425,23 @@ impl Folder {
                 && row.answer.is_some()
                 && let Some(item) = row.item_id.clone()
             {
-                let payload = store::payload_of(&*self.core.conn()?, &row.id)?;
-                let path = serde_json::from_str::<Value>(&payload)
-                    .ok()
-                    .and_then(|body| {
-                        body.pointer("/properties/path")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
+                let path = asked_path(&store::payload_of(&*self.core.conn()?, &row.id)?)
                     .unwrap_or_default();
                 let at = match row.kind {
                     WriteKind::UpdateEdge => row.edge_id.clone().zip(row.base_version),
                     _ => None,
                 };
-                refused.push((item, Held { path, at }));
+                let from = match &at {
+                    Some((id, _)) => self
+                        .core
+                        .edges_from(&item)?
+                        .into_iter()
+                        .find(|edge| edge.id == *id)
+                        .and_then(|edge| path_of(&edge).map(str::to_string))
+                        .filter(|from| *from != path),
+                    None => None,
+                };
+                refused.push((item, Held { path, at, from }));
             }
         }
         if !refused.is_empty() {
@@ -370,7 +450,7 @@ impl Folder {
         Ok(())
     }
 
-    fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>)> {
+    fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>, bool)> {
         let queue = give_way_candidates(&*self.core.conn()?)?;
         let mut latest: Vec<QueuedWrite> = Vec::new();
         for row in queue {
@@ -389,14 +469,19 @@ impl Folder {
         unread.retain(|_, at| crate::clock::now().saturating_duration_since(*at) < GIVE_WAY_REREAD);
         let mut gave_way = 0;
         let mut withdrawn = HashSet::new();
+        let mut moved = false;
         for row in latest {
             if watched && unread.contains_key(&row.id) {
                 continue;
             }
+            let asked = self.copy_asked(&row)?;
             match self.take_servers_placement(&row) {
                 Ok(Some(left)) => {
                     gave_way += 1;
                     withdrawn.extend(left);
+                    if let Some(asked) = asked {
+                        moved |= self.place_copy_at_its_file(asked)?;
+                    }
                 }
                 Ok(None) => {}
                 Err(error) if !goes_on(&error) => return Err(error),
@@ -410,7 +495,65 @@ impl Folder {
                 }
             }
         }
-        Ok((gave_way, withdrawn))
+        Ok((gave_way, withdrawn, moved))
+    }
+
+    // Read before giving way withdraws the write and its payload.
+    fn copy_asked(&self, row: &QueuedWrite) -> Result<Option<CopyAsked>> {
+        let Some(copy) = row.item_id.clone() else {
+            return Ok(None);
+        };
+        let Some(bound) = state::bound_to_item(&*self.core.conn()?, &copy)? else {
+            return Ok(None);
+        };
+        if bound.bases.copy_of.is_none() || bound.held.is_some() {
+            return Ok(None);
+        }
+        Ok(match row.kind {
+            WriteKind::CreateEdge => Some(CopyAsked::Placed {
+                copy,
+                path: bound.path,
+            }),
+            WriteKind::UpdateEdge
+                if asked_path(&store::payload_of(&*self.core.conn()?, &row.id)?)
+                    .is_some_and(|asked| marfa_rules::names::same(&asked, &bound.path)) =>
+            {
+                Some(CopyAsked::Moved {
+                    copy,
+                    path: bound.path,
+                })
+            }
+            _ => None,
+        })
+    }
+
+    fn place_copy_at_its_file(&self, asked: CopyAsked) -> Result<bool> {
+        match asked {
+            // folder-files/unproven-copy-placed
+            CopyAsked::Placed { copy, path } => self.place(&copy, &path, &self.withheld()?),
+            // folder-files/unproven-copy-placed-newer
+            CopyAsked::Moved { copy, path } => {
+                let Some(current) = self.placement(&copy)? else {
+                    return Ok(false);
+                };
+                let from = path_of(&current).map(str::to_string);
+                if from
+                    .as_deref()
+                    .is_none_or(|from| marfa_rules::names::same(from, &path))
+                {
+                    return Ok(false);
+                }
+                self.remember_refused(vec![(
+                    copy,
+                    Held {
+                        path,
+                        at: Some((current.id, current.version)),
+                        from,
+                    },
+                )])?;
+                Ok(false)
+            }
+        }
     }
 
     fn places_by(&self, row: &QueuedWrite) -> Result<bool> {
@@ -521,6 +664,7 @@ impl Folder {
             Held {
                 path: path.to_string(),
                 at: None,
+                from: None,
             },
         )])
     }
@@ -534,7 +678,13 @@ impl Folder {
                 placements: Withheld::new(),
             },
         };
-        record.placements.extend(placements);
+        for (item, held) in placements {
+            // A refused write that names no path, such as a form, keeps the refused move before it.
+            if held.path.is_empty() && record.placements.contains_key(&item) {
+                continue;
+            }
+            record.placements.insert(item, held);
+        }
         self.keep_refused(&record)
     }
 }

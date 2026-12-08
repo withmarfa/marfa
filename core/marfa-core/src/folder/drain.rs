@@ -297,11 +297,24 @@ impl Folder {
         }
         let settled = (|| {
             self.make_edges_gone_before_their_move()?;
-            let gave_way = self.settle_placements(&mut report, watched)?;
+            let (mut gave_way, mut withdrawn, moved) =
+                self.settle_placements(&mut report, watched)?;
+            // Sent before the pull, which would write the copy at the placement it took from its original.
+            if moved {
+                if let Err(error) = self.drain_remaking(&one, &mut report) {
+                    self.remember_refusals(&report)?;
+                    self.settle_generations()?;
+                    self.hold_refused()?;
+                    return Err(error);
+                }
+                let (more, left, _) = self.settle_placements(&mut report, watched)?;
+                gave_way += more;
+                withdrawn.extend(left);
+            }
             self.keep_wait(&report)?;
             self.settle_generations()?;
             self.hold_refused()?;
-            Ok(gave_way)
+            Ok((gave_way, withdrawn))
         })();
         let drained = |report, (gave_way, withdrawn)| Drained {
             report,
