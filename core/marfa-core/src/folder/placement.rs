@@ -1563,6 +1563,77 @@ mod tests {
     }
 
     #[test]
+    fn a_due_copy_given_way_with_a_form_write_behind_its_move_keeps_its_file_at_the_newer_version() {
+        for due in [false, true] {
+            let server = crate::scripted::Scripted::start();
+            server.on(
+                "/items/note/edges",
+                vec![placements_listed(2, "First/Plan.md")],
+            );
+            let (_dir, folder) = moved_and_refused_as_stale(server.url());
+            {
+                let conn = folder.core.conn().unwrap();
+                let mut bound = bound_file("Second/Plan.md");
+                bound.bases = super::super::bases::Bases::fresh();
+                bound.bases.copy_of = Some("original".into());
+                bound.bases.placement_due = due;
+                state::bind(&conn, &bound).unwrap();
+                // The refusal record holds only while the folder's settings item is the version it names.
+                let settings = store::testing::note("folder", "Folder", "", "2026-01-01T00:00:00Z");
+                store::put_server_item(&conn, &settings, None, &Catalog::empty()).unwrap();
+            }
+            folder
+                .core
+                .update_edge(
+                    "placed",
+                    &EdgeEdit {
+                        properties: json!({ "form": { "keys": [] } })
+                            .as_object()
+                            .unwrap()
+                            .clone(),
+                        base_version: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            store::block_unanswered(
+                &folder.core.conn().unwrap(),
+                BlockedReason::ConflictUnresolved,
+            )
+            .unwrap();
+            assert_eq!(reported(&folder).len(), 2, "the form write is queued");
+            let mut report = drained(reported(&folder));
+            assert_eq!(folder.settle_placements(&mut report, false).unwrap().0, 1);
+            assert!(
+                store::queued_writes(&folder.core.conn().unwrap())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(held_path(&folder).as_deref(), Some("First/Plan.md"));
+            let held = folder.withheld().unwrap().remove("note");
+            let bound = state::bound_to_item(&folder.core.conn().unwrap(), "note")
+                .unwrap()
+                .unwrap();
+            assert!(!bound.bases.placement_due);
+            if due {
+                let held = held.expect("a refusal that keeps the file");
+                assert!(held.refused());
+                assert_eq!(
+                    (held.path.as_str(), held.at, held.from.as_deref()),
+                    (
+                        "Second/Plan.md",
+                        Some(("placed".to_string(), 2)),
+                        Some("First/Plan.md")
+                    )
+                );
+            } else {
+                // The witness: an item whose placement is not due follows the server's placement.
+                assert_eq!(held, None);
+            }
+        }
+    }
+
+    #[test]
     fn a_placement_ends_only_with_the_last_file_bound_to_its_item() {
         let (_dir, folder) = moved_and_refused_as_stale("http://127.0.0.1:1".into());
         {
