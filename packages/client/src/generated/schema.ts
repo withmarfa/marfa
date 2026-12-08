@@ -10876,7 +10876,7 @@ export interface components {
             /** @description The plugin's name. */
             plugin: string;
             /**
-             * @description Where the latest sign-in stands: `none` if none was started, or if Marfa stored a refresh token and that setting now holds no value it can read, `pending` while it waits for the owner's browser, `signed_in` once Marfa stored the refresh token and that setting still holds a value, `failed` once it ended any other way, and `expired` once ten minutes passed.
+             * @description Where the latest sign-in stands: `none` if none started or no refresh token can be read, `pending` while it waits for the owner's browser, `signed_in` while that token is readable, `failed` if it ended otherwise, and `expired` after ten minutes.
              * @enum {string}
              */
             status: "none" | "pending" | "signed_in" | "failed" | "expired";
