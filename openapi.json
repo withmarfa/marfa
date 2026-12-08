@@ -19464,8 +19464,8 @@
           "blob": {
             "type": "string",
             "description": "The hash of the file, as `POST /blobs` returned it. Send this or `content`, not both.",
-            "example": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "pattern": "^[0-9a-f]{64}$"
+            "example": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "content": {
             "type": "string",
@@ -19572,14 +19572,14 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "The date layout of a header, as header and layout, such as `%d/%m/%Y`. Settles a header the preview lists in `column_hints`.",
+            "description": "The date layout of a header, as header and layout, such as `DD/MM/YYYY`. Settles a header the preview lists in `column_hints`.",
             "example": {
-              "Closed": "%d/%m/%Y"
+              "Closed": "DD/MM/YYYY"
             }
           },
           "time_zone": {
             "type": "string",
-            "description": "The time zone for dates and times without one, as an IANA name. Defaults to UTC.",
+            "description": "The time zone for dates and times with no zone or offset, as an IANA name. With none named, Marfa refuses a record whose date or time has no zone or offset.",
             "example": "Europe/London"
           },
           "links": {
@@ -30677,7 +30677,7 @@
               },
               "example": {
                 "import": {
-                  "blob": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "blob": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                   "format": "csv",
                   "type": "acme.deal",
                   "name": "deals-2026"
@@ -31300,27 +31300,6 @@
               }
             }
           },
-          "403": {
-            "description": "- `forbidden`: another credential queued the job, and yours lacks `instance.read`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
           "412": {
             "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
             "content": {
@@ -31566,27 +31545,6 @@
                       "$ref": "#/components/schemas/TransferFileNotFoundRefusal"
                     }
                   ]
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
-          "403": {
-            "description": "- `forbidden`: another credential queued the job, and yours lacks `instance.read`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
                 }
               }
             },
@@ -31919,27 +31877,6 @@
               }
             }
           },
-          "403": {
-            "description": "- `forbidden`: another credential queued the job, and yours lacks `instance.maintain`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
           "412": {
             "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
             "content": {
@@ -32248,27 +32185,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnauthorizedRefusal"
-                }
-              }
-            },
-            "headers": {
-              "X-Marfa-Contract": {
-                "$ref": "#/components/headers/X-Marfa-Contract"
-              },
-              "X-Request-ID": {
-                "$ref": "#/components/headers/X-Request-ID"
-              },
-              "X-Error-Code": {
-                "$ref": "#/components/headers/X-Error-Code"
-              }
-            }
-          },
-          "403": {
-            "description": "`forbidden`: your credential is not the one that created the transfer.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
                 }
               }
             },

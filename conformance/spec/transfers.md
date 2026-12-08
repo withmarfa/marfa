@@ -350,6 +350,20 @@ If a record holds a value its target cannot take, then the server MUST list the 
 
 **Tests:** `compliance/transfers.test.ts › lists a record that cannot be written as refused and saves the rest`, `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`, `› reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`, `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
 
+### `transfers/all-refused-completed`
+
+If a confirmed import's records are all refused, then the server MUST end the transfer as `completed` with no `error`.
+
+**Reason:** `failed` means the transfer itself stopped, and always carries an error code. A refused record is an outcome of a transfer that ran to its end, so a client that wants to know nothing was saved reads the report.
+
+**Tests:** `compliance/transfers.test.ts › ends an import whose every record is refused as completed with the records listed as refused`.
+
+### `transfers/all-refused-listed`
+
+If a confirmed import's records are all refused, then the server MUST list every record in the report's `refused`, which is a list.
+
+**Tests:** `compliance/transfers.test.ts › ends an import whose every record is refused as completed with the records listed as refused`.
+
 ### `transfers/failed-record`
 
 If a write answers with a server failure, then the server MUST list the records it carried as failed and write the records that follow.

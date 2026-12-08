@@ -12135,7 +12135,7 @@ export interface components {
         TransferImport: {
             /**
              * @description The hash of the file, as `POST /blobs` returned it. Send this or `content`, not both.
-             * @example e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+             * @example sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
              */
             blob?: string;
             /**
@@ -12226,16 +12226,16 @@ export interface components {
              */
             blanks: "keep" | "clear";
             /**
-             * @description The date layout of a header, as header and layout, such as `%d/%m/%Y`. Settles a header the preview lists in `column_hints`.
+             * @description The date layout of a header, as header and layout, such as `DD/MM/YYYY`. Settles a header the preview lists in `column_hints`.
              * @example {
-             *       "Closed": "%d/%m/%Y"
+             *       "Closed": "DD/MM/YYYY"
              *     }
              */
             date_formats?: {
                 [key: string]: string;
             };
             /**
-             * @description The time zone for dates and times without one, as an IANA name. Defaults to UTC.
+             * @description The time zone for dates and times with no zone or offset, as an IANA name. With none named, Marfa refuses a record whose date or time has no zone or offset.
              * @example Europe/London
              */
             time_zone?: string;
@@ -18358,7 +18358,7 @@ export interface operations {
                 /**
                  * @example {
                  *       "import": {
-                 *         "blob": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                 *         "blob": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                  *         "format": "csv",
                  *         "type": "acme.deal",
                  *         "name": "deals-2026"
@@ -18784,18 +18784,6 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description - `forbidden`: another credential queued the job, and yours lacks `instance.read`. */
-            403: {
-                headers: {
-                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Error-Code": components["headers"]["X-Error-Code"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
-                };
-            };
             /** @description `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours. */
             404: {
                 headers: {
@@ -18924,18 +18912,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
-                };
-            };
-            /** @description - `forbidden`: another credential queued the job, and yours lacks `instance.read`. */
-            403: {
-                headers: {
-                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Error-Code": components["headers"]["X-Error-Code"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
             /**
@@ -19131,18 +19107,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
-                };
-            };
-            /** @description - `forbidden`: another credential queued the job, and yours lacks `instance.maintain`. */
-            403: {
-                headers: {
-                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Error-Code": components["headers"]["X-Error-Code"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
             /** @description `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours. */
@@ -19396,18 +19360,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
-                };
-            };
-            /** @description `forbidden`: your credential is not the one that created the transfer. */
-            403: {
-                headers: {
-                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
-                    "X-Request-ID": components["headers"]["X-Request-ID"];
-                    "X-Error-Code": components["headers"]["X-Error-Code"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
             /** @description `transfer_not_found`: no transfer has this ID, or another credential started it and yours lacks `instance.maintain`. */

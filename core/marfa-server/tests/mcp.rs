@@ -1514,6 +1514,8 @@ async fn the_schema_endpoint_offers_each_tool_only_to_a_credential_that_may_use_
         "marfa_find",
         "marfa_get",
         "marfa_read_rows",
+        "marfa_export",
+        "marfa_transfer",
     ];
     let reader = instance
         .key(json!({ "type_permissions": { "core.note": "read" } }))
@@ -2536,8 +2538,11 @@ async fn no_tool_offers_a_withheld_owner_task() {
             if name.contains("restore") {
                 assert_eq!(name, "marfa_restore_backup", "{path} offers {name}");
             }
+            // A spreadsheet export is a tool; exporting the instance is not.
+            if name.contains("export") {
+                assert_eq!(name, "marfa_export", "{path} offers {name}");
+            }
             for banned in [
-                "export",
                 "archive",
                 "upload",
                 "claim",

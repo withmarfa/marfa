@@ -124,7 +124,7 @@ fn place_of(sent: &Map<String, Value>) -> Result<Place> {
     })
 }
 
-fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
+pub(crate) fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     let mut allowed = IMPORT_FIELDS.to_vec();
     allowed.extend(MORE_FIELDS);
     let sent = only_declared(sent.clone(), &allowed)?;
@@ -178,7 +178,7 @@ fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     })
 }
 
-fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
+pub(crate) fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
     let sent = only_declared(sent.clone(), &EXPORT_FIELDS)?;
     let format = required(&sent, "format")?;
     if !["csv", "tsv", "json", "jsonl"].contains(&format.as_str()) {

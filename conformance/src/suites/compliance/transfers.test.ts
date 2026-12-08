@@ -306,6 +306,23 @@ describe("a transfer of a spreadsheet's items", () => {
     expect(ended.report?.complete).toBe(false);
     expect(await itemsOf(client, book, sourceOf(book, as))).toHaveLength(2);
   });
+
+  it("ends an import whose every record is refused as completed with the records listed as refused", async ({
+    signal,
+  }) => {
+    const as = name("all-refused");
+    const made = await start(client, {
+      ...items(as),
+      content: "ID,Title,Year\n1,Dune,soon\n2,Emma,not a year\n",
+      format: "csv",
+      confirm: true,
+    });
+    const ended = await settled(client, made.id, ["completed"], signal);
+    expect(ended.error).toBeUndefined();
+    expect(ended.report).toMatchObject({ created: 0, complete: false });
+    expect(ended.report?.refused).toHaveLength(2);
+    expect(await itemsOf(client, book, sourceOf(book, as))).toHaveLength(0);
+  });
 });
 
 describe("a transfer of a spreadsheet's rows", () => {

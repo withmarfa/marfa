@@ -11,6 +11,7 @@ import type { paths } from "./generated/schema.js";
 
 export type { components, operations, paths } from "./generated/schema.js";
 export { CONTRACT_VERSION };
+export * from "./transfers.js";
 
 /** The header that carries the contract version, on every request but `/` and `/health` and on every answer. */
 export const CONTRACT_HEADER = "X-Marfa-Contract";

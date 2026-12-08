@@ -28,6 +28,7 @@ mod settings;
 mod sign_ins;
 mod sources;
 mod step_up;
+mod transfers;
 mod trash;
 mod types;
 mod update;
@@ -69,7 +70,7 @@ impl Group {
                 "Marfa is the person's own data store. Call marfa_overview first. Find and read with marfa_find and marfa_get, save with marfa_create (text, or a file by web address), change with marfa_update and delete with marfa_delete. Read table rows with marfa_read_rows and change them with marfa_write_rows. Read an item before changing it and send the version you read. marfa_delete only previews first: show the person what would go and ask before you confirm. To point the person at an item, give its web_url."
             }
             Group::Schema => {
-                "Marfa is the person's own data store. Call marfa_overview first. Here you also shape it: marfa_save_type and marfa_save_view define types and views, marfa_bulk_save writes many items, marfa_move_items moves items to another type, and marfa_sources and marfa_name_source list and name sources. Ask marfa_search_docs how Marfa works. marfa_delete and marfa_move_items only preview first: show the person what would change and ask before you confirm. To point the person at an item, give its web_url."
+                "Marfa is the person's own data store. Call marfa_overview first. Here you also shape it: marfa_save_type and marfa_save_view define types and views, marfa_bulk_save writes many items, marfa_move_items moves items, marfa_import and marfa_export move spreadsheets, and marfa_sources lists sources. Ask marfa_search_docs how Marfa works. marfa_delete, marfa_move_items and marfa_import only preview first: show the person and ask before you confirm. To point the person at an item, give its web_url."
             }
             Group::Admin => {
                 "Marfa is the person's own data store, and here you run it. Call marfa_health first. Tools that remove, end, replace, restore or restart something preview first, such as marfa_purge, marfa_restore_backup and marfa_update_server: show the person exactly what would happen, and confirm only once they agree. A change refused for want of a recent sign-in needs the person to sign in to this app's connection again (re-authenticate it, not only reconnect). To point the person at an item, give its web_url."
@@ -119,6 +120,9 @@ fn definitions() -> Vec<(Home, Definition)> {
         (Home::Schema, views::definition()),
         (Home::Schema, bulk::definition()),
         (Home::Schema, moving::definition()),
+        (Home::Schema, transfers::import_definition()),
+        (Home::Schema, transfers::transfer_definition()),
+        (Home::Schema, transfers::export_definition()),
         (Home::Schema, docs::definition()),
         (Home::Schema, sources::list_definition()),
         (Home::Schema, sources::name_definition()),
@@ -176,6 +180,9 @@ fn works_on_items(name: &str) -> bool {
             | delete::NAME
             | bulk::NAME
             | moving::NAME
+            | transfers::IMPORT_NAME
+            | transfers::TRANSFER_NAME
+            | transfers::EXPORT_NAME
     )
 }
 
@@ -193,7 +200,9 @@ fn offered(caller: &Caller, home: Home, name: &str) -> bool {
         | rows::WRITE_NAME
         | delete::NAME
         | bulk::NAME
-        | moving::NAME => caller.writes_a_type(),
+        | moving::NAME
+        | transfers::IMPORT_NAME => caller.writes_a_type(),
+        transfers::TRANSFER_NAME | transfers::EXPORT_NAME => caller.reaches_a_type(),
         types::NAME => caller.may_save_types(),
         views::NAME => caller.writes_views(),
         docs::NAME | sources::LIST_NAME | sources::NAME_NAME => true,
@@ -300,6 +309,9 @@ async fn run(
         delete::NAME => delete::run(app, caller, arguments).await,
         bulk::NAME => bulk::run(app, caller, arguments, exact).await,
         moving::NAME => moving::run(app, caller, arguments, exact).await,
+        transfers::IMPORT_NAME => transfers::import(app, caller, arguments).await,
+        transfers::TRANSFER_NAME => transfers::transfer(app, caller, arguments).await,
+        transfers::EXPORT_NAME => transfers::export(app, caller, arguments).await,
         types::NAME => types::run(app, caller, arguments).await,
         views::NAME => views::run(app, caller, arguments).await,
         docs::NAME => docs::run(arguments),

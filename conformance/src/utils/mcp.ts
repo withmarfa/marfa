@@ -104,13 +104,18 @@ export const READ_TOOLS = [
 
 export const SCHEMA_TOOLS = [
   "marfa_bulk_save",
+  "marfa_export",
+  "marfa_import",
   "marfa_move_items",
   "marfa_name_source",
   "marfa_save_type",
   "marfa_save_view",
   "marfa_search_docs",
   "marfa_sources",
+  "marfa_transfer",
 ];
+
+export const TRANSFER_READ_TOOLS = ["marfa_export", "marfa_transfer"];
 
 export const EVERY_CREDENTIAL_SCHEMA_TOOLS = [
   "marfa_name_source",

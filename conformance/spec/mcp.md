@@ -2,7 +2,7 @@
 
 The MCP endpoint, `/mcp`, serves Marfa's tools to an agent over Streamable HTTP. A request carries an API key or an app's access token as a Bearer credential, and every tool call is a call to the API with that credential. The tools are `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_rows`, `marfa_create`, `marfa_update`, `marfa_write_rows` and `marfa_delete`.
 
-Two more endpoints serve the same tools and a group of their own. `/mcp/schema` adds `marfa_save_type`, `marfa_save_view`, `marfa_move_items`, `marfa_bulk_save`, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, for shaping what the instance holds. `/mcp/admin` adds `marfa_health`, `marfa_audit`, the key and webhook tools, and the owner's tasks that `mcp/tools-for-admin` names, for running it. Unless a statement names an endpoint, it holds at all three.
+Two more endpoints serve the same tools and a group of their own. `/mcp/schema` adds `marfa_save_type`, `marfa_save_view`, `marfa_move_items`, `marfa_bulk_save`, `marfa_import`, `marfa_export`, `marfa_transfer`, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, for shaping what the instance holds. `/mcp/admin` adds `marfa_health`, `marfa_audit`, the key and webhook tools, and the owner's tasks that `mcp/tools-for-admin` names, for running it. Unless a statement names an endpoint, it holds at all three.
 
 ## An item's addresses
 
@@ -82,7 +82,7 @@ While a credential's type map grants no type, the server MUST NOT declare the `t
 
 ### `mcp/tools-for-schema`
 
-When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mcp` lists it, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, with `marfa_save_type` while it may register types or holds `schema.write`, `marfa_save_view` while its type map grants `write` on `system.view`, and `marfa_move_items` and `marfa_bulk_save` while its type map grants `write` on at least one type.
+When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mcp` lists it, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, with `marfa_save_type` while it may register types or holds `schema.write`, `marfa_save_view` while its type map grants `write` on `system.view`, `marfa_move_items`, `marfa_bulk_save` and `marfa_import` while its type map grants `write` on at least one type, and `marfa_export` and `marfa_transfer` while its type map grants `read` or `write` on at least one type.
 
 **Reason:** a tool the credential can never use costs the agent's context and invites calls that fail.
 
@@ -154,7 +154,7 @@ If the rows of a page that `marfa_trash` or `marfa_connectors` answers do not al
 
 The server MUST NOT list at any MCP endpoint a tool that claims the instance, recovers a lost password, chooses or changes the owner's password, adds a passkey, exports the instance or restores an archive the caller sends.
 
-**Reason:** claiming happens in the sign-in page an MCP client opens, and recovering a lost password starts where the server runs. A password chosen through a tool would pass through the model, so the owner chooses it on the server's page that `marfa_sign_ins` names, or with `marfa owner password`, which asks for it with no echo. Adding a passkey needs the browser's passkey sheet, on that same page. An archive does not fit in a tool's answer or its arguments: `marfa_take_backup` makes a copy from MCP and `marfa_restore_backup` restores one by name, while `marfa export` and `GET /export` stream an archive out and `POST /restore` takes one in.
+**Reason:** `marfa_export` writes items or rows as a file and is not a tool that exports the instance. Claiming happens in the sign-in page an MCP client opens, and recovering a lost password starts where the server runs. A password chosen through a tool would pass through the model, so the owner chooses it on the server's page that `marfa_sign_ins` names, or with `marfa owner password`, which asks for it with no echo. Adding a passkey needs the browser's passkey sheet, on that same page. An archive does not fit in a tool's answer or its arguments: `marfa_take_backup` makes a copy from MCP and `marfa_restore_backup` restores one by name, while `marfa export` and `GET /export` stream an archive out and `POST /restore` takes one in.
 
 **Tests:** `compliance/mcp.test.ts › lists every admin tool at /mcp/admin to a credential that holds every permission and reaches no type`, `› lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`.
 
@@ -276,17 +276,17 @@ When the server lists `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_r
 
 ### `mcp/hints-destructive`
 
-When the server lists `marfa_delete`, `marfa_update`, `marfa_write_rows`, `marfa_save_type`, `marfa_save_view`, `marfa_bulk_save`, `marfa_move_items`, `marfa_manage_key`, `marfa_revoke_key`, `marfa_manage_webhook`, `marfa_purge`, `marfa_narrow_app`, `marfa_app_data`, `marfa_end_sign_in`, `marfa_maintain`, `marfa_update_server`, `marfa_delete_connector`, `marfa_retire_endpoint`, `marfa_remove_file_copy`, `marfa_adopt_backup_folder` or `marfa_restore_backup`, the server MUST annotate it with `readOnlyHint` `false`, `destructiveHint` `true` and `idempotentHint` `false`.
+When the server lists `marfa_delete`, `marfa_update`, `marfa_write_rows`, `marfa_save_type`, `marfa_save_view`, `marfa_bulk_save`, `marfa_move_items`, `marfa_transfer`, `marfa_manage_key`, `marfa_revoke_key`, `marfa_manage_webhook`, `marfa_purge`, `marfa_narrow_app`, `marfa_app_data`, `marfa_end_sign_in`, `marfa_maintain`, `marfa_update_server`, `marfa_delete_connector`, `marfa_retire_endpoint`, `marfa_remove_file_copy`, `marfa_adopt_backup_folder` or `marfa_restore_backup`, the server MUST annotate it with `readOnlyHint` `false`, `destructiveHint` `true` and `idempotentHint` `false`.
 
-**Reason:** each can remove, end, replace or overwrite what exists, so a client asks the person first. A restore changes nothing the instance holds, but it adds a whole instance's data that cannot be taken back out as one.
+**Reason:** each can remove, end, replace or overwrite what exists, so a client asks the person first. `marfa_transfer` confirms an import, which can overwrite the values of items and rows it matches. A restore changes nothing the instance holds, but it adds a whole instance's data that cannot be taken back out as one.
 
 **Tests:** `compliance/mcp.test.ts › annotates every tool with the four hints its kind of tool gives it`.
 
 ### `mcp/hints-additive`
 
-When the server lists `marfa_create`, `marfa_take_backup` or `marfa_make_endpoint`, the server MUST annotate it with `readOnlyHint` `false`, `destructiveHint` `false` and `idempotentHint` `false`.
+When the server lists `marfa_create`, `marfa_import`, `marfa_export`, `marfa_take_backup` or `marfa_make_endpoint`, the server MUST annotate it with `readOnlyHint` `false`, `destructiveHint` `false` and `idempotentHint` `false`.
 
-**Reason:** each adds something and changes nothing that exists, and a second call adds another.
+**Reason:** each adds something and changes nothing that exists, and a second call adds another. `marfa_import` only previews: it saves no item, and the person agrees before `marfa_transfer` writes.
 
 **Tests:** `compliance/mcp.test.ts › annotates every tool with the four hints its kind of tool gives it`.
 
@@ -1875,6 +1875,96 @@ If the rewrite of a folder, view or webhook that the preview of a confirmed `mar
 **Reason:** the person agreed to each setting listed, and one that can't be rewritten says nothing against the rest.
 
 **Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings`.
+
+## Importing and exporting spreadsheets
+
+`marfa_import`, `marfa_transfer` and `marfa_export` start, read, confirm and cancel the transfers `transfers.md` states.
+
+### `mcp/import-previews`
+
+When `marfa_import` is called, the server MUST answer the transfer with its `id` and its preview once it is `previewed`.
+
+**Reason:** the person sees what an import would do before an agent writes many records at once.
+
+**Tests:** `compliance/mcp-transfers.test.ts › reads inline content, saves no item, and answers the transfer's ID with its preview`.
+
+### `mcp/import-saves-nothing`
+
+When `marfa_import` is called, the server MUST save no item and no row.
+
+**Reason:** an import writes only after `marfa_transfer` confirms it.
+
+**Tests:** `compliance/mcp-transfers.test.ts › reads inline content, saves no item, and answers the transfer's ID with its preview`.
+
+### `mcp/import-no-confirm`
+
+If a `marfa_import` call names `confirm`, then the server MUST refuse it with the tool error code `validation_error`.
+
+**Reason:** an agent confirms by a second call, `marfa_transfer` with `action` `confirm`, after the person has agreed.
+
+**Tests:** `compliance/mcp-transfers.test.ts › refuses a call that names confirm`.
+
+### `mcp/transfer-confirm`
+
+When `marfa_transfer` is called with `action` `confirm` for a previewed import, the server MUST write what the preview showed.
+
+**Tests:** `compliance/mcp-transfers.test.ts › writes what a previewed import showed when called with confirm, and reads the same report by ID`.
+
+### `mcp/transfer-confirm-report`
+
+When `marfa_transfer` is called with `action` `confirm` for a previewed import, the server MUST answer the transfer with its report once the transfer has ended.
+
+**Tests:** `compliance/mcp-transfers.test.ts › writes what a previewed import showed when called with confirm, and reads the same report by ID`.
+
+### `mcp/transfer-undo-capped`
+
+If the `undo` lists of a report that `marfa_transfer` answers are longer than fit in an answer, then the server MUST cut each list short and answer the count it left out as `<list>_left_out`, where `<list>` is the list's name.
+
+**Reason:** an import of a thousand items lists every ID that undoes it, and the answer stays within what a client hands to the model whole (`mcp/page-fits`). The whole of the report is read with `GET /transfers/{id}`.
+
+**Tests:** `compliance/mcp-transfers.test.ts › cuts a report's undo lists to fit the answer and counts what it left out, while the API holds them all`.
+
+### `mcp/transfer-cancel`
+
+When `marfa_transfer` is called with `action` `cancel` for a previewed import, the server MUST end the transfer as `canceled` and save no item.
+
+**Tests:** `compliance/mcp-transfers.test.ts › stops a previewed import when called with cancel`.
+
+### `mcp/transfer-other-credential`
+
+If a credential that neither started a transfer nor holds an access token of the refresh chain that did, and that holds no `instance.maintain`, calls `marfa_transfer` to read, confirm or cancel it, then the server MUST refuse the call with the tool error code `transfer_not_found`.
+
+**Reason:** a tool reaches no transfer the API would not (`transfers/starter-only`). A credential that holds `instance.maintain` may cancel a transfer another started (`transfers/maintainer-cancels`) and no more.
+
+**Tests:** `compliance/mcp-transfers.test.ts › answers transfer_not_found to a credential that did not start the transfer`.
+
+### `mcp/export-inline`
+
+When a `marfa_export` call's file is UTF-8 text of at most 20,000 bytes that fits the answer once escaped for JSON, the server MUST answer the file's text in `file.content`.
+
+**Tests:** `compliance/mcp-transfers.test.ts › answers a file that fits in the answer inline`, `› answers a file just under 20,000 bytes inline`.
+
+### `mcp/export-large`
+
+If a `marfa_export` call's file is larger than 20,000 bytes, then the server MUST answer the file's `size_bytes` and no `file.content`.
+
+**Reason:** the answer stays within what a client hands to the model whole (`mcp/page-fits`), and the file stays with the transfer.
+
+**Tests:** `compliance/mcp-transfers.test.ts › leaves a file over 20,000 bytes with its transfer, and says how to read it`.
+
+### `mcp/export-large-where`
+
+If a `marfa_export` call's file is larger than 20,000 bytes, then the server MUST name `GET /transfers/{id}/file` in the answer as where to read it.
+
+**Tests:** `compliance/mcp-transfers.test.ts › leaves a file over 20,000 bytes with its transfer, and says how to read it`.
+
+### `mcp/transfer-export-file`
+
+When `marfa_transfer` reads a completed export whose file is UTF-8 text of at most 20,000 bytes that fits the answer once escaped for JSON, the server MUST answer the file's text in `file.content`.
+
+**Reason:** an agent that has only MCP gets a file that finished after the wait of `marfa_export` ended.
+
+**Tests:** `compliance/mcp-transfers.test.ts › answers the file of a completed export inline when it fits`.
 
 ## Health and sources
 
