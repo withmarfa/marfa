@@ -217,6 +217,7 @@ fn answered(tx: &Transaction<'_>, held: &Held, at: &str) -> Result<Value> {
         "run_every_minutes": held.every(),
         "run_every_minutes_default": held.declared_every,
         "run_every_minutes_set": held.chosen_every,
+        "held_sources": mapping::connector_sources(tx)?,
     }))
 }
 

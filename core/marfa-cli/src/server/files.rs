@@ -457,12 +457,8 @@ mod tests {
         unsafe { libc::geteuid() }
     }
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("marfa-files-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        // The install folder's path is real by the time it is checked.
-        fs::canonicalize(dir).unwrap()
+    fn scratch(name: &str) -> crate::scratch::Scratch {
+        crate::scratch::canonical(&format!("marfa-files-{name}-"))
     }
 
     fn mode(path: &Path) -> u32 {
@@ -779,7 +775,8 @@ mod tests {
             uid: 41_001,
             gid: 41_002,
         };
-        let above = scratch("root-layout").join("srv");
+        let layout = scratch("root-layout");
+        let above = layout.join("srv");
         let dir = above.join("marfa");
         prepare_root_folder(&dir, account).unwrap();
         assert_eq!(mode(&above), 0o755, "a folder made above is open to read");

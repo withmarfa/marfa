@@ -17503,6 +17503,13 @@
               }
             ],
             "description": "The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report."
+          },
+          "held_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every source any connector on the instance holds, sorted: each installed plugin's connector source, a source its key claims, a registration's source or claimed source, and a source that keeps a state document, an agreement or an inbound endpoint."
           }
         },
         "required": [
@@ -17518,7 +17525,8 @@
           "run_every_minutes",
           "run_every_minutes_default",
           "run_every_minutes_set",
-          "host_sandbox"
+          "host_sandbox",
+          "held_sources"
         ],
         "additionalProperties": false,
         "description": "The controls a connector reads each run and the sandbox status its assigned host last reported."
@@ -19605,42 +19613,46 @@
         "description": "The file to import, where its records go, and how to read them."
       },
       "TransferRequest": {
-        "type": "object",
-        "properties": {
-          "import": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TransferImport"
-              },
-              {
-                "description": "The file to import and how to read it."
-              }
-            ]
-          },
-          "export": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TransferExport"
-              },
-              {
-                "description": "The records to write as a file."
-              }
-            ]
-          }
-        },
         "oneOf": [
           {
+            "type": "object",
+            "properties": {
+              "import": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferImport"
+                  },
+                  {
+                    "description": "The file to import and how to read it."
+                  }
+                ]
+              }
+            },
             "required": [
               "import"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
+            "type": "object",
+            "properties": {
+              "export": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferExport"
+                  },
+                  {
+                    "description": "The records to write as a file."
+                  }
+                ]
+              }
+            },
             "required": [
               "export"
-            ]
+            ],
+            "additionalProperties": false
           }
         ],
-        "additionalProperties": false,
         "description": "What to transfer: an import or an export."
       },
       "TransferExport": {
@@ -42670,7 +42682,8 @@
                   "host_sandbox": {
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                  }
+                  },
+                  "held_sources": ["rss"]
                 }
               }
             },
@@ -45845,7 +45858,8 @@
                   "host_sandbox": {
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                  }
+                  },
+                  "held_sources": ["rss"]
                 }
               }
             },
@@ -46137,7 +46151,8 @@
                   "host_sandbox": {
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                  }
+                  },
+                  "held_sources": ["rss"]
                 }
               }
             },
@@ -46429,7 +46444,8 @@
                   "host_sandbox": {
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                  }
+                  },
+                  "held_sources": ["rss"]
                 }
               }
             },
@@ -46743,7 +46759,8 @@
                   "host_sandbox": {
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                  }
+                  },
+                  "held_sources": ["rss"]
                 }
               }
             },
@@ -47033,7 +47050,8 @@
                   "host_sandbox": {
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                  }
+                  },
+                  "held_sources": ["rss"]
                 }
               }
             },

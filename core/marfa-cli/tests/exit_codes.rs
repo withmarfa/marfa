@@ -1,14 +1,19 @@
 mod isolated;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use isolated::Isolated;
+use scratch_dir::Scratch;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("marfa-exit-codes-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("store.sqlite")
+fn scratch(name: &str) -> (Scratch, PathBuf) {
+    let dir = scratch_dir::canonical(&format!("marfa-exit-codes-{name}-"));
+    let store = dir.join("store.sqlite");
+    (dir, store)
 }
 
 fn run(args: &[&str]) -> (i32, String, String) {
@@ -45,7 +50,7 @@ fn a_usage_refusal_leaves_by_two() {
     assert_eq!(envelope["error"]["code"], "no_store");
     assert_eq!(envelope["exit"], 2);
 
-    let store = scratch("usage");
+    let (_dir, store) = scratch("usage");
     let (code, _, stderr) = run(&["--json", "device", "--db", store.to_str().unwrap(), "drain"]);
     assert_eq!(code, 2, "{stderr}");
     assert_eq!(read_envelope(&stderr)["error"]["code"], "no_server");
@@ -139,7 +144,7 @@ fn an_argument_the_binary_refuses_leaves_by_one() {
 
 #[test]
 fn an_environment_failure_leaves_by_three() {
-    let store = scratch("network");
+    let (_dir, store) = scratch("network");
     let (code, _, stderr) = run(&[
         "--json",
         "--url",
@@ -175,7 +180,7 @@ fn an_environment_failure_leaves_by_three() {
 
 #[test]
 fn a_refusal_under_the_device_rules_leaves_by_four() {
-    let store = scratch("local");
+    let (_dir, store) = scratch("local");
     let (code, _, stderr) = run(&[
         "--json",
         "device",
@@ -220,7 +225,7 @@ fn a_refusal_under_the_device_rules_leaves_by_four() {
 
 #[test]
 fn a_local_list_and_search_print_data_next_cursor_and_completeness() {
-    let store = scratch("local-keys");
+    let (_dir, store) = scratch("local-keys");
     let db = store.to_str().unwrap();
     let (code, _, stderr) = run(&["--json", "device", "--db", db, "status"]);
     assert_eq!(code, 0, "{stderr}");
@@ -247,7 +252,7 @@ fn a_local_list_and_search_print_data_next_cursor_and_completeness() {
 
 #[test]
 fn a_missing_credential_leaves_by_five() {
-    let store = scratch("credential");
+    let (_dir, store) = scratch("credential");
     let (code, _, stderr) = run(&[
         "--json",
         "--url",

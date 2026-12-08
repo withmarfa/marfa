@@ -135,8 +135,11 @@ mod tests {
 
     #[test]
     fn a_full_file_is_moved_aside_over_the_one_before() {
-        let dir = std::env::temp_dir().join(format!("marfa-cli-log-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-cli-log-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let path = dir.join("folder-watch.log");
         std::fs::write(older(&path), "oldest").unwrap();
         std::fs::write(&path, "older").unwrap();
@@ -145,15 +148,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(older(&path)).unwrap(), "older");
         set_aside(&path).unwrap();
         assert_eq!(std::fs::read_to_string(older(&path)).unwrap(), "older");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_launchd_file_moved_aside_is_made_again_for_its_owner_alone() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("marfa-cli-remake-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-cli-remake-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let path = dir.join(LAUNCHD_NAME);
         std::fs::write(&path, "full").unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -166,7 +170,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(older(&path)).unwrap(), "full");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
         assert_eq!(mode(&path), 0o600);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

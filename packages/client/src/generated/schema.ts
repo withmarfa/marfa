@@ -11242,6 +11242,8 @@ export interface components {
             run_every_minutes_set: number | null;
             /** @description The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report. */
             host_sandbox: components["schemas"]["ConnectorHostSandbox"] | null;
+            /** @description Every source any connector on the instance holds, sorted: each installed plugin's connector source, a source its key claims, a registration's source or claimed source, and a source that keeps a state document, an agreement or an inbound endpoint. */
+            held_sources: string[];
         };
         /** @description A mapping preview is how one kind of a connector would land, which the connector renders on one of its items. */
         ConnectorPreview: {
@@ -12254,9 +12256,10 @@ export interface components {
         };
         /** @description What to transfer: an import or an export. */
         TransferRequest: {
-            import?: components["schemas"]["TransferImport"] & unknown;
-            export?: components["schemas"]["TransferExport"] & unknown;
-        } & (unknown | unknown);
+            import: components["schemas"]["TransferImport"] & unknown;
+        } | {
+            export: components["schemas"]["TransferExport"] & unknown;
+        };
         /**
          * @description The records to write as a file and the format to write them in. Name one selection: `type` with an optional `filter`, `view` with an optional `type`, or `item` with `table`.
          * @example {
@@ -25321,7 +25324,10 @@ export interface operations {
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                     *       }
+                     *       },
+                     *       "held_sources": [
+                     *         "rss"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -27219,7 +27225,10 @@ export interface operations {
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                     *       }
+                     *       },
+                     *       "held_sources": [
+                     *         "rss"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -27392,7 +27401,10 @@ export interface operations {
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                     *       }
+                     *       },
+                     *       "held_sources": [
+                     *         "rss"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -27565,7 +27577,10 @@ export interface operations {
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                     *       }
+                     *       },
+                     *       "held_sources": [
+                     *         "rss"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -27748,7 +27763,10 @@ export interface operations {
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                     *       }
+                     *       },
+                     *       "held_sources": [
+                     *         "rss"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -27924,7 +27942,10 @@ export interface operations {
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
-                     *       }
+                     *       },
+                     *       "held_sources": [
+                     *         "rss"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
