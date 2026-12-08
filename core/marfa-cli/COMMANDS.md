@@ -1606,6 +1606,14 @@ marfa transfers show [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The transfer id. |
 
+### marfa transfers list
+
+The open transfers this key or app started, each as its phase and times, without its preview or report. A key that maintains the instance sees every open transfer.
+
+```text
+marfa transfers list [OPTIONS]
+```
+
 ### marfa transfers confirm
 
 Write a previewed transfer. Refused on any other phase.

@@ -43,6 +43,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("bulkGetItems", "items bulk-get"),
     reached("createTransfer", "transfers start"),
     reached("getTransfer", "transfers show"),
+    reached("listTransfers", "transfers list"),
     reached("confirmTransfer", "transfers confirm"),
     reached("cancelTransfer", "transfers cancel"),
     reached("getTransferFile", "transfers file"),

@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::BodySource;
 use crate::error::CliError;
-use crate::output::Printer;
+use crate::output::{self, Printer};
 use crate::remote::Remote;
 use crate::remote::request::Request;
 
@@ -18,6 +18,8 @@ pub enum TransfersCommand {
         /// The transfer id.
         id: String,
     },
+    /// The open transfers this key or app started, each as its phase and times, without its preview or report. A key that maintains the instance sees every open transfer.
+    List,
     /// Write a previewed transfer. Refused on any other phase.
     Confirm {
         /// The transfer id.
@@ -44,6 +46,44 @@ pub fn start_request(body: serde_json::Value) -> Request {
 
 pub fn show_request(id: &str) -> Request {
     Request::get(&["transfers", id])
+}
+
+pub fn list_request() -> Request {
+    Request::get(&["transfers"])
+}
+
+fn list_text(answer: &Value) -> String {
+    let open = answer["data"].as_array().cloned().unwrap_or_default();
+    if open.is_empty() {
+        return "no transfers are open".to_string();
+    }
+    let names = [
+        "id",
+        "kind",
+        "phase",
+        "holder",
+        "yours",
+        "created_at",
+        "updated_at",
+    ];
+    let rows: Vec<Vec<String>> = open
+        .iter()
+        .map(|transfer| {
+            names
+                .map(|name| match &transfer[name] {
+                    Value::String(text) => text.clone(),
+                    Value::Bool(yours) => if *yours { "yes" } else { "no" }.to_string(),
+                    _ => "-".to_string(),
+                })
+                .to_vec()
+        })
+        .collect();
+    let head = [
+        "id", "kind", "phase", "holder", "yours", "created", "updated",
+    ]
+    .map(String::from)
+    .to_vec();
+    output::table_with_head(&head, &rows).join("\n")
 }
 
 pub fn confirm_request(id: &str) -> Request {
@@ -77,12 +117,17 @@ pub fn run(command: TransfersCommand, remote: &Remote, out: &Printer) -> Result<
         }
         return Ok(());
     }
+    if let TransfersCommand::List = &command {
+        return out.report(&remote.json(&list_request())?, list_text);
+    }
     let request = match &command {
         TransfersCommand::Start(body) => start_request(body.read()?),
         TransfersCommand::Show { id } => show_request(id),
         TransfersCommand::Confirm { id } => confirm_request(id),
         TransfersCommand::Cancel { id } => cancel_request(id),
-        TransfersCommand::File { .. } => unreachable!("the file is streamed above"),
+        TransfersCommand::List | TransfersCommand::File { .. } => {
+            unreachable!("answered above")
+        }
     };
     out.value(&remote.json(&request)?)
 }
