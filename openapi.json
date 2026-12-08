@@ -17509,7 +17509,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Every source a connector holds, in order: an installed plugin's connector source, a source its key claims, a registration's source or a source its key claims, and a source that keeps a state document, an agreement, or an inbound endpoint."
+            "description": "Every source any connector on the instance holds, sorted: each installed plugin's connector source, a source its key claims, a registration's source or claimed source, and a source that keeps a state document, an agreement or an inbound endpoint."
           }
         },
         "required": [

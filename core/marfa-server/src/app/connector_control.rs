@@ -10,7 +10,6 @@ use super::catalog::{self, Snapshot};
 use super::clock::{Stamp, Unread, readable};
 use super::connector_hosts::{self, Record};
 use super::connectors;
-use super::inbound;
 use super::items;
 use super::mapping;
 use super::plugins;
@@ -218,18 +217,8 @@ fn answered(tx: &Transaction<'_>, held: &Held, at: &str) -> Result<Value> {
         "run_every_minutes": held.every(),
         "run_every_minutes_default": held.declared_every,
         "run_every_minutes_set": held.chosen_every,
-        "held_sources": held_sources(tx)?,
+        "held_sources": mapping::connector_sources(tx)?,
     }))
-}
-
-// `plugins/reach-owner-source`: installed connector sources and their keys'
-// claims, registration sources and claims, state, agreements, and inbound
-// endpoints. Sorted, so the answer is stable.
-fn held_sources(tx: &Transaction<'_>) -> Result<Vec<String>> {
-    let mut held = connector_hosts::sources(tx)?;
-    held.extend(connectors::sources(tx)?);
-    held.extend(inbound::sources(tx)?);
-    Ok(held.into_iter().collect())
 }
 
 pub async fn read(app: &App, caller: &Caller, name: String) -> Result<Value> {

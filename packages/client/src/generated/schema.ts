@@ -11242,7 +11242,7 @@ export interface components {
             run_every_minutes_set: number | null;
             /** @description The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report. */
             host_sandbox: components["schemas"]["ConnectorHostSandbox"] | null;
-            /** @description Every source a connector holds, in order: an installed plugin's connector source, a source its key claims, a registration's source or a source its key claims, and a source that keeps a state document, an agreement, or an inbound endpoint. */
+            /** @description Every source any connector on the instance holds, sorted: each installed plugin's connector source, a source its key claims, a registration's source or claimed source, and a source that keeps a state document, an agreement or an inbound endpoint. */
             held_sources: string[];
         };
         /** @description A mapping preview is how one kind of a connector would land, which the connector renders on one of its items. */
