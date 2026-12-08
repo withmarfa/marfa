@@ -2,18 +2,32 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { createNote, createTask } from "../../generators/items.js";
 import { HOLD } from "../../utils/bulk-jobs.js";
+import { controlRequest } from "../../utils/control-request.js";
 import {
   approvedApp,
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
+import {
+  HOUR_MS,
+  MINUTE_MS,
+  movedClock,
+  runJob,
+} from "../../utils/moved-clock.js";
+import {
+  connect,
+  issuerOrigin,
+  registerApp,
+  signIn,
+} from "../../utils/signed-in.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 let server: FreshServer;
 let working: MarfaClient;
 let receiver: Receiver;
+let origin: string;
+let cookie: string;
 
 beforeAll(async () => {
   server = await bootFreshServer("app-standing-scopes");
@@ -22,6 +36,8 @@ beforeAll(async () => {
     apiKey: server.workingKey,
   });
   receiver = await startReceiver();
+  origin = await issuerOrigin(server);
+  cookie = await signIn(server, origin);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -68,6 +84,68 @@ async function refresh(
 
 function clientFor(accessToken: string): MarfaClient {
   return new MarfaClient({ baseUrl: server.apiUrl, apiKey: accessToken });
+}
+
+async function grantOf(
+  clientId: string,
+): Promise<{ id: string; scopes: string[] }> {
+  const listed = await fetch(`${server.apiUrl}/grants`, {
+    headers: { authorization: `Bearer ${server.managementKey}` },
+  });
+  expect(listed.status).toBe(200);
+  const body = (await listed.json()) as {
+    data: { id: string; client_id: string; scopes: string[] }[];
+  };
+  const grant = body.data.find((row) => row.client_id === clientId);
+  expect(grant, "the approved app is not listed").toBeDefined();
+  return grant!;
+}
+
+async function expectTask(
+  path: string,
+  label: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const task = await working.createItem(
+    createTask({ properties: { title: `standing-${label}-task` } }),
+  );
+  expect(task.ok, JSON.stringify(task.error)).toBe(true);
+  await receiver.waitFor(
+    (delivery) =>
+      delivery.path === `/hook/${path}` &&
+      delivery.body.includes(task.data.item.id),
+    signal,
+  );
+}
+
+// The task first, then the note. The note arriving says the task was not
+// merely still on its way.
+async function expectNoTask(
+  path: string,
+  label: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const task = await working.createItem(
+    createTask({ properties: { title: `standing-${label}-task` } }),
+  );
+  const note = await working.createItem(
+    createNote({ properties: { body: `standing-${label}-note` } }),
+  );
+  expect(task.ok, JSON.stringify(task.error)).toBe(true);
+  expect(note.ok, JSON.stringify(note.error)).toBe(true);
+  await receiver.waitFor(
+    (delivery) =>
+      delivery.path === `/hook/${path}` &&
+      delivery.body.includes(note.data.item.id),
+    signal,
+  );
+  expect(
+    receiver.received.some(
+      (delivery) =>
+        delivery.path === `/hook/${path}` &&
+        delivery.body.includes(task.data.item.id),
+    ),
+  ).toBe(false);
 }
 
 describe("an app token and the grant behind it", () => {
@@ -295,7 +373,7 @@ describe("an app token and the grant behind it", () => {
     ).toBe(false);
   }, 180_000);
 
-  it("delivers a webhook no more than the token that last saved it could read, until a wider token saves it", async ({
+  it("delivers a webhook no more than the token that last saved it could read", async ({
     signal,
   }) => {
     const app = await approvedApp(server, [
@@ -311,59 +389,171 @@ describe("an app token and the grant behind it", () => {
       "core.note:read webhooks.manage",
     );
     expect(narrowed.scope.split(" ")).not.toContain("core.task:read");
-    const path = "standing-chain-widened";
+    const path = "standing-saved-narrow";
     const created = await clientFor(narrowed.accessToken).createWebhook({
       url: receiver.hookUrl(path),
       events: ["item.created"],
     });
     expect(created.status, JSON.stringify(created.error)).toBe(201);
 
+    // The witness: the chain's newest token and the grant both read tasks.
     const widened = await refresh(app.clientId, narrowed.refreshToken);
     expect(widened.scope.split(" ")).toContain("core.task:read");
 
-    const task = await working.createItem(
-      createTask({ properties: { title: "standing-widened-task" } }),
+    await expectNoTask(path, "saved-narrow", signal);
+  }, 180_000);
+
+  it("delivers a webhook what a wider token of its chain may read once that token saves it", async ({
+    signal,
+  }) => {
+    const app = await approvedApp(server, [
+      "core.note:read",
+      "core.task:read",
+      "webhooks.manage",
+      "offline_access",
+    ]);
+    expect(app.refreshToken).toBeDefined();
+    const narrowed = await refresh(
+      app.clientId,
+      app.refreshToken!,
+      "core.note:read webhooks.manage",
     );
-    const note = await working.createItem(
-      createNote({ properties: { body: "standing-widened-note" } }),
-    );
-    expect(task.ok, JSON.stringify(task.error)).toBe(true);
-    expect(note.ok, JSON.stringify(note.error)).toBe(true);
-    await receiver.waitFor(
-      (delivery) =>
-        delivery.path === `/hook/${path}` &&
-        delivery.body.includes(note.data.item.id),
-      signal,
-    );
-    expect(
-      receiver.received.some(
-        (delivery) =>
-          delivery.path === `/hook/${path}` &&
-          delivery.body.includes(task.data.item.id),
-      ),
-    ).toBe(false);
+    const path = "standing-saved-wide";
+    const created = await clientFor(narrowed.accessToken).createWebhook({
+      url: receiver.hookUrl(path),
+      events: ["item.created"],
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    const widened = await refresh(app.clientId, narrowed.refreshToken);
+    expect(widened.scope.split(" ")).toContain("core.task:read");
 
     const saved = await clientFor(widened.accessToken).updateWebhook(
       created.data.id,
       { events: ["item.created"] },
     );
     expect(saved.status, JSON.stringify(saved.error)).toBe(200);
-    const later = await working.createItem(
-      createTask({ properties: { title: "standing-widened-task-later" } }),
-    );
-    expect(later.ok, JSON.stringify(later.error)).toBe(true);
-    await receiver.waitFor(
-      (delivery) =>
-        delivery.path === `/hook/${path}` &&
-        delivery.body.includes(later.data.item.id),
-      signal,
-    );
+    await expectTask(path, "saved-wide", signal);
   }, 180_000);
 
-  // Last in the file: it moves the server's clock past every access token
-  // the earlier cases were given.
+  it("moves a webhook to the refresh chain of the token that saves it", async ({
+    signal,
+  }) => {
+    const scope =
+      "core.note:read core.task:read webhooks.manage offline_access";
+    const app = await registerApp(server, scope);
+    const first = await connect(server, origin, cookie, app, scope);
+    const second = await connect(server, origin, cookie, app, scope);
+    expect(first.refresh_token).toBeTruthy();
+    expect(second.refresh_token).toBeTruthy();
+    const path = "standing-moved";
+    const created = await clientFor(first.access_token!).createWebhook({
+      url: receiver.hookUrl(path),
+      events: ["item.created"],
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    const saved = await clientFor(second.access_token!).updateWebhook(
+      created.data.id,
+      { events: ["item.created"] },
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+
+    // The chain that created it no longer bounds it.
+    const firstNarrowed = await refresh(
+      app.clientId,
+      first.refresh_token!,
+      "core.note:read webhooks.manage",
+    );
+    expect(firstNarrowed.scope.split(" ")).not.toContain("core.task:read");
+    await expectTask(path, "moved-first", signal);
+
+    // The chain that saved it does.
+    const secondNarrowed = await refresh(
+      app.clientId,
+      second.refresh_token!,
+      "core.note:read webhooks.manage",
+    );
+    expect(secondNarrowed.scope.split(" ")).not.toContain("core.task:read");
+    await expectNoTask(path, "moved-second", signal);
+  }, 180_000);
+
+  it("delivers a webhook only what its grant allows once the owner narrows the grant", async ({
+    signal,
+  }) => {
+    const app = await approvedApp(server, [
+      "core.note:read",
+      "core.task:read",
+      "webhooks.manage",
+      "offline_access",
+    ]);
+    const path = "standing-grant-narrowed";
+    const created = await clientFor(app.token).createWebhook({
+      url: receiver.hookUrl(path),
+      events: ["item.created"],
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    // The witness: the subscription delivers a task before the narrowing.
+    await expectTask(path, "grant-before", signal);
+
+    const grant = await grantOf(app.clientId);
+    const narrowed = await controlRequest(
+      server.controlSocket,
+      `/grants/${grant.id}`,
+      {
+        method: "PATCH",
+        body: {
+          expected_scopes: grant.scopes,
+          scopes: ["core.note:read", "webhooks.manage"],
+        },
+      },
+    );
+    expect(narrowed.status, JSON.stringify(narrowed.body)).toBe(200);
+    await expectNoTask(path, "grant-after", signal);
+  }, 180_000);
+
+  // Last but one in the file: it moves the server's clock past every access
+  // token the earlier cases were given.
   it(
-    "delivers nothing more to a webhook once its chain ends",
+    "delivers a webhook no more than a narrowing refresh allowed, after that token expires and is removed",
+    {
+      retry: 0,
+      timeout: 180_000,
+    },
+    async ({ signal }) => {
+      // retry: 0 because a failed try leaves the clock moved and the owner's session aged.
+      const app = await approvedApp(server, [
+        "core.note:read",
+        "core.task:read",
+        "webhooks.manage",
+        "offline_access",
+      ]);
+      expect(app.refreshToken).toBeDefined();
+      const path = "standing-narrowed-swept";
+      const created = await clientFor(app.token).createWebhook({
+        url: receiver.hookUrl(path),
+        events: ["item.created"],
+      });
+      expect(created.status, JSON.stringify(created.error)).toBe(201);
+      // The witness: the subscription delivers a task before the narrowing.
+      await expectTask(path, "swept-before", signal);
+
+      const narrowed = await refresh(
+        app.clientId,
+        app.refreshToken!,
+        "core.note:read webhooks.manage",
+      );
+      expect(narrowed.scope.split(" ")).not.toContain("core.task:read");
+      await movedClock(server).advance(HOUR_MS + MINUTE_MS);
+      const lapsed = await clientFor(narrowed.accessToken).listWebhooks();
+      expect(lapsed.status, "the access token had not expired").toBe(401);
+      await runJob(server, "credential-cleanup", signal);
+
+      await expectNoTask(path, "swept-after", signal);
+    },
+  );
+
+  // Last in the file: it moves the clock again.
+  it(
+    "goes on delivering to a webhook after its chain ends, while its grant stands",
     {
       retry: 0,
       timeout: 180_000,
@@ -381,28 +571,11 @@ describe("an app token and the grant behind it", () => {
         events: ["item.created"],
       });
       expect(created.status, JSON.stringify(created.error)).toBe(201);
-      // The sentinel: a key's subscription, which says an event was dispatched.
-      const sentinel = "standing-chain-sentinel";
-      const watching = await working.createWebhook({
-        url: receiver.hookUrl(sentinel),
-        events: ["item.created"],
-      });
-      expect(watching.status, JSON.stringify(watching.error)).toBe(201);
-
-      const before = await working.createItem(
-        createNote({ properties: { body: "standing-ended-before" } }),
-      );
-      expect(before.ok, JSON.stringify(before.error)).toBe(true);
-      await receiver.waitFor(
-        (delivery) =>
-          delivery.path === `/hook/${path}` &&
-          delivery.body.includes(before.data.item.id),
-        signal,
-      );
 
       await movedClock(server).advance(2 * HOUR_MS);
       const lapsed = await clientFor(app.token).listWebhooks();
       expect(lapsed.status, "the access token had not expired").toBe(401);
+      await runJob(server, "credential-cleanup", signal);
 
       const after = await working.createItem(
         createNote({ properties: { body: "standing-ended-after" } }),
@@ -410,17 +583,10 @@ describe("an app token and the grant behind it", () => {
       expect(after.ok, JSON.stringify(after.error)).toBe(true);
       await receiver.waitFor(
         (delivery) =>
-          delivery.path === `/hook/${sentinel}` &&
+          delivery.path === `/hook/${path}` &&
           delivery.body.includes(after.data.item.id),
         signal,
       );
-      expect(
-        receiver.received.some(
-          (delivery) =>
-            delivery.path === `/hook/${path}` &&
-            delivery.body.includes(after.data.item.id),
-        ),
-      ).toBe(false);
     },
   );
 });

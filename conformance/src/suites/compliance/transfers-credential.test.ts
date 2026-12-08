@@ -15,7 +15,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { HOUR_MS } from "../../utils/moved-clock.js";
+import { HOUR_MS, MINUTE_MS, runJob } from "../../utils/moved-clock.js";
 import {
   issuerOrigin,
   registerApp,
@@ -195,6 +195,13 @@ async function expectWritten(
   expect(done.phase).toBe("completed");
   expect(done.progress.created).toBe(ROWS);
   expect(await itemsOf(client, book, sourceOf(book, named))).toHaveLength(ROWS);
+}
+
+// Past the end of every access token issued so far, then the sweep that deletes them. The owner's browser session lapses with the move, and the later tests approve apps through it.
+async function expiredAndRemoved(signal: AbortSignal): Promise<void> {
+  await server.advanceClock(HOUR_MS + MINUTE_MS);
+  cookie = await signIn(server, origin);
+  await runJob(server, "credential-cleanup", signal);
 }
 
 beforeAll(async () => {
@@ -534,6 +541,41 @@ describe("a transfer whose refresh chain ends", () => {
     await server.clearFault(HOLD.betweenWrites);
     const next = await refreshed(held);
     await expectWritten(next, made.id, as, signal);
+  });
+
+  it("writes nothing after a refresh to read only, once that token expires and is removed", async ({
+    signal,
+  }) => {
+    // The witness: with no refresh, the same expiry and removal leave the import writing.
+    const kept = await approved();
+    const written = name("swept-kept");
+    await server.setFault(HOLD.betweenWrites);
+    const witness = await start(asToken(kept.accessToken), writing(written));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await expiredAndRemoved(signal);
+    await server.clearFault(HOLD.betweenWrites);
+    const done = await waitEnded(witness.id, signal);
+    expect(done.progress.created).toBe(ROWS);
+    expect(await itemsOf(client, book, sourceOf(book, written))).toHaveLength(
+      ROWS,
+    );
+
+    const held = await approved();
+    const as = name("swept-narrowed");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(asToken(held.accessToken), writing(as));
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    const readOnly = await refreshed(held, `${book}:read`);
+    await expiredAndRemoved(signal);
+    // The witness: the read-only token has expired, so only what the refresh stored still binds the import.
+    expect(
+      (await asToken(readOnly.accessToken).getTransfer(made.id)).status,
+    ).toBe(401);
+    await server.clearFault(HOLD.betweenWrites);
+    const ended = await waitEnded(made.id, signal);
+    expect(ended.progress.created).toBe(0);
+    expect(ended.progress.failed).toBe(ROWS);
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
   });
 });
 
