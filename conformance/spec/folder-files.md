@@ -384,7 +384,7 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 
 **Reason:** a pull writes every edge line the copy holds into the file, among them the edges the server gave it from its original (`versions/copy-edges-own`) and any added since, which a buffer read before that pull never showed, so their lack is not the person's choice. A line such a buffer showed and the person took out is removed, and so is a line taken out of the file the pull wrote, which names the copy.
 
-**Tests:** `device/folders-unproven-moved.test.ts › keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`.
+**Tests:** `device/folders-unproven-moved.test.ts › keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`, `› keeps the edges its copy took from the original when moved %s, on a later save of a buffer that never reloads`.
 
 ### `folder-files/unproven-copy-original-line`
 
