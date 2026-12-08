@@ -537,6 +537,100 @@ describe("a transfer whose refresh chain ends", () => {
   });
 });
 
+describe("a transfer whose key is refused while it writes", () => {
+  const linking = (as: string, content: string): TransferImport => ({
+    type: book,
+    name: as,
+    match_key: "ID",
+    content,
+    format: "csv",
+    links: [`Sequel=about:${book}`],
+    confirm: true,
+  });
+
+  // Each import first changes two items it wrote before, then links them in a second write.
+  async function linkedAfterChanges(
+    own: MarfaClient,
+    as: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const seeded = await start(
+      own,
+      linking(as, "ID,Title,Sequel\n1,Dune,\n2,Emma,\n"),
+    );
+    expect((await settled(own, seeded.id, ENDED, signal)).phase).toBe(
+      "completed",
+    );
+    await server.setFault(`${HOLD.betweenWrites}=2`);
+    const made = await start(
+      own,
+      linking(
+        as,
+        "ID,Title,Sequel\n1,Dune changed,Emma\n2,Emma changed,Dune\n",
+      ),
+    );
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    return made.id;
+  }
+
+  async function linkingKey(): Promise<{ id: string; own: MarfaClient }> {
+    const label = `xfer-refused-${randomUUID()}`;
+    const minted = await controlRequest(server.controlSocket, "/keys", {
+      method: "POST",
+      body: {
+        label,
+        source: label,
+        type_permissions: { [book]: "write" },
+        edge_permissions: { about: "write" },
+        metadata_permissions: {},
+        permissions: [],
+      },
+    });
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+    return {
+      id: minted.body.id as string,
+      own: new MarfaClient({
+        baseUrl: server.apiUrl,
+        apiKey: minted.body.key as string,
+      }),
+    };
+  }
+
+  it("sends nothing more and ends credential_refused once its key is narrowed to reach no type, and writes its links when released unnarrowed", async ({
+    signal,
+  }) => {
+    // The witness: released with its key unchanged, the import writes its links.
+    const kept = await linkingKey();
+    const keptAs = name("refused-kept");
+    const witness = await linkedAfterChanges(kept.own, keptAs, signal);
+    await server.clearFault(HOLD.betweenWrites);
+    const written = await settled(kept.own, witness, ENDED, signal);
+    expect(written.phase).toBe("completed");
+    expect(written.report?.complete).toBe(true);
+
+    const held = await linkingKey();
+    const as = name("refused-narrowed");
+    const made = await linkedAfterChanges(held.own, as, signal);
+    const narrowed = await controlRequest(
+      server.controlSocket,
+      `/keys/${held.id}`,
+      { method: "PATCH", body: { type_permissions: {} } },
+    );
+    expect(narrowed.status, JSON.stringify(narrowed.body)).toBe(200);
+    await server.clearFault(HOLD.betweenWrites);
+    const ended = await waitEnded(made, signal);
+    expect(ended.phase).toBe("failed");
+    expect(ended.error?.code).toBe("credential_refused");
+    expect(ended.report?.complete).toBe(false);
+    // The changes went in the first write; the refused second write was the links, and nothing followed it.
+    const titles = (await itemsOf(client, book, sourceOf(book, as)))
+      .map((item) => item.properties.title)
+      .sort();
+    expect(titles).toEqual(["Dune changed", "Emma changed"]);
+    expect(ended.progress.sent).toBe(2);
+  });
+});
+
 describe("a write whose progress is being saved", () => {
   it("is sent when nothing comes during the save, and not sent when a cancel comes during it", async ({
     signal,

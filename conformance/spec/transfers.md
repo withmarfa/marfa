@@ -776,6 +776,14 @@ If the key that started a transfer is revoked or expires, or the refresh chain o
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`, `compliance/transfers-credential.test.ts › sends nothing once its grant is withdrawn before it reads, and the same import without the withdrawal writes`, `› sends nothing more once its grant is narrowed below its refresh chain while it writes`, `› sends nothing more once its refresh token is revoked while it writes`, `› is not sent when the key that started the transfer is revoked during the save`, `› is not sent when the grant of the app that started the transfer is withdrawn during the save`.
 
+### `transfers/credential-refused`
+
+If the server answers a request of a running transfer `401` or `403` as a whole while the credential that started it still authenticates and the transfer has a further request to send, then the server MUST send no further request for the transfer and end it as `failed` with the error code `credential_refused`.
+
+**Reason:** a credential refused once, such as a key narrowed while the transfer runs, would be refused again, and each further request would act on what the owner has just taken away.
+
+**Tests:** `compliance/transfers-credential.test.ts › sends nothing more and ends credential_refused once its key is narrowed to reach no type, and writes its links when released unnarrowed`.
+
 ## Exporting
 
 An export writes a spreadsheet file from what the instance holds. It is started with `POST /transfers` and an `export` in place of an `import`, and it runs through the same queue as an import. It reads records through the same door as an import, as the key or the refresh chain that holds it (`transfers/chain-scopes`). Its file is kept with the transfer and read with `GET /transfers/{id}/file`.
