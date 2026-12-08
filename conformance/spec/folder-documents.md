@@ -1282,11 +1282,11 @@ When a device sends an edit from a file whose base `folder-documents/version-mer
 
 ### `folder-documents/version-merged-unproven`
 
-If a device cannot establish what an edit from a file changes from the content `folder-documents/version-merged-base` kept beside its base, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
+If an edit from a file lands at a version more than one past the version it was based on, and the device kept no content that edit sent, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
 
-**Reason:** a save the device cannot compare with the content the edit sent, such as one whose kept content was lost or that the device cannot read as fields, may undo the other writer's change or the person's own, and nothing shows which.
+**Reason:** a store a build before devices kept fingerprints wrote holds its answers without the content each edit sent, so an edit merged before the device upgraded, whose answer the folder takes after the upgrade, leaves `folder-documents/version-merged-base` nothing to keep. The next save from the file, sent whole on the answered version, would take back the other writer's change (`versions/merge-version`), and nothing shows which fields are the person's.
 
-**Tests:** waiting on #3937.
+**Tests:** `device/folders-unproven-restores.test.ts › holds a save on a merged edit's answer an upgrade kept no sent content for, and sends it as a diff where the content was kept`.
 
 ### `folder-documents/version-buffer-identified`
 
