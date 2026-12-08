@@ -89,6 +89,8 @@ export interface Hooks {
     sent: Sent,
   ) => Promise<boolean | void>;
   after?: (method: string, path: string, sent: Sent) => Promise<boolean | void>;
+  /** Sends the headers and the first half of the server's answer, then drops the connection. */
+  cut?: (method: string, path: string) => boolean;
 }
 
 const WORKBOOK = `
@@ -121,6 +123,27 @@ with zipfile.ZipFile(path, "w") as z:
         z.writestr("xl/worksheets/sheet%d.xml" % (i + 1), sheet(sheets[n]))
 `;
 
+/** The confirm of a previewed transfer, sent after the preview and before any write. */
+export const CONFIRM = /^\/transfers\/[^/]+\/confirm$/;
+
+/** Runs `meanwhile` as the command confirms a previewed transfer, before the confirm reaches the server, so it lands after the preview and before any write. */
+export function atConfirm(meanwhile: () => Promise<void>): {
+  hooks: Hooks;
+  confirms: () => number;
+} {
+  let confirms = 0;
+  return {
+    hooks: {
+      before: async (method, path) => {
+        if (method !== "POST" || !CONFIRM.test(path)) return;
+        confirms += 1;
+        await meanwhile();
+      },
+    },
+    confirms: () => confirms,
+  };
+}
+
 export type Cell =
   | string
   | number
@@ -128,7 +151,13 @@ export type Cell =
   | { formula: string; result?: number }
   | { error: string };
 
-export function transferKit(c: CliContext, dir: string) {
+/** The server a kit's proxy forwards to, and the context that cleans up what an import made; a server of the file's own needs none. */
+export interface KitTarget {
+  apiUrl: string;
+  ctx?: CliContext["ctx"];
+}
+
+export function transferKit(c: KitTarget, dir: string) {
   const servers: Server[] = [];
   let contract: string | undefined;
   const contractOf = async (): Promise<string> => {
@@ -206,8 +235,16 @@ export function transferKit(c: CliContext, dir: string) {
                       req.socket.destroy();
                       return;
                     }
+                    const body = Buffer.concat(parts);
                     res.writeHead(answer.statusCode ?? 502, answer.headers);
-                    res.end(Buffer.concat(parts));
+                    if (hooks.cut?.(method, path) === true) {
+                      res.write(
+                        body.subarray(0, Math.floor(body.length / 2)),
+                        () => req.socket.destroy(),
+                      );
+                      return;
+                    }
+                    res.end(body);
                   })();
                 });
               },
@@ -232,10 +269,12 @@ export function transferKit(c: CliContext, dir: string) {
       const run = (
         out.stdout.trim() === "" ? {} : JSON.parse(out.stdout)
       ) as Run;
-      for (const id of run.report?.undo.created_items ?? [])
-        trackItem(c.ctx, id);
-      if (run.report?.table) trackItem(c.ctx, run.report.table);
-      if (run.report?.table_maybe) trackItem(c.ctx, run.report.table_maybe);
+      const ctx = c.ctx;
+      if (ctx !== undefined) {
+        for (const id of run.report?.undo.created_items ?? [])
+          trackItem(ctx, id);
+        if (run.report?.table) trackItem(ctx, run.report.table);
+      }
       return { code: out.code, run, stderr: out.stderr };
     },
 

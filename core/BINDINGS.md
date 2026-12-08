@@ -243,7 +243,7 @@ The core finds whether git tracks a folder's directory, meaning the directory is
 
 ## Import and export of table rows and items
 
-`marfa-transfer` reads a CSV, TSV, JSON, JSON Lines or Excel file, matches its columns to a table's columns or an item type's fields, previews what an import would do, plans the writes and writes exports. It has no network, so the Swift binding exports it as steps (the Node module does not carry it) and the app sends every request itself, with its own credential. The machine never holds a connection or a credential. The command line drives the same machine, so an app and the command line give the same result for the same file.
+`marfa-transfer` reads a CSV, TSV, JSON, JSON Lines or Excel file, matches its columns to a table's columns or an item type's fields, previews what an import would do, plans the writes and writes exports. It has no network, so the Swift binding exports it as steps (the Node module does not carry it) and the app sends every request itself, with its own credential. The machine never holds a connection or a credential. The server drives the same machine for its transfers (`/transfers`), which the command line uses, so an app and the command line give the same result for the same file.
 
 What an app does:
 

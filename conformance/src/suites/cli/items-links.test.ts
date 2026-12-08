@@ -3,7 +3,7 @@ import { cleanup, trackItem, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
-import { transferKit } from "./transfer-support.js";
+import { CONFIRM, transferKit } from "./transfer-support.js";
 import type { Hooks, Kit } from "./transfer-support.js";
 
 interface Edge {
@@ -320,7 +320,7 @@ describe("items import with --link", () => {
     expect((await edgesFrom(ada)).map((edge) => edge.to_id)).toEqual([held.id]);
   });
 
-  it("keeps a link edited just before its removal arrives, reports it as changed since the preview and removes the others", async () => {
+  it("keeps a link edited after the preview, reports it as changed since the preview and removes the others", async () => {
     const employer = await company();
     const name = unique("edited");
     const args = options(name, [`Employer=about:${companyType}`]);
@@ -332,12 +332,12 @@ describe("items import with --link", () => {
     ]);
     expect(first.code, first.stderr).toBe(0);
     const [ada, grace] = [await contact(name, "1"), await contact(name, "2")];
-    let edited: string | undefined;
-    // The edit lands after the import's last read of the link.
+    const edited = (await edgesFrom(ada))[0]!.id;
+    let confirmed = false;
     const proxy = await front({
       before: async (method, path) => {
-        if (method !== "DELETE" || edited !== undefined) return;
-        edited = path.split("?")[0]!.split("/").pop()!;
+        if (method !== "POST" || !CONFIRM.test(path)) return;
+        confirmed = true;
         await c.cli.json([
           "edges",
           "update",
@@ -355,6 +355,7 @@ describe("items import with --link", () => {
       "clear",
       write("ID,Title,Employer\n1,Ada,\n2,Grace,\n"),
     ]);
+    expect(confirmed).toBe(true);
     expect(code).toBe(1);
     expect(run.report).toMatchObject({
       updated: 1,
@@ -374,7 +375,7 @@ describe("items import with --link", () => {
     let trashed = false;
     const proxy = await front({
       before: async (method, path) => {
-        if (method === "POST" && path === "/edges/bulk" && !trashed) {
+        if (method === "POST" && CONFIRM.test(path) && !trashed) {
           trashed = true;
           await c.cli.json(["items", "trash", gone.id]);
         }

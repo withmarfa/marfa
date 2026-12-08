@@ -37,6 +37,13 @@ pub fn stop_after(seconds: Option<u64>) -> &'static AtomicBool {
     &STOP
 }
 
+/// Raises the stop as Ctrl-C does, for a test that has no signal to send.
+#[cfg(test)]
+pub fn raise_for_test() {
+    SIGNALED.store(true, Ordering::Release);
+    STOP.store(true, Ordering::Release);
+}
+
 pub fn signaled() -> bool {
     SIGNALED.load(Ordering::Acquire)
 }

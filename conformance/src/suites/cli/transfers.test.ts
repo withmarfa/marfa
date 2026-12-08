@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -9,6 +8,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 import { pollUntil } from "../../utils/wait.js";
 import { BOOKS, bookType, clientOf, itemsOf } from "../../utils/transfers.js";
 import { Cli, requireBinary } from "./harness.js";
@@ -109,36 +109,32 @@ describe("marfa transfers", () => {
     ]);
     await settled(started.id, ["completed"], signal);
 
-    const folder = mkdtempSync(join(tmpdir(), "marfa-transfer-file-"));
-    try {
-      const path = join(folder, "books.csv");
-      const written = await cli.json<{ size_bytes: number; path: string }>([
-        "transfers",
-        "file",
-        started.id,
-        "--output",
-        path,
-      ]);
-      const bytes = readFileSync(path, "utf8");
-      expect(bytes.split("\n")[0]).toContain("title");
-      expect(written.size_bytes).toBe(Buffer.byteLength(bytes));
+    const folder = tempFolder("marfa-transfer-file-");
+    const path = join(folder, "books.csv");
+    const written = await cli.json<{ size_bytes: number; path: string }>([
+      "transfers",
+      "file",
+      started.id,
+      "--output",
+      path,
+    ]);
+    const bytes = readFileSync(path, "utf8");
+    expect(bytes.split("\n")[0]).toContain("title");
+    expect(written.size_bytes).toBe(Buffer.byteLength(bytes));
 
-      const streamed = await cli.run(["transfers", "file", started.id]);
-      expect(streamed.code).toBe(0);
-      expect(streamed.stdout).toBe(bytes);
+    const streamed = await cli.run(["transfers", "file", started.id]);
+    expect(streamed.code).toBe(0);
+    expect(streamed.stdout).toBe(bytes);
 
-      const missing = join(folder, "missing.csv");
-      const refused = await cli.refused([
-        "transfers",
-        "file",
-        "00000000-0000-7000-8000-000000000000",
-        "--output",
-        missing,
-      ]);
-      expect(refused.envelope.error.server?.status).toBe(404);
-      expect(existsSync(missing)).toBe(false);
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
+    const missing = join(folder, "missing.csv");
+    const refused = await cli.refused([
+      "transfers",
+      "file",
+      "00000000-0000-7000-8000-000000000000",
+      "--output",
+      missing,
+    ]);
+    expect(refused.envelope.error.server?.status).toBe(404);
+    expect(existsSync(missing)).toBe(false);
   });
 });

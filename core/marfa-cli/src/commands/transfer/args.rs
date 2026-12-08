@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::{ArgGroup, Args, ValueEnum};
-use marfa_transfer::read::{self, Format, Limits, ReadOptions};
-use marfa_transfer::{Formats, Options, Refusal, Sheet};
+use serde_json::{Map, Value, json};
 
 use crate::error::CliError;
 
@@ -17,13 +16,24 @@ pub enum FileFormat {
 }
 
 impl FileFormat {
-    fn format(self) -> Format {
+    pub fn word(self) -> &'static str {
         match self {
-            FileFormat::Csv => Format::Csv,
-            FileFormat::Tsv => Format::Tsv,
-            FileFormat::Json => Format::Json,
-            FileFormat::Jsonl => Format::JsonLines,
-            FileFormat::Xlsx => Format::Xlsx,
+            FileFormat::Csv => "csv",
+            FileFormat::Tsv => "tsv",
+            FileFormat::Json => "json",
+            FileFormat::Jsonl => "jsonl",
+            FileFormat::Xlsx => "xlsx",
+        }
+    }
+
+    fn of_extension(extension: &str) -> Option<FileFormat> {
+        match extension.to_ascii_lowercase().as_str() {
+            "csv" => Some(FileFormat::Csv),
+            "tsv" => Some(FileFormat::Tsv),
+            "json" => Some(FileFormat::Json),
+            "jsonl" | "ndjson" => Some(FileFormat::Jsonl),
+            "xlsx" => Some(FileFormat::Xlsx),
+            _ => None,
         }
     }
 }
@@ -37,12 +47,12 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
-    pub fn format(self) -> Format {
+    pub fn word(self) -> &'static str {
         match self {
-            ExportFormat::Csv => Format::Csv,
-            ExportFormat::Tsv => Format::Tsv,
-            ExportFormat::Json => Format::Json,
-            ExportFormat::Jsonl => Format::JsonLines,
+            ExportFormat::Csv => "csv",
+            ExportFormat::Tsv => "tsv",
+            ExportFormat::Json => "json",
+            ExportFormat::Jsonl => "jsonl",
         }
     }
 }
@@ -172,7 +182,7 @@ pub struct ExportOptions {
     #[arg(long, value_enum)]
     pub format: Option<ExportFormat>,
     /// Write the file here, which takes the place of a file already there
-    /// only once every record has been read. Left out, the file goes to
+    /// only once the whole file has arrived. Left out, the file goes to
     /// standard output and the report to standard error.
     #[arg(long, value_name = "PATH")]
     pub output: Option<PathBuf>,
@@ -227,10 +237,6 @@ pub fn path_piece(name: &str, what: &str) -> Result<(), CliError> {
     }
 }
 
-pub fn refused(refusal: Refusal) -> CliError {
-    CliError::Invalid(refusal.to_string())
-}
-
 fn pairs(
     values: &[String],
     flag: &str,
@@ -260,37 +266,58 @@ fn pairs(
 }
 
 impl ImportArgs {
-    pub fn options(&self, name: &str, kinds: &[String]) -> Result<Options, CliError> {
+    /// What the import asks of the server beside its file and its target. A pair that names a header twice, or is not a pair, is a usage error here.
+    pub fn fields(&self, kinds: &[String]) -> Result<Map<String, Value>, CliError> {
         // A header can hold an equals sign, a field name cannot.
         let map = pairs(&self.map, "--map", "HEADER=NAME", true)?;
         let kinds = pairs(kinds, "--kind", "HEADER=KIND", true)?;
         // A layout can hold an equals sign, a header is taken up to the first.
         let layouts = pairs(&self.date_format, "--date-format", "HEADER=LAYOUT", false)?;
-        Ok(Options {
-            name: name.to_string(),
-            map,
-            skip: self.skip.clone(),
-            key: self.match_key.clone(),
-            match_id: self.match_id.clone(),
-            kinds,
-            clear: self.blanks == Blanks::Clear,
-            formats: Formats {
-                date_format: None,
-                column_date_formats: layouts,
-                time_zone: self.time_zone.clone(),
-            },
-            links: Vec::new(),
-        })
+        let mut fields = Map::new();
+        let mut put = |name: &str, value: Value| {
+            fields.insert(name.to_string(), value);
+        };
+        if !map.is_empty() {
+            put("map", json!(map));
+        }
+        if !self.skip.is_empty() {
+            put("skip", json!(self.skip));
+        }
+        if let Some(key) = &self.match_key {
+            put("match_key", json!(key));
+        }
+        if let Some(id) = &self.match_id {
+            put("match_id", json!(id));
+        }
+        if !kinds.is_empty() {
+            put("kinds", json!(kinds));
+        }
+        if self.blanks == Blanks::Clear {
+            put("blanks", json!("clear"));
+        }
+        if !layouts.is_empty() {
+            put("date_formats", json!(layouts));
+        }
+        if let Some(zone) = &self.time_zone {
+            put("time_zone", json!(zone));
+        }
+        if let Some(sheet) = &self.sheet {
+            put("sheet", json!(sheet));
+        }
+        if let Some(encoding) = &self.encoding {
+            put("encoding", json!(encoding));
+        }
+        Ok(fields)
     }
 
-    /// Refuses a file past the limits before it is read into memory.
-    pub fn sheet(&self, path: &Path) -> Result<Sheet, CliError> {
+    /// The format from `--format` or the file's extension, with the options that only one kind of file takes.
+    pub fn format_of(&self, path: &Path) -> Result<FileFormat, CliError> {
         let format = match self.format {
-            Some(format) => format.format(),
+            Some(format) => format,
             None => path
                 .extension()
                 .and_then(|extension| extension.to_str())
-                .and_then(|extension| Format::from_extension(&extension.to_ascii_lowercase()))
+                .and_then(FileFormat::of_extension)
                 .ok_or_else(|| {
                     CliError::Usage(format!(
                         "the format of {} cannot be told from its name: give --format csv, tsv, json, jsonl or xlsx",
@@ -298,12 +325,12 @@ impl ImportArgs {
                     ))
                 })?,
         };
-        let workbook = format == Format::Xlsx;
+        let workbook = format == FileFormat::Xlsx;
         if self.sheet.is_some() && !workbook {
             return Err(CliError::Usage(format!(
                 "--sheet names a sheet of a workbook, and {} is read as {}",
                 path.display(),
-                format.name()
+                format.word()
             )));
         }
         if self.encoding.is_some() && workbook {
@@ -312,39 +339,18 @@ impl ImportArgs {
                 path.display()
             )));
         }
-        let limits = Limits::default();
-        let cannot = |error: std::io::Error| {
-            CliError::Invalid(format!("cannot read {}: {error}", path.display()))
-        };
-        let length = std::fs::metadata(path).map_err(cannot)?.len();
-        limits.check_size(length).map_err(refused)?;
-        let bytes = std::fs::read(path).map_err(cannot)?;
-        read::read(
-            &bytes,
-            format,
-            &ReadOptions {
-                encoding: self.encoding.clone(),
-                sheet: self.sheet.clone(),
-                limits,
-            },
-        )
-        .map_err(refused)
+        Ok(format)
     }
 }
 
-pub fn export_format(
-    chosen: Option<ExportFormat>,
-    output: Option<&Path>,
-) -> Result<Format, CliError> {
+/// The format word sent to the server: the flag, then the extension of `--output`, then CSV. A workbook's extension is sent as it is, for the server to refuse.
+pub fn export_format(chosen: Option<ExportFormat>, output: Option<&Path>) -> &'static str {
     if let Some(chosen) = chosen {
-        return Ok(chosen.format());
+        return chosen.word();
     }
-    let named = output
+    output
         .and_then(Path::extension)
         .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase);
-    Ok(match named {
-        Some(extension) => Format::from_extension(&extension).unwrap_or(Format::Csv),
-        None => Format::Csv,
-    })
+        .and_then(FileFormat::of_extension)
+        .map_or("csv", FileFormat::word)
 }
