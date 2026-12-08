@@ -194,6 +194,11 @@ stays because that thing is what it checks.
   `MARFA_SERVER_BIN` names.
   The crash fixtures signal the server or its connector guard individually. The adapter stops a process group, which would also stop the connector under test.
   The existing-link restart fixture clears the stored socket while the server is stopped to exercise an upgrade from a link that used a port.
+- `compliance/connector-access-token.test.ts`, "answers the sign-in as none
+  once the server can no longer open the refresh token, where it was signed in
+  and a restart alone kept it", removes `marfa.settings.key` while its own
+  server is stopped, because only a lost or broken disk loses the key the
+  refresh token is sealed with: a restore carries no sign-in.
 - `compliance/secret-settings.test.ts` searches the database file for a secret
   setting's value, because the contract is about the bytes at rest, reads the
   log through the adapter, and removes or damages `marfa.settings.key` while the server is

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
@@ -1478,6 +1480,64 @@ describe("a sign-in's secrets", () => {
     expect(updated.status, JSON.stringify(updated.error)).toBe(200);
     expect((await statusOf(connector.name)).status).toBe("none");
   });
+
+  // A server of its own: losing the settings key leaves every secret on the shared server unreadable.
+  it(
+    "answers the sign-in as none once the server can no longer open the refresh token, where it was signed in and a restart alone kept it",
+    async () => {
+      const own = await bootFreshServer("connector-sign-in-unreadable", DISK);
+      try {
+        const { client: ownOwner, key: ownKey } = await ownerKey(own, [
+          "schema.write",
+          "connectors.manage",
+        ]);
+        // A restart moves the server to another port.
+        const there = () =>
+          new MarfaClient({ baseUrl: own.apiUrl, apiKey: ownKey });
+        const { name, bundle } = signInBundle("unreadable");
+        const made = await ownOwner.installPlugin(bundle);
+        expect(made.status, JSON.stringify(made.error)).toBe(201);
+        const set = await ownOwner.setConnectorSettings(name, {
+          client_id: `${fresh()}.apps.googleusercontent.com`,
+          client_secret: `GOCSPX-${randomUUID()}`,
+        });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+        await own.setFault(`sign-in-provider=${provider.origin}`);
+        const start = await ownOwner.startConnectorSignIn(name);
+        expect(start.status, JSON.stringify(start.error)).toBe(201);
+        const arrived = await arriveAt(own.apiUrl, {
+          state: new URL(start.data.url as string).searchParams.get("state")!,
+          code: `4/${randomUUID()}`,
+        });
+        expect(arrived.status, arrived.text.slice(0, 300)).toBe(200);
+        const statusThere = async (): Promise<unknown> => {
+          const read = await there().getConnectorSignIn(name);
+          expect(read.status, JSON.stringify(read.error)).toBe(200);
+          return read.data.status;
+        };
+        expect(await statusThere()).toBe("signed_in");
+
+        // The witness: a restart that keeps the settings key keeps the sign-in.
+        await own.restart();
+        expect(await statusThere()).toBe("signed_in");
+
+        const key = join(dirname(own.sqlitePath), "marfa.settings.key");
+        expect(existsSync(key)).toBe(true);
+        await own.restart(() => rmSync(key));
+        const settings = await there().getConnectorSettings(name);
+        expect(settings.status, JSON.stringify(settings.error)).toBe(200);
+        expect(
+          (settings.data.settings as Record<string, unknown>[]).find(
+            (entry) => entry.name === "refresh_token",
+          ),
+        ).toMatchObject({ set: false, unreadable: true });
+        expect(await statusThere()).toBe("none");
+      } finally {
+        await own.stop();
+      }
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
 
   it("keeps the grant when a newer version keeps the sign-in and its token setting", async () => {
     const connector = await signedIn("kept");

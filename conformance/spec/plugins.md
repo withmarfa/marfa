@@ -1102,7 +1102,7 @@ While the latest sign-in for the plugin's connector ended by storing a refresh t
 
 **Reason:** an owner or an app that reads the status to decide whether to sign in again is told the connector is signed in only while the server can still open the refresh token.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers the sign-in as none once the refresh token is cleared, where it was signed in`, `› answers the sign-in as none once an update names another token setting, where it was signed in`.
+**Tests:** `compliance/connector-access-token.test.ts › answers the sign-in as none once the refresh token is cleared, where it was signed in`, `› answers the sign-in as none once an update names another token setting, where it was signed in`, `› answers the sign-in as none once the server can no longer open the refresh token, where it was signed in and a restart alone kept it`.
 
 ### `plugins/sign-in-status-reason`
 
