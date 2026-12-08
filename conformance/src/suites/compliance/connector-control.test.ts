@@ -142,7 +142,7 @@ describe("pausing and running a connector", () => {
       run_every_minutes_default: 15,
       run_every_minutes_set: null,
       previews: 0,
-      held_sources: [plugin.source],
+      held_sources: expect.arrayContaining([plugin.source]),
     });
     expect(await hosted(host, plugin.name)).toMatchObject({
       paused: false,
@@ -369,6 +369,92 @@ describe("pausing and running a connector", () => {
         resource_id: plugin.name,
       });
     }
+  });
+
+  it("lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement or an inbound endpoint keeps", async () => {
+    const registered = async (plugin: ConnectorPlugin) => {
+      const { client } = await connectorKey(server, plugin);
+      const made = await client.registerConnector({ name: "Tracker" });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      const process = randomUUID();
+      const hold = await client.takeConnectorHold(made.data.id, process);
+      expect(hold.status, JSON.stringify(hold.error)).toBe(200);
+      return { client, id: made.data.id as string, process };
+    };
+    const removed = async (plugin: ConnectorPlugin) => {
+      const answer = await owner.removePlugin(plugin.name);
+      expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+    };
+
+    const reading = await installed(owner);
+    const { client: readingKey, id: readingKeyId } = await connectorKey(
+      server,
+      reading,
+    );
+    const other = await installed(owner);
+    await connectorKey(server, other);
+    const claimed = `claimed-${fresh()}`;
+    const claim = await local(server).updateKey(readingKeyId, {
+      sources: [claimed],
+    });
+    expect(claim.status, JSON.stringify(claim.error)).toBe(200);
+
+    const stated = await installed(owner);
+    const stating = await registered(stated);
+    const state = await stating.client.replaceConnectorState(stating.id, {
+      process: stating.process,
+      state: { cursor: "kept" },
+    });
+    expect(state.status, JSON.stringify(state.error)).toBe(200);
+    await removed(stated);
+
+    const agreed = await installed(owner);
+    const agreeing = await registered(agreed);
+    const agreement = await agreeing.client.writeConnectorAgreements(
+      agreeing.id,
+      {
+        process: agreeing.process,
+        set: [
+          {
+            item_id: (await issue(agreeing.client, agreed)).id as string,
+            waiting: false,
+            record: {},
+          },
+        ],
+      },
+    );
+    expect(agreement.status, JSON.stringify(agreement.error)).toBe(200);
+    await removed(agreed);
+
+    const hooked = await installed(owner);
+    const hooking = await registered(hooked);
+    const endpoint = await hooking.client.createInboundEndpoint(hooking.id);
+    expect(endpoint.status, JSON.stringify(endpoint.error)).toBe(201);
+
+    // The witness: a plugin removed with nothing kept leaves its source unheld.
+    const bare = await installed(owner);
+    await registered(bare);
+    expect((await control(reading.name)).held_sources).toContain(bare.source);
+    await removed(bare);
+
+    const held = (await control(reading.name)).held_sources as string[];
+    expect(held).toEqual(
+      expect.arrayContaining([
+        reading.source,
+        other.source,
+        claimed,
+        stated.source,
+        agreed.source,
+        hooked.source,
+      ]),
+    );
+    expect(held).not.toContain(bare.source);
+    expect(held).toEqual(
+      [...held].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+    expect((await control(reading.name, readingKey)).held_sources).toEqual(
+      held,
+    );
   });
 
   it("removes the pause, the run request and the previews with the plugin", async () => {
