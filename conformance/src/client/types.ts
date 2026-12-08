@@ -792,6 +792,16 @@ export interface TransferImport {
   confirm?: boolean;
 }
 
+export interface TransferSummary {
+  id: string;
+  kind: "import" | "export";
+  phase: Transfer["phase"];
+  holder: "key" | "app";
+  yours: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TransferExport {
   format: "csv" | "tsv" | "json" | "jsonl" | string;
   type?: string;

@@ -56,6 +56,7 @@ import type {
   Transfer,
   TransferExport,
   TransferImport,
+  TransferSummary,
   TypeMoveDryRun,
   BulkActionResponse,
   RestoreArchiveResponse,
@@ -1175,6 +1176,10 @@ export class MarfaClient {
 
   async getTransfer(id: string): Promise<ApiResponse<Transfer>> {
     return this.request<Transfer>(`/transfers/${encodeURIComponent(id)}`);
+  }
+
+  async listTransfers(): Promise<ApiResponse<{ data: TransferSummary[] }>> {
+    return this.request<{ data: TransferSummary[] }>("/transfers");
   }
 
   async confirmTransfer(id: string): Promise<ApiResponse<Transfer>> {

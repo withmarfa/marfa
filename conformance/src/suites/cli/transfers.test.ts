@@ -82,6 +82,39 @@ describe("marfa transfers", () => {
     );
   });
 
+  it("lists the open transfers, as a table and as JSON", async ({ signal }) => {
+    const started = await cli.json<Transfer>([
+      "transfers",
+      "start",
+      "--body",
+      body("listed"),
+    ]);
+    await settled(started.id, ["previewed"], signal);
+
+    const listed = await cli.json<{
+      data: { id: string; phase: string; yours: boolean }[];
+    }>(["transfers", "list"]);
+    expect(listed.data).toContainEqual(
+      expect.objectContaining({
+        id: started.id,
+        phase: "previewed",
+        yours: true,
+      }),
+    );
+    const table = await cli.run(["transfers", "list"]);
+    expect(table.code).toBe(0);
+    expect(table.stdout).toMatch(/^id\s+kind\s+phase/m);
+    expect(table.stdout).toContain(started.id);
+
+    await cli.json<Transfer>(["transfers", "cancel", started.id]);
+    await settled(started.id, ["canceled"], signal);
+    const after = await cli.json<{ data: { id: string }[] }>([
+      "transfers",
+      "list",
+    ]);
+    expect(after.data.map((open) => open.id)).not.toContain(started.id);
+  });
+
   it("cancels a previewed import and saves nothing", async ({ signal }) => {
     const name = "canceled";
     const started = await cli.json<Transfer>([

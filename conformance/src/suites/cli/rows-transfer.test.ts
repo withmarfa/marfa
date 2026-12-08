@@ -598,7 +598,7 @@ describe("rows import into a new table Marfa refuses to make", () => {
       "--source",
       unique("cli-xfer-unmade"),
       "--type-permission",
-      "core.table=read",
+      "core.table=write",
       "--type-permission",
       "core.file=write",
     ]);
@@ -606,8 +606,23 @@ describe("rows import into a new table Marfa refuses to make", () => {
     const title = unique("Unmade");
     const file = write("unmade.csv", "Code,Name\nU1,One\nU2,Two\n");
     const again = `marfa rows import --new-table ${title} ${file} --match-key Code --yes`;
+    const tables = (level: string) =>
+      c.cli.json([
+        "keys",
+        "update",
+        minted.id,
+        "--type-permission",
+        `core.table=${level}`,
+        "--type-permission",
+        "core.file=write",
+      ]);
+    // A start the key may not write is refused before it runs, so the key loses write to tables between the preview and the confirm.
+    const narrowed = atConfirm(async () => {
+      await tables("read");
+    });
+    const proxy = await front(narrowed.hooks);
 
-    const { code, run } = await importing(c.cli.as(minted.key), [
+    const { code, run } = await importing(c.cli.as(minted.key).at(proxy), [
       "--new-table",
       title,
       file,
@@ -622,10 +637,16 @@ describe("rows import into a new table Marfa refuses to make", () => {
       table_maybe: null,
       not_attempted: 2,
     });
+    expect(narrowed.confirms()).toBe(1);
     expect(run.report!.finish?.command).toBe(again);
 
+    await tables("write");
+    const narrowedText = atConfirm(async () => {
+      await tables("read");
+    });
     const text = await c.cli
       .as(minted.key)
+      .at(await front(narrowedText.hooks))
       .run([
         "rows",
         "import",
@@ -636,6 +657,7 @@ describe("rows import into a new table Marfa refuses to make", () => {
         "Code",
         "--yes",
       ]);
+    expect(narrowedText.confirms()).toBe(1);
     expect(text.code).toBe(1);
     expect(`${text.stdout}${text.stderr}`).toContain(again);
   });

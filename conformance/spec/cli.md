@@ -3432,7 +3432,7 @@ If Marfa refuses a link of a record whose item the import saved, then the CLI MU
 
 ## Transfers on the server
 
-`marfa transfers start`, `show`, `confirm`, `cancel` and `file` are the command line's reach to the server's transfers, whose contract is in "Transfers". Each but `file` prints the transfer as the API answers it.
+`marfa transfers start`, `show`, `list`, `confirm`, `cancel` and `file` are the command line's reach to the server's transfers, whose contract is in "Transfers". Each but `file` prints the transfer as the API answers it.
 
 ### `cli/transfers-start-confirm-report`
 
@@ -3441,6 +3441,12 @@ When a caller runs `marfa transfers start` with a request body, then `show`, `co
 **Reason:** every app and agent reaches an import through the server, so the command line has no import of its own to keep in step.
 
 **Tests:** `cli/transfers.test.ts › starts an import with a body, shows its preview, confirms it and reads its report`.
+
+### `cli/transfers-list`
+
+When a caller runs `marfa transfers list`, the CLI MUST send `GET /transfers` and print each open transfer, or the answer as it is under `--json`.
+
+**Tests:** `cli/transfers.test.ts › lists the open transfers, as a table and as JSON`.
 
 ### `cli/transfers-cancel`
 

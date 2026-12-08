@@ -56,6 +56,22 @@ If a start names a blob that the caller neither uploaded nor may read through an
 
 ## Reading the file
 
+### `transfers/start-write-refused`
+
+If a credential starts an import of items of a type, of rows into an item's table, or of rows into a new table, and the credential may not write there, then the server MUST answer `403 type_not_permitted` and start no transfer.
+
+**Reason:** a transfer that may write nothing would hold a file and an open transfer until it fails.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses a start a read-only key may not write, for items, rows and a new table, and starts nothing`.
+
+### `transfers/start-write-replay`
+
+When a start is sent again under the same `Idempotency-Key` after its credential lost write to the import's target, the server MUST answer it as it answers a new start by that credential, and not with the first answer.
+
+**Reason:** the first answer names a transfer the credential may no longer start.
+
+**Tests:** `compliance/transfers-limits.test.ts › answers a start sent again after its key lost write as it answers a new start`.
+
 ### `transfers/encodings`
 
 When a file is Windows-1252 text or UTF-8 text that starts with a byte order mark, the server MUST read its text with every character intact.
@@ -125,6 +141,14 @@ The server MUST NOT read a UTF-8 byte order mark at the start of a file as part 
 If a file's header row leaves a column unnamed or names two columns alike, then the server MUST end the transfer as `failed` and save no record.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a header row that leaves a column unnamed or names one twice, and saves nothing`.
+
+### `transfers/columns-limit`
+
+If a file has more than 16384 columns, then the server MUST end the transfer as `failed` with the error code `too_many_columns` and save no record.
+
+**Reason:** 16384 is the most columns a spreadsheet holds, and the server reads each header before it reads a record.
+
+**Tests:** `compliance/transfers-limits.test.ts › fails a file of more than 16384 columns with too_many_columns and saves nothing`.
 
 ### `transfers/workbook-values`
 
@@ -241,6 +265,14 @@ If two records of the file hold the same key, then the server MUST list each of 
 **Reason:** the file does not say which of the two the person means.
 
 **Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+
+### `transfers/key-repeats-named`
+
+When records of a file hold the same key, the server MUST say in each such record's reason how many records hold the key and name at most five of their positions.
+
+**Reason:** a key that every record of a large file holds would otherwise list every position in every record's reason.
+
+**Tests:** `compliance/transfers-limits.test.ts › names how many records repeat a key and at most five of their places`.
 
 ### `transfers/key-and-ids`
 
@@ -1106,6 +1138,14 @@ If four transfers are open, then the server MUST answer a fifth start with `409 
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › runs one transfer at a time and leaves the rest queued, and refuses a fifth open transfer with 409 transfer_limit_reached`.
 
+### `transfers/holder-limit`
+
+If the key that starts a transfer, or the refresh chain of the app's access token that starts it, already holds two open transfers, then the server MUST answer the start with `409 transfer_holder_limit_reached` and start no transfer.
+
+**Reason:** one credential could otherwise hold every open transfer the instance allows, and no other key or app could start one.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses a third open transfer of one key with 409 transfer_holder_limit_reached and admits another key's`, `compliance/transfers-credential.test.ts › counts the transfers of one refresh chain together, whichever of its tokens started them`.
+
 ### `transfers/files-limit`
 
 If the files of the open transfers would pass 128 MiB with a new start's file, then the server MUST answer the start with `409 transfer_limit_reached`.
@@ -1125,6 +1165,40 @@ When a preview has been neither read nor confirmed for 30 minutes, the server MU
 When a caller reads a previewed transfer, the server MUST count the read as use, so that the preview stays open for another 30 minutes.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › keeps a preview open while it is read`.
+
+## Listing open transfers
+
+`GET /transfers` lists the transfers that are open: every transfer not `completed`, `failed`, `canceled` or `expired`.
+
+### `transfers/list-own`
+
+When a credential lists transfers, the server MUST list each open transfer that the credential, or an access token of its refresh chain, started, and no other.
+
+**Reason:** a transfer holds the records of a file the starter could read, and nothing says another credential may see it (`transfers/starter-only`).
+
+**Tests:** `compliance/transfers-limits.test.ts › lists the open transfers a key started and no other key's, and none that has ended`.
+
+### `transfers/list-maintainer`
+
+Where a credential holds `instance.maintain`, the server MUST list every open transfer.
+
+**Reason:** a maintainer cancels any transfer (`transfers/maintainer-cancels`), so it needs to find the ones that hold the limits.
+
+**Tests:** `compliance/transfers-limits.test.ts › lists every open transfer to a key that maintains the instance, as summaries only`.
+
+### `transfers/list-summary`
+
+When the server lists a transfer, the server MUST NOT include its target, file, preview or report.
+
+**Reason:** a maintainer may see that a transfer is open without seeing the records of a file another credential could read.
+
+**Tests:** `compliance/transfers-limits.test.ts › lists every open transfer to a key that maintains the instance, as summaries only`.
+
+### `transfers/list-open`
+
+The server MUST NOT list a transfer that is `completed`, `failed`, `canceled` or `expired`.
+
+**Tests:** `compliance/transfers-limits.test.ts › lists the open transfers a key started and no other key's, and none that has ended`.
 
 ## When the server cannot save
 

@@ -229,17 +229,11 @@ describe("a transfer an app's access token starts", () => {
 
     const readOnly = await refreshed(held, `${book}:read`);
     const narrow = name("narrow");
-    const refused = await start(asToken(readOnly.accessToken), writing(narrow));
-    const ended = await settled(
-      asToken(readOnly.accessToken),
-      refused.id,
-      ENDED,
-      signal,
+    const refused = await asToken(readOnly.accessToken).createTransfer(
+      writing(narrow),
     );
-    // The API refuses the token's one write, so every record is listed as failed.
-    expect(ended.progress.created).toBe(0);
-    expect(ended.progress.failed).toBe(ROWS);
-    expect(ended.report?.complete).toBe(false);
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.code).toBe("type_not_permitted");
     expect(await itemsOf(client, book, sourceOf(book, narrow))).toEqual([]);
   });
 
@@ -411,10 +405,15 @@ describe("a start repeated under its Idempotency-Key", () => {
       ["previewed"],
       signal,
     );
+    // One key holds at most two open transfers, so each filler has a key of its own.
     for (let open = 1; open < MOST_OPEN; open++) {
-      const filler = await start(client, previewing(name("replay-filler")));
+      const filling = new MarfaClient({
+        baseUrl: server.apiUrl,
+        apiKey: (await mintedKey(name("replay-filler"))).key,
+      });
+      const filler = await start(filling, previewing(name("replay-filler")));
       opened.push(filler.id);
-      await settled(client, filler.id, ["previewed"], signal);
+      await settled(filling, filler.id, ["previewed"], signal);
     }
 
     // The witness: with the open transfers at their limit, a start that runs is refused 409.
@@ -434,6 +433,46 @@ describe("a start repeated under its Idempotency-Key", () => {
     });
     expect(own.status).toBe(202);
     expect(own.data.id).toBe(first.data.id);
+  });
+});
+
+describe("how many transfers a refresh chain holds", () => {
+  it("counts the transfers of one refresh chain together, whichever of its tokens started them", async ({
+    signal,
+  }) => {
+    const held = await approved();
+    const opened: string[] = [];
+    onTestFinished(async () => {
+      for (const id of opened) await maintainer().cancelTransfer(id);
+    });
+    const first = await start(
+      asToken(held.accessToken),
+      previewing(name("chain-first")),
+    );
+    opened.push(first.id);
+    const next = await refreshed(held);
+    const second = await start(
+      asToken(next.accessToken),
+      previewing(name("chain-second")),
+    );
+    opened.push(second.id);
+
+    for (const token of [held.accessToken, next.accessToken]) {
+      const refused = await asToken(token).createTransfer(
+        previewing(name("chain-third")),
+      );
+      expect(refused.status).toBe(409);
+      expect(refused.error?.error.code).toBe("transfer_holder_limit_reached");
+    }
+
+    // The witness: another refresh chain of the same app holds its own.
+    const other = await signedIn(held.app, WRITE_SCOPE());
+    const taken = await start(
+      asToken(other.accessToken),
+      previewing(name("chain-other")),
+    );
+    opened.push(taken.id);
+    await settled(asToken(other.accessToken), taken.id, ["previewed"], signal);
   });
 });
 
