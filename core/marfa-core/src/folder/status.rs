@@ -409,7 +409,7 @@ impl Folder {
         if let Some(reads) = reads {
             reads.finish(self, &walked);
         }
-        let removing = self.taken_unsettled(walked.met().as_ref())?;
+        let removing = self.taken_unsettled(|| walked.met())?;
         files.retain(|file| !matches!(removing.get(&file.path), Some(None)));
         for file in &mut files {
             if let Some(Some(why)) = removing.get(&file.path) {

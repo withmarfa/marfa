@@ -577,7 +577,7 @@ impl Folder {
         for left in state_left {
             let _ = self.state_dir.unlink(&left);
         }
-        let removing = self.settle_taken(walked.met().filter(|_| scoped.is_none()).as_ref())?;
+        let removing = self.settle_taken(|| walked.met().filter(|_| scoped.is_none()))?;
         report.flagged.extend(self.kept_report(&walked.kept)?);
         report.directories = walked.directories.clone();
         report.secrets = walked.secrets.clone();

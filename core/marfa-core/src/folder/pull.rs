@@ -1979,9 +1979,17 @@ impl Folder {
     }
 
     /// Settles each stopped removal before a scan reads the folder's files, so what the scan sends was read after the decision.
-    pub(super) fn settle_taken(&self, met: Option<&super::Met>) -> Result<HashMap<String, String>> {
+    pub(super) fn settle_taken(
+        &self,
+        met: impl FnOnce() -> Option<super::Met>,
+    ) -> Result<HashMap<String, String>> {
         let taken = state::taken(&*self.core.conn()?)?;
         let mut unsettled = HashMap::new();
+        if taken.is_empty() {
+            return Ok(unsettled);
+        }
+        let met = met();
+        let met = met.as_ref();
         if let Some(gone) = self.root_gone() {
             for (path, _) in taken {
                 unsettled.insert(path, held_removal(&gone));
@@ -2011,9 +2019,14 @@ impl Folder {
     /// For status, which writes nothing: `None` is a record the next scan clears.
     pub(super) fn taken_unsettled(
         &self,
-        met: Option<&super::Met>,
+        met: impl FnOnce() -> Option<super::Met>,
     ) -> Result<HashMap<String, Option<String>>> {
         let taken = state::taken(&*self.core.conn()?)?;
+        if taken.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let met = met();
+        let met = met.as_ref();
         let gone = self.root_gone();
         let conn = self.core.conn()?;
         let mut unsettled = HashMap::new();
