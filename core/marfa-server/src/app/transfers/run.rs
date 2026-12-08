@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use super::store;
 use super::{Ask, File, IDLE_MINUTES, Job, LISTED, MINUTE_MS, Place};
 use crate::app::App;
-use crate::app::access::{Caller, standing_of_holder};
+use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
@@ -312,7 +312,7 @@ fn standing_of(
     let Some(holder) = store::holder(tx, id)? else {
         return Ok(None);
     };
-    Ok(standing_of_holder(tx, &holder, at)?.map(|caller| {
+    Ok(standing_transfer_holder(tx, &holder, at)?.map(|caller| {
         let narrows = caller.narrows_transfer(&holder);
         (caller, narrows)
     }))

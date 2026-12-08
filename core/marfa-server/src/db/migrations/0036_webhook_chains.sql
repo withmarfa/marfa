@@ -1,22 +1,9 @@
--- An app's subscription is held by the refresh chain of the access token that created or last
--- updated it, with that token's scopes. A key's subscription holds neither.
+-- An app's subscription reads as the refresh chain of the access token that last saved it, when
+-- that chain is known, with the scopes it may still read with. A key's subscription holds neither.
+-- The fill binds each app's subscription to its grant's newest chain and sets its scopes.
 ALTER TABLE webhooks ADD COLUMN chain_id TEXT;
-ALTER TABLE webhooks ADD COLUMN chain_scopes TEXT;
+ALTER TABLE webhooks ADD COLUMN held_scopes TEXT;
 
--- An app's subscription takes its grant's newest chain and the grant's scopes; one whose grant
--- has no chain left can send nothing, and goes.
-UPDATE webhooks SET
-    chain_id = COALESCE(
-        (SELECT r.chain_id FROM oauth_refresh_tokens r
-         JOIN oauth_consents c ON c.client_id = r.client_id AND c.owner_id = r.owner_id
-         WHERE c.grant_id = webhooks.grant_id AND r.ended_at IS NULL AND r.rotated_at IS NULL
-         ORDER BY r.created_at DESC, r.id DESC LIMIT 1),
-        (SELECT t.chain_id FROM oauth_access_tokens t
-         JOIN oauth_consents c ON c.client_id = t.client_id AND c.owner_id = t.owner_id
-         WHERE c.grant_id = webhooks.grant_id
-         ORDER BY t.created_at DESC, t.id DESC LIMIT 1)),
-    chain_scopes = (SELECT group_concat(s.value, ' ') FROM oauth_consents c, json_each(c.scopes) s
-                    WHERE c.grant_id = webhooks.grant_id)
-WHERE grant_id IS NOT NULL;
-
-DELETE FROM webhooks WHERE grant_id IS NOT NULL AND (chain_id IS NULL OR chain_scopes IS NULL);
+-- A refresh narrows what its chain holds in the same write.
+CREATE INDEX IF NOT EXISTS webhooks_chain ON webhooks (chain_id) WHERE chain_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS transfers_chain ON transfers (holder_id) WHERE holder_kind = 'chain';

@@ -290,7 +290,7 @@ pub const MIGRATIONS: &[Migration] = &[
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') WHERE name = 'chain_id')",
         ),
-        fill: None,
+        fill: Some(crate::app::webhooks::fill_held),
     },
 ];
 

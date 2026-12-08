@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 
 use super::App;
 pub use bearer::{
-    Granted, Via, authenticate, chain_caller, grant_caller, grant_client, live_by_id,
-    standing_reach,
+    Granted, Via, authenticate, chain_caller, grant_caller, grant_client, held_caller, live_by_id,
+    saved_scopes, standing_reach, upgrade_hold,
 };
 
 const ACCESS_TOKEN_SECONDS: i64 = 3_600;

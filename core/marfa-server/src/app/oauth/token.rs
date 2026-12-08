@@ -22,6 +22,7 @@ use crate::app::clock::Stamp;
 use crate::app::keys::digest_of;
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
+use crate::app::{transfers, webhooks};
 
 const TOKEN_ISSUED: &str = "auth.token.issued";
 
@@ -394,6 +395,9 @@ async fn by_refresh(
             )));
         }
         store::rotate_refresh_token(tx, &old.id, now)?;
+        let scopes = asked.as_ref().unwrap_or(&old.scopes);
+        webhooks::narrow_chain(tx, &old.chain_id, scopes)?;
+        transfers::narrow_chain(tx, &old.chain_id, scopes)?;
         let audience = audience.or_else(|| old.audience.clone());
         issue(
             &shared,
@@ -403,7 +407,7 @@ async fn by_refresh(
                 owner_id: &old.owner_id,
                 chain_id: &old.chain_id,
                 authenticated_at: old.authenticated_at,
-                scopes: asked.as_ref().unwrap_or(&old.scopes),
+                scopes,
                 keeps: &old.scopes,
                 audience: audience.as_deref(),
                 refresh: true,

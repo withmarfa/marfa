@@ -4,7 +4,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use marfa_server::app::access::{Caller, Holder, standing_of_holder};
+use marfa_server::app::access::{Caller, Holder, standing_transfer_holder};
 use marfa_server::app::auth::Visit;
 use marfa_server::app::auth::sign_ins;
 use marfa_server::app::keys;
@@ -1383,7 +1383,7 @@ async fn a_transfer_holder_stands_as_its_refresh_chain_narrowed_to_the_chains_ne
         async move {
             let at = app.clock.stamp();
             app.db
-                .read(move |tx| standing_of_holder(tx, &holder, &at))
+                .read(move |tx| standing_transfer_holder(tx, &holder, &at))
                 .await
                 .unwrap()
         }
@@ -1394,7 +1394,7 @@ async fn a_transfer_holder_stands_as_its_refresh_chain_narrowed_to_the_chains_ne
     };
 
     let starter = presented(first.clone()).await.unwrap();
-    let holder = starter.holder().unwrap();
+    let holder = starter.transfer_holder().unwrap();
     let held = standing(holder.clone()).await.unwrap();
     assert_eq!(grants_of(&held), grants_of(&starter));
 
@@ -1407,7 +1407,7 @@ async fn a_transfer_holder_stands_as_its_refresh_chain_narrowed_to_the_chains_ne
         .await
         .unwrap();
     assert_eq!(
-        narrow.holder().unwrap(),
+        narrow.transfer_holder().unwrap(),
         Holder::Chain {
             id: match &holder {
                 Holder::Chain { id, .. } => id.clone(),

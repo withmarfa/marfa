@@ -1,16 +1,39 @@
 use rusqlite::Transaction;
 
-use super::{Caller, Holder, Permission, standing_of_holder, unauthorized};
+use super::{Caller, Permission, standing_holder, unauthorized};
 use crate::app::attention::RAISED;
 use crate::app::clock::Stamp;
-use crate::app::refusal::{Refusal, Result};
+use crate::app::oauth;
+use crate::app::oauth::scope::ScopeSet;
+use crate::app::refusal::Result;
 use crate::app::webhooks::Subscription;
 
-/// An app's subscriptions are managed by its grant, and each is held by one refresh chain.
+/// An app's subscriptions are managed by its grant, whichever token saved them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Maker {
     Key(String),
     Grant(String),
+}
+
+/// What a subscription reads as: its key, or its app's grant with the refresh chain of the token
+/// that last saved it and the scopes it may still read with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Key(String),
+    App {
+        grant_id: String,
+        chain_id: Option<String>,
+        scopes: ScopeSet,
+    },
+}
+
+impl Owner {
+    pub fn maker(&self) -> Maker {
+        match self {
+            Owner::Key(id) => Maker::Key(id.clone()),
+            Owner::App { grant_id, .. } => Maker::Grant(grant_id.clone()),
+        }
+    }
 }
 
 impl Caller {
@@ -23,9 +46,24 @@ impl Caller {
         }
     }
 
-    pub fn webhook_holder(&self) -> Result<Holder> {
+    /// An app's token saves a subscription to its own refresh chain, at its scopes within the grant
+    /// and the chain's newest token.
+    pub fn webhook_owner(&self, tx: &Transaction<'_>, at: &str) -> Result<Owner> {
         self.require(Permission::WebhooksManage)?;
-        self.holder()
+        match self {
+            Caller::Key(key) => Ok(Owner::Key(key.id.clone())),
+            Caller::App { grant, .. } => {
+                let (chain_id, held) = grant.via.chain().ok_or_else(unauthorized)?;
+                let scopes = oauth::saved_scopes(tx, &grant.grant_id, chain_id, held, at)?
+                    .ok_or_else(unauthorized)?;
+                Ok(Owner::App {
+                    grant_id: grant.grant_id.clone(),
+                    chain_id: Some(chain_id.to_string()),
+                    scopes,
+                })
+            }
+            Caller::Local(_) | Caller::Owner(_) | Caller::Server => Err(unauthorized()),
+        }
     }
 
     pub fn webhook_reach(&self) -> Result<Option<Maker>> {
@@ -55,18 +93,19 @@ impl Caller {
     }
 }
 
+/// An app's subscription goes on while its grant stands, after its chain has ended.
 pub fn standing_subscriber(
     tx: &Transaction<'_>,
     subscription: &Subscription,
     at: &str,
 ) -> Result<Option<Caller>> {
-    let held = &subscription.holder;
-    let caller = match (&subscription.maker, held) {
-        (Maker::Key(made), Holder::Key(id)) if made == id => standing_of_holder(tx, held, at)?,
-        (Maker::Grant(grant_id), Holder::Chain { .. }) => standing_of_holder(tx, held, at)?.filter(
-            |caller| matches!(caller, Caller::App { grant, .. } if grant.grant_id == *grant_id),
-        ),
-        _ => return Err(Refusal::unread("a webhook's holder is not its maker's")),
+    let caller = match &subscription.owner {
+        Owner::Key(id) => standing_holder(tx, &Maker::Key(id.clone()), at)?,
+        Owner::App {
+            grant_id,
+            chain_id,
+            scopes,
+        } => oauth::held_caller(tx, grant_id, chain_id.as_deref(), scopes, at)?,
     };
     Ok(caller.filter(|caller| caller.holds(Permission::WebhooksManage)))
 }
@@ -93,7 +132,7 @@ pub fn attention_listeners(
         .filter_map(|subscription| match listening(tx, &subscription, at) {
             Ok(Some(expires_at)) => Some(Listener {
                 webhook_id: subscription.id,
-                maker: subscription.maker,
+                maker: subscription.owner.maker(),
                 url: subscription.url,
                 secret: subscription.secret,
                 expires_at,
