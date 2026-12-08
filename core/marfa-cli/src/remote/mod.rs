@@ -1538,7 +1538,6 @@ mod tests {
             .unwrap();
         let folder = scratch.path();
         let count = folder.join("count");
-        let _ = std::fs::remove_file(&count);
         let door = Door::open(vec![
             Answer::json("200 OK", r#"{"name":"marfa"}"#),
             Answer::json("200 OK", r#"{"data":[]}"#),

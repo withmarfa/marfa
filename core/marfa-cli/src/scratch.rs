@@ -1,5 +1,3 @@
-//! A test's own folder, removed when the test ends, whether it passes or not.
-
 use std::ffi::OsStr;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};

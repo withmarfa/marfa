@@ -867,7 +867,9 @@ mod tests {
             assert!(status.success());
         };
         let at = folder("acl");
+        let _unlock_folder = marfa_acl::testing::unlocked_after(&at);
         let path = file(&at, 0o600, DEMO);
+        let _unlock_file = marfa_acl::testing::unlocked_after(&path);
         // Witness: macOS ships `~/Library` with a deny entry like these.
         chmod("everyone deny delete", &path);
         chmod("everyone deny delete", &at);
