@@ -162,6 +162,18 @@ pub fn narrow_holder(tx: &Transaction<'_>, id: &str, scopes: &ScopeSet) -> Resul
     Ok(())
 }
 
+/// Narrows every transfer the chain holds to `scopes`, so a later token never widens one.
+pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> Result<()> {
+    let held: Vec<String> = tx
+        .prepare("SELECT id FROM transfers WHERE holder_kind = 'chain' AND holder_id = ?1")?
+        .query_map([chain_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in held {
+        narrow_holder(tx, &id, scopes)?;
+    }
+    Ok(())
+}
+
 /// How many transfers hold memory or wait for it: the cap on them is on this.
 pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(

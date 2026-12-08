@@ -1,4 +1,5 @@
 mod deferred;
+mod held;
 mod request;
 mod roster;
 mod schedule;
@@ -13,7 +14,7 @@ use marfa_rules::catalog::Catalog as Rules;
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
-use super::access::{Caller, Maker, standing_maker};
+use super::access::{Caller, Maker, Owner, standing_subscriber};
 use super::catalog;
 use super::clock::Stamp;
 use super::events::fanout;
@@ -27,12 +28,13 @@ use crate::settings::registry::AUDIT_RETENTION_DAYS;
 use request::invalid;
 use store::{Delivery, Status};
 
+pub(crate) use held::fill_held;
 pub use request::{
     Address, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
 };
 pub use roster::{Handed, tell as tell_from_memory};
 pub use sender::{Webhooks, start};
-pub use store::{Subscription, UNREAD_DELIVERIES};
+pub use store::{Subscription, UNREAD_DELIVERIES, narrow_chain};
 
 #[cfg(test)]
 async fn started() -> (tempfile::TempDir, Arc<App>) {
@@ -94,7 +96,7 @@ pub fn naming_type(tx: &Transaction<'_>, type_id: &str) -> Result<Vec<Naming>> {
         .filter(|subscription| subscription.type_filter.as_deref() == Some(type_id))
         .map(|subscription| Naming {
             id: subscription.id,
-            maker: subscription.maker,
+            maker: subscription.owner.maker(),
         })
         .collect())
 }
@@ -107,7 +109,7 @@ pub fn held_naming(
     Ok(store::list(tx, None)?
         .into_iter()
         .filter(|subscription| {
-            makers.contains(&subscription.maker)
+            makers.contains(&subscription.owner.maker())
                 && subscription
                     .type_filter
                     .as_ref()
@@ -291,7 +293,7 @@ fn maker_of(tx: &Transaction<'_>, maker: &Maker) -> Result<Value> {
 
 fn read_answer(tx: &Transaction<'_>, subscription: &Subscription) -> Result<Value> {
     let mut answer = answer(subscription, false);
-    answer.insert("maker".into(), maker_of(tx, &subscription.maker)?);
+    answer.insert("maker".into(), maker_of(tx, &subscription.owner.maker())?);
     Ok(Value::Object(answer))
 }
 
@@ -307,9 +309,9 @@ pub async fn create(app: &App, caller: &Caller, request: Create) -> Result<Value
 }
 
 pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> {
-    let maker = unit.caller.webhook_maker()?;
     let tx = unit.tx();
-    if store::count(tx, &maker)? >= MAX_PER_MAKER {
+    let owner = unit.caller.webhook_owner(tx, &unit.at)?;
+    if store::count(tx, &owner.maker())? >= MAX_PER_MAKER {
         return Err(Refusal::new(
             Code::Conflict,
             format!(
@@ -331,7 +333,7 @@ pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> 
         secret,
         active: true,
         version: 1,
-        maker,
+        owner,
         starts_after: fanout::newest(tx)?,
         created_at: unit.at.clone(),
         updated_at: unit.at.clone(),
@@ -412,6 +414,7 @@ pub fn apply_update(
         return Err(stale(named, existing.version));
     }
     let mut next = existing.clone();
+    next.owner = unit.caller.webhook_owner(tx, &unit.at)?;
     if let Some(address) = request.url {
         next.url = address.text;
     }
@@ -444,8 +447,34 @@ pub fn apply_update(
             }
         }
     }
-    unit.audit("webhook", &id, Some(json!({ "fields": fields })))?;
+    let mut details = json!({ "fields": fields });
+    if let Some(held) = held_change(&existing.owner, &next.owner) {
+        details["held"] = held;
+    }
+    unit.audit("webhook", &id, Some(details))?;
     Ok(next)
+}
+
+fn held_change(was: &Owner, now: &Owner) -> Option<Value> {
+    let (
+        Owner::App {
+            chain_id: was_chain,
+            scopes: was_scopes,
+            ..
+        },
+        Owner::App {
+            chain_id, scopes, ..
+        },
+    ) = (was, now)
+    else {
+        return None;
+    };
+    (was_chain != chain_id || !was_scopes.same_literals(scopes)).then(|| {
+        json!({
+            "moved": was_chain != chain_id,
+            "scopes": scopes.literals(),
+        })
+    })
 }
 
 /// The answer carries the new secret whole, and no later one does.
@@ -578,7 +607,7 @@ pub async fn redeliver(
                 "The webhook is turned off. Turn it on, then redeliver.",
             ));
         }
-        if standing_maker(tx, &subscription.maker, &unit.at)?.is_none() {
+        if standing_subscriber(tx, &subscription, &unit.at)?.is_none() {
             return Err(redelivery_refused(
                 "credential_unavailable",
                 "The key or app that registered this webhook has been revoked, has expired or no \

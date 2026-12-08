@@ -152,6 +152,74 @@ pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Calle
     Ok(Some(caller))
 }
 
+/// What work a chain holds reads with: `held`, within the grant, and within the chain's newest
+/// access token while that token is live.
+fn bounded(
+    tx: &Connection,
+    consent: &Consent,
+    chain_id: Option<&str>,
+    held: &ScopeSet,
+    now: Stamp,
+) -> Result<ScopeSet> {
+    let within = common(held, &consent.scopes);
+    let Some(chain_id) = chain_id else {
+        return Ok(within);
+    };
+    Ok(
+        match store::newest_access_token_of_chain(tx, chain_id)?
+            .filter(|token| token.expires_at > now)
+        {
+            Some(token) => common(&within, &token.scopes),
+            None => within,
+        },
+    )
+}
+
+/// The scopes a token of the grant saves work with. None once the grant has ended.
+pub fn saved_scopes(
+    tx: &Connection,
+    grant_id: &str,
+    chain_id: &str,
+    held: &ScopeSet,
+    at: &str,
+) -> Result<Option<ScopeSet>> {
+    let Some(consent) = store::consent_by_grant(tx, grant_id)?.filter(Consent::stands) else {
+        return Ok(None);
+    };
+    bounded(tx, &consent, Some(chain_id), held, Stamp::read(at)?).map(Some)
+}
+
+/// Stands while the grant does, whether or not the chain has ended.
+pub fn held_caller(
+    tx: &Transaction<'_>,
+    grant_id: &str,
+    chain_id: Option<&str>,
+    held: &ScopeSet,
+    at: &str,
+) -> Result<Option<Caller>> {
+    let Some(consent) = store::consent_by_grant(tx, grant_id)?.filter(Consent::stands) else {
+        return Ok(None);
+    };
+    let Some(client) = store::client(tx, &consent.client_id)? else {
+        return Ok(None);
+    };
+    let scopes = bounded(tx, &consent, chain_id, held, Stamp::read(at)?)?;
+    let caller = app_caller(
+        tx,
+        Shape {
+            consent: &consent,
+            client: &client,
+            id: consent.grant_id.clone(),
+            scopes: &scopes,
+            created_at: consent.created_at,
+            authenticated_at: None,
+            via: Via::Grant,
+        },
+        config::standing(tx, None)?,
+    )?;
+    Ok(Some(caller))
+}
+
 /// None once the chain can present no unexpired token and refresh no further, or its grant is gone.
 pub fn chain_caller(
     tx: &Transaction<'_>,
@@ -193,9 +261,10 @@ pub fn chain_caller(
             return Ok(None);
         }
     }
+    let within = common(held, &consent.scopes);
     let scopes = match &newest {
-        Some(token) => common(held, &token.scopes),
-        None => held.clone(),
+        Some(token) => common(&within, &token.scopes),
+        None => within,
     };
     let caller = app_caller(
         tx,

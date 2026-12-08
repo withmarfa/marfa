@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
+
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use crate::app::access::Maker;
+use crate::app::access::{Maker, Owner};
 use crate::app::clock::{Stamp, Unread, readable};
+use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::{Refusal, Result};
 
 #[derive(Clone, Debug)]
@@ -13,26 +17,32 @@ pub struct Subscription {
     pub secret: String,
     pub active: bool,
     pub version: i64,
-    pub maker: Maker,
+    pub owner: Owner,
     pub starts_after: i64,
     pub created_at: String,
     pub updated_at: String,
 }
 
 const SUBSCRIPTION: &str = "SELECT id, url, events, type_filter, secret, active, key_id, grant_id, \
-     starts_after, created_at, updated_at, version FROM webhooks";
+     starts_after, created_at, updated_at, version, chain_id, held_scopes FROM webhooks";
 
 fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     let events: String = row.get(2)?;
     let key_id: Option<String> = row.get(6)?;
     let grant_id: Option<String> = row.get(7)?;
-    let maker = match (key_id, grant_id) {
-        (Some(id), _) => Maker::Key(id),
-        (None, Some(id)) => Maker::Grant(id),
-        (None, None) => {
+    let chain_id: Option<String> = row.get(12)?;
+    let held_scopes: Option<String> = row.get(13)?;
+    let owner = match (key_id, grant_id, chain_id, held_scopes) {
+        (Some(id), None, None, None) => Owner::Key(id),
+        (None, Some(grant_id), chain_id, Some(scopes)) => Owner::App {
+            grant_id,
+            chain_id,
+            scopes: ScopeSet::parse(&scopes),
+        },
+        _ => {
             return Err(rusqlite::Error::InvalidColumnType(
-                6,
-                "key_id".into(),
+                13,
+                "held_scopes".into(),
                 rusqlite::types::Type::Null,
             ));
         }
@@ -46,7 +56,7 @@ fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
         type_filter: row.get(3)?,
         secret: row.get(4)?,
         active: row.get(5)?,
-        maker,
+        owner,
         starts_after: row.get(8)?,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
@@ -54,10 +64,10 @@ fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     })
 }
 
-fn maker_columns(maker: &Maker) -> (Option<&str>, Option<&str>) {
+fn maker_columns(maker: &Maker) -> (Option<String>, Option<String>) {
     match maker {
-        Maker::Key(id) => (Some(id), None),
-        Maker::Grant(id) => (None, Some(id)),
+        Maker::Key(id) => (Some(id.clone()), None),
+        Maker::Grant(id) => (None, Some(id.clone())),
     }
 }
 
@@ -66,11 +76,22 @@ fn events_text(events: &[String]) -> Result<String> {
         .map_err(|_| Refusal::internal("a subscription's events did not print"))
 }
 
+fn held_columns(owner: &Owner) -> (Option<&str>, Option<String>) {
+    match owner {
+        Owner::Key(_) => (None, None),
+        Owner::App {
+            chain_id, scopes, ..
+        } => (chain_id.as_deref(), Some(scopes.to_text())),
+    }
+}
+
 pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
-    let (key_id, grant_id) = maker_columns(&subscription.maker);
+    let (key_id, grant_id) = maker_columns(&subscription.owner.maker());
+    let (chain_id, held_scopes) = held_columns(&subscription.owner);
     tx.execute(
         "INSERT INTO webhooks (id, url, events, type_filter, secret, active, key_id, grant_id, \
-         starts_after, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         starts_after, created_at, updated_at, chain_id, held_scopes) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             subscription.id,
             subscription.url,
@@ -83,12 +104,15 @@ pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             subscription.starts_after,
             subscription.created_at,
             subscription.updated_at,
+            chain_id,
+            held_scopes,
         ],
     )?;
-    turn(tx, &subscription.maker)
+    turn(tx, &subscription.owner.maker())
 }
 
 pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
+    let (chain_id, held_scopes) = held_columns(&subscription.owner);
     tx.execute(
         "UPDATE webhooks SET \
          version = version + (url IS NOT ?2 OR events IS NOT ?3 OR type_filter IS NOT ?4 \
@@ -96,7 +120,8 @@ pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
          updated_at = CASE WHEN url IS NOT ?2 OR events IS NOT ?3 OR type_filter IS NOT ?4 \
                                 OR active IS NOT ?5 THEN ?6 ELSE updated_at END, \
          failing_since = CASE WHEN url = ?2 AND active = ?5 THEN failing_since END, \
-         url = ?2, events = ?3, type_filter = ?4, active = ?5 WHERE id = ?1",
+         url = ?2, events = ?3, type_filter = ?4, active = ?5, chain_id = ?7, held_scopes = ?8 \
+         WHERE id = ?1",
         params![
             subscription.id,
             subscription.url,
@@ -104,8 +129,31 @@ pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             subscription.type_filter,
             subscription.active,
             subscription.updated_at,
+            chain_id,
+            held_scopes,
         ],
     )?;
+    Ok(())
+}
+
+/// Narrows every subscription the chain holds to `scopes`, so a later token never widens one.
+pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> Result<()> {
+    let held: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT id, held_scopes FROM webhooks WHERE chain_id = ?1 AND held_scopes IS NOT NULL",
+        )?
+        .query_map([chain_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text) in held {
+        let was = ScopeSet::parse(&text);
+        let narrowed = common(&was, scopes);
+        if !narrowed.same_literals(&was) {
+            tx.execute(
+                "UPDATE webhooks SET held_scopes = ?2 WHERE id = ?1",
+                params![id, narrowed.to_text()],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -121,7 +169,7 @@ pub fn replace_secret(tx: &Transaction<'_>, id: &str, secret: &str, at: &str) ->
 
 pub fn delete(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
     tx.execute("DELETE FROM webhooks WHERE id = ?1", [&subscription.id])?;
-    turn(tx, &subscription.maker)
+    turn(tx, &subscription.owner.maker())
 }
 
 fn turn(tx: &Transaction<'_>, maker: &Maker) -> Result<()> {
@@ -179,7 +227,7 @@ pub fn by_id(
             subscription_of,
         )
         .optional()?;
-    Ok(found.filter(|subscription| reach.is_none_or(|maker| *maker == subscription.maker)))
+    Ok(found.filter(|subscription| reach.is_none_or(|maker| *maker == subscription.owner.maker())))
 }
 
 pub fn list(tx: &Transaction<'_>, reach: Option<&Maker>) -> Result<Vec<Subscription>> {
@@ -191,15 +239,47 @@ pub fn list(tx: &Transaction<'_>, reach: Option<&Maker>) -> Result<Vec<Subscript
         "{SUBSCRIPTION} WHERE (?1 IS NULL AND ?2 IS NULL) OR key_id = ?1 OR grant_id = ?2 \
          ORDER BY created_at, id"
     ))?;
-    let rows = statement.query_map(params![key_id, grant_id], subscription_of)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows = statement.query_map(params![key_id, grant_id], identified)?;
+    readable_rows(rows)
 }
 
 pub fn active(tx: &Transaction<'_>) -> Result<Vec<Subscription>> {
     let mut statement =
         tx.prepare_cached(&format!("{SUBSCRIPTION} WHERE active = 1 ORDER BY id"))?;
-    let rows = statement.query_map([], subscription_of)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows = statement.query_map([], identified)?;
+    readable_rows(rows)
+}
+
+static UNREAD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn identified(row: &Row<'_>) -> rusqlite::Result<(String, rusqlite::Result<Subscription>)> {
+    Ok((row.get(0)?, subscription_of(row)))
+}
+
+/// A row that does not read is reported once and passed over, so it stops no other webhook.
+fn readable_rows(
+    rows: impl Iterator<Item = rusqlite::Result<(String, rusqlite::Result<Subscription>)>>,
+) -> Result<Vec<Subscription>> {
+    let mut read = Vec::new();
+    for row in rows {
+        match row? {
+            (_, Ok(subscription)) => read.push(subscription),
+            (id, Err(error)) => {
+                let first = UNREAD
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(id.clone());
+                if first {
+                    tracing::error!(
+                        webhook = %id,
+                        %error,
+                        "A webhook's stored row does not read, so it is left out of lists and sent nothing"
+                    );
+                }
+            }
+        }
+    }
+    Ok(read)
 }
 
 pub fn any_active(tx: &Transaction<'_>) -> Result<bool> {

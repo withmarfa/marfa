@@ -41,7 +41,7 @@ pub use vendors::{
     app_key_reach, as_stored, bind_app_key, bind_sign_in, key_reach, named_by, reach_of, reaching,
     sign_in_reach, unknown_maker_reach,
 };
-pub use webhooks::{Listener, Maker, attention_listeners, standing_maker};
+pub use webhooks::{Listener, Maker, Owner, attention_listeners, standing_subscriber};
 pub use writers::types_without_writer;
 
 macro_rules! permissions {

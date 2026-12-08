@@ -28,6 +28,18 @@ impl Caller {
         }
     }
 
+    /// A chain holds a transfer at its scopes within the grant and the chain's newest live token.
+    pub fn queued_transfer_holder(&self, tx: &Transaction<'_>, at: &str) -> Result<Holder> {
+        match (self.transfer_holder()?, self) {
+            (Holder::Chain { id, scopes }, Caller::App { grant, .. }) => {
+                let scopes = oauth::saved_scopes(tx, &grant.grant_id, &id, &scopes, at)?
+                    .ok_or_else(unauthorized)?;
+                Ok(Holder::Chain { id, scopes })
+            }
+            (holder, _) => Ok(holder),
+        }
+    }
+
     fn holds_transfer(&self, holder: &Holder) -> bool {
         match (self.transfer_holder(), holder) {
             (Ok(Holder::Key(own)), Holder::Key(id)) => own == *id,
