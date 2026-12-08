@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -725,7 +726,7 @@ describe("marfa_get", () => {
 
 describe("marfa_create by source_id", () => {
   it("creates the item under the source_id when no item holds it", async () => {
-    const sourceId = `notice-${ctx.runId}-new`;
+    const sourceId = `notice-${randomUUID()}`;
     const made = toolResult(
       await callTool(mcp, "marfa_create", {
         type: "core.note",
@@ -740,7 +741,7 @@ describe("marfa_create by source_id", () => {
   });
 
   it("updates the item a source_id of the credential's source holds and creates none", async () => {
-    const sourceId = `notice-${ctx.runId}-repeat`;
+    const sourceId = `notice-${randomUUID()}`;
     const first = toolResult(
       await callTool(mcp, "marfa_create", {
         type: "core.note",
@@ -764,15 +765,17 @@ describe("marfa_create by source_id", () => {
     expect(again.version).toBeGreaterThan(first.version as number);
     const read = await client.getItem(first.id as string);
     expect(read.data.item.properties.body).toBe("second");
-    const held = await client.listItems({ source: ctx.source, limit: 100 });
-    const matching = held.data.data.filter(
-      (item) => item.source_id === sourceId,
-    );
-    expect(matching.map((item) => item.id)).toEqual([first.id]);
+    const held = await client.listItems({
+      source: ctx.source,
+      filter: `source_id eq "${sourceId}"`,
+      limit: 10,
+    });
+    expect(held.ok, JSON.stringify(held.error)).toBe(true);
+    expect(held.data.data.map((item) => item.id)).toEqual([first.id]);
   });
 
   it("refuses a stale version as POST /items refuses it", async () => {
-    const sourceId = `notice-${ctx.runId}-stale`;
+    const sourceId = `notice-${randomUUID()}`;
     const first = toolResult(
       await callTool(mcp, "marfa_create", {
         type: "core.note",

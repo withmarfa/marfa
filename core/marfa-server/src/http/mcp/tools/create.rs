@@ -23,8 +23,8 @@ pub(super) const EDGES: &str = "Edges, as edge type to item IDs, such as {\"in-c
 pub fn definition() -> Definition {
     Definition {
         name: NAME,
-        title: "Save a new item",
-        description: "Use to save something new: a note, task, record or other item, or a file from a web address or the chat. Read the type with marfa_overview first, several at once if you are choosing, and pick the type whose guidance fits. To change an existing item, use marfa_update instead. Give source_id to have a repeat call update the item that holds it rather than save another, such as one open notice a check raises each time it runs; send the item's version, as read, to update it only if it is unchanged. An item in the bin is left as stored. Give the person the item's web_url.",
+        title: "Save an item",
+        description: "Use to save something new: a note, task, record or other item, or a file from a web address or the chat. Read the type with marfa_overview first, several at once if you are choosing, and pick the type whose guidance fits. To change an existing item, use marfa_update instead. Give source_id to have a repeat call update the item that holds it rather than save another, such as one open notice a check raises each time it runs; send the item's version, as read, so a change made since is not overwritten. An item in the bin is left as stored. Give the person the item's web_url.",
         input: json!({
             "type": "object",
             "properties": {
@@ -33,10 +33,10 @@ pub fn definition() -> Definition {
                 "properties": { "type": "object",
                     "description": "The item's fields, as the type defines them." },
                 "tags": { "type": "array", "items": { "type": "string", "minLength": 1 },
-                    "description": "Tags to add." },
+                    "description": "Tags to add. On an item that holds the source_id, these replace its tags." },
                 "edges": { "type": "object",
                     "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                    "description": EDGES },
+                    "description": format!("{EDGES} On an item that holds the source_id, this replaces its edges of each type listed and only adds by a reverse name.") },
                 "tier": { "type": "string", "enum": ["library", "feed"],
                     "description": "`library` for something the person keeps; the credential's default when left out." },
                 "occurred_at": { "type": "string",
@@ -46,7 +46,7 @@ pub fn definition() -> Definition {
                 "source_id": { "type": "string", "minLength": 1,
                     "description": "Your own stable key for the item. If this credential's source already has an item with it, that item is updated and none is saved." },
                 "version": { "type": "integer",
-                    "description": "With source_id or id: the item's version as you read it, so an update applies only if the item is unchanged." },
+                    "description": "With source_id: the item's version as you read it, so a change made since is not overwritten." },
                 "url": { "type": "string", "minLength": 1,
                     "description": "A public http or https address of a file to save. Redirects are not followed." },
                 "file": {
@@ -81,7 +81,7 @@ pub fn definition() -> Definition {
                 "created": { "type": "boolean",
                     "description": "`true` when a new item was saved." },
                 "updated": { "type": "boolean",
-                    "description": "`true` when an item that held the source_id was changed. Both `created` and `updated` are `false` when nothing was written: the id or source_id was saved before, and the item is as stored." },
+                    "description": "`true` when the call wrote to an item that held the source_id: its fields, tags or edges. Both `created` and `updated` are `false` when nothing was written: the id or source_id was saved before, and the item is as stored." },
                 "file": { "type": "object",
                     "properties": {
                         "hash": { "type": "string" },

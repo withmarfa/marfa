@@ -24,7 +24,7 @@ pub fn definition() -> Definition {
                 "description": "The item's ID in the place it came from, so saving it again finds the same item." },
             "id": { "type": "string", "minLength": 1 },
             "version": { "type": "integer",
-                "description": "The version you read, to update an item only if it is unchanged." },
+                "description": "The version you read, so a change made since is not overwritten." },
             "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
             "edges": { "type": "object",
                 "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
