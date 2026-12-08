@@ -2502,15 +2502,29 @@ If `marfa_create` names a `source_id` that an item of the credential's source ho
 
 ### `mcp/create-source-id-stale`
 
-If `marfa_create` names a `source_id` that an active or archived item holds, a `version` the item no longer holds and a change to a field that has changed since, then the server MUST answer a tool error with code `version_conflict` and leave the item as it was.
+If `marfa_create` names a `source_id` that an active or archived item holds, a `version` the item no longer holds, whose snapshot the credential may read, and a change to a field that has changed since, then the server MUST answer a tool error with code `version_conflict`.
 
 **Reason:** an update by natural key never lands on a change the agent has not seen, as `POST /items` refuses it (`versions/create-stale-collides`).
 
 **Tests:** `compliance/mcp.test.ts › refuses a stale version that changes a field changed since with version_conflict, and writes nothing`.
 
+### `mcp/create-source-id-stale-kept`
+
+If `marfa_create` names a `source_id` that an active or archived item holds, a `version` the item no longer holds, whose snapshot the credential may read, and a change to a field that has changed since, then the server MUST leave the item as it was.
+
+**Tests:** `compliance/mcp.test.ts › refuses a stale version that changes a field changed since with version_conflict, and writes nothing`.
+
+### `mcp/create-source-id-no-ancestor`
+
+If `marfa_create` names a `source_id` that an active or archived item holds and a `version` other than the one the item holds, which no snapshot covers, 0 included, then the server MUST answer a tool error with code `ancestor_unavailable`.
+
+**Reason:** with no snapshot of the version the agent read, the server cannot tell which fields changed since, as `POST /items` refuses it (`versions/create-ancestor-none`).
+
+**Tests:** `compliance/mcp.test.ts › refuses a version the item never held, 0 included, with ancestor_unavailable, and writes nothing`.
+
 ### `mcp/create-source-id-stale-merge`
 
-When `marfa_create` names a `source_id` that an active or archived item holds and a `version` the item no longer holds, whose snapshot the credential may read, and carries no change to a field that has changed since, the server MUST apply the call's changes over the current item.
+When `marfa_create` names a `source_id` that an active or archived item holds and a `version` the item no longer holds, whose snapshot the credential may read, and carries no change to a field that has changed since, the server MUST apply the call's changes over the current item where the result meets its type and takes no link another item holds.
 
 **Reason:** the change made since and the agent's change touch different fields, so both are kept, as `POST /items` merges them (`versions/create-stale-merges`).
 
@@ -2518,7 +2532,7 @@ When `marfa_create` names a `source_id` that an active or archived item holds an
 
 ### `mcp/create-source-id-tags`
 
-When `marfa_create` lands on an item by its `source_id` and names `tags`, the server MUST replace the item's tags with the tags it names.
+When `marfa_create` lands on an active or archived item by its `source_id` and names `tags`, the server MUST replace the item's tags with the tags it names.
 
 **Reason:** the list is read as `POST /items` reads it (`items/natural-key-tags-named`), so a tag a person added goes unless the list names it.
 
@@ -2534,7 +2548,7 @@ When `marfa_create` lands on an item by its `source_id` and names no `tags`, the
 
 ### `mcp/create-source-id-edges`
 
-When `marfa_create` lands on an item by its `source_id` and names an edge type's ID in `edges`, the server MUST replace the item's outbound edges of that type with edges to the items listed.
+When `marfa_create` lands on an active or archived item by its `source_id` and names an edge type's ID in `edges`, the server MUST replace the item's outbound edges of that type with edges to the items listed.
 
 **Reason:** the list is read as `POST /items` reads it (`items/update-inline-edges-all`).
 
@@ -2612,9 +2626,9 @@ When `marfa_create` names an `attach_to` item that the item it saved, or the ite
 
 ### `mcp/create-attach-in-trash`
 
-If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, then the server MUST answer a tool error with code `item_not_found`, `details.trashed` `true` and the item's `id` in `item.id`.
+If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, of the type the call names, that the credential may read, then the server MUST answer a tool error with the `code`, `message` and `details` that `PATCH /items/{id}` answers the credential for that item (`items/write-in-bin`), and the item's `id` in `item.id`.
 
-**Reason:** the call writes nothing to an item in the trash, so the agent learns which item to restore before it saves the file again.
+**Reason:** the call writes nothing to an item in the trash, so the agent learns which item to restore before it saves the file again. A `type` other than the item's answers `type_mismatch` first (`mcp/create-source-id-other-type`), and a type the credential may not read `type_not_permitted` (`items/natural-key-unreadable`).
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge`.
 
@@ -2623,6 +2637,22 @@ If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an 
 If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, then the server MUST NOT write an `attached-to` edge from that item.
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge`.
+
+### `mcp/file-attach-failed-saved`
+
+If `marfa_create` creates or changes an item and the server then refuses the `attached-to` edge that `attach_to` names, then the server MUST answer the edge write's tool error with the item's `id` in `saved.id`.
+
+**Reason:** the item stands, so the agent attaches the file to it with `marfa_update` rather than saving it again.
+
+**Tests:** `compliance/mcp-scripted.test.ts › names the saved item when an attach fails after the save wrote, and the item as it stands when the save wrote nothing`.
+
+### `mcp/file-attach-failed-unchanged`
+
+If `marfa_create` writes nothing to the item it lands on, and the server then refuses the `attached-to` edge that `attach_to` names, then the server MUST answer the edge write's tool error with the item's `id` in `item.id` and no `saved`.
+
+**Reason:** the call wrote nothing, so the answer does not say it saved the item, and an app's refusal for a scope it lacks is answered with the challenge of `keys-and-oauth/mcp-challenge-scope`.
+
+**Tests:** `compliance/mcp-scripted.test.ts › names the saved item when an attach fails after the save wrote, and the item as it stands when the save wrote nothing`.
 
 ### `mcp/file-repeat-other-bytes`
 

@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::edges::write::{Create, Op};
 use crate::app::items::write::{self, Change};
-use crate::app::items::{captions, file_fields};
+use crate::app::items::{Door, captions, file_fields};
 use crate::app::mcp::fetch::{self, Failed, Reason};
 use crate::app::refusal::{Code, Refusal};
 use crate::http::items::put_from;
@@ -281,27 +281,20 @@ pub async fn run(
         .to_string();
     let acknowledged = created.get("acknowledged").and_then(Value::as_bool) == Some(true);
     let made = done.status == 201;
+    let put_wrote = made || !acknowledged;
     let in_trash = acknowledged && field("state").as_str() == Some("trashed");
 
     let mut attached: Option<String> = None;
     let mut attach_wrote = false;
     if let Some(target) = attach_to {
+        let item_ref = json!({ "id": item_id_made, "type": field("type"), "version": field("version"), "web_url": field("web_url"), "app_url": field("app_url") });
         if in_trash {
-            return Err(Stop::refused(
-                Refusal::new(
-                    Code::ItemNotFound,
-                    "The item this id or source_id names is in the trash, so nothing was written and the file was not attached.",
-                )
-                .with_detail("trashed", true),
-            )
-            .with(
-                "item",
-                json!({ "id": item_id_made, "type": field("type"), "version": field("version"), "web_url": field("web_url"), "app_url": field("app_url") }),
-            )
-            .with(
-                "hint",
-                "Restore the item with marfa_update, state active and from trashed, then save the file again.",
-            ));
+            return Err(Stop::refused(Door::Write.in_the_bin())
+                .with("item", item_ref)
+                .with(
+                    "hint",
+                    "Restore the item with marfa_update, state active and from trashed, then save the file again.",
+                ));
         }
         let edge = Op::Create(Create {
             id: None,
@@ -323,16 +316,20 @@ pub async fn run(
                         .and_then(Value::as_str)
                         == Some("duplicate");
                 if !already {
-                    return Err(Stop::refused(refusal)
-                        .with(
-                            "saved",
-                            json!({ "id": item_id_made, "type": field("type"), "version": field("version"), "web_url": field("web_url"), "app_url": field("app_url") }),
-                        )
-                        .with(
+                    let stop = Stop::refused(refusal);
+                    return Err(if put_wrote {
+                        stop.with("saved", item_ref)
+                            .with(
+                                "hint",
+                                "The file was saved, but attaching it failed. Attach it with marfa_update on the saved item, adding an attached-to edge.",
+                            )
+                            .wrote(true)
+                    } else {
+                        stop.with("item", item_ref).with(
                             "hint",
-                            "The file was saved, but attaching it failed. Attach it with marfa_update on the saved item, adding an attached-to edge.",
+                            "The item is as stored, and attaching the file failed. Attach it with marfa_update on the item, adding an attached-to edge.",
                         )
-                        .wrote(true));
+                    });
                 }
             }
         }
@@ -360,7 +357,7 @@ pub async fn run(
     answer.insert("created".into(), made.into());
     answer.insert(
         "updated".into(),
-        (!made && (!acknowledged || attach_wrote)).into(),
+        (!made && (put_wrote || attach_wrote)).into(),
     );
     if let Some(file) = file {
         let stored_here = item

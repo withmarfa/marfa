@@ -2746,9 +2746,17 @@ If a request to an MCP endpoint the server serves carries no credential the serv
 
 If a tool call to an MCP endpoint the server serves carries an app's access token, and the API refuses the call before the call changes anything for a scope the token lacks and an app can be granted, then the server MUST answer `403` with a `WWW-Authenticate` Bearer challenge holding `error="insufficient_scope"`, that scope as `scope` (the refusal's `details.required_scope` where it names one, else the scope of the type or edge type its `details.grant` names) and the endpoint's `resource_metadata`.
 
-**Reason:** RFC 6750 section 3.1: the challenge names what to ask for, so an MCP client can ask the person for more without starting over. A call that already changed something is answered with the tool's error instead, since calling it again would repeat that change. An API key is not issued through sign-in, so it has no sign-in to step up, and a refusal to one stays the tool's error.
+**Reason:** RFC 6750 section 3.1: the challenge names what to ask for, so an MCP client can ask the person for more without starting over. A call that already changed something is answered with the tool's error instead (`keys-and-oauth/mcp-challenge-after-write`). An API key is not issued through sign-in, so it has no sign-in to step up, and a refusal to one stays the tool's error.
 
-**Tests:** `compliance/oauth-tokens.test.ts › challenges a tool call the token lacks a scope for with 403 insufficient_scope, naming the scope and the endpoint's metadata`, `compliance/oauth-tokens.test.ts › asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both`.
+**Tests:** `compliance/oauth-tokens.test.ts › challenges a tool call the token lacks a scope for with 403 insufficient_scope, naming the scope and the endpoint's metadata`, `compliance/oauth-tokens.test.ts › asks an app holding metadata.types:write alone for the namespace wildcard covering the new name, and registers it for an app holding both`, `compliance/mcp-scripted.test.ts › challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote`.
+
+### `keys-and-oauth/mcp-challenge-after-write`
+
+If a tool call to an MCP endpoint the server serves carries an app's access token, and the API refuses a part of the call for a scope the token lacks after the call changed something, then the server MUST answer with the tool's error and no `insufficient_scope` challenge.
+
+**Reason:** calling the tool again once the person grants the scope would repeat the change the call already made.
+
+**Tests:** `compliance/mcp-scripted.test.ts › challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote`.
 
 ### `keys-and-oauth/mcp-challenge-app-vendor`
 
