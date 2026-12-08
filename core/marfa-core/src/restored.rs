@@ -642,6 +642,21 @@ fn metadata_lost(conn: &Connection, held: &Item, server: &Item) -> Result<bool> 
 
 const LOG_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+#[derive(Default)]
+struct Unfilled {
+    items: HashMap<String, store::restored::RowAt>,
+    edges: HashMap<String, store::restored::RowAt>,
+}
+
+impl Unfilled {
+    fn get(&self, subject: Subject, id: &str) -> Option<&store::restored::RowAt> {
+        match subject {
+            Subject::Item => self.items.get(id),
+            Subject::Edge => self.edges.get(id),
+        }
+    }
+}
+
 // `device/restored-purge-read`: a read that fails or proves nothing leaves what was set aside.
 fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
     let (check, unfilled) = {
@@ -650,20 +665,22 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
             return Ok(());
         };
         let (items, edges) = store::restored::held_back(&conn)?;
-        let mut unfilled = HashSet::new();
+        let mut unfilled = Unfilled::default();
         for item in items {
             if filled_item(&conn, &item.id)?.is_none() {
-                unfilled.insert((Subject::Item, item.id));
+                let at = store::restored::RowAt::of_item(&item);
+                unfilled.items.insert(item.id, at);
             }
         }
         for edge in edges {
             if filled_edge(&conn, &edge.id)?.is_none() {
-                unfilled.insert((Subject::Edge, edge.id));
+                let at = store::restored::RowAt::of_edge(&edge);
+                unfilled.edges.insert(edge.id, at);
             }
         }
         (check, unfilled)
     };
-    if unfilled.is_empty() {
+    if unfilled.items.is_empty() && unfilled.edges.is_empty() {
         return Ok(());
     }
     let mut shown = Vec::new();
@@ -677,12 +694,43 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
     }
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
-    for (kind, payload) in &shown {
-        store::restored::receipts_seen(&tx, kind, payload)?;
-        store::restored::release_purged(&tx, kind, payload)?;
+    for (kind, payload, held_shown) in &shown {
+        let life = store::restored::life_before(&tx, kind, payload)?;
+        if store::restored::release_purged(&tx, kind, payload, *held_shown)? {
+            store::restored::receipts_seen_in(&tx, kind, payload, life.as_deref())?;
+        }
     }
     tx.commit()?;
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct Names<'a> {
+    #[serde(borrow, default)]
+    item: Option<Named<'a>>,
+    #[serde(borrow, default)]
+    edge: Option<Named<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct Named<'a> {
+    #[serde(borrow)]
+    id: std::borrow::Cow<'a, str>,
+}
+
+// Whether a frame can name a row set aside, read without decoding the rest of it.
+fn may_name(data: &str, unfilled: &Unfilled) -> bool {
+    match serde_json::from_str::<Names>(data) {
+        Ok(Names {
+            item: Some(item), ..
+        }) => unfilled.items.contains_key(item.id.as_ref()),
+        Ok(Names {
+            edge: Some(edge), ..
+        }) => unfilled.edges.contains_key(edge.id.as_ref()),
+        Ok(_) => false,
+        // Decoded whole, which refuses it.
+        Err(_) => true,
+    }
 }
 
 pub(crate) fn brought_as_set_aside(conn: &Connection, payload: &EventPayload) -> Result<bool> {
@@ -716,8 +764,8 @@ fn read_log_naming(
     http: &Http,
     stop: &AtomicBool,
     check: &store::restored::LogCheck,
-    named: &HashSet<(Subject, String)>,
-    shown: &mut Vec<(String, EventPayload)>,
+    unfilled: &Unfilled,
+    shown: &mut Vec<(String, EventPayload, bool)>,
 ) -> Result<()> {
     #[cfg(debug_assertions)]
     if crate::fault::fails(|| "restore-check-log-read")
@@ -728,6 +776,7 @@ fn read_log_naming(
     let mut renewed = false;
     'read: loop {
         shown.clear();
+        let mut held_shown = HashSet::new();
         let asked = (check.anchor - 1).to_string();
         let reader = ask_unless_stopped(stop, http, move |http| {
             http.open_events(Some(&asked), LOG_READ_TIMEOUT)
@@ -801,7 +850,8 @@ fn read_log_naming(
             // Decoding every frame of a long log costs more than reading it.
             if name
                 .as_deref()
-                .is_some_and(|name| !store::restored::removes_row(name))
+                .is_some_and(|name| !name.starts_with("item.") && !name.starts_with("edge."))
+                || !may_name(&data, unfilled)
             {
                 continue;
             }
@@ -812,8 +862,17 @@ fn read_log_naming(
                 (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
                 (None, None) => continue,
             };
-            if store::restored::removes_row(&kind) && named.contains(&row) {
-                shown.push((kind, payload));
+            let (Some(held), Some(carried)) = (
+                unfilled.get(row.0, &row.1),
+                store::restored::RowAt::carried(&payload),
+            ) else {
+                continue;
+            };
+            if store::restored::removes_row(&kind) {
+                let shown_first = held_shown.contains(&row);
+                shown.push((kind, payload, shown_first));
+            } else if held.same_as(&carried) {
+                held_shown.insert(row);
             }
         }
     }

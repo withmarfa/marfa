@@ -190,7 +190,8 @@ pub(super) fn take(
             store::restored::receipts_seen_in(&tx, kind, payload, life.as_deref())?;
         }
         if release {
-            store::restored::release_purged(&tx, kind, payload)?;
+            // The fill brought the row as set aside, so a later version was made over it.
+            store::restored::release_purged(&tx, kind, payload, true)?;
         }
         // The last id applied, never the highest seen: where an event is not
         // applied, a high-water mark would step over it forever.

@@ -576,10 +576,59 @@ pub(crate) fn held_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, Cor
     held_row(conn, Subject::Edge, id)
 }
 
-// The clock orders nothing here: the same life, at the held version and content or later.
-fn purged_as_held(held: (&str, i64, Option<String>), purged: (&str, i64, Option<String>)) -> bool {
-    held.0 == purged.0
-        && (purged.1 > held.1 || (purged.1 == held.1 && held.2.is_some() && held.2 == purged.2))
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RowAt {
+    created_at: String,
+    version: i64,
+    fingerprint: Option<String>,
+}
+
+impl RowAt {
+    pub(crate) fn of_item(item: &Item) -> Self {
+        Self {
+            created_at: item.created_at.clone(),
+            version: item.version,
+            fingerprint: item.fingerprint(),
+        }
+    }
+
+    pub(crate) fn of_edge(edge: &Edge) -> Self {
+        Self {
+            created_at: edge.created_at.clone(),
+            version: edge.version,
+            fingerprint: Some(edge.fingerprint()),
+        }
+    }
+
+    pub(crate) fn carried(payload: &EventPayload) -> Option<Self> {
+        match (&payload.item, &payload.edge) {
+            (Some(item), _) => Some(Self {
+                created_at: item.created_at.clone(),
+                version: item.version,
+                fingerprint: item.fingerprint(),
+            }),
+            (None, Some(edge)) => Some(Self {
+                created_at: edge.created_at.clone(),
+                version: edge.version,
+                fingerprint: Some(edge.fingerprint()),
+            }),
+            (None, None) => None,
+        }
+    }
+
+    // The clock orders nothing here.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        self.created_at == other.created_at
+            && self.version == other.version
+            && self.fingerprint.is_some()
+            && self.fingerprint == other.fingerprint
+    }
+}
+
+// A later version counts only where this row was shown at the held version and content first.
+fn purged_as_held(held: &RowAt, purged: &RowAt, held_shown: bool) -> bool {
+    held.same_as(purged)
+        || (held_shown && held.created_at == purged.created_at && purged.version > held.version)
 }
 
 // `device/restored-purge-read`, `device/restored-purge-replayed`.
@@ -587,32 +636,30 @@ pub(crate) fn release_purged(
     conn: &Connection,
     kind: &str,
     payload: &EventPayload,
-) -> Result<(), CoreError> {
-    let released = match (kind, &payload.item, &payload.edge) {
-        ("item.purged", Some(item), _) => held_item(conn, &item.id)?.is_some_and(|held| {
-            purged_as_held(
-                (&held.created_at, held.version, held.fingerprint()),
-                (&item.created_at, item.version, item.fingerprint()),
-            )
-        }),
-        ("edge.deleted", _, Some(edge)) => held_edge(conn, &edge.id)?.is_some_and(|held| {
-            purged_as_held(
-                (&held.created_at, held.version, Some(held.fingerprint())),
-                (&edge.created_at, edge.version, Some(edge.fingerprint())),
-            )
-        }),
+    held_shown: bool,
+) -> Result<bool, CoreError> {
+    let (subject, id, held) = match (kind, &payload.item, &payload.edge) {
+        ("item.purged", Some(item), _) => (
+            Subject::Item,
+            &item.id,
+            held_item(conn, &item.id)?.map(|held| RowAt::of_item(&held)),
+        ),
+        ("edge.deleted", _, Some(edge)) => (
+            Subject::Edge,
+            &edge.id,
+            held_edge(conn, &edge.id)?.map(|held| RowAt::of_edge(&held)),
+        ),
+        _ => return Ok(false),
+    };
+    let released = match (held, RowAt::carried(payload)) {
+        (Some(held), Some(purged)) => purged_as_held(&held, &purged, held_shown),
         _ => false,
     };
     if released {
-        let (subject, id) = match (&payload.item, &payload.edge) {
-            (Some(item), _) => (Subject::Item, &item.id),
-            (None, Some(edge)) => (Subject::Edge, &edge.id),
-            (None, None) => return Ok(()),
-        };
         conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
             .execute(params![subject_name(subject), id])?;
     }
-    Ok(())
+    Ok(released)
 }
 
 fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
@@ -1765,8 +1812,8 @@ mod tests {
     }
 
     #[test]
-    fn a_purge_lets_go_only_of_the_life_and_content_set_aside_or_a_later_version_whatever_its_time()
-    {
+    fn a_purge_lets_go_only_of_the_life_and_content_set_aside_or_a_later_version_over_it_whatever_its_time()
+     {
         let conn = testing::conn();
         let life = "2026-11-19T08:00:00.000Z";
         let mut item = testing::note("a", "t", "b", "2026-11-19T10:00:00.000Z");
@@ -1826,7 +1873,7 @@ mod tests {
             ("edge.deleted", edge_deleted(1, &wire.created_at)),
             ("edge.deleted", edge_deleted(5, "2026-02-01T00:00:00Z")),
         ] {
-            release_purged(&conn, kind, &kept).unwrap();
+            assert!(!release_purged(&conn, kind, &kept, true).unwrap());
         }
         assert_eq!(
             held_ids(&conn),
@@ -1834,13 +1881,24 @@ mod tests {
         );
 
         // Stamped before the row set aside, as a server's clock that stepped back stamps it.
-        release_purged(
-            &conn,
-            "item.purged",
-            &purge_of("a", 3, life, "2026-11-19T00:00:00.000Z"),
-        )
-        .unwrap();
-        release_purged(&conn, "edge.deleted", &edge_deleted(2, &wire.created_at)).unwrap();
+        assert!(
+            release_purged(
+                &conn,
+                "item.purged",
+                &purge_of("a", 3, life, "2026-11-19T00:00:00.000Z"),
+                false,
+            )
+            .unwrap()
+        );
+        assert!(
+            release_purged(
+                &conn,
+                "edge.deleted",
+                &edge_deleted(2, &wire.created_at),
+                false
+            )
+            .unwrap()
+        );
         assert_eq!(held_ids(&conn), Vec::<(String, String)>::new());
 
         hold(
@@ -1850,7 +1908,10 @@ mod tests {
             &serde_json::to_string(&item).unwrap(),
         )
         .unwrap();
-        release_purged(&conn, "item.purged", &purge_of("a", 4, life, later)).unwrap();
+        let later_version = purge_of("a", 4, life, later);
+        assert!(!release_purged(&conn, "item.purged", &later_version, false).unwrap());
+        assert_eq!(held_ids(&conn), vec![("item".into(), "a".into())]);
+        assert!(release_purged(&conn, "item.purged", &later_version, true).unwrap());
         assert_eq!(held_ids(&conn), Vec::<(String, String)>::new());
     }
 

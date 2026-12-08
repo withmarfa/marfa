@@ -856,3 +856,244 @@ fn a_refill_reads_the_log_again_where_its_credential_ended_the_read() {
         [Some("9".to_string()), Some("9".to_string())]
     );
 }
+
+fn written_as(cursor: &str, id: &str, version: i64, title: &str, created_at: &str) -> String {
+    let mut payload: Value = serde_json::from_str(&scripted::item_payload(
+        "item.updated",
+        id,
+        "core.note",
+        version,
+    ))
+    .unwrap();
+    payload["item"]["properties"]["title"] = title.into();
+    payload["item"]["created_at"] = created_at.into();
+    payload["listed"] = true.into();
+    scripted::event(cursor, "item.updated", &payload.to_string())
+}
+
+fn written(cursor: &str, id: &str, version: i64, title: &str) -> String {
+    written_as(cursor, id, version, title, "2026-01-01T00:00:00Z")
+}
+
+// A server restored after the copy's cursor but before this device's edit passes the anchor.
+#[test]
+fn a_refill_keeps_an_item_purged_at_a_later_version_where_the_log_does_not_show_the_version_set_aside()
+ {
+    for (case, events) in [
+        ("no write", vec![purged("20", "purged", 3)]),
+        (
+            "other content at the version set aside",
+            vec![
+                written("15", "purged", 2, "theirs"),
+                written("16", "purged", 3, "theirs, again"),
+                purged("20", "purged", 3),
+            ],
+        ),
+        (
+            "the content set aside in another life",
+            vec![
+                written_as("15", "purged", 2, "purged", "2025-12-01T00:00:00Z"),
+                written("16", "purged", 3, "theirs"),
+                purged("20", "purged", 3),
+            ],
+        ),
+        (
+            "the version set aside after the purge",
+            vec![
+                purged("20", "purged", 3),
+                written("21", "purged", 2, "purged"),
+            ],
+        ),
+    ] {
+        let server = Scripted::start();
+        let core = owing_a_refill(&server, &["purged"]);
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                anchored("60"),
+                replay(vec![], "60"),
+                log(events, "60"),
+            ],
+        );
+
+        hydrate(&core).unwrap();
+
+        assert_eq!(kept(&core), [kept_create("purged")], "{case}");
+    }
+}
+
+// The witness: the same purge lets the item go where the log first shows the version and content set aside.
+#[test]
+fn a_refill_lets_go_of_an_item_purged_at_a_later_version_where_the_log_shows_the_version_set_aside()
+{
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            log(
+                vec![
+                    written("15", "purged", 2, "purged"),
+                    written("16", "purged", 3, "theirs"),
+                    purged("20", "purged", 3),
+                ],
+                "60",
+            ),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
+    assert_eq!(held(&core), 0);
+}
+
+fn link(version: i64, note: &str, created_at: &str) -> Value {
+    json!({
+        "id": "link", "from_id": "other", "to_id": "peer", "edge_type": "core.related",
+        "properties": {"note": note}, "version": version,
+        "created_at": created_at, "updated_at": "2026-01-02T00:00:00Z",
+        "last_activity_at": "2026-01-02T00:00:00Z",
+    })
+}
+
+fn link_event(cursor: &str, kind: &str, version: i64, note: &str, created_at: &str) -> String {
+    scripted::event(
+        cursor,
+        kind,
+        &json!({"event_type": kind, "edge": link(version, note, created_at)}).to_string(),
+    )
+}
+
+const LINKED_AT: &str = "2026-01-01T00:00:00Z";
+
+// An edge this device edited to version 2, whose answer the copy has not yet seen, owing a refill that does not bring it.
+fn edge_owing_a_refill(server: &Scripted) -> Arc<Core> {
+    let core = copy(server);
+    holding_a_catalog(&core);
+    let conn = core.conn().unwrap();
+    let payload: crate::wire::EventPayload = serde_json::from_str(&last_taken()).unwrap();
+    store::restored::set_anchor(
+        &conn,
+        "10",
+        &store::restored::event_print("item.updated", &payload),
+    )
+    .unwrap();
+    drop(conn);
+    put(&core, &[row("other", 1), row("peer", 1)]);
+    let conn = core.conn().unwrap();
+    let edge: crate::wire::WireEdge = serde_json::from_value(link(2, "mine", LINKED_AT)).unwrap();
+    store::put_server_edge(&conn, &edge).unwrap();
+    conn.execute(
+        "INSERT INTO answer_receipts
+           (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+            fingerprint, kind, base)
+         VALUES ('w-link', 'edge', 'link', 2, ?1, 0, ?2, 0, ?3, 'update_edge', 'unproven')",
+        rusqlite::params![HELD_AT, store::now_millis() - 1_000, edge.fingerprint()],
+    )
+    .unwrap();
+    crate::reach::owe_refill(&conn).unwrap();
+    drop(conn);
+    server.on(
+        "/edges/link",
+        vec![scripted::certified(scripted::refusal(
+            404,
+            "edge_not_found",
+        ))],
+    );
+    server.on("/items", vec![page(vec![row("other", 1), row("peer", 1)])]);
+    core
+}
+
+fn edges_kept(core: &Core) -> Vec<WriteKind> {
+    core.queue()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.kind)
+        .filter(|kind| matches!(kind, WriteKind::CreateEdge | WriteKind::UpdateEdge))
+        .collect()
+}
+
+#[test]
+fn a_refill_lets_go_of_an_edge_whose_deletion_the_log_shows_of_the_row_set_aside() {
+    for (case, events) in [
+        (
+            "the version and content set aside",
+            vec![link_event("20", "edge.deleted", 2, "mine", LINKED_AT)],
+        ),
+        (
+            "a later version over the version set aside",
+            vec![
+                link_event("15", "edge.updated", 2, "mine", LINKED_AT),
+                link_event("16", "edge.updated", 3, "theirs", LINKED_AT),
+                link_event("20", "edge.deleted", 3, "theirs", LINKED_AT),
+            ],
+        ),
+    ] {
+        let server = Scripted::start();
+        let core = edge_owing_a_refill(&server);
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                anchored("60"),
+                replay(vec![], "60"),
+                log(events, "60"),
+            ],
+        );
+
+        hydrate(&core).unwrap();
+
+        assert_eq!(edges_kept(&core), [], "{case}");
+        assert!(server.seen("/edges/link").is_empty(), "{case}");
+    }
+}
+
+// The witness for the edge let go: the same edge is kept wherever the log lacks part of the proof.
+#[test]
+fn a_refill_keeps_an_edge_whose_deletion_the_log_shows_without_proof_of_the_row_set_aside() {
+    for (case, events) in [
+        ("no deletion", vec![]),
+        (
+            "a later version alone",
+            vec![link_event("20", "edge.deleted", 3, "theirs", LINKED_AT)],
+        ),
+        (
+            "other content at the version set aside",
+            vec![
+                link_event("15", "edge.updated", 2, "theirs", LINKED_AT),
+                link_event("20", "edge.deleted", 3, "theirs", LINKED_AT),
+            ],
+        ),
+        (
+            "another life",
+            vec![link_event(
+                "20",
+                "edge.deleted",
+                2,
+                "mine",
+                "2025-12-01T00:00:00Z",
+            )],
+        ),
+    ] {
+        let server = Scripted::start();
+        let core = edge_owing_a_refill(&server);
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                anchored("60"),
+                replay(vec![], "60"),
+                log(events, "60"),
+            ],
+        );
+
+        hydrate(&core).unwrap();
+
+        assert_eq!(edges_kept(&core), [WriteKind::CreateEdge], "{case}");
+    }
+}
