@@ -39,8 +39,10 @@ pub(super) struct Held {
 enum Hold {
     #[default]
     Refused,
-    // folder-files/unproven-copy-pending: a copy whose placement is due, kept at its file's path.
-    Copy { landed: bool },
+    // folder-files/unproven-copy-placed-held; until it lands, folder-files/unproven-copy-placed-landed.
+    Copy {
+        landed: bool,
+    },
 }
 
 impl Held {
@@ -266,7 +268,7 @@ impl Folder {
         Ok(queued)
     }
 
-    // folder-files/unproven-copy-placed-newer: a recorded refusal also proves it, and keeps the file.
+    // folder-files/unproven-copy-placed-held
     fn settle_placement_due(&self, copy: &str) -> Result<bool> {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
@@ -287,7 +289,8 @@ impl Folder {
             .min_by_key(rank_of)
             .is_some_and(|edge| {
                 edge.version > 0
-                    && path_of(&edge).is_some_and(|path| marfa_rules::names::same(path, &bound.path))
+                    && path_of(&edge)
+                        .is_some_and(|path| marfa_rules::names::same(path, &bound.path))
             });
         if !refused && !(read_back && !self.placement_unanswered(&tx, copy)?) {
             return Ok(false);
@@ -1157,8 +1160,7 @@ mod tests {
             let (_dir, folder) = moved_and_refused_as_stale(server.url());
             store::put_server_edge(&folder.core.conn().unwrap(), &other(1)).unwrap();
             std::thread::scope(|scope| {
-                let giving_way =
-                    scope.spawn(|| folder.take_servers_placement(&blocked(&folder)));
+                let giving_way = scope.spawn(|| folder.take_servers_placement(&blocked(&folder)));
                 server.wait_for("/edges/other", 1, Duration::from_secs(10));
                 if moved_meanwhile {
                     store::put_server_edge(&folder.core.conn().unwrap(), &other(2)).unwrap();
@@ -1563,7 +1565,8 @@ mod tests {
     }
 
     #[test]
-    fn a_due_copy_given_way_with_a_form_write_behind_its_move_keeps_its_file_at_the_newer_version() {
+    fn a_due_copy_given_way_with_a_form_write_behind_its_move_keeps_its_file_at_the_newer_version()
+    {
         for due in [false, true] {
             let server = crate::scripted::Scripted::start();
             server.on(

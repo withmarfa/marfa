@@ -794,7 +794,7 @@ pub fn bound_to_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE instr(bases, '\"copy_of\"') > 0", [])
 }
 
-/// Bindings of copies whose placement is not yet proven: `folder-files/unproven-copy-placed`.
+/// Bindings of copies whose placement is not yet shown: `folder-files/unproven-copy-placed-held`.
 pub fn bound_placement_due(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE instr(bases, '\"placement_due\"') > 0", [])
 }
