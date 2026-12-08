@@ -1137,11 +1137,9 @@ mod driving {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&ran.stderr).into_owned();
-        assert!(
-            ran.status.success(),
-            "{}{stderr}",
-            String::from_utf8_lossy(&ran.stdout)
-        );
+        let stdout = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}{stderr}");
         Some(stderr)
     }
 
