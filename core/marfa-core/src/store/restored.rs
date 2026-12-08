@@ -508,7 +508,7 @@ fn not_after(at: &str, than: &str) -> bool {
     }
 }
 
-/// `device/restored-purge-read`, `device/restored-purge-replayed`: lets go of a row set aside that the event shows purged, unless the row is later than the one purged.
+// `device/restored-purge-read`, `device/restored-purge-replayed`.
 pub(crate) fn release_purged(
     conn: &Connection,
     kind: &str,
@@ -860,7 +860,6 @@ const META_HELD_AT: &str = "held_states_at";
 
 const META_PURGES_FROM: &str = "restore_check_from";
 
-/// The cursor the copy held before a fill set rows aside, from which the log is read for their purges.
 pub(crate) fn purges_from(conn: &Connection) -> Result<Option<String>, CoreError> {
     super::meta_get(conn, META_PURGES_FROM)
 }

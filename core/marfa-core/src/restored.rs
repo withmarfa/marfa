@@ -642,7 +642,7 @@ fn metadata_lost(conn: &Connection, held: &Item, server: &Item) -> Result<bool> 
 
 const LOG_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// `device/restored-purge-read`: a read that fails proves nothing, so what it set aside stays.
+// `device/restored-purge-read`: a read that fails proves nothing, so what was set aside stays.
 fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
     let (from, unfilled) = {
         let conn = core.conn()?;
@@ -692,7 +692,6 @@ fn json_unescaped(text: &str) -> bool {
         .any(|c| c == '"' || c == '\\' || c.is_control())
 }
 
-/// Collects the events after `from`, up to the head the stream opens with, that name a row in `named`, until the log says no more.
 fn read_log_naming(
     http: &Http,
     stop: &AtomicBool,

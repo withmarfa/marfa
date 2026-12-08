@@ -30,7 +30,6 @@ fn put(core: &Core, rows: &[Value]) {
     }
 }
 
-/// This device's accepted edit of `id` at `version`, which no event or read has shown yet.
 fn unseen_edit(core: &Core, id: &str, version: i64) {
     let print = core.get(id).unwrap().unwrap().fingerprint().unwrap();
     core.conn()
@@ -147,7 +146,6 @@ fn asked_from(server: &Scripted) -> Vec<Option<String>> {
         .collect()
 }
 
-/// A copy at cursor 10 holding `ids` at version 2 from this device's unseen edits, and `other`.
 fn edited(server: &Scripted, ids: &[&str]) -> Arc<Core> {
     let core = copy(server);
     holding_a_catalog(&core);
@@ -160,7 +158,6 @@ fn edited(server: &Scripted, ids: &[&str]) -> Arc<Core> {
     core
 }
 
-/// A copy an upgrade left owing a refill, whose listing brings only `other`, the rest gone.
 fn owing_a_refill(server: &Scripted, ids: &[&str]) -> Arc<Core> {
     let core = edited(server, ids);
     crate::reach::owe_refill(&core.conn().unwrap()).unwrap();
