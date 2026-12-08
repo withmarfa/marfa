@@ -1947,7 +1947,6 @@ describe("what a job reads reaches it", () => {
       "marfa-core",
       "marfa-rules",
       "marfa-telemetry",
-      "marfa-transfer",
     ]);
 
     const { jobs } = workflow("ci.yml");
