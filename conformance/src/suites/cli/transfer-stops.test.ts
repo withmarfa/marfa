@@ -82,8 +82,7 @@ async function stoppedAt(
   const proxy = await k.front({
     before: async (method, path) => {
       const asked = /^\/transfers\/([^/]+)\/cancel$/.exec(path);
-      if (method !== "POST" || asked === null || released !== undefined)
-        return;
+      if (method !== "POST" || asked === null || released !== undefined) return;
       const id = asked[1]!;
       canceled = id;
       // The server answers a cancel only once the transfer ends, so the hold is released once the
@@ -371,6 +370,40 @@ describe("rows import stopped while it writes", () => {
       unchanged: 1000,
       complete: true,
     });
+  });
+});
+
+describe("rows import into a new table whose make goes unanswered", () => {
+  // The fault fails the audit entry of every item made, so the table's make ends with no answer the import can trust.
+  const UNANSWERED = "fail:audit=item.create@always";
+
+  it("names the table as maybe made and says to check it, and prints no command, when no answer says whether it was", async () => {
+    const args = [
+      "--new-table",
+      unique("Unanswered"),
+      write("unanswered.csv", "Code,Name\nM1,One\nM2,Two\n"),
+      "--match-key",
+      "Code",
+      "--yes",
+    ];
+    await server.setFault(UNANSWERED);
+    try {
+      const { code, run } = await importing(args);
+      expect(code).toBe(1);
+      const maybe = run.report!.table_maybe;
+      expect(maybe).toEqual(expect.any(String));
+      expect(run.report).toMatchObject({ table: null, created: 0 });
+      expect(run.report!.finish?.command).toBeNull();
+      expect(run.report!.finish?.note).toContain(`marfa items get ${maybe!}`);
+
+      const text = await cli.run(["rows", "import", ...args]);
+      expect(text.code).toBe(1);
+      const said = `${text.stdout}${text.stderr}`;
+      expect(said).toContain("marfa items get");
+      expect(said).not.toContain("marfa rows import");
+    } finally {
+      await server.clearFault(UNANSWERED.split("=")[0]);
+    }
   });
 });
 

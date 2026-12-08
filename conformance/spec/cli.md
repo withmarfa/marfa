@@ -3264,7 +3264,7 @@ If Ctrl-C ends an import after its transfer started, then the CLI MUST print the
 
 ### `cli/transfer-export-stop`
 
-If Ctrl-C ends an export, then the CLI MUST cancel the transfer with `POST /transfers/{id}/cancel`.
+If Ctrl-C ends an export while the server reads it, then the CLI MUST cancel the transfer with `POST /transfers/{id}/cancel`.
 
 **Tests:** `cli/transfer-stops.test.ts › cancels the export at Ctrl-C, leaves the file it was asked to write as it was and exits 130`.
 
@@ -3309,6 +3309,28 @@ If an import into a new table ends with a record not sent after the table was ma
 If an import into a new table ends with a record not sent after the table was made, and the file's id column gave the rows their ids, then the CLI MUST say to undo what was saved, to move the table to the bin and to run the same command again.
 
 **Tests:** `cli/transfer-stops.test.ts › says to start again, and prints no command, when a stopped new table takes its row ids from the file's id column`.
+
+### `cli/transfer-finish-table-maybe`
+
+If an import into a new table ends while no answer says whether the table was made, then the CLI MUST report the table's id as `table_maybe` and say to check it with `marfa items get`.
+
+**Reason:** a make whose answer was lost may still have been saved, so saying that no table was made would be a claim the CLI cannot support.
+
+**Tests:** `cli/transfer-stops.test.ts › names the table as maybe made and says to check it, and prints no command, when no answer says whether it was`.
+
+### `cli/transfer-finish-table-maybe-no-command`
+
+If an import into a new table ends while no answer says whether the table was made, then the CLI MUST NOT print a command that runs the import again.
+
+**Reason:** running it again would make a second table if the first exists.
+
+**Tests:** `cli/transfer-stops.test.ts › names the table as maybe made and says to check it, and prints no command, when no answer says whether it was`.
+
+### `cli/transfer-finish-new-table-unmade`
+
+If an import into a new table ends because Marfa refused to make the table, then the CLI MUST print the command that makes the table again, with `--new-table` and the options that read the file.
+
+**Tests:** `cli/rows-transfer.test.ts › prints the command that makes the table again when Marfa refused to make it`.
 
 ### `cli/transfer-finish-keyless`
 

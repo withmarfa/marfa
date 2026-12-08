@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanup, trackItem, trackType } from "../../utils/setup.js";
+import { cleanup, trackItem, trackKey, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
@@ -585,6 +585,59 @@ describe("rows import into a table that holds rows", () => {
     ]);
     expect(clean.code).toBe(0);
     expect(await rowsOf(item, "lines")).toEqual([]);
+  });
+});
+
+describe("rows import into a new table Marfa refuses to make", () => {
+  it("prints the command that makes the table again when Marfa refused to make it", async () => {
+    const minted = await c.cli.json<{ id: string; key: string }>([
+      "keys",
+      "create",
+      "--label",
+      "tables read only",
+      "--source",
+      unique("cli-xfer-unmade"),
+      "--type-permission",
+      "core.table=read",
+      "--type-permission",
+      "core.file=write",
+    ]);
+    trackKey(c.ctx, minted.id);
+    const title = unique("Unmade");
+    const file = write("unmade.csv", "Code,Name\nU1,One\nU2,Two\n");
+    const again = `marfa rows import --new-table ${title} ${file} --match-key Code --yes`;
+
+    const { code, run } = await importing(c.cli.as(minted.key), [
+      "--new-table",
+      title,
+      file,
+      "--match-key",
+      "Code",
+      "--yes",
+    ]);
+    expect(code).toBe(1);
+    expect(run.report).toMatchObject({
+      created: 0,
+      table: null,
+      table_maybe: null,
+      not_attempted: 2,
+    });
+    expect(run.report!.finish?.command).toBe(again);
+
+    const text = await c.cli
+      .as(minted.key)
+      .run([
+        "rows",
+        "import",
+        "--new-table",
+        title,
+        file,
+        "--match-key",
+        "Code",
+        "--yes",
+      ]);
+    expect(text.code).toBe(1);
+    expect(`${text.stdout}${text.stderr}`).toContain(again);
   });
 });
 
