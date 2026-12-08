@@ -67,7 +67,8 @@ interface Refusal {
 
 function refusal(response: Response, body: unknown): TransferRefusedError {
   const held = (body as Refusal | undefined)?.error;
-  const asked = Number(response.headers.get("Retry-After"));
+  const header = response.headers.get("Retry-After")?.trim();
+  const asked = header ? Number(header) : Number.NaN;
   return new TransferRefusedError(
     response.status,
     held?.code ?? "unknown",

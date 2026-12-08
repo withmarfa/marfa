@@ -132,9 +132,15 @@ If a record holds a value its target cannot take, then the server MUST list the 
 
 ### `transfers/all-refused-completed`
 
-If a confirmed import's records are all refused, then the server MUST end the transfer as `completed` with no `error`, and count every record in the report's `refused`.
+If a confirmed import's records are all refused, then the server MUST end the transfer as `completed` with no `error`.
 
-**Reason:** `failed` means the transfer itself stopped, and always carries an error code. A refused record is an outcome of a transfer that ran to its end, so a client that wants to know nothing was saved reads the counts.
+**Reason:** `failed` means the transfer itself stopped, and always carries an error code. A refused record is an outcome of a transfer that ran to its end, so a client that wants to know nothing was saved reads the report.
+
+**Tests:** `compliance/transfers.test.ts › ends an import whose every record is refused as completed with the records listed as refused`.
+
+### `transfers/all-refused-listed`
+
+If a confirmed import's records are all refused, then the server MUST list every record in the report's `refused`, which is a list.
 
 **Tests:** `compliance/transfers.test.ts › ends an import whose every record is refused as completed with the records listed as refused`.
 

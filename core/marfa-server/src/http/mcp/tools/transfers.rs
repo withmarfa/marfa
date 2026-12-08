@@ -18,8 +18,8 @@ pub const TRANSFER_NAME: &str = "marfa_transfer";
 pub const EXPORT_NAME: &str = "marfa_export";
 
 const WAIT: Duration = Duration::from_secs(15);
-const POLL: Duration = Duration::from_millis(100);
-const LISTS: [&str; 9] = [
+const POLL: Duration = Duration::from_millis(250);
+const LISTS: [&str; 10] = [
     "columns",
     "column_hints",
     "samples",
@@ -29,6 +29,15 @@ const LISTS: [&str; 9] = [
     "failed",
     "unsettled",
     "links_not_written",
+    "undeclared_names",
+];
+const UNDO_LISTS: [&str; 6] = [
+    "row_batches",
+    "created_items",
+    "changed_items",
+    "added_links",
+    "moved_links",
+    "removed_links",
 ];
 
 fn string(description: &str) -> Value {
@@ -185,19 +194,27 @@ fn started(phase: &str) -> bool {
     phase == "previewed" || ended(phase)
 }
 
+fn cap_lists(held: &mut Map<String, Value>, names: &[&str], room: usize) {
+    for name in names {
+        if let Some(Value::Array(entries)) = held.remove(*name) {
+            let (kept, left_out) = fit_list(entries, room);
+            held.insert((*name).into(), Value::Array(kept));
+            if left_out > 0 {
+                held.insert(format!("{name}_left_out"), left_out.into());
+            }
+        }
+    }
+}
+
 fn trimmed(mut transfer: Value) -> Value {
+    let room = ANSWER_BUDGET_CHARS / (2 * LISTS.len() + UNDO_LISTS.len());
     for part in ["preview", "report"] {
         let Some(Value::Object(held)) = transfer.get_mut(part) else {
             continue;
         };
-        for name in LISTS {
-            if let Some(Value::Array(entries)) = held.remove(name) {
-                let (kept, left_out) = fit_list(entries, ANSWER_BUDGET_CHARS / LISTS.len());
-                held.insert(name.into(), Value::Array(kept));
-                if left_out > 0 {
-                    held.insert(format!("{name}_left_out"), left_out.into());
-                }
-            }
+        cap_lists(held, &LISTS, room);
+        if let Some(Value::Object(undo)) = held.get_mut("undo") {
+            cap_lists(undo, &UNDO_LISTS, room);
         }
     }
     transfer
@@ -268,9 +285,13 @@ pub async fn transfer(app: &Arc<App>, caller: &Caller, arguments: Map<String, Va
                 .await
                 .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
             let next = match phase_of(&transfer) {
-                "completed" => "The import ended. The report says what was created, updated, left unchanged or refused, and undo says how to take it back.".to_string(),
+                "completed" => format!(
+                    "The import ended. The report says what was created, updated, left unchanged or refused, and undo says how to take it back. A long undo is cut short here, with a count of what was left out: read the whole of it with GET /transfers/{id}, or marfa transfers show {id}."
+                ),
                 phase if ended(phase) => failed_next(&transfer),
-                _ => format!("It is still writing. Call marfa_transfer with id {id} to see how it is going."),
+                _ => format!(
+                    "It is still writing. Call marfa_transfer with id {id} to see how it is going."
+                ),
             };
             Ok(answer(transfer, next))
         }
@@ -286,9 +307,9 @@ pub async fn transfer(app: &Arc<App>, caller: &Caller, arguments: Map<String, Va
                 phase_of(&transfer),
             ) {
                 (Some("import"), "previewed") => import_next(&transfer),
-                (Some("export"), "completed") => format!(
-                    "Read the file with GET /transfers/{id}/file, or marfa transfers file {id}."
-                ),
+                (Some("export"), "completed") => {
+                    return file_answer(app, caller, transfer, &id).await;
+                }
                 (_, phase) if ended(phase) => {
                     if phase == "failed" {
                         failed_next(&transfer)
@@ -306,7 +327,14 @@ pub async fn transfer(app: &Arc<App>, caller: &Caller, arguments: Map<String, Va
     }
 }
 
-async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<Value, Stop> {
+enum Held {
+    Content,
+    TooLarge,
+    NotText,
+    Unread,
+}
+
+async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Held), Stop> {
     let exported = transfers::file(app, caller, id.to_string())
         .await
         .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
@@ -321,7 +349,7 @@ async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<Value, Stop
     });
     let fits = usize::try_from(size).is_ok_and(|size| size <= ANSWER_BUDGET_CHARS / 2);
     if !fits {
-        return Ok(file);
+        return Ok((file, Held::TooLarge));
     }
     let mut bytes = Vec::new();
     if let Some(found) = &exported.found {
@@ -331,21 +359,39 @@ async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<Value, Stop
             .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
         while let Some(chunk) = stream.next().await {
             let Ok(chunk) = chunk else {
-                return Ok(file);
+                return Ok((file, Held::Unread));
             };
             bytes.extend_from_slice(&chunk);
         }
     }
     let Ok(content) = String::from_utf8(bytes) else {
-        return Ok(file);
+        return Ok((file, Held::NotText));
     };
     file["content"] = Value::String(content);
     if json_length(&file) > ANSWER_BUDGET_CHARS * 3 / 4
         && let Value::Object(held) = &mut file
     {
         held.remove("content");
+        return Ok((file, Held::TooLarge));
     }
-    Ok(file)
+    Ok((file, Held::Content))
+}
+
+async fn file_answer(app: &Arc<App>, caller: &Caller, transfer: Value, id: &str) -> Outcome {
+    let (file, held) = inline(app, caller, id).await?;
+    let next = match held {
+        Held::Content => "The file is in file.content.".to_string(),
+        Held::TooLarge => format!(
+            "The file is too large to return here. Read it with GET /transfers/{id}/file, or marfa transfers file {id}, while the transfer is kept."
+        ),
+        Held::NotText => format!(
+            "The file is not valid UTF-8 text, so it is not returned here. Read it with GET /transfers/{id}/file, or marfa transfers file {id}, while the transfer is kept."
+        ),
+        Held::Unread => format!(
+            "Reading the file stopped before the end, so it is not returned here. Call marfa_transfer with id {id} to try again, or read it with GET /transfers/{id}/file, or marfa transfers file {id}."
+        ),
+    };
+    Ok(json!({ "transfer": trimmed(transfer), "file": file, "next": next }))
 }
 
 pub async fn export(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
@@ -361,26 +407,17 @@ pub async fn export(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
     let transfer = wait_for(app, caller, &id, ended)
         .await
         .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
-    let mut out = Map::new();
-    let next = match phase_of(&transfer) {
-        "completed" => match inline(app, caller, &id).await? {
-            file if file.get("content").is_some() => {
-                out.insert("file".into(), file);
-                "The file is in file.content.".to_string()
-            }
-            file => {
-                out.insert("file".into(), file);
-                format!(
-                    "The file is too large to return here. Read it with GET /transfers/{id}/file, or marfa transfers file {id}, while the transfer is kept."
-                )
-            }
-        },
-        phase if ended(phase) => failed_next(&transfer),
-        _ => format!(
-            "Marfa is still writing the file. Call marfa_transfer with id {id} until it is completed, then read the file with GET /transfers/{id}/file or marfa transfers file {id}."
-        ),
-    };
-    out.insert("transfer".into(), trimmed(transfer));
-    out.insert("next".into(), next.into());
-    Ok(Value::Object(out))
+    match phase_of(&transfer) {
+        "completed" => file_answer(app, caller, transfer, &id).await,
+        phase if ended(phase) => {
+            let next = failed_next(&transfer);
+            Ok(answer(transfer, next))
+        }
+        _ => {
+            let next = format!(
+                "Marfa is still writing the file. Call marfa_transfer with id {id} until it is completed: it then returns the file in file.content, or says how to read it."
+            );
+            Ok(answer(transfer, next))
+        }
+    }
 }

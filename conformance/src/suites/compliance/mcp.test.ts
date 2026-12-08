@@ -1189,17 +1189,17 @@ describe("the schema and admin endpoints", () => {
         "passkey",
       ]);
       const withheld =
-        /restore(?!_backup)|archive|upload|export|claim|recover|password|passkey/;
+        /restore(?!_backup)|archive|upload|export(?!$)|claim|recover|password|passkey/;
       // The witness: the pattern matches the names of the withheld tasks, and not the backup restore.
       expect(withheld.test("marfa_add_passkey")).toBe(true);
       expect(withheld.test("marfa_change_password")).toBe(true);
       expect(withheld.test("marfa_restore_archive")).toBe(true);
       expect(withheld.test("marfa_restore")).toBe(true);
       expect(withheld.test("marfa_restore_backup")).toBe(false);
+      expect(withheld.test("marfa_export_instance")).toBe(true);
+      expect(withheld.test("marfa_export")).toBe(false);
       expect(
-        tools
-          .map((tool) => tool.name)
-          .filter((name) => name !== "marfa_export" && withheld.test(name)),
+        tools.map((tool) => tool.name).filter((name) => withheld.test(name)),
       ).toEqual([]);
     } finally {
       await admin.close();

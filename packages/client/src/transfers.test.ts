@@ -35,7 +35,12 @@ interface Reply {
 }
 
 function server(replies: (request: Request, at: number) => Reply) {
-  const seen: { method: string; path: string; body: string }[] = [];
+  const seen: {
+    method: string;
+    path: string;
+    body: string;
+    contentType: string | null;
+  }[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
     const body = await request.text();
@@ -43,6 +48,7 @@ function server(replies: (request: Request, at: number) => Reply) {
       method: request.method,
       path: new URL(request.url).pathname,
       body,
+      contentType: request.headers.get("Content-Type"),
     });
     const {
       status = 200,
@@ -146,6 +152,7 @@ describe("waitForTransfer", () => {
     );
     expect(error).toBeInstanceOf(TransferRefusedError);
     expect(error).toMatchObject({ status: 404, code: "transfer_not_found" });
+    expect((error as TransferRefusedError).retryAfter).toBeUndefined();
   });
 });
 
@@ -164,6 +171,8 @@ describe("uploadAndImport", () => {
     });
     expect(started.phase).toBe("queued");
     expect(seen.map((call) => call.path)).toEqual(["/blobs", "/transfers"]);
+    expect(seen[0]!.body).toBe("a,b");
+    expect(seen[0]!.contentType).toBe("text/csv");
     expect(JSON.parse(seen[1]!.body)).toEqual({
       import: {
         format: "csv",
