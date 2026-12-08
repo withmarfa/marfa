@@ -106,7 +106,7 @@ When an unmatched file named for removal is kept, a device MUST report the file 
 
 If removal of an unmatched file stops or fails before it ends, as when the process is killed or the file system refuses a step, then a device MUST NOT queue the deletion of the file's item.
 
-**Reason:** a removal that stops or fails after the file left the directory leaves the store binding a file that is gone, which a scan would otherwise read as the person deleting it. A device that finds such a file gone at its next scan ends the binding instead, and one that finds it still there as it was keeps the binding. A person's delete in that gap reads the same way, so the item is kept, which loses nothing.
+**Reason:** a removal that stops or fails after the file left the directory leaves the store binding a file that is gone, which a scan would otherwise read as the person deleting it. A device that finds such a file gone from the folder at a scan that reads every directory ends the binding instead, and one that finds it still there as it was keeps the binding. A person's delete in that gap reads the same way, so the item is kept, which loses nothing.
 
 **Tests:** `device/folders-unmatched.test.ts › never deletes the item of a file whose removal stopped at %s, as it does one deleted by hand`, `› never deletes the item of a file whose removal failed after the file left its path, as it does one deleted by hand`.
 
@@ -123,6 +123,52 @@ While a device cannot tell whether the file of a stopped removal is still at its
 **Reason:** the file may still exist where the device cannot see it, so sending what is at the path or deleting the item could lose it.
 
 **Tests:** `device/folders-unmatched.test.ts › holds the binding of a file whose removal stopped where another file took its path, and never deletes its item`.
+
+### `folder-guards/unmatched-remove-stopped-first`
+
+When a device scans a folder that holds a stopped removal, a device MUST settle the removal before it reads the files of the folder.
+
+**Reason:** if the device read the path first, the file of the removal could be put back after the read, and the device would send the bytes it read as the item's change.
+
+**Tests:** `device/folders-unmatched.test.ts › settles a stopped removal before it reads the folder's files, so it never sends a file that held the path as it read`.
+
+### `folder-guards/unmatched-remove-stopped-moved`
+
+If a scan finds the file of a stopped removal at another path in the folder, then a device MUST keep the file bound to its item at that path.
+
+**Reason:** the removal did not end, and ending the binding would make the moved file a second item.
+
+**Tests:** `device/folders-unmatched.test.ts › follows a file whose removal stopped to the path it was moved to in the folder, and never creates or deletes an item`.
+
+### `folder-guards/unmatched-remove-stopped-unwalked`
+
+If the file of a stopped removal is missing from its path while a directory of the folder cannot be read, then a device MUST report the file as `held` in `folders status`, with the reason.
+
+**Tests:** `device/folders-unmatched.test.ts › holds the binding of a file whose removal stopped and that left its path while a directory cannot be read, until it can tell`.
+
+### `folder-guards/unmatched-remove-stopped-unwalked-kept`
+
+If the file of a stopped removal is missing from its path while a directory of the folder cannot be read, then a device MUST NOT end the file's binding.
+
+**Reason:** the file may be in the directory the device cannot read, and ending its binding would make it a second item once the device can read it.
+
+**Tests:** `device/folders-unmatched.test.ts › holds the binding of a file whose removal stopped and that left its path while a directory cannot be read, until it can tell`.
+
+### `folder-guards/unmatched-remove-unread-held`
+
+If a device cannot read its record of a stopped removal and a file is at the path, then a device MUST report the file as `held` in `folders status`, with a reason that names `marfa folders scan`.
+
+**Reason:** without the record the device cannot tell whether the file is the one it was removing, so the owner settles it by moving the file out and scanning.
+
+**Tests:** `device/folders-unmatched.test.ts › settles a stopped removal whose record it cannot read once a scan that reads every directory finds its path empty, and never deletes its item`.
+
+### `folder-guards/unmatched-remove-unread-settled`
+
+If a scan that reads every directory of the folder finds the path of a stopped removal empty and meets no file with the bound file's identity, then a device MUST end the binding without queuing the deletion of its item, even where it cannot read its record of the removal.
+
+**Reason:** a record the device cannot read would otherwise hold the path after its file is gone, with nothing the owner can do to settle it.
+
+**Tests:** `device/folders-unmatched.test.ts › settles a stopped removal whose record it cannot read once a scan that reads every directory finds its path empty, and never deletes its item`.
 
 ### `folder-guards/unmatched-remove-gone-kept`
 
