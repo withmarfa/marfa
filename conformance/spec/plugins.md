@@ -1966,6 +1966,14 @@ If a caller other than the plugin's connector key or local authority sends `POST
 
 **Tests:** `compliance/connector-mapping.test.ts › stores each rewrite request under its own number, which the connector clears one at a time, and refuses another key clearing one`, `› answers 404 plugin_not_found for a plugin not installed and 404 plugin_connector_not_found for one with no connector`.
 
+### `plugins/rewrite-done-not-found`
+
+If local authority sends `POST /plugins/{name}/connector/mapping/rewrite/done` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Reason:** a plugin with no connector has no connector key, so every key is refused first (`plugins/rewrite-done-key`), and only local authority reaches the plugin.
+
+**Tests:** `compliance/connector-mapping.test.ts › answers 404 plugin_not_found for a plugin not installed and 404 plugin_connector_not_found for one with no connector`.
+
 ## Pausing and running a connector
 
 The owner pauses a plugin's connector, resumes it, asks it to run now, or sets how often it runs. The server stores each choice on the plugin's connector, and the connector reads it and follows it: the server never starts or stops a connector itself.
@@ -1992,7 +2000,7 @@ If a caller holding `connectors.manage` sends `GET /plugins/{name}/connector` fo
 
 ### `plugins/control-act-not-found`
 
-If a caller holding `connectors.manage` sends `POST` to `/plugins/{name}/connector/pause`, `/resume`, `/run` or `/previews`, or `GET` to `/plugins/{name}/connector/previews` or `/plugins/{name}/connector/previews/{id}`, for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, then the server MUST answer `404 plugin_connector_not_found`.
+If a caller holding `connectors.manage` sends `POST` to `/plugins/{name}/connector/pause`, `/resume`, `/run` or `/previews`, or `GET` to `/plugins/{name}/connector/previews` or `/plugins/{name}/connector/previews/{id}`, for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
 
 **Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.
 
@@ -2285,3 +2293,11 @@ If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends is lon
 If a caller other than the plugin's connector key or local authority sends `POST /plugins/{name}/connector/previews/{id}`, then the server MUST answer `403 forbidden` and change nothing.
 
 **Tests:** `compliance/connector-control.test.ts › refuses an answer of the wrong shape, an oversized result and an answer from another key, and changes nothing`, `› answers 404 for the door of a plugin not installed and of one with no connector`.
+
+### `plugins/preview-answer-not-found`
+
+If local authority sends `POST /plugins/{name}/connector/previews/{id}` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Reason:** a plugin with no connector has no connector key, so every key is refused first (`plugins/preview-answer-key`), and only local authority reaches the plugin.
+
+**Tests:** `compliance/connector-control.test.ts › answers 404 for the door of a plugin not installed and of one with no connector`.
