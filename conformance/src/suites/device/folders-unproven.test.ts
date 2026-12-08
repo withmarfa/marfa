@@ -2,12 +2,13 @@ import {
   existsSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
-import { refusal, wireEdge } from "../../device/marfa-answers.js";
+import { answers, refusal, wireEdge } from "../../device/marfa-answers.js";
 import { folderHarness } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
@@ -1030,6 +1031,52 @@ describe("a conflicted copy a restore hold keeps", () => {
       expect(standing(ID), "the original's placements").toEqual([
         "Elsewhere.md",
       ]);
+    },
+  );
+
+  it.each(RESTORE_KINDS)(
+    "follows another Mac's later move of a settled copy's placement as it follows the original's, when the server was put back %s with the original placed at another path",
+    async (_kind, restoredVersion) => {
+      const { copy, onDisk, standing, h, edges } = await restoreHoldCopy(
+        rowLabel("unproven-copy-followed", restoredVersion, "nothing"),
+        restoredVersion,
+        "nothing",
+        { restoredAt: "Elsewhere.md" },
+      );
+      expect(onDisk[copy], "where the copy settled").toBe("Note.md");
+      expect(onDisk[ID], "where the original settled").toBe("Elsewhere.md");
+      const renamed: Record<string, [string, string]> = {
+        [copy]: ["Mine.md", "Copy moved.md"],
+        [ID]: ["Theirs.md", "Original moved.md"],
+      };
+      edges.placing = (edge) => {
+        const [mine, theirs] = renamed[edge.from_id] ?? [];
+        const held = edges.edges.get(edge.id);
+        if (edge.properties?.path !== mine || held === undefined) {
+          return undefined;
+        }
+        // Another Mac's move lands just before this one.
+        edges.relocate(edge.from_id, held.to_id, theirs!);
+        return answers.edgeVersionConflict(wireEdge(edges.edges.get(edge.id)!));
+      };
+      renameSync(join(h.dir, "Note.md"), join(h.dir, "Mine.md"));
+      renameSync(join(h.dir, "Elsewhere.md"), join(h.dir, "Theirs.md"));
+      for (let pass = 0; pass < 2; pass += 1) {
+        const pushed = await h.folder.push();
+        expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      }
+      // The witness: an ordinary file renamed here follows the other Mac's move.
+      expect(standing(ID), "the original's placements").toEqual([
+        "Original moved.md",
+      ]);
+      expect(read(h, "Original moved.md")).toContain(`marfa_id: ${ID}\n`);
+      expect(standing(copy), "the copy's placements").toEqual([
+        "Copy moved.md",
+      ]);
+      expect(read(h, "Copy moved.md")).toContain(`marfa_id: ${copy}\n`);
+      expect(existsSync(join(h.dir, "Mine.md")), "the renamed copy").toBe(
+        false,
+      );
     },
   );
 });
