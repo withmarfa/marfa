@@ -125,7 +125,6 @@ impl Folder {
         Ok(self.placing(item_id, path, form, withheld)?.is_some())
     }
 
-    /// Answers the ID of the write it queued, if any.
     fn placing(
         &self,
         item_id: &str,
@@ -255,7 +254,6 @@ impl Folder {
         Ok(())
     }
 
-    /// The requests to place `copy` in this folder that wait, or that the server refused.
     fn copy_placement_asked(&self, copy: &str) -> Result<Vec<QueuedWrite>> {
         let rows = store::read_writes(
             &*self.core.conn()?,
@@ -279,7 +277,6 @@ impl Folder {
         Ok(asked)
     }
 
-    /// Clears the record of a copy's placement once nothing it names waits in the queue.
     pub(super) fn settle_copy_placement(&self, bound: &state::Bound) -> Result<()> {
         let settled = match &bound.bases.copy_placement {
             None => return Ok(()),
@@ -314,7 +311,7 @@ impl Folder {
         Ok(())
     }
 
-    /// What `withheld` answers for an item with no placement here, which is never held as an unsettled copy.
+    // Answers as `withheld` only for an item with no placement here, which it never holds as an unsettled copy.
     pub(super) fn refused_placements(&self) -> Result<Withheld> {
         let Some(mut refused) = self.refused()? else {
             return Ok(Withheld::new());
