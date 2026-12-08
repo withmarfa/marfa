@@ -309,7 +309,7 @@ pub fn reach(tx: &Transaction<'_>, source: &str) -> Result<Option<Mapped>> {
     Ok(Some(mapped))
 }
 
-fn connector_sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+pub(crate) fn connector_sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     let mut held = connector_hosts::sources(tx)?;
     held.extend(super::connectors::sources(tx)?);
     held.extend(super::inbound::sources(tx)?);
