@@ -120,7 +120,6 @@ impl Walked {
     }
 }
 
-/// The files a complete walk met.
 pub(super) struct Met(std::collections::HashSet<(u64, u128)>);
 
 impl Met {

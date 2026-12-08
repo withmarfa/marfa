@@ -4,13 +4,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -33,6 +31,7 @@ import {
   sentUpdates,
 } from "./folders.shared.js";
 import { Gate, withFault } from "../../utils/device-faults.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 
 const execute = promisify(execFile);
 
@@ -200,16 +199,8 @@ async function stoppedBeforeTakeAway(made: FolderHarness): Promise<void> {
 }
 
 function aside(): string {
-  const dir = mkdtempSync(join(tmpdir(), "marfa-unmatched-aside-"));
-  asideDirs.push(dir);
-  return dir;
+  return tempFolder("unmatched-aside-");
 }
-
-const asideDirs: string[] = [];
-afterEach(() => {
-  for (const dir of asideDirs.splice(0))
-    rmSync(dir, { recursive: true, force: true });
-});
 
 async function itemWrites(
   made: FolderHarness,
