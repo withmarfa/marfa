@@ -1442,7 +1442,7 @@ mod tests {
             1
         );
         let done = forgotten(&folder, &path);
-        assert_eq!(done.forgotten, [path.clone()], "{done:?}");
+        assert_eq!(done.forgotten, std::slice::from_ref(&path), "{done:?}");
         assert!(marks(&folder).is_empty());
         assert!(
             root.join("Elsewhere").join(&private).is_file(),
@@ -1535,7 +1535,10 @@ mod tests {
             &path,
             "cannot tell whether this directory"
         ));
-        assert_eq!(forgotten(&folder, &path).forgotten, [path.clone()]);
+        assert_eq!(
+            forgotten(&folder, &path).forgotten,
+            std::slice::from_ref(&path)
+        );
         assert!(marks(&folder).is_empty());
         assert!(
             folder
@@ -1584,7 +1587,10 @@ mod tests {
 
         assert!(listed_saying(&folder, &path, "no file is at this path now"));
         assert!(listed_saying(&folder, &path, "--forget"));
-        assert_eq!(forgotten(&folder, &path).forgotten, [path.clone()]);
+        assert_eq!(
+            forgotten(&folder, &path).forgotten,
+            std::slice::from_ref(&path)
+        );
         assert!(marks(&folder).is_empty());
         assert!(
             folder
