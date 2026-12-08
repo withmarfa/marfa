@@ -343,10 +343,7 @@ impl Folder {
         let (claims, waiting) = self.claim_scanned(&mut scan, &peers)?;
         self.follow_embeds_of_documents(&mut scan, &claims)?;
         #[cfg(debug_assertions)]
-        {
-            crate::fault::hold(|| "folder-scan-read");
-            crate::fault::gate("gate-folder-scan-read");
-        }
+        crate::fault::gate("gate-folder-scan-read");
         let work = match self.queue_scanned(&mut scan, claims, waiting)? {
             ControlFlow::Break(()) => return Ok(scan.report),
             ControlFlow::Continue(work) => work,
