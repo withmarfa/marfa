@@ -879,6 +879,139 @@ describe("a folder across a restore", () => {
     expect(file?.body).toBe("three, mine\n");
     expect(frontOf(harness, name!)).toContain("[[Shelf]]");
   });
+
+  it.each([
+    ["added after the buffer was read, which it keeps", true],
+    ["the buffer showed and the person takes out, which it removes", false],
+  ] as const)(
+    "judges a copy's edge on a save of a buffer naming the copy that becomes a copy of it after a second restore, for an edge %s",
+    async (_label, later) => {
+      const shelved = {
+        id: "01a00000-0000-7000-8000-0000000c0e06",
+        from_id: ID,
+        to_id: SHELF,
+        edge_type: "about",
+      };
+      const made = await restored(
+        `copy-of-copy-line-${later ? "later" : "shown"}`,
+        undefined,
+        {
+          others: [
+            { id: SHELF, properties: { title: "Shelf", body: "" } },
+            { id: OTHER, properties: { title: "Other", body: "" } },
+          ],
+          edges: [shelved],
+        },
+      );
+      const harness = kept(made.harness);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      const restoredAs = { title: "Note", body: "three, restored\n" };
+      made.rows.set(ID, {
+        ...made.rows.get(ID)!,
+        properties: restoredAs,
+        version: 3,
+      });
+      harness.items["core.note"]![0]!.item = {
+        id: ID,
+        version: 3,
+        properties: restoredAs,
+        edges: {
+          about: {
+            data: [wireEdge(made.edges.edges.get(shelved.id)!)],
+            next_cursor: null,
+          },
+        },
+      };
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      saveAtomically(
+        harness,
+        "Note.md",
+        read(harness, "Note.md").replace("three\n", "three, mine\n"),
+      );
+      await pushed(harness);
+      await pushed(harness);
+      const [asked] = copies(harness);
+      expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
+      const copy = String(asked!.id);
+      const [name] =
+        Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
+        [];
+      expect(frontOf(harness, name!)).toContain("marfa_version: 1\n");
+      expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+      const own = () => {
+        const listed: Record<string, { data: unknown[]; next_cursor: null }> =
+          {};
+        for (const edge of made.edges.edges.values()) {
+          if (edge.from_id !== copy) continue;
+          (listed[edge.edge_type ?? "references"] ??= {
+            data: [],
+            next_cursor: null,
+          }).data.push(wireEdge(edge));
+        }
+        return listed;
+      };
+      const row = made.rows.get(copy)!;
+      const served = {
+        item: {
+          id: copy,
+          version: 1,
+          properties: row.properties,
+          edges: own(),
+        },
+        tags: row.tags ?? [],
+      };
+      harness.items["core.note"]!.push(served);
+      const buffer = read(harness, name!);
+      if (later) {
+        // Another Mac adds an edge to the copy, which moves neither its version nor its content (`versions/update-edges-only`).
+        made.edges.create({
+          id: "01a00000-0000-7000-8000-0000000c0e07",
+          from_id: copy,
+          to_id: OTHER,
+          edge_type: "about",
+        });
+        served.item.edges = own();
+        expect((await harness.folder.hydrate()).ok).toBe(true);
+        expect((await harness.folder.pull()).ok).toBe(true);
+        const pulled = frontOf(harness, name!);
+        expect(pulled, "the pull wrote the line").toContain("[[Other]]");
+        expect(pulled, "under the buffer's version line").toContain(
+          "marfa_version: 1\n",
+        );
+      }
+      const copyRestored = { title: "Note", body: "three, restored again\n" };
+      made.rows.set(copy, { ...row, properties: copyRestored, version: 1 });
+      served.item.properties = copyRestored;
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      let saved = buffer.replace("three, mine\n", "three, mine again\n");
+      if (!later) saved = saved.replace(/^about:.*\n(?: {2}- .*\n)*/m, "");
+      saveAtomically(harness, name!, saved);
+      await pushed(harness);
+      await pushed(harness);
+      const second = copies(harness).find(
+        (sent) => sent.conflicted_copy_of === copy,
+      );
+      expect(second, "the save became a copy of the copy").toBeDefined();
+      const secondEdges = [...made.edges.edges.values()]
+        .filter(
+          (edge) =>
+            edge.from_id === String(second!.id) && edge.edge_type === "about",
+        )
+        .map((edge) => edge.to_id)
+        .sort();
+      if (later) {
+        expect(secondEdges, "the copy's edge the buffer never showed").toEqual(
+          [SHELF, OTHER].sort(),
+        );
+      } else {
+        // The witness: on the same path, a line the buffer showed and the person took out is removed.
+        expect(secondEdges, "the edge whose line the person took out").toEqual(
+          [],
+        );
+      }
+    },
+  );
 });
 
 describe("a folder across an upgrade", () => {
