@@ -15,8 +15,8 @@ pub enum Maker {
     Grant(String),
 }
 
-/// What a subscription reads as: its key, or its app's grant with the refresh chain of the token
-/// that last saved it and the scopes it may still read with.
+/// What a subscription reads as: its key, or its app's grant with the chain that holds it, if
+/// known, and the scopes it may still read with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Owner {
     Key(String),

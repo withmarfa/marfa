@@ -454,7 +454,6 @@ pub fn apply_update(
     Ok(next)
 }
 
-/// A save that moves an app's subscription to another chain or changes its scopes says so.
 fn held_change(was: &Owner, now: &Owner) -> Option<Value> {
     let (
         Owner::App {
