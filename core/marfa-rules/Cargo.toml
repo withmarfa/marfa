@@ -32,4 +32,5 @@ ryu = "1"
 marfa-acl.workspace = true
 
 [dev-dependencies]
+tempfile = "3"
 uuid.workspace = true
