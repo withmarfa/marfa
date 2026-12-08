@@ -177,8 +177,7 @@ async function bootBare(
 }> {
   const cloud = await fakeCloud();
   clouds.push(cloud);
-  // Short names: a socket path is bounded at about 100 bytes.
-  const root = tempFolder("cl-");
+  const root = tempFolder("cl-", { short: true });
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const socket = join(root, "c.sock");
   const child = spawn(serverProgram(), [], {

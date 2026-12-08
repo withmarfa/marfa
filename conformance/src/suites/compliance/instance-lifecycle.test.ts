@@ -384,7 +384,7 @@ it(
   "exits with status 1, not 78, when the port it was given is already taken",
   async () => {
     const held = await holdPort();
-    const root = tempFolder("marfa-port-taken-");
+    const root = tempFolder("marfa-port-taken-", { short: true });
     const socket = join(root, "control.sock");
     try {
       const refused = await bootRefused("lifecycle-port-taken", {

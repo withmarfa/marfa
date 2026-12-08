@@ -271,8 +271,7 @@ export async function supervised(
 ): Promise<Supervised> {
   const marfa = build("MARFA_DEVICE_BIN");
   const server = build("MARFA_SERVER_BIN");
-  // Under `/tmp`: the server binds its control socket inside the install folder, at a path of at most 100 bytes.
-  const root = tempFolder("m-sr-", { parent: "/tmp" });
+  const root = tempFolder("m-sr-", { short: true });
   const programs = join(root, "bin");
   const home = join(root, "home");
   const state = join(root, "new");

@@ -110,7 +110,7 @@ describe("a second server on a running server's files", () => {
 
   it("is refused on the database, not the control socket, when both have the socket beside the database", async () => {
     // Short, because the socket's path must fit in a socket address.
-    const dir = tempFolder("marfa-ds-");
+    const dir = tempFolder("marfa-ds-", { short: true });
     removals.push(dir);
     const database = join(dir, "marfa.db");
     // Where the server puts its control socket when it is given none.

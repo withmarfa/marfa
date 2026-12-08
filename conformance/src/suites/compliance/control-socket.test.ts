@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 async function fixture() {
-  const root = tempFolder("restart-");
+  const root = tempFolder("restart-", { short: true });
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const socket = join(root, "control.sock");
   const extraEnv = { MARFA_CONTROL_SOCKET: socket };

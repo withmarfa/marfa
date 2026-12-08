@@ -64,8 +64,8 @@ interface Run {
 const folders: string[] = [];
 const running: Run[] = [];
 
-function folder(prefix: string): string {
-  const made = tempFolder(prefix);
+function folder(prefix: string, short = false): string {
+  const made = tempFolder(prefix, { short });
   chmodSync(made, 0o700);
   folders.push(made);
   return made;
@@ -74,7 +74,10 @@ function folder(prefix: string): string {
 function start(
   data: string,
   settings: Record<string, string> = {},
-  socket: string | null = resolve(folder("marfa-hf-socket-"), "control.sock"),
+  socket: string | null = resolve(
+    folder("marfa-hf-socket-", true),
+    "control.sock",
+  ),
   umask?: string,
 ): Run {
   const env: NodeJS.ProcessEnv = {};

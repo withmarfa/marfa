@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { socketRoot } from "./socket-root.js";
 
 export const RUN_LIST_VARIABLE = "MARFA_TEST_RUN_LIST";
 
@@ -32,12 +33,15 @@ const state = ((globalThis as Record<symbol, unknown>)[KEY] ??= {
   runList: undefined,
 } satisfies TempFolders) as TempFolders;
 
-// A socket path is limited to about a hundred characters on a Mac, and the folders that hold one sit inside this one.
-const RUN_FOLDER_PREFIX = "marfa-r-";
+/** A run folder's name holds the process that made it, which is how a later run knows it was left. */
+export const RUN_FOLDER_PATTERN = /^marfa-r-(\d+)-[A-Za-z0-9]{6}$/;
+/** A short folder's name holds its maker's process the same way. */
+export const SHORT_FOLDER_PATTERN = /^t-(\d+)-/;
 
+/** `short: true` makes the folder in the socket root, for one that holds a socket: the environment's temporary folder can be too long for a socket path. */
 export function tempFolder(
   prefix: string,
-  options: { parent?: string } = {},
+  options: { short?: boolean; parent?: string } = {},
 ): string {
   install();
   if (options.parent !== undefined) {
@@ -45,17 +49,31 @@ export function tempFolder(
     state.elsewhere.push(made);
     return made;
   }
+  if (options.short === true) {
+    const made = realpathSync(
+      mkdtempSync(join(socketRoot(), `t-${String(process.pid)}-${prefix}`)),
+    );
+    state.elsewhere.push(made);
+    listFolder(made);
+    return made;
+  }
   return realpathSync(mkdtempSync(join(runFolder(), prefix)));
+}
+
+function listFolder(path: string): void {
+  const list = process.env[RUN_LIST_VARIABLE];
+  if (list !== undefined && existsSync(list)) appendFileSync(list, `${path}\n`);
 }
 
 function runFolder(): string {
   if (state.folder !== undefined) return state.folder;
   const made = realpathSync(
-    mkdtempSync(join(realpathSync(tmpdir()), RUN_FOLDER_PREFIX)),
+    mkdtempSync(
+      join(realpathSync(tmpdir()), `marfa-r-${String(process.pid)}-`),
+    ),
   );
   state.folder = made;
-  const list = process.env[RUN_LIST_VARIABLE];
-  if (list !== undefined && existsSync(list)) appendFileSync(list, `${made}\n`);
+  listFolder(made);
   return made;
 }
 
@@ -231,8 +249,9 @@ function stopNow(pid: number): void {
 export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
-  } catch {
-    return false;
+  } catch (error) {
+    // Another user's process cannot be signalled, and is running.
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
   // An ended process not yet waited for is still listed, and is not running.
   const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
