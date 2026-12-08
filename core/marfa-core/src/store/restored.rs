@@ -656,7 +656,7 @@ fn version_keeping_held(conn: &Connection) -> Result<HashSet<(String, String)>, 
     })
 }
 
-// Kept from when the row was set aside: a frame the fill replays can mark such a receipt seen by its time.
+// Kept from when the row was set aside: a replayed event, the purge itself included, marks such a receipt seen first.
 fn hold_version_keeping(conn: &Connection, receipts: &[Receipt]) -> Result<(), CoreError> {
     let mut held = version_keeping_held(conn)?;
     let before = held.len();
