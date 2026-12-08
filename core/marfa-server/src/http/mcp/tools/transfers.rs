@@ -165,7 +165,6 @@ fn ended(phase: &str) -> bool {
     matches!(phase, "completed" | "failed" | "canceled" | "expired")
 }
 
-/// Reads the transfer until it is where `done` says, or the short wait is over.
 async fn wait_for(
     app: &Arc<App>,
     caller: &Caller,
@@ -209,7 +208,11 @@ fn failed_next(transfer: &Value) -> String {
         .pointer("/error/message")
         .and_then(Value::as_str)
         .unwrap_or("it stopped");
-    format!("The transfer ended {}: {error}", phase_of(transfer))
+    format!(
+        "The transfer ended {}: {}.",
+        phase_of(transfer),
+        error.trim_end_matches('.')
+    )
 }
 
 fn import_next(transfer: &Value) -> String {
@@ -219,13 +222,13 @@ fn import_next(transfer: &Value) -> String {
         .unwrap_or_default();
     match phase_of(transfer) {
         "previewed" => format!(
-            "Nothing has been saved. Show the person the preview and ask before you confirm: call marfa_transfer with id {id} and action confirm to write it, or action cancel to drop it. A preview that nobody reads for 30 minutes expires."
+            "Nothing has been saved. Show the person the preview and ask before you confirm: call marfa_transfer with id {id} and action confirm to write it, or action cancel to drop it. To preview again with other options, cancel this one first: an instance holds only a few open transfers. A preview that nobody reads for 30 minutes expires."
         ),
         "queued" | "reading" => format!(
             "Marfa is still reading the file. Call marfa_transfer with id {id} to see the preview."
         ),
         _ => format!(
-            "{}. Nothing was saved from the preview.",
+            "{} Nothing was saved from the preview.",
             failed_next(transfer)
         ),
     }
@@ -284,7 +287,7 @@ pub async fn transfer(app: &Arc<App>, caller: &Caller, arguments: Map<String, Va
             ) {
                 (Some("import"), "previewed") => import_next(&transfer),
                 (Some("export"), "completed") => format!(
-                    "The file is read with marfa_export's answer, or with GET /transfers/{id}/file, or marfa transfers file {id}."
+                    "Read the file with GET /transfers/{id}/file, or marfa transfers file {id}."
                 ),
                 (_, phase) if ended(phase) => {
                     if phase == "failed" {
