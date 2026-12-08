@@ -213,7 +213,8 @@ pub enum FoldersCommand {
     /// holds anything else. A discard that stopped part way leaves a record
     /// of the file it set aside, listed until Marfa proves that file gone from
     /// the directory it used; where it cannot, or cannot read the record, the
-    /// list says so, and `--forget` clears the record once nothing is at its
+    /// list counts the file apart and says why, `--discard` leaves it, and
+    /// `--forget` clears the record once Marfa can see that nothing is at its
     /// path. With `--discard` or `--forget`, a watch holding the
     /// directory lets it go while this runs, and this is refused if the process
     /// holding the directory does not let it go within 10 seconds.
@@ -1002,8 +1003,8 @@ fn kept(dir: &Path, discard: bool, yes: bool, json: bool) -> Result<(), CliError
     }
     let folder = working(dir, None)?;
     let files = folder.kept_files()?;
-    let going: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-    let agreed = going.is_empty() || yes || asks_to_discard(dir, &going)?;
+    let agreed =
+        files.iter().all(|file| file.stopped_discard) || yes || asks_to_discard(dir, &files)?;
     let done = if agreed {
         folder.discard_kept()?
     } else {
@@ -1033,12 +1034,7 @@ fn kept(dir: &Path, discard: bool, yes: bool, json: bool) -> Result<(), CliError
                 )
             }));
             if agreed {
-                lines.extend(done.kept.iter().map(|file| {
-                    format!(
-                        "{} is still kept: Marfa could not reach it",
-                        printable(&file.path)
-                    )
-                }));
+                lines.extend(done.kept.iter().map(still_kept));
             }
             lines.join("\n")
         },
@@ -1498,30 +1494,67 @@ fn describe_kept(files: &[marfa_core::KeptFile]) -> String {
     if files.is_empty() {
         return "no kept files".into();
     }
-    let mut lines = vec![format!(
-        "{} kept file(s), which `folders kept --discard` deletes",
-        files.len()
-    )];
-    lines.extend(
-        files
-            .iter()
-            .map(|file| format!("{} {}", printable(&file.path), printable(&file.reason))),
-    );
+    let (left, going): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.stopped_discard);
+    let listed = |file: &&marfa_core::KeptFile| {
+        format!("{} {}", printable(&file.path), printable(&file.reason))
+    };
+    let mut lines = Vec::new();
+    if !going.is_empty() {
+        lines.push(format!(
+            "{} kept file(s), which `folders kept --discard` deletes",
+            going.len()
+        ));
+        lines.extend(going.iter().map(listed));
+    }
+    if !left.is_empty() {
+        lines.push(format!(
+            "{} file(s) a stopped discard left, which `folders kept --discard` does not delete; each says what to do",
+            left.len()
+        ));
+        lines.extend(left.iter().map(listed));
+    }
     lines.join("\n")
 }
 
-fn asks_to_discard(dir: &Path, going: &[String]) -> Result<bool, CliError> {
-    use std::io::{BufRead, Write};
-    let mut question = crate::output::stderr();
-    writeln!(
-        question,
+fn still_kept(file: &marfa_core::KeptFile) -> String {
+    let why = if file.stopped_discard {
+        printable(&file.reason)
+    } else {
+        "Marfa could not reach it".into()
+    };
+    format!("{} is still kept: {why}", printable(&file.path))
+}
+
+fn discard_question(dir: &Path, files: &[marfa_core::KeptFile]) -> String {
+    let (left, going): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.stopped_discard);
+    let mut lines = vec![format!(
         "{} kept file(s) in {} would be deleted. A file a program wrote to goes back to its path instead, or is kept where Marfa could not read its record:",
         going.len(),
         dir.display()
-    )?;
-    for path in going {
-        writeln!(question, "  {}", printable(path))?;
+    )];
+    lines.extend(
+        going
+            .iter()
+            .map(|file| format!("  {}", printable(&file.path))),
+    );
+    if !left.is_empty() {
+        lines.push(format!(
+            "{} file(s) a stopped discard left stay as they are, and `folders kept` lists them with what to do:",
+            left.len()
+        ));
+        lines.extend(
+            left.iter()
+                .map(|file| format!("  {}", printable(&file.path))),
+        );
     }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn asks_to_discard(dir: &Path, files: &[marfa_core::KeptFile]) -> Result<bool, CliError> {
+    use std::io::{BufRead, Write};
+    let mut question = crate::output::stderr();
+    write!(question, "{}", discard_question(dir, files))?;
     write!(question, "Delete them? [y/N] ")?;
     question.flush()?;
     let mut answer = String::new();
@@ -2650,6 +2683,57 @@ impl Conflicts {
 #[cfg(test)]
 mod tests {
     use super::{ForgetOutcome, forget_json, forget_lines};
+
+    fn kept_file(path: &str, stopped_discard: bool) -> marfa_core::KeptFile {
+        marfa_core::KeptFile {
+            path: path.into(),
+            from: "Note.md".into(),
+            writers: "unknown",
+            until: None,
+            reason: format!("the reason for {path}"),
+            stopped_discard,
+        }
+    }
+
+    #[test]
+    fn kept_files_count_apart_what_a_discard_never_deletes() {
+        let files = [kept_file("a", false), kept_file("b", true)];
+
+        let described = super::describe_kept(&files);
+
+        assert!(
+            described.contains("1 kept file(s), which `folders kept --discard` deletes"),
+            "{described}"
+        );
+        assert!(
+            described.contains(
+                "1 file(s) a stopped discard left, which `folders kept --discard` does not delete"
+            ),
+            "{described}"
+        );
+        assert!(described.contains("b the reason for b"), "{described}");
+        let asked = super::discard_question(std::path::Path::new("dir"), &files);
+        let (deleted, left) = asked
+            .split_once("1 file(s) a stopped discard left stay as they are")
+            .unwrap_or_else(|| panic!("{asked}"));
+        assert!(
+            deleted.starts_with("1 kept file(s) in dir would be deleted"),
+            "{asked}"
+        );
+        assert!(
+            deleted.contains("\n  a\n") && !deleted.contains("\n  b"),
+            "{asked}"
+        );
+        assert!(left.contains("\n  b\n"), "{asked}");
+        assert_eq!(
+            super::still_kept(&files[1]),
+            "b is still kept: the reason for b"
+        );
+        assert_eq!(
+            super::still_kept(&files[0]),
+            "a is still kept: Marfa could not reach it"
+        );
+    }
 
     fn shown_listed(listed: bool) -> marfa_core::Remembered {
         marfa_core::Remembered {

@@ -1443,6 +1443,7 @@ export interface KeptFile {
   writers: "open" | "unknown" | "none";
   until?: string;
   reason: string;
+  stopped_discard: boolean;
 }
 
 export interface KeptDiscard {

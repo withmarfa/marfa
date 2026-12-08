@@ -23,6 +23,8 @@ pub struct KeptFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
     pub reason: String,
+    /// A file a stopped discard left that `discard_kept` does not delete: it stays listed until Marfa proves it gone or `forget_kept` clears its record.
+    pub stopped_discard: bool,
 }
 
 /// What discarding the kept files did.
@@ -74,6 +76,7 @@ fn kept_file(row: &state::Retained) -> KeptFile {
         until: (retained.writers == Some(writers::Writers::Unknown)).then(|| until(retained)),
         reason: retained_reason(&from, retained),
         from,
+        stopped_discard: false,
     }
 }
 
@@ -86,6 +89,7 @@ fn unread_file(row: &state::Unread) -> KeptFile {
         writers: "unknown",
         until: None,
         reason: UNREAD.into(),
+        stopped_discard: false,
     }
 }
 
@@ -468,6 +472,7 @@ impl Folder {
                         writers: "unknown",
                         until: None,
                         reason: unproved_reason(why),
+                        stopped_discard: true,
                     }),
                 },
                 None => {
@@ -482,6 +487,7 @@ impl Folder {
                         writers: "unknown",
                         until: None,
                         reason,
+                        stopped_discard: true,
                     });
                 }
             }
@@ -496,6 +502,7 @@ impl Folder {
                 .and_then(|marks| (!marks.is_empty()).then(|| marks.remove(0)));
             if let Some((path, mark, unread)) = first {
                 file.path = path;
+                file.stopped_discard = unread.is_some() || mark.left.is_some();
                 if let Some(reason) = unread.or_else(|| mark.left.as_deref().map(left_reason)) {
                     file.reason = reason;
                 }
@@ -518,6 +525,7 @@ impl Folder {
                     from: mark.from,
                     writers: "unknown",
                     until: None,
+                    stopped_discard: true,
                 }),
         );
         files.sort_by(|a, b| a.path.cmp(&b.path));
