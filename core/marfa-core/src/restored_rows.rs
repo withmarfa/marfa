@@ -9,13 +9,10 @@ use crate::http::Http;
 use crate::kept_rows;
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::row_writes::{self, Op};
-use crate::store::{self, Cached, restored::RECEIPTS_KEPT_MILLIS};
+use crate::store::restored::{kept, not_kept, shown_floor};
+use crate::store::{self, Cached};
 use crate::wire::RowsEvent;
 use crate::{Core, CoreError, Result};
-
-fn floor() -> i64 {
-    store::now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)
-}
 
 pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
     Ok(conn
@@ -121,8 +118,11 @@ pub(crate) fn keep_receipts(
         return Ok(());
     };
     let now = store::now_millis();
-    conn.prepare_cached("DELETE FROM row_receipts WHERE answered_at < ?1")?
-        .execute([now.saturating_sub(RECEIPTS_KEPT_MILLIS)])?;
+    conn.prepare_cached(&format!(
+        "DELETE FROM row_receipts WHERE {}",
+        not_kept("row_receipts", 1)
+    ))?
+    .execute([shown_floor(now)])?;
     let ord: i64 = conn.query_row_cached(
         "SELECT COALESCE(MAX(ord), 0) + 1 FROM row_receipts",
         [],
@@ -264,26 +264,30 @@ fn compose(
 /// A receipt's row, removal, patch, fingerprint and time.
 type StoredReceipt = (String, bool, Option<String>, Option<String>, String);
 
-/// Sets aside the final outcome of the writes of this device in the last 30 days to each row named, or to every row of the table; one already set aside stays as it was (`device/restored-rows-final`).
+/// Sets aside the final outcome of this device's kept writes to each row named, or to every row of the table; one already set aside stays as it was (`device/restored-rows-final`).
 fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>) -> Result<()> {
     let receipts: Vec<StoredReceipt> = conn
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT id, removal, patch, fingerprint, at FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND answered_at >= ?3 AND (?4 IS NULL OR id = ?4)
+              WHERE item_id = ?1 AND name = ?2 AND {} AND (?4 IS NULL OR id = ?4)
                 AND NOT EXISTS (SELECT 1 FROM held_outcomes h
                                  WHERE h.item_id = row_receipts.item_id
                                    AND h.name = row_receipts.name AND h.id = row_receipts.id)
               ORDER BY id, ord, answered_at",
+            kept("row_receipts", 3)
+        ))?
+        .query_map(
+            params![item, table, shown_floor(store::now_millis()), only],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )?
-        .query_map(params![item, table, floor(), only], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
     for (id, removal, patch, fingerprint, at) in receipts {
@@ -512,14 +516,14 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         let mut query = conn.prepare_cached(
             // Only a row's last answer says what the server holds now.
             "SELECT r.item_id, r.name, r.id, r.at, r.removal, r.fingerprint FROM row_receipts r
-              WHERE r.seen = 0 AND r.answered_at >= ?1 AND r.answered_at < ?2
+              WHERE r.seen = 0 AND r.answered_at < ?1
                 AND NOT EXISTS (
                   SELECT 1 FROM row_receipts l
                    WHERE l.item_id = r.item_id AND l.name = r.name AND l.id = r.id
                      AND (l.ord > r.ord OR (l.ord = r.ord AND l.answered_at > r.answered_at)))
               ORDER BY r.item_id, r.name",
         )?;
-        let rows = query.query_map(params![floor(), before], |row| {
+        let rows = query.query_map(params![before], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -579,12 +583,11 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
                 return Ok(true);
             }
         }
-        conn.prepare_cached(
-            "UPDATE row_receipts SET seen = 1
-              WHERE item_id = ?1 AND name = ?2 AND seen = 0 AND answered_at < ?3",
-        )?
-        .execute(params![item, table, before])?;
     }
+    // Also an unseen receipt a later one of the same row superseded, which the read above skips.
+    core.conn()?
+        .prepare_cached("UPDATE row_receipts SET seen = 1 WHERE seen = 0 AND answered_at < ?1")?
+        .execute([before])?;
     Ok(false)
 }
 
@@ -629,18 +632,21 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
     // An owed table holds rows where an upgrade owes it.
     let rows: Option<bool> = conn
         .query_row_cached(
-            "SELECT t.state IN ('filling', 'whole') OR t.rows > 0
+            &format!(
+                "SELECT t.state IN ('filling', 'whole') OR t.rows > 0
                FROM item_tables t JOIN items i ON i.id = t.item_id
               WHERE t.item_id = ?1 AND t.name = ?2 AND t.state <> 'online'
                 AND i.type NOT LIKE 'system.%'
                 AND (i.read_only = 0
                      OR EXISTS (SELECT 1 FROM row_receipts r
-                                 WHERE r.item_id = ?1 AND r.name = ?2 AND r.answered_at >= ?3)
+                                 WHERE r.item_id = ?1 AND r.name = ?2 AND {})
                      OR EXISTS (SELECT 1 FROM queue q
                                  WHERE q.item_id = ?1 AND q.row_table = ?2
                                    AND q.kind IN ('write_rows', 'undo_rows')
                                    AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead'))))",
-            params![item, table, floor()],
+                kept("r", 3)
+            ),
+            params![item, table, shown_floor(store::now_millis())],
             |row| row.get(0),
         )
         .optional()?;
@@ -652,15 +658,17 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
 
 /// A row already set aside stays as it was first set aside (`device/restored-rows-kept`).
 pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
+    let shown = shown_floor(store::now_millis());
     let tables: Vec<(String, String)> = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT item_id, name FROM item_tables WHERE state IN ('filling', 'whole') OR rows > 0
              UNION
              SELECT r.item_id, r.name FROM row_receipts r
                JOIN item_tables t ON t.item_id = r.item_id AND t.name = r.name
-              WHERE r.answered_at >= ?1",
-        )?
-        .query_map([floor()], |row| Ok((row.get(0)?, row.get(1)?)))?
+              WHERE {}",
+            kept("r", 1)
+        ))?
+        .query_map([shown], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (item, table) in tables {
         let Some(rows) = holdable(conn, &item, &table)? else {
@@ -674,7 +682,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
         for id in row_writes::laid_or_beneath(conn, &item, &table)? {
             hold_row(conn, &item, &table, &id)?;
         }
-        conn.prepare_cached(
+        conn.prepare_cached(&format!(
             "INSERT OR IGNORE INTO held_rows (item_id, name, id, body, withheld, updated_at)
              SELECT r.item_id, r.name, r.id, r.body, r.withheld, r.updated_at FROM table_rows r
               WHERE r.item_id = ?1 AND r.name = ?2
@@ -685,9 +693,10 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
                 AND (NOT EXISTS (SELECT 1 FROM items i WHERE i.id = r.item_id AND i.read_only = 1)
                      OR EXISTS (SELECT 1 FROM row_receipts c
                                  WHERE c.item_id = r.item_id AND c.name = r.name AND c.id = r.id
-                                   AND c.answered_at >= ?3))",
-        )?
-        .execute(params![item, table, floor()])?;
+                                   AND {}))",
+            kept("c", 3)
+        ))?
+        .execute(params![item, table, shown])?;
     }
     Ok(())
 }
@@ -697,11 +706,10 @@ pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Resul
     let named: Vec<(String, String, String, bool)> = conn
         .prepare_cached(
             "SELECT DISTINCT item_id, name, id, removal FROM row_receipts
-              WHERE seen = 0 AND answered_at >= ?1
-                AND (?2 IS NULL OR (item_id = ?2 AND name = ?3))",
+              WHERE seen = 0 AND (?1 IS NULL OR (item_id = ?1 AND name = ?2))",
         )?
         .query_map(
-            params![floor(), only.map(|only| only.0), only.map(|only| only.1)],
+            params![only.map(|only| only.0), only.map(|only| only.1)],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?
         .collect::<rusqlite::Result<_>>()?;
@@ -720,11 +728,8 @@ pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Resul
 
 pub(crate) fn hold_unseen(conn: &Connection) -> Result<()> {
     let named: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT DISTINCT item_id, name FROM row_receipts
-              WHERE seen = 0 AND answered_at >= ?1",
-        )?
-        .query_map([floor()], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .prepare("SELECT DISTINCT item_id, name FROM row_receipts WHERE seen = 0")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (item, table) in named {
         if holdable(conn, &item, &table)?.is_some() {
@@ -2318,5 +2323,45 @@ mod tests {
         assert!(holds(&conn));
         conn.execute("UPDATE queue SET sent = 1", []).unwrap();
         assert!(!holds(&conn), "a sent write is laid on the rows instead");
+    }
+
+    #[test]
+    fn the_check_at_the_head_shows_a_receipt_a_later_shown_one_of_its_row_superseded() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing is read: the only unseen receipt is superseded, so no request is made.
+        let core = Core::open(
+            dir.path().join("core.sqlite"),
+            Some(crate::Server {
+                url: "http://127.0.0.1:9".into(),
+                key: "k".into(),
+            }),
+        )
+        .unwrap();
+        let unseen = |core: &Core| -> i64 {
+            core.conn()
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM row_receipts WHERE seen = 0",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        {
+            let conn = core.conn().unwrap();
+            for (write, ord, seen) in [("first", 1, false), ("second", 2, true)] {
+                conn.execute(
+                    "INSERT INTO row_receipts
+                       (write_id, item_id, name, id, batch, at, removal, answered_at, seen, ord)
+                     VALUES (?1, 'item', 'steps', 'r', ?1, ?2, 0, ?3, ?4, ?5)",
+                    params![write, TEN, store::now_millis(), seen, ord],
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(unseen(&core), 1);
+        let http = core.http().unwrap();
+        assert!(!lost(&core, http, &AtomicBool::new(false), i64::MAX).unwrap());
+        assert_eq!(unseen(&core), 0, "a superseded receipt stayed unshown");
     }
 }
