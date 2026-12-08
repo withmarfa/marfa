@@ -97,6 +97,41 @@ impl Walked {
             .iter()
             .any(|dir| matches!(dir.flag, "gone" | "unreadable"))
     }
+
+    pub(super) fn met(&self) -> Option<Met> {
+        if self.incomplete() {
+            return None;
+        }
+        let unchanged = self
+            .unchanged
+            .values()
+            .map(|file| file.identity.clone())
+            .collect::<Option<Vec<_>>>()?;
+        let opened = self
+            .opened
+            .values()
+            .filter_map(|captured| identity::of(&captured.metadata.borrow()))
+            .map(|found| found.key());
+        // As `identity::resolve` does for the claim, a key two files share names neither.
+        let mut seen: HashMap<String, bool> = HashMap::new();
+        for key in opened.chain(unchanged) {
+            seen.entry(key)
+                .and_modify(|once| *once = false)
+                .or_insert(true);
+        }
+        Some(Met(seen
+            .into_iter()
+            .filter_map(|(key, once)| once.then_some(key))
+            .collect()))
+    }
+}
+
+pub(super) struct Met(std::collections::HashSet<String>);
+
+impl Met {
+    pub(super) fn holds(&self, key: &str) -> bool {
+        self.0.contains(key)
+    }
 }
 
 #[cfg(unix)]

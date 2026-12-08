@@ -383,7 +383,8 @@ impl Folder {
     /// The files this folder keeps because a program might still write to them, in path order.
     pub fn kept_files(&self) -> Result<Vec<KeptFile>> {
         let conn = self.core.conn()?;
-        let mut moved = std::collections::HashMap::new();
+        let mut moved: std::collections::HashMap<String, Vec<(String, state::Discarding)>> =
+            std::collections::HashMap::new();
         let mut files = Vec::new();
         for (path, mark) in state::discarding(&conn)? {
             match mark {
@@ -393,7 +394,7 @@ impl Folder {
                         .and_then(|aside| aside.entry_identity(Path::new(&mark.private)))
                         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
                     if !gone {
-                        moved.insert(mark.id.clone(), (path, mark));
+                        moved.entry(mark.id.clone()).or_default().push((path, mark));
                     }
                 }
                 None => files.push(KeptFile {
@@ -410,7 +411,10 @@ impl Folder {
                 Ok(row) => (&row.retained.id, kept_file(row)),
                 Err(row) => (&row.id, unread_file(row)),
             };
-            if let Some((path, mark)) = moved.remove(id) {
+            let first = moved
+                .get_mut(id)
+                .and_then(|marks| (!marks.is_empty()).then(|| marks.remove(0)));
+            if let Some((path, mark)) = first {
                 file.path = path;
                 if let Some(left) = &mark.left {
                     file.reason = left_reason(left);
@@ -418,7 +422,7 @@ impl Folder {
             }
             files.push(file);
         }
-        files.extend(moved.into_values().map(|(path, mark)| {
+        files.extend(moved.into_values().flatten().map(|(path, mark)| {
             KeptFile {
                 path,
                 reason: left_reason(
@@ -1162,6 +1166,41 @@ mod tests {
                     .contains("as it was"),
                 "unread {unread}"
             );
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn every_private_file_two_stopped_discards_left_for_one_record_is_listed() {
+        let (_dir, folder, root, _) = kept_aside(true);
+        {
+            let _stop = crate::fault::fail_on_this_thread("crash-after-private-rename");
+            let stopped =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| folder.discard_kept()));
+            assert!(stopped.is_err(), "it did not stop");
+        }
+        drop(folder);
+        let folder = Folder::open(&root, None).unwrap();
+        let marks = state::discarding(&folder.core.conn().unwrap()).unwrap();
+        assert_eq!(marks.len(), 1, "{marks:?}");
+        let first = marks[0].1.clone().unwrap();
+        let second = landing::reserved("0000000000000000000000000000abcd");
+        std::fs::write(root.join("Notes").join(&second), "left by a second stop\n").unwrap();
+        let second = second.to_string_lossy().into_owned();
+        state::set_discarding(
+            &folder.core.conn().unwrap(),
+            &state::Discarding {
+                private: second.clone(),
+                ..first.clone()
+            },
+        )
+        .unwrap();
+
+        let kept = listed(&root, &Folder::kept_of(&root).unwrap());
+
+        for private in [&first.private, &second] {
+            let path = format!("Notes/{private}");
+            assert!(kept.contains(&(path, true)), "{private}: {kept:?}");
         }
     }
 }
