@@ -28,11 +28,11 @@ const transfer = (phase: string, extra: object = {}): Transfer =>
     ...extra,
   }) as unknown as Transfer;
 
-type Reply = {
+interface Reply {
   status?: number;
   body?: unknown;
   headers?: Record<string, string>;
-};
+}
 
 function server(replies: (request: Request, at: number) => Reply) {
   const seen: { method: string; path: string; body: string }[] = [];

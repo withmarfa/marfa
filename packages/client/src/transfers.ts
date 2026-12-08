@@ -85,10 +85,15 @@ function answered<T>(result: {
   return result.data;
 }
 
+function abortError(signal?: AbortSignal): Error {
+  const reason: unknown = signal?.reason;
+  return reason instanceof Error ? reason : new Error("Aborted");
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(signal.reason);
+      reject(abortError(signal));
       return;
     }
     const done = () => {
@@ -98,7 +103,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(done, ms);
     const stop = () => {
       clearTimeout(timer);
-      reject(signal?.reason);
+      reject(abortError(signal));
     };
     signal?.addEventListener("abort", stop, { once: true });
   });
@@ -238,7 +243,7 @@ export async function exportAndDownload(
   const report = transfer.report as { file_name?: string } | undefined;
   return {
     transfer,
-    file: downloaded.data as unknown as Blob,
+    file: downloaded.data,
     name: report?.file_name ?? "export",
   };
 }

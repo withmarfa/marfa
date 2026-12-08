@@ -129,11 +129,7 @@ describe("marfa_transfer", () => {
 
   it("answers transfer_not_found to a credential that did not start the transfer", async () => {
     const transfer = await previewed(name("another"));
-    const manager = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: server.managementKey,
-    });
-    const minted = await manager.createKey({
+    const minted = await owner.createKey({
       label: "mcp-transfers-other",
       source: "mcp-transfers-other",
       permissions: [],
@@ -160,7 +156,7 @@ describe("marfa_transfer", () => {
       expect(read.phase).toBe("previewed");
     } finally {
       await other.close();
-      await manager.revokeKey(minted.data.id);
+      await owner.revokeKey(minted.data.id);
     }
   });
 });
