@@ -1967,7 +1967,6 @@ impl Folder {
         let tx = conn.unchecked_transaction()?;
         context.change_pins(&tx, || state::unbind(&tx, &row.path))?;
         state::journal_clear(&tx, &row.path, &row.item_id)?;
-        state::clear_taken(&tx, &row.path)?;
         tx.commit()?;
         Ok(TakenAway::Ended(ended))
     }
