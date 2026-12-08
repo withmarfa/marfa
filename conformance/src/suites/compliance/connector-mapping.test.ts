@@ -127,9 +127,26 @@ describe("reading a mapping", () => {
   });
 
   it("answers 404 plugin_not_found for a plugin not installed and 404 plugin_connector_not_found for one with no connector", async () => {
-    const missing = await owner.getConnectorMapping(`absent-${fresh()}`);
+    const absent = `absent-${fresh()}`;
+    const missing = await owner.getConnectorMapping(absent);
     expect(missing.status).toBe(404);
     expect(missing.error?.error.code).toBe("plugin_not_found");
+    const missingSave = await owner.saveConnectorMapping(absent, {
+      version: 0,
+      kinds: {},
+    });
+    expect(missingSave.status).toBe(404);
+    expect(missingSave.error?.error.code).toBe("plugin_not_found");
+    const missingRewrite = await owner.rewriteConnectorItems(absent, {
+      dry_run: true,
+    });
+    expect(missingRewrite.status).toBe(404);
+    expect(missingRewrite.error?.error.code).toBe("plugin_not_found");
+    const missingDone = await local(server).finishConnectorRewrite(absent, {
+      number: 1,
+    });
+    expect(missingDone.status).toBe(404);
+    expect(missingDone.error?.error.code).toBe("plugin_not_found");
 
     const part = fresh();
     const bare = connectorBundle({
@@ -145,10 +162,26 @@ describe("reading a mapping", () => {
     const none = await owner.getConnectorMapping(`bare-${part}`);
     expect(none.status).toBe(404);
     expect(none.error?.error.code).toBe("plugin_connector_not_found");
+    const noSave = await owner.saveConnectorMapping(`bare-${part}`, {
+      version: 0,
+      kinds: {},
+    });
+    expect(noSave.error?.error.code).toBe("plugin_connector_not_found");
     const noRewrite = await owner.rewriteConnectorItems(`bare-${part}`, {
       dry_run: true,
     });
     expect(noRewrite.error?.error.code).toBe("plugin_connector_not_found");
+    const noDone = await owner.finishConnectorRewrite(`bare-${part}`, {
+      number: 1,
+    });
+    expect(noDone.status).toBe(403);
+    expect(noDone.error?.error.code).toBe("forbidden");
+    const localDone = await local(server).finishConnectorRewrite(
+      `bare-${part}`,
+      { number: 1 },
+    );
+    expect(localDone.status).toBe(404);
+    expect(localDone.error?.error.code).toBe("plugin_connector_not_found");
   });
 });
 

@@ -217,9 +217,30 @@ describe("pausing and running a connector", () => {
   });
 
   it("answers 404 for the door of a plugin not installed and of one with no connector", async () => {
-    const missing = await owner.getConnectorControl(`absent-${fresh()}`);
+    const absent = `absent-${fresh()}`;
+    const doors = (name: string, by: MarfaClient) => [
+      ...(["pause", "resume", "run"] as const).map(
+        (act) => [act, () => by.controlConnector(name, act)] as const,
+      ),
+      ["request preview", () => by.requestMappingPreview(name, {})] as const,
+      ["list previews", () => by.listMappingPreviews(name)] as const,
+      ["read preview", () => by.getMappingPreview(name, fresh())] as const,
+    ];
+    const missing = await owner.getConnectorControl(absent);
     expect(missing.status).toBe(404);
     expect(missing.error?.error.code).toBe("plugin_not_found");
+    for (const [door, call] of doors(absent, owner)) {
+      const answer = await call();
+      expect(answer.status, door).toBe(404);
+      expect(answer.error?.error.code, door).toBe("plugin_not_found");
+    }
+    const localAnswer = await local(server).answerMappingPreview(
+      absent,
+      fresh(),
+      { result: {} },
+    );
+    expect(localAnswer.status).toBe(404);
+    expect(localAnswer.error?.error.code).toBe("plugin_not_found");
 
     const part = fresh();
     const bare = connectorBundle({
@@ -235,9 +256,23 @@ describe("pausing and running a connector", () => {
     const none = await owner.getConnectorControl(`bare-${part}`);
     expect(none.status).toBe(404);
     expect(none.error?.error.code).toBe("plugin_connector_not_found");
-    const noPause = await owner.controlConnector(`bare-${part}`, "pause");
-    expect(noPause.status).toBe(404);
-    expect(noPause.error?.error.code).toBe("plugin_connector_not_found");
+    for (const [door, call] of doors(`bare-${part}`, owner)) {
+      const answer = await call();
+      expect(answer.status, door).toBe(404);
+      expect(answer.error?.error.code, door).toBe("plugin_connector_not_found");
+    }
+    const answered = await owner.answerMappingPreview(`bare-${part}`, fresh(), {
+      result: {},
+    });
+    expect(answered.status).toBe(403);
+    expect(answered.error?.error.code).toBe("forbidden");
+    const localBare = await local(server).answerMappingPreview(
+      `bare-${part}`,
+      fresh(),
+      { result: {} },
+    );
+    expect(localBare.status).toBe(404);
+    expect(localBare.error?.error.code).toBe("plugin_connector_not_found");
   });
 
   it("clears a run request only when the connector's run report names it", async () => {
