@@ -360,18 +360,21 @@ describe("a file whose base is unproven", () => {
   it.each([
     ["to a lower version", "nothing", 2],
     ["to a lower version", "a tag add from outside the file", 2],
+    ["to a lower version", "an extension write", 2],
     ["to the same version with other content", "nothing", 3],
     [
       "to the same version with other content",
       "a tag add from outside the file",
       3,
     ],
+    ["to the same version with other content", "an extension write", 3],
   ] as const)(
     "holds a file whose server is put back %s while %s waits, keeps its text on disk, and sends the waiting write once the server answers",
     async (_kind, waits, restoredVersion) => {
-      const waiting = waits !== "nothing";
+      const tagging = waits === "a tag add from outside the file";
+      const extending = waits === "an extension write";
       harness = await folderHarness(
-        `unproven-restored-waiting-${restoredVersion}-${waiting}`,
+        `unproven-restored-waiting-${restoredVersion}-${tagging ? "tag" : extending ? "extension" : "none"}`,
         {
           items: {
             "core.note": [
@@ -397,7 +400,7 @@ describe("a file whose base is unproven", () => {
       });
       expect((await harness.folder.pull()).ok).toBe(true);
       expect(read(harness, "Note.md")).toContain("three\n");
-      if (waiting) {
+      if (tagging) {
         expect((await harness.folder.device().addTag(ID, "outside")).ok).toBe(
           true,
         );
@@ -430,6 +433,12 @@ describe("a file whose base is unproven", () => {
         properties: { title: "Note", body: restored },
       };
       expect((await harness.folder.hydrate()).ok).toBe(true);
+      if (extending) {
+        const queued = await harness.folder
+          .device()
+          .writeExtension(ID, "probe", { a: 1 });
+        expect(queued.ok, JSON.stringify(queued)).toBe(true);
+      }
       const pulled = await harness.folder.pull();
       expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
       expect(
@@ -453,10 +462,12 @@ describe("a file whose base is unproven", () => {
         ID,
       ]);
       expect(sentUpdates(harness)).toEqual([]);
-      if (waiting) {
+      if (tagging) {
         expect(rows.get(ID)?.tags, "the waiting tag add was not sent").toEqual([
           "outside",
         ]);
+      }
+      if (tagging || extending) {
         const queue = await harness.folder.device().queue();
         expect(
           queue.ok && queue.value.filter((write) => write.verdict === null),
@@ -511,7 +522,11 @@ describe("a file whose base is unproven", () => {
         properties: { title: "Note", body: restored },
       };
       expect((await harness.folder.hydrate()).ok).toBe(true);
-      expect((await harness.folder.pull()).ok).toBe(true);
+      const pulled = await harness.folder.pull();
+      expect(
+        pulled.ok && pulled.value.flagged.map((file) => [file.path, file.flag]),
+        JSON.stringify(pulled),
+      ).toEqual([["Note.md", "unproven"]]);
       expect(
         read(harness, "Note.md"),
         "the restored item was written over the file",
