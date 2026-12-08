@@ -240,6 +240,14 @@ When a refresh issues an access token with fewer scopes than a transfer that the
 
 **Tests:** `compliance/transfers-credential.test.ts › writes nothing after a refresh to read only, once that token expires and is removed`.
 
+### `transfers/started-under-narrower-token`
+
+When an access token starts a transfer while a newer, live access token of its refresh chain has fewer scopes, the server MUST NOT send a request for the transfer beyond the newer token's scopes, also after the newer token expires and is removed.
+
+**Reason:** a refresh does not end the chain's earlier access tokens, so the server stores the transfer's scopes within the chain's newest live token when the transfer starts, and the transfer never falls back to the earlier token's wider scopes.
+
+**Tests:** `compliance/transfers-credential.test.ts › writes nothing when an earlier token of its chain starts it after a refresh to read only, once the read-only token expires and is removed`.
+
 ### `transfers/chain-outlives-token`
 
 While the refresh chain of the access token that started a transfer has not ended, the server MUST go on sending the transfer's requests after that access token expires or is revoked.

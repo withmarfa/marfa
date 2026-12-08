@@ -1544,7 +1544,7 @@ When the refresh chain that holds an app's subscription ends while the app's gra
 
 ### `events/webhook-save-scopes`
 
-When an app's access token creates or updates a subscription, the server MUST hold the subscription by that token's refresh chain, with that token's scopes, in place of the chain and scopes that held it before.
+When an app's access token creates or updates a subscription, the server MUST hold the subscription by that token's refresh chain, with that token's scopes within the grant and the chain's newest live access token, in place of the chain and scopes that held it before.
 
 **Reason:** an app saves its subscription again to have it read what its current token may read, including more than an earlier, narrower token of the chain.
 
