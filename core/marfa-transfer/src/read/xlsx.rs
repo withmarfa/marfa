@@ -8,11 +8,8 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::error::Refusal;
-use crate::read::{Budget, Limits, ReadOptions};
+use crate::read::{Budget, Limits, MAX_HEADERS, ReadOptions};
 use crate::sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, check_headers, is_blank};
-
-/// Excel's last column, XFD.
-const MAX_COLUMNS: u32 = 16_384;
 
 fn from_zip(error: ZipError, bytes: &[u8]) -> Refusal {
     match error {
@@ -157,10 +154,8 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
         let mut reader = book.worksheet_cells_reader(&name).map_err(malformed)?;
         while let Some(found) = reader.next_cell_with_formula().map_err(malformed)? {
             let (row, column) = found.pos;
-            if column >= MAX_COLUMNS {
-                return Err(Refusal::Malformed(format!(
-                    "The sheet \"{name}\" has a cell past column XFD."
-                )));
+            if column as usize >= MAX_HEADERS {
+                return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
             }
             let cell = match (&found.formula, cell_of(&found.value, system)) {
                 (Some(formula), Cell::Empty) => Cell::UnsavedFormula(formula.clone()),

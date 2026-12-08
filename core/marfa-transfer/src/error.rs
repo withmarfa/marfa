@@ -31,6 +31,10 @@ pub enum Refusal {
     #[error("{0}")]
     Malformed(String),
     #[error(
+        "The file has more than {limit} columns, and an import takes at most that many. Delete the columns you do not need, or split the file."
+    )]
+    TooManyColumns { limit: usize },
+    #[error(
         "Column {column} has an empty header. Name every column in the first row, or delete the empty column."
     )]
     EmptyHeader { column: usize },
@@ -101,6 +105,7 @@ impl Refusal {
             Refusal::EncodingMismatch { .. } => "encoding_mismatch",
             Refusal::InvalidText { .. } => "invalid_text",
             Refusal::Malformed(_) => "malformed_file",
+            Refusal::TooManyColumns { .. } => "too_many_columns",
             Refusal::EmptyHeader { .. } => "empty_header",
             Refusal::RepeatedHeader { .. } => "repeated_header",
             Refusal::NotRecords(_) => "not_records",

@@ -358,3 +358,55 @@ fn a_dense_workbook_and_the_same_csv_reach_the_cell_limit_at_the_same_size() {
         assert_eq!(text.is_ok(), fits, "csv at {cells}");
     }
 }
+
+#[test]
+fn a_file_with_more_columns_than_a_sheet_holds_is_refused_in_every_format() {
+    use crate::read::MAX_HEADERS;
+    let names: Vec<String> = (0..30_000).map(|n| format!("c{n}")).collect();
+    let refused = |format: Format, bytes: &[u8]| {
+        let started = std::time::Instant::now();
+        let got = read(bytes, format, &ReadOptions::default());
+        assert!(
+            matches!(got, Err(Refusal::TooManyColumns { limit: MAX_HEADERS })),
+            "{format:?}: {:?}",
+            got.map(|sheet| sheet.headers.len())
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    };
+    refused(Format::Csv, format!("{}\n", names.join(",")).as_bytes());
+    refused(Format::Tsv, format!("{}\n", names.join("\t")).as_bytes());
+    let objects: Vec<String> = names
+        .iter()
+        .map(|name| format!("{{\"{name}\":1}}"))
+        .collect();
+    refused(Format::Json, format!("[{}]", objects.join(",")).as_bytes());
+    refused(Format::JsonLines, objects.join("\n").as_bytes());
+    let mut row = vec![X::Blank; MAX_HEADERS];
+    row.push(X::T("past XFD"));
+    // A workbook cannot address a column past XFD, so its reader refuses the cell before the header is counted.
+    assert!(
+        read(
+            &workbook(&[("Wide", vec![row])], false),
+            Format::Xlsx,
+            &ReadOptions::default()
+        )
+        .is_err()
+    );
+
+    let fit = &names[..MAX_HEADERS];
+    let csv = read(
+        format!("{}\n", fit.join(",")).as_bytes(),
+        Format::Csv,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(csv.headers.len(), MAX_HEADERS);
+    let row = (0..MAX_HEADERS).map(X::S).collect();
+    let wide = read(
+        &workbook_sharing(&[("Wide", vec![row])], false, fit),
+        Format::Xlsx,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(wide.headers.len(), MAX_HEADERS);
+}

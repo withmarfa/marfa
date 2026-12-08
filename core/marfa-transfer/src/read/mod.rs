@@ -71,6 +71,8 @@ pub struct Limits {
 }
 
 pub const MAX_CELLS: usize = 5_000_000;
+/// The most columns a file may have: as many as a workbook sheet holds, column XFD.
+pub const MAX_HEADERS: usize = 16_384;
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_RECORDS: usize = 100_000;
 pub const MAX_INFLATED_BYTES: u64 = 256 * 1024 * 1024;

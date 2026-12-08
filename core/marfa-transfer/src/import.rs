@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use marfa_rules::error::field_code;
 use marfa_rules::rows::MAX_ROW_BYTES;
@@ -27,8 +28,12 @@ pub struct Reason {
     pub header: Option<String>,
     /// The column or field the cell goes to.
     pub column: Option<String>,
-    pub message: String,
+    /// Shared by every record one fault refuses, such as each record of a repeated key.
+    pub message: Arc<str>,
 }
+
+/// A record's reasons, held once and shared by its preview, its plan and its report.
+pub type Reasons = Arc<[Reason]>;
 
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,7 +57,7 @@ pub enum Outcome {
     New,
     Changed(Vec<Change>),
     Unchanged,
-    Refused(Vec<Reason>),
+    Refused(Reasons),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,7 +148,7 @@ pub(crate) struct Prepared {
     /// The item's own time the file sets, in UTC; none where it says nothing.
     pub occurred_at: Option<String>,
     pub links: Vec<Named>,
-    pub reasons: Vec<Reason>,
+    pub reasons: Reasons,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,7 +171,7 @@ pub(crate) enum Class {
     New,
     Changed(Box<Held>, Vec<Change>),
     Unchanged,
-    Refused(Vec<Reason>),
+    Refused(Reasons),
 }
 
 #[derive(Debug, Default)]
@@ -452,12 +457,17 @@ impl Import {
             links: options.links.clone(),
             link_headers,
         };
+        let mut reasons = Vec::with_capacity(sheet.records.len());
         for record in &sheet.records {
-            let prepared =
+            let (prepared, found) =
                 import.prepare(record.position, &record.cells, record.overflow, &convert);
             import.records.push(prepared);
+            reasons.push(found);
         }
-        import.refuse_repeated_keys();
+        import.refuse_repeated_keys(&mut reasons);
+        for (record, found) in import.records.iter_mut().zip(reasons) {
+            record.reasons = found.into();
+        }
         Ok(import)
     }
 
@@ -527,7 +537,7 @@ impl Import {
         cells: &[Cell],
         overflow: usize,
         convert: &Convert,
-    ) -> Prepared {
+    ) -> (Prepared, Vec<Reason>) {
         let mut prepared = Prepared {
             position,
             key: None,
@@ -536,13 +546,14 @@ impl Import {
             tags: None,
             occurred_at: None,
             links: Vec::new(),
-            reasons: Vec::new(),
+            reasons: Reasons::default(),
         };
+        let mut reasons = Vec::new();
         let mut refuse = |header: &str, column: Option<&str>, message: String| {
-            prepared.reasons.push(Reason {
+            reasons.push(Reason {
                 header: Some(header.to_string()),
                 column: column.map(str::to_string),
-                message,
+                message: message.into(),
             });
         };
         let mut id = None;
@@ -601,24 +612,24 @@ impl Import {
             }
         }
         if overflow > 0 {
-            prepared.reasons.push(Reason {
+            reasons.push(Reason {
                 header: None,
                 column: None,
                 message: format!(
                     "The record has {overflow} value{} past the last header, which an import would lose. Give each column a header.",
                     if overflow == 1 { "" } else { "s" }
-                ),
+                ).into(),
             });
         }
-        if prepared.reasons.is_empty() {
-            self.judge_whole(&values, false, &mut prepared.reasons);
+        if reasons.is_empty() {
+            self.judge_whole(&values, false, &mut reasons);
             if matches!(self.target, Target::Rows { .. } | Target::NewTable { .. })
                 && number::to_vec(&values).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES)
             {
-                prepared.reasons.push(Reason {
+                reasons.push(Reason {
                     header: None,
                     column: None,
-                    message: format!("The row's values come to more than {MAX_ROW_BYTES} bytes, which a row holds at most."),
+                    message: format!("The row's values come to more than {MAX_ROW_BYTES} bytes, which a row holds at most.").into(),
                 });
             }
         }
@@ -639,10 +650,10 @@ impl Import {
                     let cell = &cells[at];
                     let unusable = unusable(cell).filter(|_| self.routes[at].is_none());
                     if let Some(why) = unusable {
-                        prepared.reasons.push(Reason {
+                        reasons.push(Reason {
                             header: Some(header.clone()),
                             column: Some(column.clone()),
-                            message: why,
+                            message: why.into(),
                         });
                         None
                     } else if is_blank(cell) {
@@ -652,10 +663,10 @@ impl Import {
                             Ok(Value::String(text)) => Some((text.clone(), text)),
                             Ok(_) => None,
                             Err(why) => {
-                                prepared.reasons.push(Reason {
+                                reasons.push(Reason {
                                     header: Some(header.clone()),
                                     column: Some(column.clone()),
-                                    message: why,
+                                    message: why.into(),
                                 });
                                 None
                             }
@@ -668,16 +679,16 @@ impl Import {
                 && *raw != raw.trim()
                 && matches!(self.key_kind(key), Some("string" | "url" | "email") | None)
             {
-                prepared.reasons.push(Reason {
+                reasons.push(Reason {
                     header: Some(header.clone()),
                     column: Some(column.clone()),
-                    message: padded(raw),
+                    message: padded(raw).into(),
                 });
                 found = None;
             }
             prepared.key = found.map(|(key, _)| key);
-            if prepared.key.is_none() && prepared.reasons.is_empty() {
-                prepared.reasons.push(Reason {
+            if prepared.key.is_none() && reasons.is_empty() {
+                reasons.push(Reason {
                     header: Some(header),
                     column: Some(column),
                     message: "is blank, and it is the column a record is matched on.".into(),
@@ -688,10 +699,10 @@ impl Import {
             let named = match self.named(at, &cells[self.link_headers[at]], convert) {
                 Ok(named) => named,
                 Err(message) => {
-                    prepared.reasons.push(Reason {
+                    reasons.push(Reason {
                         header: Some(self.headers[self.link_headers[at]].clone()),
                         column: Some(self.links[at].edge_type.clone()),
-                        message,
+                        message: message.into(),
                     });
                     Named::Absent
                 }
@@ -702,7 +713,7 @@ impl Import {
         prepared.tags = tags;
         prepared.occurred_at = occurred_at;
         prepared.values = values;
-        prepared
+        (prepared, reasons)
     }
 
     fn named(&self, at: usize, cell: &Cell, convert: &Convert) -> Result<Named, String> {
@@ -800,7 +811,7 @@ impl Import {
                 reasons.push(Reason {
                     header: None,
                     column: None,
-                    message: error.message,
+                    message: error.message.into(),
                 });
             }
             let noun = if matches!(self.target, Target::Items { .. }) {
@@ -838,35 +849,48 @@ impl Import {
                 reasons.push(Reason {
                     header,
                     column: Some(column),
-                    message,
+                    message: message.into(),
                 });
             }
         }
     }
 
-    fn refuse_repeated_keys(&mut self) {
-        let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
+    fn refuse_repeated_keys(&self, reasons: &mut [Vec<Reason>]) {
+        let mut seen: HashMap<&str, Vec<usize>> = HashMap::new();
         for (index, record) in self.records.iter().enumerate() {
             if let Some(key) = &record.key {
-                seen.entry(key.clone()).or_default().push(index);
+                seen.entry(key).or_default().push(index);
             }
         }
         for (key, at) in seen.into_iter().filter(|(_, at)| at.len() > 1) {
-            let places: Vec<String> = at
-                .iter()
-                .map(|at| self.records[*at].position.to_string())
-                .collect();
+            let message: Arc<str> = format!(
+                "The key \"{key}\" appears in {} records: {}. Each record needs its own key.",
+                at.len(),
+                self.places(&at)
+            )
+            .into();
             for index in at {
-                self.records[index].reasons.push(Reason {
+                reasons[index].push(Reason {
                     header: None,
                     column: None,
-                    message: format!(
-                        "The key \"{key}\" appears in {}. Each record needs its own key.",
-                        places.join(", ")
-                    ),
+                    message: message.clone(),
                 });
             }
         }
+    }
+
+    /// The first few of the records at `at`, then how many more there are, so a message stays short however many records share a fault.
+    fn places(&self, at: &[usize]) -> String {
+        const NAMED: usize = 5;
+        let mut places: Vec<String> = at
+            .iter()
+            .take(NAMED)
+            .map(|at| self.records[*at].position.to_string())
+            .collect();
+        if at.len() > NAMED {
+            places.push(format!("and {} more", at.len() - NAMED));
+        }
+        places.join(", ")
     }
 
     /// What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
@@ -927,12 +951,12 @@ impl Import {
                 Err(message) => reasons.push(Reason {
                     header: Some(self.headers[self.link_headers[at]].clone()),
                     column: Some(link.edge_type.clone()),
-                    message,
+                    message: message.into(),
                 }),
             }
         }
         if !reasons.is_empty() {
-            return (Class::Refused(reasons), Vec::new());
+            return (Class::Refused(reasons.into()), Vec::new());
         }
         let class = match (class, held) {
             (Class::Unchanged, Some(held)) if !changes.is_empty() => {
@@ -960,23 +984,18 @@ impl Import {
                 }
             }
             for (target, records) in chosen.into_iter().filter(|(_, held)| held.len() > 1) {
-                let places: Vec<String> = records
-                    .iter()
-                    .map(|index| self.records[*index].position.to_string())
-                    .collect();
+                let reasons: Reasons = Arc::new([Reason {
+                    header: Some(self.headers[self.link_headers[at]].clone()),
+                    column: Some(link.edge_type.clone()),
+                    message: format!(
+                        "names {target}, as {} do, and an item takes one edge of type {} from others.",
+                        self.places(&records),
+                        link.edge_type
+                    )
+                    .into(),
+                }]);
                 for index in records {
-                    classed[index] = (
-                        Class::Refused(vec![Reason {
-                            header: Some(self.headers[self.link_headers[at]].clone()),
-                            column: Some(link.edge_type.clone()),
-                            message: format!(
-                                "names {target}, as {} do, and an item takes one edge of type {} from others.",
-                                places.join(", "),
-                                link.edge_type
-                            ),
-                        }]),
-                        Vec::new(),
-                    );
+                    classed[index] = (Class::Refused(reasons.clone()), Vec::new());
                 }
             }
         }
@@ -995,11 +1014,14 @@ impl Import {
             [] => self.unmatched(record, existing, fresh),
             [held] => {
                 if let Some(why) = self.unwritable(held) {
-                    return Class::Refused(vec![Reason {
-                        header: self.key.map(|key| self.headers[key.header()].clone()),
-                        column: None,
-                        message: why,
-                    }]);
+                    return Class::Refused(
+                        vec![Reason {
+                            header: self.key.map(|key| self.headers[key.header()].clone()),
+                            column: None,
+                            message: why.into(),
+                        }]
+                        .into(),
+                    );
                 }
                 if let Some(refusal) = self.other_id(record, &held.id) {
                     return refusal;
@@ -1011,20 +1033,24 @@ impl Import {
                     Class::Changed(Box::new(held.clone()), changes)
                 }
             }
-            several => Class::Refused(vec![Reason {
-                header: None,
-                column: None,
-                message: format!(
-                    "The key \"{}\" matches {} rows or items ({}). Match on something unique.",
-                    record.key.as_deref().unwrap_or_default(),
-                    several.len(),
-                    several
-                        .iter()
-                        .map(|held| held.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            }]),
+            several => Class::Refused(
+                vec![Reason {
+                    header: None,
+                    column: None,
+                    message: format!(
+                        "The key \"{}\" matches {} rows or items ({}). Match on something unique.",
+                        record.key.as_deref().unwrap_or_default(),
+                        several.len(),
+                        several
+                            .iter()
+                            .map(|held| held.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                    .into(),
+                }]
+                .into(),
+            ),
         }
     }
 
@@ -1045,8 +1071,8 @@ impl Import {
             column: Some(ID.into()),
             message: format!(
                 "holds the id {named}, but the key finds the record with the id {id}. Make the id cell match the key, or clear it."
-            ),
-        }]))
+            ).into(),
+        }].into()))
     }
 
     fn unmatched(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
@@ -1078,8 +1104,8 @@ impl Import {
                 message: format!(
                     "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column; {by_values}.",
                     record.key.as_deref().unwrap_or_default()
-                ),
-            }]);
+                ).into(),
+            }].into());
         }
         if let Some(named) = &record.file_id
             && !matches!(self.key, Some(Key::Id { .. }))
@@ -1090,15 +1116,15 @@ impl Import {
                 column: Some(ID.into()),
                 message: format!(
                     "holds the id {named}, which belongs to a record the key does not find, so the record would be added as a copy. Make the key and the id cell name the same record, or clear the id cell."
-                ),
-            }]);
+                ).into(),
+            }].into());
         }
         let mut reasons = Vec::new();
         self.judge_whole(&record.values, true, &mut reasons);
         if reasons.is_empty() {
             Class::New
         } else {
-            Class::Refused(reasons)
+            Class::Refused(reasons.into())
         }
     }
 
