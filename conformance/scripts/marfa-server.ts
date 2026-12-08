@@ -796,7 +796,9 @@ function cleanupControlDirectory(state: string): void {
     dirname(directory) !== socketRoot() ||
     !CONTROL_FOLDER_PATTERN.test(basename(directory))
   )
-    throw new Error("Fixture control directory marker is unsafe");
+    throw new Error(
+      `Fixture control directory marker ${marker} names ${directory}, which is not a control folder in ${socketRoot()}. Delete the marker once the server is confirmed stopped.`,
+    );
   const stat = lstatSync(directory, { throwIfNoEntry: false });
   if (stat !== undefined) {
     if (

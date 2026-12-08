@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { socketRoot } from "./socket-root.js";
 import {
-  isRunning,
   RUN_FOLDER_PATTERN,
   SHORT_FOLDER_PATTERN,
   unlockAndRemove,
@@ -24,17 +23,39 @@ function recordedOwner(path: string): number | undefined {
   }
 }
 
-function owner(name: string, path: string): number | "unrecorded" | undefined {
-  const run = RUN_FOLDER_PATTERN.exec(name) ?? SHORT_FOLDER_PATTERN.exec(name);
-  if (run !== null) return Number(run[1]);
-  if (CONTROL_FOLDER_PATTERN.test(name))
-    return recordedOwner(path) ?? "unrecorded";
-  return undefined;
+type Where = "run folders" | "socket root";
+
+function signalled(target: number): boolean {
+  try {
+    process.kill(target, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The process that decides whether a folder is live, or "unrecorded" for a control folder still being made. */
+function owner(
+  where: Where,
+  name: string,
+  path: string,
+): { pid: number; group: boolean } | "unrecorded" | undefined {
+  if (where === "run folders") {
+    const run = RUN_FOLDER_PATTERN.exec(name);
+    return run === null ? undefined : { pid: Number(run[1]), group: false };
+  }
+  const short = SHORT_FOLDER_PATTERN.exec(name);
+  if (short !== null) return { pid: Number(short[1]), group: false };
+  if (!CONTROL_FOLDER_PATTERN.test(name)) return undefined;
+  const recorded = recordedOwner(path);
+  // The recorded supervisor leads a process group, and the server outlives it if only it dies.
+  return recorded === undefined ? "unrecorded" : { pid: recorded, group: true };
 }
 
 /** Removes the folders in `dir` whose recorded process is gone and returns their paths. A sweep never fails a run, so every error is dropped. */
 export function sweepStaleFolders(
   dir: string,
+  where: Where,
   now: number = Date.now(),
 ): string[] {
   const removed: string[] = [];
@@ -55,12 +76,12 @@ export function sweepStaleFolders(
       ) {
         continue;
       }
-      const who = owner(name, path);
+      const who = owner(where, name, path);
       if (who === undefined) continue;
       const stale =
         who === "unrecorded"
           ? now - stat.mtimeMs > BOOT_BUDGET_MS
-          : !isRunning(who);
+          : !signalled(who.group ? -who.pid : who.pid);
       if (!stale) continue;
       unlockAndRemove(path);
       removed.push(path);
@@ -72,7 +93,9 @@ export function sweepStaleFolders(
 /** The leftovers of earlier runs in the socket root, which `marfa:up` and a run's setup sweep. */
 export function sweepSocketRoot(): string[] {
   try {
-    return process.getuid === undefined ? [] : sweepStaleFolders(socketRoot());
+    return process.getuid === undefined
+      ? []
+      : sweepStaleFolders(socketRoot(), "socket root");
   } catch {
     return [];
   }
@@ -81,7 +104,7 @@ export function sweepSocketRoot(): string[] {
 /** The run folders of earlier runs in the temporary folder. */
 export function sweepRunFolders(): string[] {
   try {
-    return sweepStaleFolders(tmpdir());
+    return sweepStaleFolders(tmpdir(), "run folders");
   } catch {
     return [];
   }

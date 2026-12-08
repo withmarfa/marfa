@@ -249,9 +249,8 @@ function stopNow(pid: number): void {
 export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
-  } catch (error) {
-    // Another user's process cannot be signalled, and is running.
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+  } catch {
+    return false;
   }
   // An ended process not yet waited for is still listed, and is not running.
   const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
