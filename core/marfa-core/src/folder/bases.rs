@@ -410,11 +410,15 @@ impl Bases {
         {
             self.twice.push(line);
         }
-        if since == Since::Content
-            && let Some(line) = generation.line
-            && self.held.iter().any(|earlier| earlier.line == Some(line))
-        {
-            self.mark_rewritten(line);
+        if since == Since::Content {
+            let lines: Vec<i64> = self
+                .held
+                .iter()
+                .filter_map(|earlier| earlier.line)
+                .collect();
+            for line in lines {
+                self.mark_rewritten(line);
+            }
         }
         self.stamp(generation);
         self.bound();
@@ -844,6 +848,26 @@ mod tests {
         );
         // The witness: nothing but the line was written into the file after a buffer carrying line 4.
         assert!(bases.line_shows_last(4));
+    }
+
+    #[test]
+    fn content_under_a_later_line_stays_disproved_after_the_old_generation_is_answered_away() {
+        let run = |since: Since| {
+            let mut bases = Bases::of(written(3, "a"));
+            bases.add_written(written(4, "b"), since);
+            let on = bases.base_of(Some(3));
+            bases.add_sent(Generation::sent("w1", 3, Some(3), false), on);
+            assert!(bases.answer("w1", 5, print("c"), None));
+            bases.add_written(written(5, "c"), Since::Line);
+            assert!(bases.line_shows_last(5));
+            bases.line_shows_last(3)
+        };
+        assert!(
+            !run(Since::Content),
+            "the answer dropped the generation that carried the proof"
+        );
+        // The witness: the same writes where line 4 changed only the version line.
+        assert!(run(Since::Line));
     }
 
     #[test]
