@@ -1136,7 +1136,7 @@ When a pull writes a Markdown file, a device MUST write `marfa_version` naming t
 
 When a file names an older version not consumed by its accepted edits, which the folder's record holds with one fingerprint as a generation the device wrote into the file, a device MUST send the property edit as a merge based on that version and fingerprint.
 
-**Reason:** an editor that held the file open while a pull wrote it saves a buffer of an older version, and the record proves which content that generation held. A line naming a version the record does not hold, or holds with more than one fingerprint, is judged under `folder-documents/version-line-unproven`.
+**Reason:** an editor that held the file open while a pull wrote it saves a buffer of an older version, and the record proves which content that generation held. A line naming a version the record does not hold is judged under `folder-documents/version-line-unproven`.
 
 **Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › merges a file behind the copy, clearing nothing its lines left out`.
 
@@ -1248,14 +1248,6 @@ When a device adds a generation to the folder's record of a file, a device MUST 
 
 **Tests:** `device/folders-placement.test.ts › keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy`, `device/folders-unproven-copies.test.ts › keeps the last 64 versions a pull wrote into a file, so a buffer of one of them merges and a buffer of an older one is held`.
 
-### `folder-documents/version-record-ambiguous-kept`
-
-When a device drops from the folder's record of a file a generation whose version the record held with more than one fingerprint, a device MUST keep judging a line naming that version as `folder-documents/version-line-unproven` judges a line the record holds with more than one fingerprint.
-
-**Reason:** once one of the two generations is dropped, the one left would read as proof of which content the line stood for, though a buffer of the dropped one can still be open.
-
-**Tests:** waiting on #3936.
-
 ### `folder-documents/version-record-seeded`
 
 When a device opens a folder store that holds a binding with no record of its file, a device MUST record for that file only the copy's current version and fingerprint of the item, and only where the file shows the item as the copy holds it and no write of the item waits.
@@ -1306,9 +1298,9 @@ If the folder's record holds the version a file's `marfa_version` line names wit
 
 ### `folder-documents/version-line-unproven`
 
-If a file's `marfa_version` line names a version the folder's record does not hold as a generation the device wrote into the file, or holds with more than one fingerprint, then a device MUST NOT send the file's content as an edit of the item based on that version.
+If a file's `marfa_version` line names a version the folder's record does not hold as a generation the device wrote into the file, then a device MUST NOT send the file's content as an edit of the item based on that version.
 
-**Reason:** a line the record does not hold came from another copy, another instance or a restore, or is one the record no longer keeps (`folder-documents/version-record-bound`). A line the record holds twice is one an item removed from the folder and added again rendered once from one content and once from another, so line `2` can name either. Nothing proves what the version held when the buffer was made, so the file is held as one whose base is unproven (`folder-files/unproven-held`).
+**Reason:** a line the record does not hold came from another copy, another instance or a restore, or is one the record no longer keeps (`folder-documents/version-record-bound`). Nothing proves what the version held when the buffer was made, so the file is held as one whose base is unproven (`folder-files/unproven-held`).
 
 **Tests:** `device/folders-placement.test.ts › keeps a save whose line names a version the folder never wrote into the file as a conflicted copy`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
 
