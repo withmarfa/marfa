@@ -16,7 +16,7 @@ pub struct Bases {
     /// Lines that stood for two generations of different content.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub twice: Vec<i64>,
-    /// folder-files/unproven-copy-lines-kept: lines content was written under after a buffer could carry them; `None` on a record an earlier release made.
+    /// folder-files/unproven-copy-lines-kept: lines a buffer could carry when content was written into the file after it; `None` on a record an earlier release made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewritten: Option<Vec<i64>>,
     /// folder-documents/version-dead-consumed: lines a dead edit was sent with.

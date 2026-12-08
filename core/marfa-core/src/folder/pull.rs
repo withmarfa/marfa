@@ -49,6 +49,15 @@ struct Renaming<'a> {
     lists: &'a Lists,
 }
 
+fn same_lines(one: &[state::Line], other: &[state::Line]) -> bool {
+    let sorted = |lines: &[state::Line]| {
+        let mut lines = lines.to_vec();
+        lines.sort();
+        lines
+    };
+    sorted(one) == sorted(other)
+}
+
 fn only_its_line_differs(
     bound: &state::Bound,
     written: Option<&document::Presentation>,
@@ -1245,6 +1254,7 @@ impl Folder {
             }
         }
         let print = bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
+        let mut rewrites_line = None;
         let since = match bound {
             Some(bound) if bound.content_hash == hash => Since::Nothing,
             Some(bound) if only_its_line_differs(bound, presentation.as_ref(), rendering) => {
@@ -1255,10 +1265,18 @@ impl Folder {
                 if bound.bases.copy_of.is_some()
                     && bound.bases.answered_as(item.version, print.as_deref()) =>
             {
+                // folder-files/unproven-copy-lines-kept: edge lines written under a line a buffer can carry.
+                rewrites_line = line.filter(|line| {
+                    !same_lines(&lines, &bound.lines)
+                        && bases.held.iter().any(|earlier| earlier.line == Some(*line))
+                });
                 Since::Line
             }
             _ => Since::Content,
         };
+        if let Some(line) = rewrites_line {
+            bases.mark_rewritten(line);
+        }
         bases.add_written(
             Generation {
                 bytes: Some(hash.clone()),

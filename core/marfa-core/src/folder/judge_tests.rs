@@ -281,3 +281,39 @@ fn an_old_buffer_that_showed_a_line_removes_its_edge_when_the_line_is_taken_out(
         )]
     );
 }
+
+// folder-files/unproven-copy-lines-kept: edges move neither version nor fingerprint, so a buffer of the copy's line read before an edge pull never showed it.
+#[test]
+fn an_edge_line_pulled_into_a_copys_file_under_its_answered_line_disproves_that_line() {
+    let run = |later_edge: bool| {
+        let (dir, folder, copy) = copy_of_buffer(&old_buffer("", "mine\n"));
+        let before = read(dir.path(), "Note.md").unwrap();
+        assert!(before.contains("marfa_version: 1\n"), "{before}");
+        if later_edge {
+            add_later_shelf(&folder, &copy);
+        }
+        folder.pull().unwrap();
+        let after = read(dir.path(), "Note.md").unwrap();
+        assert_eq!(after.contains(LATER_SHELF), later_edge, "{after}");
+        assert!(after.contains("marfa_version: 1\n"), "{after}");
+        let bound = state::bound_at(&folder.core.conn().unwrap(), "Note.md")
+            .unwrap()
+            .unwrap();
+        assert!(
+            bound
+                .bases
+                .held
+                .iter()
+                .all(|generation| generation.since != bases::Since::Content),
+            "the pull wrote the copy's file as new content: {:?}",
+            bound.bases
+        );
+        bound.bases.line_shows_last(1)
+    };
+    assert!(
+        !run(true),
+        "a buffer of line 1 read before the edge pull counts as showing its line"
+    );
+    // The witness: the same pull with no new edge line leaves line 1 proved.
+    assert!(run(false));
+}
