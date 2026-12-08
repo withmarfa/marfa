@@ -2,15 +2,19 @@ import { spawn } from "node:child_process";
 import {
   appendFileSync,
   closeSync,
+  existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   rmSync,
   readFileSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { processAlive, signalGroup } from "./server-process.js";
+import { socketRoot } from "./socket-root.js";
 import { tempFolder } from "./temp-folder.js";
 
 const supervisor = resolve(
@@ -35,13 +39,25 @@ interface Booted {
   server: number;
 }
 
-async function boot(settings: Record<string, string>): Promise<Booted> {
+function controlFolder(): string {
+  const control = mkdtempSync(join(socketRoot(), "c-"));
+  folders.push(control);
+  return control;
+}
+
+async function boot(
+  settings: Record<string, string>,
+  control?: string,
+): Promise<Booted> {
   const root = tempFolder("marfa-reaper-");
   folders.push(root);
   const state = join(root, "state");
   const work = join(root, "work");
   mkdirSync(state);
   mkdirSync(work);
+  if (control !== undefined) {
+    writeFileSync(join(state, "control-directory"), control);
+  }
   const pidFile = join(work, "server.pid");
   const stub = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
   const log = openSync(join(state, "server.log"), "a");
@@ -145,5 +161,43 @@ describe("a supervised server nobody will stop", () => {
     } finally {
       clearInterval(timer);
     }
+  });
+});
+
+describe("a supervised server's control folder", () => {
+  it("is removed when the server ends while its state directory is still there", async () => {
+    const control = controlFolder();
+    const root = tempFolder("marfa-reaper-");
+    folders.push(root);
+    const state = join(root, "state");
+    mkdirSync(state);
+    writeFileSync(join(state, "control-directory"), control);
+    const child = spawn(
+      process.execPath,
+      [supervisor, join(state, "server.exit"), process.execPath, "-e", ""],
+      { cwd: root, stdio: "ignore", detached: true },
+    );
+    await new Promise((done) => child.once("exit", done));
+    expect(existsSync(state)).toBe(true);
+    expect(existsSync(control)).toBe(false);
+  });
+
+  it("is removed when the state directory is removed under a running server", async () => {
+    const control = controlFolder();
+    const booted = await boot({}, control);
+    expect(existsSync(control)).toBe(true);
+    rmSync(booted.state, { recursive: true, force: true });
+    expect(await bothGone(booted, 10_000)).toBe(true);
+    expect(existsSync(control)).toBe(false);
+  });
+
+  it("is kept when the marker names a folder outside the socket root", async () => {
+    const outside = tempFolder("marfa-reaper-outside-");
+    const control = join(outside, "c-abc123");
+    mkdirSync(control);
+    const booted = await boot({}, control);
+    rmSync(booted.state, { recursive: true, force: true });
+    expect(await bothGone(booted, 10_000)).toBe(true);
+    expect(existsSync(control)).toBe(true);
   });
 });

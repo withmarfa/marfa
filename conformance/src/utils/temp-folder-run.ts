@@ -8,8 +8,11 @@ import {
   tempFolder,
   unlockAndRemove,
 } from "./temp-folder.js";
+import { sweepRunFolders, sweepSocketRoot } from "./stale-folders.js";
 
 export default function listRunFolders(): () => void {
+  sweepRunFolders();
+  sweepSocketRoot();
   joinRunList(() => {
     const made = join(tempFolder("marfa-run-list-"), "folders");
     writeFileSync(made, "");

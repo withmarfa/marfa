@@ -20,7 +20,7 @@ If `CARGO_TARGET_DIR` is set, the binary is under that directory instead. `marfa
 
 A fixture that has the server decode an image's bytes needs a server built with the `native` readers (`core/marfa-enrichment/native/release.sh`): `enrichment-malformed-image` is one. Without them the server never decodes an image, and such a test fails locally and passes in CI. Candidates are the fixtures that turn enrichment on: `grep -rl 'MARFA_ENRICHMENT_ENABLED: "true"' src/suites`; run them and read what fails.
 
-The control socket path must stay within 103 bytes, or `marfa:up` and `bootFreshServer` cannot boot ("MARFA_CONTROL_SOCKET must be a normalized absolute path of at most 103 bytes"). It sits under the temporary folder, so run from a short one: `export TMPDIR=$HOME/tmp`, made first. A wrapper that sets its own long `TMPDIR` needs its own setting changed instead.
+The harness keeps socket paths short itself: sockets live in `/tmp/marfa-<uid>`, whatever `TMPDIR` is, so set no `TMPDIR` for it.
 
 Only `src/suites/compliance/hook-free-server.test.ts` also needs the build a release ships, which it starts itself:
 

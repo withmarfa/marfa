@@ -164,8 +164,7 @@ async function bootBare(
 > {
   const cloud = await fakeCloud();
   clouds.push(cloud);
-  // Short names: a socket path is bounded at about 100 bytes.
-  const root = tempFolder("cc-", { parent: "/tmp" });
+  const root = tempFolder("cc-", { short: true });
   const socket = join(root, controlName);
   const authSecret = randomBytes(32).toString("hex");
   cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -1204,7 +1203,7 @@ it.each([
 ])(
   "sends a usable origin socket for the database directory %s",
   async (label, fallback) => {
-    const folder = tempFolder(String(label), { parent: "/tmp" });
+    const folder = tempFolder(String(label), { short: true });
     const linked = await boot("connector-origin-path", {
       MARFA_DATABASE_PATH: join(folder, "marfa.db"),
     });

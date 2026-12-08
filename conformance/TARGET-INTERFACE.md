@@ -62,6 +62,7 @@ production claim service, signs in, mints explicit ordinary fixture keys,
 and writes `.marfa-state/env`. The state directory holds the
 SQLite file, the disk store, the server log, what the server printed to stderr, the pid, the clock offset and the env file; pass
 `--state <dir>` to put it elsewhere and `--port <n>` to choose the port.
+The private socket sits in a control folder of its own, `c-XXXXXX` inside `/tmp/marfa-<uid>` (made closed to everyone but its user, and refused if it is a link or belongs to someone else), so its path stays within the 103 bytes a Mac allows whatever `TMPDIR` is. The folder holds the process ID of the supervisor in a file named `owner`. The supervisor removes the folder when the server ends, `down` removes it whichever `TMPDIR` it runs under, and each `up` removes the folders of earlier runs whose supervisor is gone.
 The server listens on `127.0.0.1`. With no port given, the adapter asks the
 system for a free one, starts on it, and starts again on another if a
 different process took it first; the server is then reached, and signs people

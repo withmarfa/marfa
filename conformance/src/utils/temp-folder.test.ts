@@ -27,6 +27,7 @@ import {
   unlockAndRemove,
 } from "./temp-folder.js";
 import listRunFolders from "./temp-folder-run.js";
+import { socketRoot } from "./socket-root.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const helper = resolve(here, "temp-folder.ts");
@@ -228,7 +229,7 @@ ${body}`,
 describe("a process that ends before its tests do", () => {
   it("removes its folders when it exits", async () => {
     const folder = await run("");
-    expect(folder).toContain("marfa-r-");
+    expect(folder).toMatch(/marfa-r-\d+-[A-Za-z0-9]{6}\//);
     expect(existsSync(folder)).toBe(false);
   });
 
@@ -356,6 +357,56 @@ describe("the run's check that nothing is left", () => {
       teardown();
       if (own === undefined) delete process.env[RUN_LIST_VARIABLE];
       else process.env[RUN_LIST_VARIABLE] = own;
+    }
+  });
+});
+
+describe("a folder that holds a socket", () => {
+  it("is made in the short per-user root, listed for the run, and removed at cleanup", () => {
+    const own = process.env[RUN_LIST_VARIABLE];
+    const teardown = listRunFolders();
+    try {
+      const list = process.env[RUN_LIST_VARIABLE]!;
+      const folder = tempFolder("marfa-short-test-", { short: true });
+      expect(dirname(folder)).toBe(socketRoot());
+      expect(folder.length + "/control.sock".length).toBeLessThan(103);
+      expect(readFileSync(list, "utf8").split("\n")).toContain(folder);
+      removeTempFolder(folder);
+      expect(existsSync(folder)).toBe(false);
+    } finally {
+      teardown();
+      if (own === undefined) delete process.env[RUN_LIST_VARIABLE];
+      else process.env[RUN_LIST_VARIABLE] = own;
+    }
+  });
+});
+
+describe("a run's setup", () => {
+  it("removes the run folders and short folders earlier runs left, and keeps a live run's", () => {
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    const staleRun = join(
+      realpathSync(tmpdir()),
+      `marfa-r-${String(dead)}-abc123`,
+    );
+    const staleShort = join(
+      socketRoot(),
+      `t-${String(dead)}-marfa-stale-abc123`,
+    );
+    const liveShort = join(
+      socketRoot(),
+      `t-${String(process.pid)}-marfa-live-abc123`,
+    );
+    for (const folder of [staleRun, staleShort, liveShort]) {
+      mkdirSync(folder);
+    }
+    const teardown = listRunFolders();
+    try {
+      expect(existsSync(staleRun)).toBe(false);
+      expect(existsSync(staleShort)).toBe(false);
+      expect(existsSync(liveShort)).toBe(true);
+    } finally {
+      teardown();
+      rmSync(liveShort, { recursive: true, force: true });
     }
   });
 });

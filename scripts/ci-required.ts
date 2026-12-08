@@ -236,7 +236,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     ["workspace", "conformance-offline"],
   ],
   [
-    /^conformance\/src\/utils\/(approval-form|control-request|device-check|fresh-server|server-process|target|temp-folder|wait)\.ts$/,
+    /^conformance\/src\/utils\/(approval-form|control-request|device-check|fresh-server|server-process|socket-root|stale-folders|target|temp-folder|wait)\.ts$/,
     [...FIXTURES, "restore-drill", "mcp-conformance", RELEASE],
   ],
   [
@@ -497,7 +497,7 @@ const LINT_SETTINGS =
   /(^|\/)(package\.json|tsconfig[^/]*\.json)$|^(pnpm-lock|pnpm-workspace)\.yaml$/;
 
 const LINT_IMPORTED =
-  /^(conformance\/(vitest\.config\.ts|scripts\/(catalogue-sources|mcp-conformance)\.ts|src\/utils\/(catalogue-tables|rust-score|shard-sequencer|shard-weights|target|temp-folder)\.ts)|packages\/client\/src\/generated\/.+)$/;
+  /^(conformance\/(vitest\.config\.ts|scripts\/(catalogue-sources|mcp-conformance)\.ts|src\/utils\/(catalogue-tables|rust-score|shard-sequencer|shard-weights|socket-root|target|temp-folder)\.ts)|packages\/client\/src\/generated\/.+)$/;
 
 function lintReads(path: string): boolean {
   if (path.startsWith("core/")) return false;

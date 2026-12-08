@@ -1,6 +1,11 @@
 import { controlRequest } from "../src/utils/control-request.js";
-import { mkdtempSync, realpathSync, chmodSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, chmodSync } from "node:fs";
+import { socketRoot } from "../src/utils/socket-root.js";
+import {
+  CONTROL_FOLDER_PATTERN,
+  OWNER_FILE,
+  sweepSocketRoot,
+} from "../src/utils/stale-folders.js";
 import { createServer } from "node:net";
 /**
  * Boot the server `MARFA_SERVER_BIN` names for the suite, mint its first key, and write the env file the run sources. The restore drill imports `bootServer` and `stopServer`.
@@ -413,6 +418,7 @@ async function startServer(args: BootOptions): Promise<Started> {
       "A control directory exists without its process record; verify the server has stopped before removing it",
     );
   cleanupControlDirectory(args.state);
+  sweepSocketRoot();
   mkdirSync(p.blobs, { recursive: true });
   // The folder holds the server's keys and `--state` takes any name, so it ignores itself rather than rely on the root `.gitignore`.
   writeFileSync(resolve(args.state, ".gitignore"), "*\n");
@@ -424,10 +430,9 @@ async function startServer(args: BootOptions): Promise<Started> {
   const port = named ?? (await freePort());
   const namedSocket = args.env?.MARFA_CONTROL_SOCKET;
   let controlSocket: string;
+  let controlDir: string | undefined;
   if (namedSocket === undefined) {
-    const controlDir = realpathSync(
-      mkdtempSync(resolve(tmpdir(), "marfa-control-")),
-    );
+    controlDir = mkdtempSync(resolve(socketRoot(), "c-"));
     chmodSync(controlDir, 0o700);
     controlSocket = resolve(controlDir, "control.sock");
     writeFileSync(resolve(args.state, "control-directory"), controlDir, {
@@ -532,6 +537,9 @@ async function startServer(args: BootOptions): Promise<Started> {
     ended = true;
   });
   writeFileSync(p.pid, `${String(child.pid)}\n`);
+  if (controlDir !== undefined) {
+    writeFileSync(resolve(controlDir, OWNER_FILE), String(child.pid));
+  }
   child.unref();
   console.log(
     `[marfa-server] started pid ${String(child.pid)} with requested port ${String(port)}; log at ${p.log}`,
@@ -784,21 +792,23 @@ function cleanupControlDirectory(state: string): void {
   const marker = resolve(state, "control-directory");
   if (!existsSync(marker)) return;
   const directory = readFileSync(marker, "utf8");
-  const root = realpathSync(tmpdir());
   if (
-    dirname(directory) !== root ||
-    !/^marfa-control-[A-Za-z0-9]+$/.test(basename(directory))
+    dirname(directory) !== socketRoot() ||
+    !CONTROL_FOLDER_PATTERN.test(basename(directory))
   )
-    throw new Error("Fixture control directory marker is unsafe");
-  if (existsSync(directory)) {
-    const stat = lstatSync(directory);
+    throw new Error(
+      `Fixture control directory marker ${marker} names ${directory}, which is not a control folder in ${socketRoot()}. Delete the marker once the server is confirmed stopped.`,
+    );
+  const stat = lstatSync(directory, { throwIfNoEntry: false });
+  if (stat !== undefined) {
     if (
       !stat.isDirectory() ||
       stat.isSymbolicLink() ||
       stat.uid !== process.getuid?.()
     )
       throw new Error("Fixture control directory ownership is unsafe");
-    rmSync(directory, { recursive: true });
+    // The supervisor removes it as the server ends, so it can go while this runs.
+    rmSync(directory, { recursive: true, force: true });
   }
   rmSync(marker);
 }

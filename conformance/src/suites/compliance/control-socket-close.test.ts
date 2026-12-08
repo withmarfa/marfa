@@ -42,7 +42,7 @@ async function holdRequest(socketPath: string): Promise<() => Promise<number>> {
 
 async function fixture() {
   const program = serverProgram();
-  const root = tempFolder("restart-");
+  const root = tempFolder("restart-", { short: true });
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const socket = join(root, "control.sock");
   const env = {

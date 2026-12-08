@@ -68,20 +68,26 @@ let logOffset = existsSync(logFile) ? sizeOf(logFile) : 0;
 let lastRequestAt = Date.now();
 const controlDir = readControlDirectory();
 
+// The folder `socketRoot` in src/utils/socket-root.ts made, which it has already checked.
+function socketRoot() {
+  const uid = process.getuid?.();
+  return realpathSync(uid === undefined ? tmpdir() : `/tmp/marfa-${uid}`);
+}
+
 function readControlDirectory() {
   try {
     const directory = readFileSync(`${stateDir}/control-directory`, "utf8");
     if (
-      dirname(directory) === realpathSync(tmpdir()) &&
-      /^marfa-control-[A-Za-z0-9]+$/.test(basename(directory))
+      dirname(directory) === socketRoot() &&
+      /^c-[A-Za-z0-9]{6}$/.test(basename(directory))
     )
       return directory;
   } catch {}
   return undefined;
 }
 
-function removeOrphanedControlDirectory() {
-  if (controlDir === undefined || existsSync(stateDir)) return;
+function removeControlDirectory() {
+  if (controlDir === undefined) return;
   try {
     const stat = lstatSync(controlDir);
     if (
@@ -89,7 +95,7 @@ function removeOrphanedControlDirectory() {
       !stat.isSymbolicLink() &&
       stat.uid === process.getuid?.()
     )
-      rmSync(controlDir, { recursive: true });
+      rmSync(controlDir, { recursive: true, force: true });
   } catch {}
 }
 
@@ -155,6 +161,6 @@ child.once("exit", (code, signal) => {
   clearInterval(watch);
   if (existsSync(stateDir))
     writeFileSync(exitFile, JSON.stringify({ code, signal, at: Date.now() }));
-  removeOrphanedControlDirectory();
+  removeControlDirectory();
   process.exit(code ?? 1);
 });
