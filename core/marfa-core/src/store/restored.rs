@@ -436,7 +436,7 @@ pub(crate) fn removes_row(kind: &str) -> bool {
     kind == "item.purged" || kind == "edge.deleted"
 }
 
-/// The `created_at` of the row the copy holds or set aside under the ID a removing event names, read before the event is applied.
+// Read before the event is applied, which removes the row.
 pub(crate) fn life_before(
     conn: &Connection,
     kind: &str,
@@ -466,7 +466,6 @@ pub(crate) fn life_before(
     }
 }
 
-/// `receipts_seen`, where a removing event shows only the receipts of the life `life` names.
 pub(crate) fn receipts_seen_in(
     conn: &Connection,
     kind: &str,
@@ -939,7 +938,6 @@ const META_HELD_AT: &str = "held_states_at";
 
 const META_LOG_CHECK: &str = "restore_check_log";
 
-/// Where the copy's log stood before a hydration set rows aside: its cursor, and the last event it took at or before it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LogCheck {
     pub(crate) cursor: u64,

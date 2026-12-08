@@ -685,7 +685,6 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
     Ok(())
 }
 
-/// Whether a fill's replay may let go of a row set aside: the fill brought it as the copy set it aside, so the server it read holds this device's write.
 pub(crate) fn brought_as_set_aside(conn: &Connection, payload: &EventPayload) -> Result<bool> {
     Ok(match (&payload.item, &payload.edge) {
         (Some(item), _) => match (
