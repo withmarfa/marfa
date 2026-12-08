@@ -964,7 +964,7 @@ impl Folder {
 
     /// folder-files/unproven-restore-held: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
     pub(super) fn disproven(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
-        if bound.unproven() || bound.bases.waiting() {
+        if bound.unproven() {
             return Ok(false);
         }
         let Some(known) = bound.bases.last_known() else {
@@ -980,7 +980,12 @@ impl Folder {
         {
             return Ok(false);
         }
-        let held = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
+        let conn = self.core.conn()?;
+        // Under an untaken create the copy's row is the create, never server content.
+        if !crate::store::untaken_creates_for_item(&conn, &item.id)?.is_empty() {
+            return Ok(false);
+        }
+        let held = super::bases::print_at(&conn, &item.id, item.version)?;
         Ok(held.is_some() && held != known.fingerprint)
     }
 
