@@ -85,6 +85,20 @@ fn an_upgraded_note_that_shows_the_copy_is_seeded_at_its_line_and_its_save_names
 }
 
 #[test]
+fn an_upgraded_note_proves_no_buffer_of_its_line_showed_the_last_lines_written() {
+    let (_dir, folder, _) = pulled_note();
+    // The witness: the record this release made proves it.
+    assert!(bound(&folder, "a.md").bases.line_shows_last(2));
+    unseeded(&folder);
+
+    folder.scan().unwrap();
+    let seeded = bound(&folder, "a.md").bases;
+    assert!(seeded.seeded);
+    assert!(matches!(seeded.for_line(2), Mapped::Identified(_)));
+    assert!(!seeded.line_shows_last(2));
+}
+
+#[test]
 fn an_upgraded_note_behind_the_copy_is_seeded_empty_and_its_save_is_held() {
     let (dir, folder, item_id) = pulled_note();
     unseeded(&folder);

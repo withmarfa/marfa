@@ -16,6 +16,9 @@ pub struct Bases {
     /// Lines that stood for two generations of different content.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub twice: Vec<i64>,
+    /// folder-files/unproven-copy-lines-kept: lines content was written under after a buffer could carry them; `None` on a record an earlier release made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rewritten: Option<Vec<i64>>,
     /// folder-documents/version-dead-consumed: lines a dead edit was sent with.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dead: Vec<i64>,
@@ -183,6 +186,7 @@ impl Bases {
     pub fn fresh() -> Bases {
         Bases {
             seeded: true,
+            rewritten: Some(Vec::new()),
             ..Bases::default()
         }
     }
@@ -221,6 +225,13 @@ impl Bases {
 
     /// Whether every buffer carrying `line` was read after the folder last wrote content into the file.
     pub fn line_shows_last(&self, line: i64) -> bool {
+        if self
+            .rewritten
+            .as_ref()
+            .is_none_or(|rewritten| rewritten.contains(&line))
+        {
+            return false;
+        }
         let mut at = self
             .held
             .iter()
@@ -399,8 +410,22 @@ impl Bases {
         {
             self.twice.push(line);
         }
+        if since == Since::Content
+            && let Some(line) = generation.line
+            && self.held.iter().any(|earlier| earlier.line == Some(line))
+        {
+            self.mark_rewritten(line);
+        }
         self.stamp(generation);
         self.bound();
+    }
+
+    pub(super) fn mark_rewritten(&mut self, line: i64) {
+        if let Some(rewritten) = &mut self.rewritten
+            && !rewritten.contains(&line)
+        {
+            rewritten.push(line);
+        }
     }
 
     /// Records a write sent from the file, on the generation `on` it was based on.
@@ -801,6 +826,59 @@ mod tests {
         bases.add_written(written(2, "b"), Since::Line);
         assert_eq!(bases.held.len(), 2);
         assert_eq!(bases.for_line(1), Mapped::Identified(&bases.held[0]));
+    }
+
+    #[test]
+    fn content_written_under_a_line_disproves_its_buffers_after_an_answer() {
+        let mut bases = Bases::of(written(3, "a"));
+        bases.add_written(written(3, "a"), Since::Content);
+        assert!(!bases.line_shows_last(3));
+        let on = bases.base_of(Some(3));
+        bases.add_sent(Generation::sent("w1", 3, Some(3), false), on);
+        assert!(bases.answer("w1", 4, print("b"), None));
+        assert!(!bases.line_shows_last(3), "the answer restored the proof");
+        bases.add_written(written(4, "b"), Since::Line);
+        assert!(
+            !bases.line_shows_last(3),
+            "a line-only write restored the proof"
+        );
+        // The witness: nothing but the line was written into the file after a buffer carrying line 4.
+        assert!(bases.line_shows_last(4));
+    }
+
+    #[test]
+    fn content_written_under_a_line_disproves_its_buffers_past_the_cap() {
+        let run = |rewritten: bool| {
+            let mut bases = Bases::of(written(3, "a"));
+            if rewritten {
+                bases.add_written(written(3, "a"), Since::Content);
+            }
+            for _ in 0..PULLED_KEPT {
+                bases.add_written(written(3, "a"), Since::Nothing);
+            }
+            bases.line_shows_last(3)
+        };
+        assert!(!run(true), "the cap restored the proof");
+        // The witness: the same writes with no content written under the line.
+        assert!(run(false));
+    }
+
+    #[test]
+    fn a_record_an_earlier_release_made_proves_no_line() {
+        let json = serde_json::to_value(Bases::of(written(3, "a"))).unwrap();
+        // The witness: the record this release writes proves it.
+        assert!(
+            serde_json::from_value::<Bases>(json.clone())
+                .unwrap()
+                .line_shows_last(3)
+        );
+        let mut earlier = json;
+        earlier.as_object_mut().unwrap().remove("rewritten");
+        assert!(
+            !serde_json::from_value::<Bases>(earlier)
+                .unwrap()
+                .line_shows_last(3)
+        );
     }
 
     #[test]

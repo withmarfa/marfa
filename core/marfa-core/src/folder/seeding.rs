@@ -124,6 +124,11 @@ impl Folder {
                 Since::Nothing,
             );
         }
+        // An earlier release may have written edge lines under any line it wrote.
+        let lines: Vec<i64> = bases.held.iter().filter_map(|held| held.line).collect();
+        for line in lines {
+            bases.mark_rewritten(line);
+        }
         Ok(bases)
     }
 
