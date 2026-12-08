@@ -211,7 +211,8 @@ impl Folder {
 
     pub(super) fn withheld(&self) -> Result<Withheld> {
         let mut withheld = self.refused_placements()?;
-        for bound in state::bound_placement_due(&*self.core.conn()?)? {
+        let due = state::bound_placement_due(&*self.core.conn()?)?;
+        for bound in due {
             if bound.held.is_some() || withheld.contains_key(&bound.item_id) {
                 continue;
             }
@@ -576,10 +577,9 @@ impl Folder {
             return Ok(None);
         };
         // Read before the transaction: reading the key can ask the server.
-        let mut refusals = match state::bound_to_item(&*self.core.conn()?, source)? {
-            Some(bound) if bound.bases.placement_due => Some(self.refusal_record()?),
-            _ => None,
-        };
+        let due = state::bound_to_item(&*self.core.conn()?, source)?
+            .is_some_and(|bound| bound.bases.placement_due);
+        let mut refusals = due.then(|| self.refusal_record()).transpose()?;
         let through = (answered.kind != WriteKind::CreateEdge).then_some(answered.id.as_str());
         let (context, known) = {
             let conn = self.core.conn()?;

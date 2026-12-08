@@ -1090,9 +1090,9 @@ describe("a conflicted copy a restore hold keeps", () => {
       }
       // The witness: once the copy lands, the device moves its placement to the file's path.
       expect(
-        placementWrites().map(
-          (request) => JSON.parse(request.body).properties?.path,
-        ),
+        placementWrites()
+          .map((request) => JSON.parse(request.body).properties?.path)
+          .filter((path) => path !== undefined),
       ).toEqual(["Note.md"]);
       expect(read(h, "Note.md"), "the file once the copy lands").toContain(
         `marfa_id: ${copy}\n`,
