@@ -346,6 +346,7 @@ pub enum KeptWriters {
 }
 /// A file a pull set aside under a `.marfa-kept-` name because a program might still write to it.
 /// `until` is the UTC discard date of an unchanged file, as `YYYY-MM-DD`, where Marfa cannot tell whether a program writes.
+/// `stoppedDiscard` marks a file a stopped discard left, which `discardKept` does not delete: listed until Marfa proves it gone or `forgetKept` clears its record.
 #[napi(object)]
 pub struct KeptFile {
     pub path: String,
@@ -353,6 +354,7 @@ pub struct KeptFile {
     pub writers: KeptWriters,
     pub until: Option<String>,
     pub reason: String,
+    pub stopped_discard: bool,
 }
 /// What `discardKept` did: the kept files deleted, the paths a written kept file went back to or was kept beside, and the records that remain.
 #[napi(object)]
@@ -360,6 +362,17 @@ pub struct KeptDiscarded {
     pub discarded: Vec<String>,
     pub put_back: Vec<String>,
     pub kept: Vec<KeptFile>,
+}
+/// What `forgetKept` did: the records cleared, and the paths whose record stays, each with why. No file is deleted.
+#[napi(object)]
+pub struct KeptForgotten {
+    pub forgotten: Vec<String>,
+    pub not_forgotten: Vec<NotForgotten>,
+}
+#[napi(object)]
+pub struct NotForgotten {
+    pub path: String,
+    pub reason: String,
 }
 #[allow(clippy::large_enum_variant)]
 #[napi(discriminant = "kind", discriminant_case = "camelCase")]
@@ -565,6 +578,17 @@ impl Folders {
     #[napi(ts_return_type = "Promise<KeptDiscarded>")]
     pub fn discard_kept(&self, dir: String) -> AsyncTask<DiscardKept> {
         AsyncTask::new(DiscardKept { dir, failed: None })
+    }
+
+    /// Clears the records of stopped discards at the named paths that `kept` lists; a path where a file is keeps its record.
+    /// Deletes no file. Needs no server.
+    #[napi(ts_return_type = "Promise<KeptForgotten>")]
+    pub fn forget_kept(&self, dir: String, paths: Vec<String>) -> AsyncTask<ForgetKept> {
+        AsyncTask::new(ForgetKept {
+            dir,
+            paths,
+            failed: None,
+        })
     }
 
     /// The callbacks share one event-loop queue, so the end follows every event.
@@ -1005,6 +1029,39 @@ impl Task for DiscardKept {
     }
 }
 
+pub struct ForgetKept {
+    dir: String,
+    paths: Vec<String>,
+    failed: Option<CoreError>,
+}
+#[napi]
+impl Task for ForgetKept {
+    type Output = KeptForgotten;
+    type JsValue = KeptForgotten;
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rejected(env, self.failed.take(), error, &self.dir))
+    }
+    fn compute(&mut self) -> Result<Self::Output> {
+        working(&self.dir, None)
+            .and_then(|folder| folder.forget_kept(&self.paths))
+            .map(|done| KeptForgotten {
+                forgotten: done.forgotten,
+                not_forgotten: done
+                    .not_forgotten
+                    .into_iter()
+                    .map(|file| NotForgotten {
+                        path: file.path,
+                        reason: file.reason,
+                    })
+                    .collect(),
+            })
+            .map_err(|error| record(&mut self.failed, error))
+    }
+    fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
+        Ok(report)
+    }
+}
+
 fn kept_file(file: marfa_core::KeptFile) -> marfa_core::Result<KeptFile> {
     Ok(KeptFile {
         writers: match file.writers {
@@ -1021,6 +1078,7 @@ fn kept_file(file: marfa_core::KeptFile) -> marfa_core::Result<KeptFile> {
         from: file.from,
         until: file.until,
         reason: file.reason,
+        stopped_discard: file.stopped_discard,
     })
 }
 

@@ -261,24 +261,6 @@ pub fn hash(bytes: &[u8]) -> String {
     format!("{:016x}", hash_chunk(HASH_START, bytes))
 }
 
-pub(super) fn hash_reader(reader: impl std::io::Read) -> std::io::Result<String> {
-    use std::io::BufRead;
-    let mut reader = std::io::BufReader::new(reader);
-    let mut sum = HASH_START;
-    loop {
-        let bytes = match reader.fill_buf() {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result?,
-        };
-        if bytes.is_empty() {
-            return Ok(format!("{sum:016x}"));
-        }
-        sum = hash_chunk(sum, bytes);
-        let consumed = bytes.len();
-        reader.consume(consumed);
-    }
-}
-
 /// A `content_hash` no file's bytes hash to: the file holds a save the server did not take.
 pub const UNTAKEN: &str = "untaken";
 
@@ -287,7 +269,7 @@ pub fn untaken(content_hash: &str) -> bool {
 }
 
 /// Also pins the item's row, so the copy keeps it whatever the query says
-/// of it.
+/// of it, and ends a removal record at the path unless the same item was bound there.
 pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let before = bound_at(conn, &bound.path)?;
     crate::store::pin(conn, &bound.item_id)?;
@@ -332,15 +314,23 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             bases_column(&bound.bases)
         ],
     )?;
+    if before
+        .as_ref()
+        .is_none_or(|before| before.item_id != bound.item_id)
+    {
+        clear_taken(conn, &bound.path)?;
+    }
     if let Some(before) = before {
         unpin_if_unheld(conn, &before.item_id)?;
     }
     Ok(())
 }
 
+/// Also ends any removal record at `path`, which belongs to the binding.
 pub fn unbind(conn: &Connection, path: &str) -> Result<(), CoreError> {
     let before = bound_at(conn, path)?;
     conn.execute_cached("DELETE FROM folder_files WHERE path = ?1", [path])?;
+    clear_taken(conn, path)?;
     if let Some(before) = before {
         unpin_if_unheld(conn, &before.item_id)?;
     }
@@ -384,7 +374,6 @@ pub(crate) struct Taken {
     pub(crate) item_id: String,
     pub(crate) at: (u64, u64),
     pub(crate) born: Option<u128>,
-    pub(crate) hash: Option<String>,
 }
 
 pub(crate) fn set_taken(conn: &Connection, path: &str, taken: &Taken) -> Result<(), CoreError> {
@@ -403,6 +392,11 @@ pub(crate) fn taken(conn: &Connection) -> Result<Vec<(String, Option<Taken>)>, C
         .into_iter()
         .map(|(path, value)| (path, serde_json::from_str(&value).ok()))
         .collect())
+}
+
+pub(crate) fn taken_at(conn: &Connection, path: &str) -> Result<Option<Option<Taken>>, CoreError> {
+    Ok(crate::store::meta_get(conn, &format!("{TAKEN}{path}"))?
+        .map(|value| serde_json::from_str(&value).ok()))
 }
 
 const MOVED_FROM: &str = "folder_moved_from:";
@@ -629,6 +623,9 @@ pub(crate) struct Discarding {
     pub(crate) from: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) left: Option<String>,
+    // The directory the discard used: without it, no file missing at `private` proves the file gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) aside_at: Option<(u64, u64)>,
 }
 
 impl Discarding {

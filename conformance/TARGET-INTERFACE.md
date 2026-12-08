@@ -510,7 +510,17 @@ stays because that thing is what it checks.
   owner discards it, where its record %s" and "lists through a binding a file
   kept under a record it cannot read, and discards it only %s as set aside"
   also use an unreadable record. No operation or fault produces one.
-- In the same file, "holds what a program wrote to a .txt note set aside under
+- In the same file, "lists a file a stopped discard left under a record it
+  cannot read until the owner forgets the record once the file is gone"
+  spoils the record a folder's store keeps of a stopped discard. No operation
+  or fault writes a record a later build cannot read.
+- `device/folders-unmatched.test.ts`, "settles a stopped removal whose record
+  it cannot read once a scan that reads every directory finds its path empty,
+  and never deletes its item" and "ends a removal record it cannot read with
+  its binding, so another item written at the path is deleted as any other",
+  spoil the record a folder's store keeps of a stopped removal, for the same
+  reason.
+- In `device/folders-open-writer.test.ts`, "holds what a program wrote to a .txt note set aside under
   a record an earlier release kept with no base, and keeps it as a copy" and
   "sends what a program wrote to a document set aside under a record an
   earlier release kept with no base as an edit of the version its line names"
