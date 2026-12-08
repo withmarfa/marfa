@@ -1170,6 +1170,7 @@ fn a_refill_keeps_an_item_whose_state_this_device_moved_wherever_the_log_shows_i
     assert_eq!(outcomes, expected);
 }
 
+// A copy that binned the row keeps nothing of it either way, so the row here is held as the server last showed it.
 #[test]
 fn a_refill_keeps_an_item_this_device_moved_to_the_bin_where_the_log_shows_it_purged() {
     let outcome = |events: Vec<String>| {

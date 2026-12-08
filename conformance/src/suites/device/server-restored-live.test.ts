@@ -1034,6 +1034,86 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
+    "keeps an item this device moved to another state where others moved, edited and purged it on a server restored behind the move, through a hydration of another slice before any catch-up",
+    async () => {
+      const w = await world("purged-restored-behind-move");
+      const held = await note(w.client(), "restored behind the move");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.transitionItem(held.id, "archived"));
+      expect((await sent(w.device)).answered).toBe(1);
+
+      // A move keeps the version and content, so another client's move shows the row as the copy held it before its own.
+      await w.restore(image);
+      const moved = await w.client().transitionItem(held.id, "archived");
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      const theirs = await w.client().updateItem(held.id, {
+        properties: { title: "theirs" },
+        version: held.version,
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      expect((await w.client().deleteItem(held.id)).ok).toBe(true);
+      expect((await w.client().purgeItem(held.id)).ok).toBe(true);
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(
+        await keptBlocked(w.device),
+        "a purge over a move the restored server never held let the move go",
+      ).toEqual([["create_item", held.id]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps nothing of an item another client tagged, edited and purged after this device edited it, where the copy took its edit's event before the answer",
+    async () => {
+      for (const tagged of [true, false]) {
+        const w = await world(`purged-tagged-${String(tagged)}`);
+        const held = await note(w.client(), "tagged elsewhere");
+        value(await w.device.catchUp());
+        // The answer is lost, so the copy takes the edit's event first and keeps its receipt, unshown, from the answer sent again.
+        w.loseAnswers(
+          (method, path) => method !== "GET" && path === `/items/${held.id}`,
+        );
+        value(
+          await w.device.update(held.id, {
+            properties: { title: "edited here" },
+            version: held.version,
+          }),
+        );
+        value(await w.device.drain());
+        w.loseAnswers(() => false);
+        value(await w.device.catchUp());
+        expect((await sent(w.device)).answered).toBe(1);
+
+        if (tagged)
+          expect(
+            (await w.client().replaceTags(held.id, { tags: ["theirs"] })).ok,
+          ).toBe(true);
+        const theirs = await w.client().updateItem(held.id, {
+          properties: { title: "edited elsewhere" },
+          version: held.version + 1,
+        });
+        expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+        expect((await w.client().deleteItem(held.id)).ok).toBe(true);
+        expect((await w.client().purgeItem(held.id)).ok).toBe(true);
+
+        value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+        // The witness: with no tag write, nothing after the copy's cursor shows the version set aside.
+        expect(
+          await keptBlocked(w.device),
+          tagged
+            ? "a tag write showing the version set aside did not let the purged item go"
+            : "an item with no write after the cursor showing the version set aside was let go",
+        ).toEqual(tagged ? [] : [["create_item", held.id]]);
+      }
+    },
+    TIMEOUT * 2,
+  );
+
+  it(
     "keeps nothing of an item another client purged after the hydration brought it, where the replay carries the purge and the log cannot be read",
     async ({ signal }) => {
       const w = await world("purged-replayed");
@@ -1076,6 +1156,51 @@ describe("a server restored behind work this device sent it", () => {
         "an item the replay showed purged after the fill brought it was kept as lost to a restore",
       ).toEqual([]);
       expect((await w.device.get(held.id)).ok).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item this device moved to another state where others moved and purged it on a server restored behind the move, after the hydration brought it, where the log cannot be read",
+    async ({ signal }) => {
+      const w = await world("purged-replayed-behind-move");
+      const held = await note(w.client(), "moved, then purged in the replay");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.transitionItem(held.id, "archived"));
+      expect((await sent(w.device)).answered).toBe(1);
+      await w.restore(image);
+
+      // The fill brings the version and content the copy set aside; the moves after it, stamped later, show this device's move by time alone.
+      const gate = new Gate(
+        tempFolder("marfa-purged-replayed-behind-move-"),
+        "gate-hydration-replay",
+      );
+      process.env.MARFA_TEST_FAULT = `${gate.env.MARFA_TEST_FAULT},restore-check-log-read`;
+      try {
+        const hydration = w.device.hydrate(
+          ["core.note", "core.task"],
+          "library",
+        );
+        await pollUntil(
+          "the hydration to fill before its replay",
+          () => (gate.reached() === 1 ? true : undefined),
+          signal,
+        );
+        const moved = await w.client().transitionItem(held.id, "archived");
+        expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+        expect((await w.client().deleteItem(held.id)).ok).toBe(true);
+        expect((await w.client().purgeItem(held.id)).ok).toBe(true);
+        gate.release("all");
+        value(await hydration);
+      } finally {
+        delete process.env.MARFA_TEST_FAULT;
+      }
+
+      expect(
+        await keptBlocked(w.device),
+        "a purge the replay took let go of a move the restored server never held",
+      ).toEqual([["create_item", held.id]]);
     },
     TIMEOUT,
   );
