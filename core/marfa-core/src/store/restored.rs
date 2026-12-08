@@ -428,28 +428,83 @@ pub(crate) fn receipts_seen(
     kind: &str,
     payload: &EventPayload,
 ) -> Result<(), CoreError> {
+    let life = life_before(conn, kind, payload)?;
+    receipts_seen_in(conn, kind, payload, life.as_deref())
+}
+
+pub(crate) fn removes_row(kind: &str) -> bool {
+    kind == "item.purged" || kind == "edge.deleted"
+}
+
+/// The `created_at` of the row the copy holds or set aside under the ID a removing event names, read before the event is applied.
+pub(crate) fn life_before(
+    conn: &Connection,
+    kind: &str,
+    payload: &EventPayload,
+) -> Result<Option<String>, CoreError> {
+    if !removes_row(kind) || payload.rows.is_some() {
+        return Ok(None);
+    }
+    match (&payload.item, &payload.edge) {
+        (Some(item), _) => Ok(match held_row::<Item>(conn, Subject::Item, &item.id)? {
+            Some(held) => Some(held.created_at),
+            None => match beneath_item(conn, &item.id)? {
+                Some(beneath) => Some(beneath.created_at),
+                None => super::reads::items_by_ids(conn, std::slice::from_ref(&item.id))?
+                    .pop()
+                    .map(|copy| copy.created_at),
+            },
+        }),
+        (None, Some(edge)) => Ok(match held_row::<Edge>(conn, Subject::Edge, &edge.id)? {
+            Some(held) => Some(held.created_at),
+            None => match beneath_edge(conn, &edge.id)? {
+                Some(beneath) => Some(beneath.created_at),
+                None => super::reads::edge_by_id(conn, &edge.id)?.map(|copy| copy.created_at),
+            },
+        }),
+        (None, None) => Ok(None),
+    }
+}
+
+/// `receipts_seen`, where a removing event shows only the receipts of the life `life` names.
+pub(crate) fn receipts_seen_in(
+    conn: &Connection,
+    kind: &str,
+    payload: &EventPayload,
+    life: Option<&str>,
+) -> Result<(), CoreError> {
     if let Some(rows) = &payload.rows {
         return crate::restored_rows::seen_by(conn, rows);
     }
     let (subject, carried, fingerprint) = match (&payload.item, &payload.edge) {
         (Some(item), _) => (
             Subject::Item,
-            (item.id.as_str(), item.version, item.updated_at.as_str()),
+            (
+                item.id.as_str(),
+                item.version,
+                item.updated_at.as_str(),
+                item.created_at.as_str(),
+            ),
             item.fingerprint(),
         ),
         (None, Some(edge)) => (
             Subject::Edge,
-            (edge.id.as_str(), edge.version, edge.updated_at.as_str()),
+            (
+                edge.id.as_str(),
+                edge.version,
+                edge.updated_at.as_str(),
+                edge.created_at.as_str(),
+            ),
             Some(edge.fingerprint()),
         ),
         (None, None) => return Ok(()),
     };
-    let (id, version, updated_at) = carried;
+    let (id, version, updated_at, created_at) = carried;
     let event = Stamp {
         version,
         updated_at: updated_at.to_string(),
     };
-    let gone = kind == "item.purged" || kind == "edge.deleted";
+    let gone = removes_row(kind);
     let removed = gone || kind == "item.trashed";
     for receipt in receipts_where(
         conn,
@@ -477,12 +532,9 @@ pub(crate) fn receipts_seen(
         let at_or_after = receipt
             .stamp()
             .is_none_or(|taken| !taken.later_than(&event));
-        // A row written again under its ID after it was purged is not shown by that purge.
+        // A purge shows the receipts of the life it ended, never of one made under the ID after it.
         let shown = if gone {
-            receipt
-                .updated_at
-                .as_deref()
-                .is_none_or(|taken| not_after(taken, updated_at))
+            life == Some(created_at)
         } else {
             match receipt.answered() {
                 Some((at, print)) if !receipt.moves_state() => {
@@ -501,11 +553,33 @@ pub(crate) fn receipts_seen(
     Ok(())
 }
 
-fn not_after(at: &str, than: &str) -> bool {
-    match (marfa_rules::time::read(at), marfa_rules::time::read(than)) {
-        (Ok(at), Ok(than)) => at <= than,
-        _ => false,
-    }
+fn held_row<T: serde::de::DeserializeOwned>(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<Option<T>, CoreError> {
+    let row: Option<String> = conn
+        .prepare_cached("SELECT row FROM held_back WHERE subject = ?1 AND id = ?2")?
+        .query_row(params![subject_name(subject), id], |row| row.get(0))
+        .optional()?;
+    Ok(match row {
+        Some(row) => Some(serde_json::from_str(&row)?),
+        None => None,
+    })
+}
+
+pub(crate) fn held_item(conn: &Connection, id: &str) -> Result<Option<Item>, CoreError> {
+    held_row(conn, Subject::Item, id)
+}
+
+pub(crate) fn held_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreError> {
+    held_row(conn, Subject::Edge, id)
+}
+
+// The clock orders nothing here: the same life, at the held version and content or later.
+fn purged_as_held(held: (&str, i64, Option<String>), purged: (&str, i64, Option<String>)) -> bool {
+    held.0 == purged.0
+        && (purged.1 > held.1 || (purged.1 == held.1 && held.2.is_some() && held.2 == purged.2))
 }
 
 // `device/restored-purge-read`, `device/restored-purge-replayed`.
@@ -514,22 +588,27 @@ pub(crate) fn release_purged(
     kind: &str,
     payload: &EventPayload,
 ) -> Result<(), CoreError> {
-    let (subject, id, purged_at) = match (kind, &payload.item, &payload.edge) {
-        ("item.purged", Some(item), _) => (Subject::Item, &item.id, &item.updated_at),
-        ("edge.deleted", _, Some(edge)) => (Subject::Edge, &edge.id, &edge.updated_at),
-        _ => return Ok(()),
+    let released = match (kind, &payload.item, &payload.edge) {
+        ("item.purged", Some(item), _) => held_item(conn, &item.id)?.is_some_and(|held| {
+            purged_as_held(
+                (&held.created_at, held.version, held.fingerprint()),
+                (&item.created_at, item.version, item.fingerprint()),
+            )
+        }),
+        ("edge.deleted", _, Some(edge)) => held_edge(conn, &edge.id)?.is_some_and(|held| {
+            purged_as_held(
+                (&held.created_at, held.version, Some(held.fingerprint())),
+                (&edge.created_at, edge.version, Some(edge.fingerprint())),
+            )
+        }),
+        _ => false,
     };
-    let held: Option<Option<String>> = conn
-        .prepare_cached(
-            "SELECT json_extract(row, '$.updated_at') FROM held_back
-              WHERE subject = ?1 AND id = ?2 AND json_valid(row)",
-        )?
-        .query_row(params![subject_name(subject), id], |row| row.get(0))
-        .optional()?;
-    if held
-        .flatten()
-        .is_some_and(|held_at| not_after(&held_at, purged_at))
-    {
+    if released {
+        let (subject, id) = match (&payload.item, &payload.edge) {
+            (Some(item), _) => (Subject::Item, &item.id),
+            (None, Some(edge)) => (Subject::Edge, &edge.id),
+            (None, None) => return Ok(()),
+        };
         conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
             .execute(params![subject_name(subject), id])?;
     }
@@ -858,10 +937,21 @@ const META_RESTORE_FOUND: &str = "restore_found";
 
 const META_HELD_AT: &str = "held_states_at";
 
-const META_PURGES_FROM: &str = "restore_check_from";
+const META_LOG_CHECK: &str = "restore_check_log";
 
-pub(crate) fn purges_from(conn: &Connection) -> Result<Option<String>, CoreError> {
-    super::meta_get(conn, META_PURGES_FROM)
+/// Where the copy's log stood before a hydration set rows aside: its cursor, and the last event it took at or before it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LogCheck {
+    pub(crate) cursor: u64,
+    pub(crate) anchor: u64,
+    pub(crate) print: String,
+}
+
+pub(crate) fn log_check(conn: &Connection) -> Result<Option<LogCheck>, CoreError> {
+    Ok(match super::meta_get(conn, META_LOG_CHECK)? {
+        Some(held) => Some(serde_json::from_str(&held)?),
+        None => None,
+    })
 }
 
 // `device/restored-held-states`. The first set-aside wins: a later one may hold what a fill brought.
@@ -1124,14 +1214,26 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
         .collect();
     hold_named(conn, &named)?;
     crate::restored_rows::hold_unseen(conn)?;
-    // The first set-aside wins: a later fill's cursor is past events the copy never took.
-    if purges_from(conn)?.is_none() {
+    // The first set-aside wins: a later fill's cursor is past events the copy never took, and its anchor is gone.
+    if log_check(conn)?.is_none() {
         let cursor = match super::meta_get(conn, super::META_EVENT_CURSOR)? {
             Some(cursor) => Some(cursor),
             None => super::refill(conn)?.map(|refill| refill.cursor),
-        };
-        if let Some(cursor) = cursor {
-            super::meta_set(conn, META_PURGES_FROM, &cursor)?;
+        }
+        .as_deref()
+        .and_then(crate::reach::cursor);
+        if let (Some(cursor), Some((anchor, print))) = (cursor, anchor(conn)?)
+            && (1..=cursor).contains(&anchor)
+        {
+            super::meta_set(
+                conn,
+                META_LOG_CHECK,
+                &serde_json::to_string(&LogCheck {
+                    cursor,
+                    anchor,
+                    print,
+                })?,
+            )?;
         }
     }
     super::meta_set(conn, META_CHECKING, "true")
@@ -1315,7 +1417,7 @@ pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
     release_held_states(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
-    super::meta_delete(conn, META_PURGES_FROM)?;
+    super::meta_delete(conn, META_LOG_CHECK)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
 
@@ -1586,8 +1688,53 @@ mod tests {
         );
     }
 
+    fn purge_of(id: &str, version: i64, created_at: &str, updated_at: &str) -> EventPayload {
+        let mut payload = event_at(id, version, "2026-11-19T10:00:00.000Z");
+        payload.event_type = "item.purged".into();
+        if let Some(item) = payload.item.as_mut() {
+            item.created_at = created_at.into();
+            item.updated_at = updated_at.into();
+            item.tier = Some("library".into());
+        }
+        payload
+    }
+
     #[test]
-    fn a_purge_shows_no_receipt_for_a_write_made_after_it() {
+    fn a_purge_shows_the_receipts_of_the_life_it_ended_and_none_of_a_later_one() {
+        let conn = testing::conn();
+        let create = queued(&conn, WriteKind::CreateItem, "a", None);
+        keep_receipt(
+            &conn,
+            &create,
+            Some(r#"{"item":{"id":"a","version":1,"updated_at":"2026-11-19T11:00:00.000Z"}}"#),
+        )
+        .unwrap();
+        let mut made_again = testing::note("a", "t", "b", "2026-11-19T11:00:00.000Z");
+        made_again.created_at = "2026-11-19T11:00:00.000Z".into();
+        store::upsert_item(&conn, &made_again, None, &Default::default()).unwrap();
+
+        let earlier_life = purge_of(
+            "a",
+            5,
+            "2026-11-19T09:00:00.000Z",
+            "2026-11-19T12:00:00.000Z",
+        );
+        receipts_seen(&conn, "item.purged", &earlier_life).unwrap();
+        assert_eq!(unseen(&conn), vec![("a".into(), Some(1), false)]);
+
+        // The witness: a purge of the copy's own life shows it, though stamped before the write.
+        let same_life = purge_of(
+            "a",
+            1,
+            "2026-11-19T11:00:00.000Z",
+            "2026-11-19T10:00:00.000Z",
+        );
+        receipts_seen(&conn, "item.purged", &same_life).unwrap();
+        assert_eq!(unseen(&conn), vec![]);
+    }
+
+    #[test]
+    fn a_purge_shows_no_receipt_of_a_row_the_copy_does_not_know() {
         let conn = testing::conn();
         let create = queued(&conn, WriteKind::CreateItem, "a", None);
         keep_receipt(
@@ -1597,22 +1744,15 @@ mod tests {
         )
         .unwrap();
 
-        receipts_seen(
-            &conn,
-            "item.purged",
-            &event_at("a", 5, "2026-11-19T10:00:00.000Z"),
-        )
-        .unwrap();
-        assert_eq!(unseen(&conn), vec![("a".into(), Some(1), false)]);
+        let purge = purge_of(
+            "a",
+            1,
+            "2026-11-19T11:00:00.000Z",
+            "2026-11-19T11:00:00.000Z",
+        );
+        receipts_seen(&conn, "item.purged", &purge).unwrap();
 
-        // The witness: a purge no earlier than the write shows it.
-        receipts_seen(
-            &conn,
-            "item.purged",
-            &event_at("a", 1, "2026-11-19T11:00:00.000Z"),
-        )
-        .unwrap();
-        assert_eq!(unseen(&conn), vec![]);
+        assert_eq!(unseen(&conn), vec![("a".into(), Some(1), false)]);
     }
 
     fn held_ids(conn: &Connection) -> Vec<(String, String)> {
@@ -1625,45 +1765,92 @@ mod tests {
     }
 
     #[test]
-    fn a_purge_lets_go_only_of_a_row_set_aside_no_later_than_the_row_it_purged() {
+    fn a_purge_lets_go_only_of_the_life_and_content_set_aside_or_a_later_version_whatever_its_time()
+    {
         let conn = testing::conn();
-        let at = |at: &str| serde_json::json!({ "updated_at": at }).to_string();
-        hold(&conn, Subject::Item, "a", &at("2026-11-19T10:00:00.000Z")).unwrap();
-        hold(&conn, Subject::Edge, "e", &at("2026-11-19T10:00:00.000Z")).unwrap();
-        let edge_at = |at: &str| EventPayload {
+        let life = "2026-11-19T08:00:00.000Z";
+        let mut item = testing::note("a", "t", "b", "2026-11-19T10:00:00.000Z");
+        item.version = 3;
+        item.created_at = life.into();
+        item.tier = Some("library".into());
+        let item = Item::from_wire(item, Vec::new()).unwrap();
+        hold(
+            &conn,
+            Subject::Item,
+            "a",
+            &serde_json::to_string(&item).unwrap(),
+        )
+        .unwrap();
+        let wire = testing::wire_edge("e", "a", "b", "parent-of");
+        let edge = Edge {
+            id: wire.id.clone(),
+            from_id: wire.from_id.clone(),
+            to_id: wire.to_id.clone(),
+            edge_type: wire.edge_type.clone(),
+            properties: wire.properties.clone(),
+            version: 2,
+            created_at: wire.created_at.clone(),
+            updated_at: wire.updated_at.clone(),
+        };
+        hold(
+            &conn,
+            Subject::Edge,
+            "e",
+            &serde_json::to_string(&edge).unwrap(),
+        )
+        .unwrap();
+        let edge_deleted = |version: i64, created_at: &str| EventPayload {
             event_type: "edge.deleted".into(),
             edge: Some(crate::wire::WireEdge {
-                updated_at: at.into(),
+                version,
+                created_at: created_at.into(),
+                updated_at: "2026-11-20T00:00:00.000Z".into(),
                 ..testing::wire_edge("e", "a", "b", "parent-of")
             }),
             ..EventPayload::default()
         };
+        let later = "2026-11-20T00:00:00.000Z";
+        let mut other_content = purge_of("a", 3, life, later);
+        if let Some(purged) = other_content.item.as_mut() {
+            purged.properties.insert("title".into(), "another".into());
+        }
 
-        release_purged(
-            &conn,
-            "item.purged",
-            &event_at("a", 3, "2026-11-19T09:00:00.000Z"),
-        )
-        .unwrap();
-        release_purged(&conn, "edge.deleted", &edge_at("2026-11-19T09:00:00.000Z")).unwrap();
-        release_purged(
-            &conn,
-            "item.updated",
-            &event_at("a", 3, "2026-11-19T10:00:00.000Z"),
-        )
-        .unwrap();
+        for (kind, kept) in [
+            ("item.purged", purge_of("a", 2, life, later)),
+            (
+                "item.purged",
+                purge_of("a", 9, "2026-11-19T09:00:00.000Z", later),
+            ),
+            ("item.purged", other_content),
+            ("item.updated", purge_of("a", 3, life, later)),
+            ("edge.deleted", edge_deleted(1, &wire.created_at)),
+            ("edge.deleted", edge_deleted(5, "2026-02-01T00:00:00Z")),
+        ] {
+            release_purged(&conn, kind, &kept).unwrap();
+        }
         assert_eq!(
             held_ids(&conn),
             vec![("edge".into(), "e".into()), ("item".into(), "a".into())]
         );
 
+        // Stamped before the row set aside, as a server's clock that stepped back stamps it.
         release_purged(
             &conn,
             "item.purged",
-            &event_at("a", 3, "2026-11-19T10:00:00.000Z"),
+            &purge_of("a", 3, life, "2026-11-19T00:00:00.000Z"),
         )
         .unwrap();
-        release_purged(&conn, "edge.deleted", &edge_at("2026-11-19T10:00:01.000Z")).unwrap();
+        release_purged(&conn, "edge.deleted", &edge_deleted(2, &wire.created_at)).unwrap();
+        assert_eq!(held_ids(&conn), Vec::<(String, String)>::new());
+
+        hold(
+            &conn,
+            Subject::Item,
+            "a",
+            &serde_json::to_string(&item).unwrap(),
+        )
+        .unwrap();
+        release_purged(&conn, "item.purged", &purge_of("a", 4, life, later)).unwrap();
         assert_eq!(held_ids(&conn), Vec::<(String, String)>::new());
     }
 

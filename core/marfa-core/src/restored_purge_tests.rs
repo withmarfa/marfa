@@ -51,7 +51,7 @@ fn unseen_edit(core: &Core, id: &str, version: i64) {
         .unwrap();
 }
 
-fn purged_at(cursor: &str, id: &str, version: i64, updated_at: &str) -> String {
+fn purged_as(cursor: &str, id: &str, version: i64, updated_at: &str, created_at: &str) -> String {
     let mut payload: Value = serde_json::from_str(&scripted::item_payload(
         "item.purged",
         id,
@@ -61,12 +61,50 @@ fn purged_at(cursor: &str, id: &str, version: i64, updated_at: &str) -> String {
     .unwrap();
     payload["item"]["state"] = "trashed".into();
     payload["item"]["updated_at"] = updated_at.into();
+    payload["item"]["created_at"] = created_at.into();
     payload["listed"] = true.into();
     scripted::event(cursor, "item.purged", &payload.to_string())
 }
 
+fn purged_at(cursor: &str, id: &str, version: i64, updated_at: &str) -> String {
+    purged_as(cursor, id, version, updated_at, "2026-01-01T00:00:00Z")
+}
+
 fn purged(cursor: &str, id: &str, version: i64) -> String {
     purged_at(cursor, id, version, "2026-01-02T00:00:00Z")
+}
+
+fn last_taken() -> String {
+    scripted::item_payload("item.updated", "other", "core.note", 1)
+}
+
+// The last event the copy took, at its cursor.
+fn anchor_event() -> String {
+    scripted::event("10", "item.updated", &last_taken())
+}
+
+fn another_at_the_anchor() -> String {
+    scripted::event(
+        "10",
+        "item.updated",
+        &scripted::item_payload("item.updated", "elsewhere", "core.note", 1),
+    )
+}
+
+// The log from the event before the copy's cursor, as a read that checks the anchor sees it.
+fn log(events: Vec<String>, live: &str) -> Answer {
+    let mut frames = vec![scripted::copy_marker("stream_cursor", live), anchor_event()];
+    frames.extend(events);
+    frames.push(scripted::copy_marker("stream_live", live));
+    scripted::stream(frames, Then::End)
+}
+
+// What a refill reads to compare the copy's last event before it fills in place.
+fn anchored(live: &str) -> Answer {
+    scripted::stream(
+        vec![scripted::copy_marker("stream_cursor", live), anchor_event()],
+        Then::End,
+    )
 }
 
 fn page(rows: Vec<Value>) -> Answer {
@@ -149,6 +187,16 @@ fn asked_from(server: &Scripted) -> Vec<Option<String>> {
 fn edited(server: &Scripted, ids: &[&str]) -> Arc<Core> {
     let core = copy(server);
     holding_a_catalog(&core);
+    {
+        let conn = core.conn().unwrap();
+        let payload: crate::wire::EventPayload = serde_json::from_str(&last_taken()).unwrap();
+        store::restored::set_anchor(
+            &conn,
+            "10",
+            &store::restored::event_print("item.updated", &payload),
+        )
+        .unwrap();
+    }
     let mut rows: Vec<Value> = ids.iter().map(|id| row(id, 2)).collect();
     rows.push(row("other", 1));
     put(&core, &rows);
@@ -168,6 +216,30 @@ fn owing_a_refill(server: &Scripted, ids: &[&str]) -> Arc<Core> {
     core
 }
 
+fn hydrating(server: &Scripted, ids: &[&str]) -> Arc<Core> {
+    let core = edited(server, ids);
+    for id in ids {
+        gone(server, id);
+    }
+    server.on("/items", vec![page(vec![row("other", 1)])]);
+    core
+}
+
+fn checking(core: &Core) -> Option<String> {
+    store::meta_get(&core.conn().unwrap(), "restore_check_log").unwrap()
+}
+
+fn held(core: &Core) -> usize {
+    store::restored::held_back(&core.conn().unwrap())
+        .unwrap()
+        .0
+        .len()
+}
+
+fn ended_for_its_credential() -> String {
+    "event: stream_incomplete\ndata: {\"event_type\":\"stream_incomplete\",\"reason\":\"credential_ended\"}\n\n".to_string()
+}
+
 #[test]
 fn a_catch_up_that_reads_the_purge_lets_the_item_go() {
     let server = Scripted::start();
@@ -183,6 +255,55 @@ fn a_catch_up_that_reads_the_purge_lets_the_item_go() {
     assert_eq!(core.get("purged").unwrap(), None);
     assert!(kept(&core).is_empty(), "{:?}", kept(&core));
     assert!(server.seen("/items/purged").is_empty());
+}
+
+#[test]
+fn a_catch_up_lets_go_of_an_item_purged_at_a_time_before_its_edit() {
+    let server = Scripted::start();
+    let core = edited(&server, &["purged"]);
+    gone(&server, "purged");
+    // The server's clock stepped back between this device's edit and the purge.
+    server.on(
+        "/events",
+        vec![replay(
+            vec![purged_at("20", "purged", 2, "2025-12-31T23:59:59Z")],
+            "20",
+        )],
+    );
+
+    core.catch_up().unwrap();
+
+    assert_eq!(core.get("purged").unwrap(), None);
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
+    assert!(server.seen("/items/purged").is_empty());
+}
+
+#[test]
+fn a_catch_up_reads_an_item_made_again_after_the_purge_its_stream_carries() {
+    let server = Scripted::start();
+    let core = edited(&server, &["purged"]);
+    gone(&server, "purged");
+    server.on(
+        "/events",
+        vec![replay(
+            vec![purged_as(
+                "20",
+                "purged",
+                7,
+                "2026-01-02T00:00:00Z",
+                "2025-12-01T00:00:00Z",
+            )],
+            "20",
+        )],
+    );
+
+    let error = core.catch_up().unwrap_err();
+
+    assert!(
+        matches!(error, crate::CoreError::CopyExpired { .. }),
+        "{error:?}"
+    );
+    assert_eq!(server.seen("/items/purged").len(), 1);
 }
 
 #[test]
@@ -208,8 +329,9 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
         "/events",
         vec![
             head("60"),
+            anchored("60"),
             replay(vec![], "60"),
-            replay(
+            log(
                 vec![
                     scripted::event(
                         "15",
@@ -227,10 +349,31 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
 
     assert!(kept(&core).is_empty(), "{:?}", kept(&core));
     assert_eq!(core.get("purged").unwrap(), None);
-    assert_eq!(asked_from(&server).last(), Some(&Some("10".to_string())));
-    let conn = core.conn().unwrap();
-    assert!(store::restored::held_back(&conn).unwrap().0.is_empty());
-    assert_eq!(store::restored::purges_from(&conn).unwrap(), None);
+    assert_eq!(asked_from(&server).last(), Some(&Some("9".to_string())));
+    assert_eq!(held(&core), 0);
+    assert_eq!(checking(&core), None);
+}
+
+#[test]
+fn a_refill_lets_go_of_an_item_purged_at_a_time_before_its_edit() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            log(
+                vec![purged_at("20", "purged", 2, "2025-12-31T23:59:59Z")],
+                "60",
+            ),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
 }
 
 // The witness for the refills that keep nothing: with no purge in the log, the same refill keeps the edit.
@@ -238,27 +381,308 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
 fn a_refill_keeps_an_item_a_restored_server_lost() {
     let server = Scripted::start();
     let core = owing_a_refill(&server, &["purged"]);
-    server.on("/events", vec![head("60"), replay(vec![], "60")]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            log(vec![], "60"),
+        ],
+    );
 
     hydrate(&core).unwrap();
 
     assert_eq!(kept(&core), [kept_create("purged")]);
-    assert_eq!(asked_from(&server).last(), Some(&Some("10".to_string())));
+    assert_eq!(asked_from(&server).last(), Some(&Some("9".to_string())));
 }
 
 #[test]
-fn a_refill_whose_replay_carries_the_purge_lets_the_item_go() {
+fn a_hydration_without_a_refill_lets_go_of_an_item_the_log_shows_purged() {
     let server = Scripted::start();
-    let core = owing_a_refill(&server, &["purged"]);
+    let core = hydrating(&server, &["purged"]);
     server.on(
         "/events",
-        vec![head("60"), replay(vec![purged("61", "purged", 2)], "61")],
+        vec![
+            head("60"),
+            replay(vec![], "60"),
+            log(vec![purged("20", "purged", 2)], "60"),
+        ],
     );
 
     hydrate(&core).unwrap();
 
     assert!(kept(&core).is_empty(), "{:?}", kept(&core));
-    assert_eq!(asked_from(&server).len(), 2, "{:?}", asked_from(&server));
+}
+
+#[test]
+fn a_hydration_without_a_refill_keeps_an_item_when_the_log_at_the_cursor_is_not_the_one_the_copy_took()
+ {
+    let server = Scripted::start();
+    let core = hydrating(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            replay(vec![], "60"),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "60"),
+                    another_at_the_anchor(),
+                    purged("20", "purged", 2),
+                    scripted::copy_marker("stream_live", "60"),
+                ],
+                Then::End,
+            ),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_hydration_keeps_an_item_when_the_log_holds_no_event_at_the_cursor() {
+    let server = Scripted::start();
+    let core = hydrating(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            replay(vec![], "60"),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "60"),
+                    purged("20", "purged", 2),
+                    scripted::copy_marker("stream_live", "60"),
+                ],
+                Then::End,
+            ),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_hydration_keeps_an_item_when_the_log_holds_an_event_the_copy_would_have_taken() {
+    let server = Scripted::start();
+    let core = edited(&server, &["purged"]);
+    store::meta_set(&core.conn().unwrap(), store::META_EVENT_CURSOR, "12").unwrap();
+    gone(&server, "purged");
+    server.on("/items", vec![page(vec![row("other", 1)])]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            replay(vec![], "60"),
+            log(
+                vec![
+                    scripted::event(
+                        "11",
+                        "item.updated",
+                        &scripted::item_payload("item.updated", "other", "core.note", 2),
+                    ),
+                    purged("20", "purged", 2),
+                ],
+                "60",
+            ),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+// The witness to the read above: a refill compares the same event before it fills in place, and finds the restore.
+#[test]
+fn a_refill_keeps_an_item_when_the_log_at_the_cursor_is_not_the_one_the_copy_took() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "60"),
+                    another_at_the_anchor(),
+                ],
+                Then::End,
+            ),
+            replay(vec![], "60"),
+            log(vec![purged("20", "purged", 2)], "60"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_refill_that_found_a_restore_keeps_an_item_purged_during_its_replay() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/items",
+        vec![page(vec![row("purged", 2), row("other", 1)])],
+    );
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "60"),
+                    another_at_the_anchor(),
+                ],
+                Then::End,
+            ),
+            replay(vec![purged("61", "purged", 2)], "61"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_refill_lets_go_of_an_item_purged_after_its_head_through_the_read_of_the_log() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![purged("61", "purged", 2)], "61"),
+            log(vec![purged("61", "purged", 2)], "61"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
+    assert_eq!(asked_from(&server).len(), 4, "{:?}", asked_from(&server));
+}
+
+fn brought(server: &Scripted, id: &str) -> Arc<Core> {
+    let core = owing_a_refill(server, &[id]);
+    server.on("/items", vec![page(vec![row(id, 2), row("other", 1)])]);
+    core
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_replay_lets_go_of_an_item_the_fill_brought_as_set_aside_where_the_log_cannot_be_read() {
+    let server = Scripted::start();
+    let core = brought(&server, "purged");
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![purged("61", "purged", 2)], "61"),
+        ],
+    );
+    let _unread = crate::fault::fail_on_this_thread("restore-check-log-read");
+
+    hydrate(&core).unwrap();
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
+    assert_eq!(asked_from(&server).len(), 3, "{:?}", asked_from(&server));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_replay_keeps_an_item_the_fill_did_not_bring_where_the_log_cannot_be_read() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![purged("61", "purged", 2)], "61"),
+        ],
+    );
+    let _unread = crate::fault::fail_on_this_thread("restore-check-log-read");
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_replay_keeps_an_item_whose_purge_is_of_an_earlier_version() {
+    let server = Scripted::start();
+    let core = brought(&server, "purged");
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![purged("61", "purged", 1)], "61"),
+            log(vec![purged("61", "purged", 1)], "61"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_refill_keeps_an_item_whose_purge_is_of_an_earlier_version() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            log(vec![purged("20", "purged", 1)], "60"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
+fn a_refill_keeps_an_item_made_again_after_the_purge_the_log_holds() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            log(
+                vec![purged_as(
+                    "20",
+                    "purged",
+                    7,
+                    "2026-01-02T00:00:00Z",
+                    "2025-12-01T00:00:00Z",
+                )],
+                "60",
+            ),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
 }
 
 #[test]
@@ -267,12 +691,15 @@ fn a_refill_reads_no_log_where_it_brought_every_row_it_set_aside() {
     let core = edited(&server, &["held"]);
     crate::reach::owe_refill(&core.conn().unwrap()).unwrap();
     server.on("/items", vec![page(vec![row("held", 2), row("other", 1)])]);
-    server.on("/events", vec![head("60"), replay(vec![], "60")]);
+    server.on(
+        "/events",
+        vec![head("60"), anchored("60"), replay(vec![], "60")],
+    );
 
     hydrate(&core).unwrap();
 
     assert!(kept(&core).is_empty(), "{:?}", kept(&core));
-    assert_eq!(asked_from(&server).len(), 2, "{:?}", asked_from(&server));
+    assert_eq!(asked_from(&server).len(), 3, "{:?}", asked_from(&server));
 }
 
 #[test]
@@ -283,8 +710,9 @@ fn a_refill_judges_each_item_it_set_aside_alone() {
         "/events",
         vec![
             head("60"),
+            anchored("60"),
             replay(vec![], "60"),
-            replay(vec![purged("20", "purged", 2)], "60"),
+            log(vec![purged("20", "purged", 2)], "60"),
         ],
     );
 
@@ -299,27 +727,11 @@ fn a_refill_keeps_an_item_whose_purge_has_aged_out_of_the_log() {
     let core = owing_a_refill(&server, &["purged"]);
     server.on(
         "/events",
-        vec![head("60"), replay(vec![], "60"), aged_out("30")],
-    );
-
-    hydrate(&core).unwrap();
-
-    assert_eq!(kept(&core), [kept_create("purged")]);
-}
-
-#[test]
-fn a_refill_keeps_an_item_written_after_the_purge_the_log_holds() {
-    let server = Scripted::start();
-    let core = owing_a_refill(&server, &["purged"]);
-    server.on(
-        "/events",
         vec![
             head("60"),
+            anchored("60"),
             replay(vec![], "60"),
-            replay(
-                vec![purged_at("20", "purged", 7, "2025-12-31T00:00:00Z")],
-                "60",
-            ),
+            aged_out("30"),
         ],
     );
 
@@ -336,6 +748,7 @@ fn a_refill_keeps_an_item_when_reading_the_log_fails() {
         "/events",
         vec![
             head("60"),
+            anchored("60"),
             replay(vec![], "60"),
             scripted::unnamed(503, "unavailable"),
         ],
@@ -344,7 +757,7 @@ fn a_refill_keeps_an_item_when_reading_the_log_fails() {
     hydrate(&core).unwrap();
 
     assert_eq!(kept(&core), [kept_create("purged")]);
-    assert_eq!(asked_from(&server).len(), 3, "{:?}", asked_from(&server));
+    assert_eq!(asked_from(&server).len(), 4, "{:?}", asked_from(&server));
 }
 
 #[test]
@@ -355,10 +768,12 @@ fn a_refill_keeps_what_it_read_of_a_log_cut_off_before_the_head() {
         "/events",
         vec![
             head("60"),
+            anchored("60"),
             replay(vec![], "60"),
             scripted::stream(
                 vec![
                     scripted::copy_marker("stream_cursor", "60"),
+                    anchor_event(),
                     purged("20", "purged", 2),
                 ],
                 Then::Break,
@@ -369,4 +784,36 @@ fn a_refill_keeps_what_it_read_of_a_log_cut_off_before_the_head() {
     hydrate(&core).unwrap();
 
     assert_eq!(kept(&core), [kept_create("lost")]);
+}
+
+#[test]
+fn a_refill_reads_the_log_again_where_its_credential_ended_the_read() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    core.renew_credential_with(Box::new(|_| Ok("fresh".to_string())));
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "60"),
+                    anchor_event(),
+                    ended_for_its_credential(),
+                ],
+                Then::End,
+            ),
+            log(vec![purged("20", "purged", 2)], "60"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
+    assert_eq!(
+        asked_from(&server)[3..],
+        [Some("9".to_string()), Some("9".to_string())]
+    );
 }

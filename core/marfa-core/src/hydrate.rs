@@ -361,8 +361,6 @@ fn attempt(
             drop(conn);
             #[cfg(debug_assertions)]
             crate::fault::hold(|| "hydration-replacing");
-            #[cfg(debug_assertions)]
-            crate::fault::gate("gate-hydration-replacing");
             first
         }
     };
@@ -616,6 +614,8 @@ fn attempt(
             Reached::at(Phase::Replay, pages_total).keep(&conn)?;
         }
 
+        #[cfg(debug_assertions)]
+        crate::fault::gate("gate-hydration-replay");
         let replay = match crate::catch_up::replay_build(
             core,
             http,

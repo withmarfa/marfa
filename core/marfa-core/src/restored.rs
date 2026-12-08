@@ -642,11 +642,11 @@ fn metadata_lost(conn: &Connection, held: &Item, server: &Item) -> Result<bool> 
 
 const LOG_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-// `device/restored-purge-read`: a read that fails proves nothing, so what was set aside stays.
+// `device/restored-purge-read`: a read that fails or proves nothing leaves what was set aside.
 fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
-    let (from, unfilled) = {
+    let (check, unfilled) = {
         let conn = core.conn()?;
-        let Some(from) = store::restored::purges_from(&conn)? else {
+        let Some(check) = store::restored::log_check(&conn)? else {
             return Ok(());
         };
         let (items, edges) = store::restored::held_back(&conn)?;
@@ -661,13 +661,13 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
                 unfilled.insert((Subject::Edge, edge.id));
             }
         }
-        (from, unfilled)
+        (check, unfilled)
     };
     if unfilled.is_empty() {
         return Ok(());
     }
     let mut shown = Vec::new();
-    match read_log_naming(http, stop, &from, &unfilled, &mut shown) {
+    match read_log_naming(http, stop, &check, &unfilled, &mut shown) {
         Err(CoreError::Canceled) => return Err(CoreError::Canceled),
         Err(error) => crate::telemetry::degraded!(&error),
         Ok(()) => {}
@@ -685,75 +685,137 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
     Ok(())
 }
 
-// serde_json 1.0.157 escapes only a quote, a backslash and a control character; a miss keeps the row.
-fn json_unescaped(text: &str) -> bool {
-    !text
-        .chars()
-        .any(|c| c == '"' || c == '\\' || c.is_control())
+/// Whether a fill's replay may let go of a row set aside: the fill brought it as the copy set it aside, so the server it read holds this device's write.
+pub(crate) fn brought_as_set_aside(conn: &Connection, payload: &EventPayload) -> Result<bool> {
+    Ok(match (&payload.item, &payload.edge) {
+        (Some(item), _) => match (
+            store::restored::held_item(conn, &item.id)?,
+            filled_item(conn, &item.id)?,
+        ) {
+            (Some(held), Some(filled)) => {
+                held.version == filled.version
+                    && held.fingerprint().is_some()
+                    && held.fingerprint() == filled.fingerprint()
+            }
+            _ => false,
+        },
+        (None, Some(edge)) => match (
+            store::restored::held_edge(conn, &edge.id)?,
+            filled_edge(conn, &edge.id)?,
+        ) {
+            (Some(held), Some(filled)) => {
+                held.version == filled.version && held.fingerprint() == filled.fingerprint()
+            }
+            _ => false,
+        },
+        (None, None) => false,
+    })
 }
 
+// Only events after the copy's own last event, read in one stream that starts with it, prove anything.
 fn read_log_naming(
     http: &Http,
     stop: &AtomicBool,
-    from: &str,
+    check: &store::restored::LogCheck,
     named: &HashSet<(Subject, String)>,
     shown: &mut Vec<(String, EventPayload)>,
 ) -> Result<()> {
-    let asked = from.to_string();
-    let reader = ask_unless_stopped(stop, http, move |http| {
-        http.open_events(Some(&asked), LOG_READ_TIMEOUT)
-    })?;
-    let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
-    let mut head = None;
-    loop {
-        crate::catch_up::refuse_if_stopped(stop)?;
-        let frame = frames
-            .next_frame()
-            .map_err(|error| CoreError::Network(error.to_string()))?;
-        crate::catch_up::refuse_if_stopped(stop)?;
-        let (id, name, data) = match frame {
-            Some(crate::sse::Frame::Event { id, name, data }) => (id, name, data),
-            Some(_) => continue,
-            None => return Ok(()),
-        };
-        // A marker after the first says the log is live, aged out, behind, reached anew or cut short.
-        let Some(at) = id.as_deref() else {
-            let payload = crate::reach::event_payload(name.as_deref(), None, &data)?;
-            let kind = name.as_deref().unwrap_or(&payload.event_type);
-            match (kind, head) {
-                ("stream_cursor", None) => {
-                    head = Some(
-                        payload
-                            .cursor
-                            .as_deref()
-                            .and_then(crate::reach::cursor)
-                            .ok_or_else(crate::reach::invalid)?,
-                    );
-                    continue;
+    #[cfg(debug_assertions)]
+    if crate::fault::fails(|| "restore-check-log-read")
+        || crate::fault::named("restore-check-log-read").is_some()
+    {
+        return Err(CoreError::Network("restore-check-log-read".into()));
+    }
+    let mut renewed = false;
+    'read: loop {
+        shown.clear();
+        let asked = (check.anchor - 1).to_string();
+        let reader = ask_unless_stopped(stop, http, move |http| {
+            http.open_events(Some(&asked), LOG_READ_TIMEOUT)
+        })?;
+        let opened_under = http.authorization();
+        let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
+        let mut head = None;
+        let mut anchored = false;
+        loop {
+            crate::catch_up::refuse_if_stopped(stop)?;
+            let frame = frames
+                .next_frame()
+                .map_err(|error| CoreError::Network(error.to_string()))?;
+            crate::catch_up::refuse_if_stopped(stop)?;
+            let (id, name, data) = match frame {
+                Some(crate::sse::Frame::Event { id, name, data }) => (id, name, data),
+                Some(_) => continue,
+                None => return Ok(()),
+            };
+            let Some(at) = id.as_deref() else {
+                let payload = crate::reach::event_payload(name.as_deref(), None, &data)?;
+                let kind = name.as_deref().unwrap_or(&payload.event_type);
+                match (kind, head) {
+                    ("stream_cursor", None) => {
+                        head = Some(
+                            payload
+                                .cursor
+                                .as_deref()
+                                .and_then(crate::reach::cursor)
+                                .ok_or_else(crate::reach::invalid)?,
+                        );
+                        continue;
+                    }
+                    ("stream_incomplete", _) => {
+                        let ended = crate::catch_up::stream_ended(&payload);
+                        if renewed || !crate::catch_up::credential_ended_the_stream(&ended) {
+                            return Err(ended);
+                        }
+                        crate::catch_up::renew_for_ended_stream(http, stop, opened_under, ended)?;
+                        renewed = true;
+                        continue 'read;
+                    }
+                    // Live, aged out, behind or reached anew: what was proved stands.
+                    _ => return Ok(()),
                 }
-                _ => return Ok(()),
+            };
+            let at = crate::reach::cursor(at).ok_or_else(crate::reach::invalid)?;
+            let head = head.ok_or_else(crate::reach::invalid)?;
+            if at > head {
+                return Ok(());
             }
-        };
-        let at = crate::reach::cursor(at).ok_or_else(crate::reach::invalid)?;
-        if head.is_none_or(|head| at > head) {
-            return Ok(());
-        }
-        // Decoding every frame of a long log costs more than reading it, so a frame that cannot name a row set aside is passed over.
-        if !named
-            .iter()
-            .any(|(_, row)| !json_unescaped(row) || data.contains(row.as_str()))
-        {
-            continue;
-        }
-        let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
-        let kind = name.unwrap_or_else(|| payload.event_type.clone());
-        let row = match (&payload.item, &payload.edge) {
-            (Some(item), _) => (Subject::Item, item.id.clone()),
-            (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
-            (None, None) => continue,
-        };
-        if named.contains(&row) {
-            shown.push((kind, payload));
+            if !anchored {
+                let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+                let kind = name.as_deref().unwrap_or(&payload.event_type);
+                if at != check.anchor
+                    || !store::restored::same_print(
+                        &check.print,
+                        &store::restored::event_print(kind, &payload),
+                    )
+                {
+                    return Ok(());
+                }
+                anchored = true;
+                continue;
+            }
+            // An event the copy would have taken: this log is not the one it read.
+            if at <= check.cursor {
+                shown.clear();
+                return Ok(());
+            }
+            // Decoding every frame of a long log costs more than reading it.
+            if name
+                .as_deref()
+                .is_some_and(|name| !store::restored::removes_row(name))
+            {
+                continue;
+            }
+            let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+            let kind = name.unwrap_or_else(|| payload.event_type.clone());
+            let row = match (&payload.item, &payload.edge) {
+                (Some(item), _) => (Subject::Item, item.id.clone()),
+                (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
+                (None, None) => continue,
+            };
+            if store::restored::removes_row(&kind) && named.contains(&row) {
+                shown.push((kind, payload));
+            }
         }
     }
 }
