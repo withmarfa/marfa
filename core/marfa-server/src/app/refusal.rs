@@ -144,6 +144,7 @@ codes! {
     TypeMismatch = "type_mismatch", 409;
     TypeMoveBlocked = "type_move_blocked", 409;
     TransferLimitReached = "transfer_limit_reached", 409;
+    TransferHolderLimitReached = "transfer_holder_limit_reached", 409;
     TransferNotPreviewed = "transfer_not_previewed", 409;
     UndoConflict = "undo_conflict", 409;
     UpdateNotReady = "update_not_ready", 409;

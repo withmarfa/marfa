@@ -183,6 +183,49 @@ pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     )?)
 }
 
+/// An open transfer as a list shows it: what it is and who holds it, nothing of what it holds.
+pub struct Summary {
+    pub id: String,
+    pub kind: String,
+    pub phase: String,
+    pub holder: Holder,
+    pub created_at: String,
+    pub touched_at: String,
+}
+
+pub fn open_summaries(tx: &Transaction<'_>) -> Result<Vec<Summary>> {
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT id, json_extract(request, '$.kind'), phase, holder_kind, holder_id, \
+         holder_scopes, created_at, touched_at FROM transfers WHERE phase IN {OPEN} \
+         ORDER BY created_at, id"
+    ))?;
+    let found = statement
+        .query_map([], |row| {
+            Ok(Summary {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                phase: row.get(2)?,
+                holder: holder_of(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?,
+                created_at: row.get(6)?,
+                touched_at: row.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(found)
+}
+
+/// The open transfers of one key, or of one app's refresh chain whatever its scopes.
+pub fn open_count_held(tx: &Transaction<'_>, holder: &Holder) -> Result<i64> {
+    let (kind, id, _) = holder_columns(holder);
+    Ok(tx.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN} AND holder_kind = ?1 AND holder_id = ?2"
+        ),
+        params![kind, id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The files open transfers hold in memory, which the cap on them is on.
 pub fn open_bytes(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(

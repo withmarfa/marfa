@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use marfa_rules::schema::OWN_TABLE_TYPE;
 use marfa_transfer::{Answer, Machine, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -33,6 +34,8 @@ pub use store::narrow_chain;
 pub const IDLE_MINUTES: i64 = 30;
 /// How many transfers may be open at once, queued ones included.
 pub const MOST_OPEN: i64 = 4;
+/// How many of those one key, or one app's refresh chain, may hold.
+pub const MOST_OPEN_HELD: i64 = 2;
 /// The most bytes of files open transfers may hold between them.
 pub const MOST_FILE_BYTES: i64 = 128 * 1024 * 1024;
 const KEPT_DAYS: i64 = 7;
@@ -403,6 +406,16 @@ fn limit_reached() -> Refusal {
     .with_detail("limit", MOST_OPEN)
 }
 
+fn holder_limit_reached() -> Refusal {
+    Refusal::new(
+        Code::TransferHolderLimitReached,
+        format!(
+            "You already have {MOST_OPEN_HELD} transfers open. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after."
+        ),
+    )
+    .with_detail("limit", MOST_OPEN_HELD)
+}
+
 fn bytes_limit_reached() -> Refusal {
     Refusal::new(
         Code::TransferLimitReached,
@@ -454,6 +467,17 @@ pub async fn queue(
         .write(caller, "transfers.start", move |unit| {
             let tx = unit.tx();
             let holder = unit.caller.queued_transfer_holder(tx, &unit.at)?;
+            let needs = start_needs(tx, &unit.caller, &job)?;
+            // Noted first, so a replay of a kept refusal asks them too.
+            if let Some(claim) = &claim {
+                for need in &needs {
+                    claim.note(need.clone());
+                }
+            }
+            // An export's reads are judged as it runs, and refuse it there.
+            if matches!(job, Job::Import(_)) {
+                idempotency::authorize(tx, &unit.caller, needs)?;
+            }
             let (blob, file_bytes) = match (&hash, job.file()) {
                 (Some(hash), _) => {
                     let found = App::proved_in(tx, &unit.caller, hash)?;
@@ -467,6 +491,9 @@ pub async fn queue(
                 }
                 (None, _) => (None, 0),
             };
+            if store::open_count_held(tx, &holder)? >= MOST_OPEN_HELD {
+                return Err(holder_limit_reached());
+            }
             if store::open_count(tx)? >= MOST_OPEN {
                 return Err(limit_reached());
             }
@@ -490,46 +517,6 @@ pub async fn queue(
             let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             let body = answer(&made).to_string();
             if let Some(claim) = &claim {
-                if let Some(chain) = unit.caller.chain_id() {
-                    claim.note(Need::Chain {
-                        id: chain.to_string(),
-                    });
-                }
-                claim.note(Need::Reach);
-                match &job {
-                    Job::Import(ask) => match &ask.target {
-                        Place::Items { type_id, .. } => claim.note(Need::Type {
-                            name: type_id.clone(),
-                            write: true,
-                            under: None,
-                        }),
-                        Place::Rows { item, .. } => {
-                            claim.note(match super::items::type_and_source_of(tx, item)? {
-                                Some((type_id, _)) => Need::Item {
-                                    id: item.clone(),
-                                    type_id,
-                                    write: true,
-                                },
-                                None => Need::ItemRef { id: item.clone() },
-                            })
-                        }
-                        Place::NewTable { .. } => {}
-                    },
-                    Job::Export(pull) => match &pull.selection {
-                        Selection::Items {
-                            type_id: Some(type_id),
-                            ..
-                        } => claim.note(Need::Type {
-                            name: type_id.clone(),
-                            write: false,
-                            under: None,
-                        }),
-                        Selection::Rows { item, .. } => {
-                            claim.note(Need::ItemRef { id: item.clone() })
-                        }
-                        Selection::Items { .. } | Selection::View { .. } => {}
-                    },
-                }
                 idempotency::complete(unit, claim, 202, body.as_bytes())?;
             }
             Ok(body)
@@ -537,6 +524,84 @@ pub async fn queue(
         .await?;
     app.transfers.wake();
     Ok((202, answered))
+}
+
+/// What a start asks of its caller: an import's write to its target, an export's read of what it names. A replay asks the same.
+fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Result<Vec<Need>> {
+    let mut needs = Vec::new();
+    if let Some(chain) = caller.chain_id() {
+        needs.push(Need::Chain {
+            id: chain.to_string(),
+        });
+    }
+    needs.push(Need::Reach);
+    match job {
+        Job::Import(ask) => match &ask.target {
+            Place::Items { type_id, .. } => needs.push(Need::Type {
+                name: type_id.clone(),
+                write: true,
+                under: None,
+            }),
+            Place::Rows { item, .. } => {
+                needs.push(match super::items::type_and_source_of(tx, item)? {
+                    Some((type_id, _)) => Need::Item {
+                        id: item.clone(),
+                        type_id,
+                        write: true,
+                    },
+                    None => Need::ItemRef { id: item.clone() },
+                })
+            }
+            Place::NewTable { .. } => needs.push(Need::Type {
+                name: OWN_TABLE_TYPE.to_string(),
+                write: true,
+                under: Some(caller.own_source().to_string()),
+            }),
+        },
+        Job::Export(pull) => match &pull.selection {
+            Selection::Items {
+                type_id: Some(type_id),
+                ..
+            } => needs.push(Need::Type {
+                name: type_id.clone(),
+                write: false,
+                under: None,
+            }),
+            Selection::Rows { item, .. } => needs.push(Need::ItemRef { id: item.clone() }),
+            Selection::Items { .. } | Selection::View { .. } => {}
+        },
+    }
+    Ok(needs)
+}
+
+/// The open transfers the caller holds, or every open transfer for a caller that maintains the instance, with nothing of their files or records.
+pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
+    expire_idle(app).await?;
+    let (caller, clock) = (caller.clone(), app.clock.clone());
+    app.db
+        .read(move |tx| {
+            let caller = caller.current(tx, &clock.stamp())?;
+            let data: Vec<Value> = store::open_summaries(tx)?
+                .into_iter()
+                .filter(|held| caller.may_use_transfer(&held.holder, true))
+                .map(|held| {
+                    json!({
+                        "id": held.id,
+                        "kind": held.kind,
+                        "phase": held.phase,
+                        "holder": match held.holder {
+                            Holder::Key(_) => "key",
+                            Holder::Chain { .. } => "app",
+                        },
+                        "yours": caller.may_use_transfer(&held.holder, false),
+                        "created_at": held.created_at,
+                        "updated_at": held.touched_at,
+                    })
+                })
+                .collect();
+            Ok(json!({ "data": data }))
+        })
+        .await
 }
 
 /// Reads a transfer the caller started, or is told it is none.

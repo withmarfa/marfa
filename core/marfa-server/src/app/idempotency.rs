@@ -374,7 +374,7 @@ fn edge_gone() -> Refusal {
     Refusal::new(Code::EdgeNotFound, "Edge not found")
 }
 
-fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Result<()> {
+pub(crate) fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Result<()> {
     needs.sort_by_key(Need::rank);
     for need in needs {
         match need {

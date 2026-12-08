@@ -503,7 +503,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List open transfers
+         * @description Returns the transfers you started that have not ended, each as a summary without its preview, report or file.
+         */
+        get: operations["listTransfers"];
         put?: never;
         /**
          * Create a transfer
@@ -6425,14 +6429,14 @@ export interface components {
             };
         };
         /** @description An error response. */
-        BlobNotFoundOrTransferNotFoundRefusal: {
+        BlobNotFoundOrItemNotFoundOrTransferNotFoundRefusal: {
             /** @description What went wrong. */
             error: {
                 /**
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "blob_not_found" | "transfer_not_found";
+                code: "blob_not_found" | "item_not_found" | "transfer_not_found";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -11713,6 +11717,23 @@ export interface components {
             };
         };
         /** @description An error response. */
+        TransferHolderLimitReachedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "transfer_holder_limit_reached";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
         TransferNotPreviewedRefusal: {
             /** @description What went wrong. */
             error: {
@@ -12132,6 +12153,42 @@ export interface components {
             /** @description What the transfer did. Present once the transfer has ended after it began. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
             report?: components["schemas"]["TransferReport"] | components["schemas"]["TransferExportReport"];
             error?: components["schemas"]["TransferError"] & unknown;
+        };
+        /** @description A transfer summary names an open transfer and where it is, without its preview, report or file. */
+        TransferSummary: {
+            /**
+             * @description Unique identifier for the transfer.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            id: string;
+            /**
+             * @description `import` if the transfer reads a file and writes records, `export` if it reads records and writes a file.
+             * @enum {string}
+             */
+            kind: "import" | "export";
+            phase: components["schemas"]["TransferPhase"] & unknown;
+            /**
+             * @description `key` if an API key started the transfer, `app` if an app's access token did.
+             * @enum {string}
+             */
+            holder: "key" | "app";
+            /** @description `true` if you started the transfer, or for an app, a token you were refreshed from or refreshed to did. Only `instance.maintain` lists transfers that are not yours. */
+            yours: boolean;
+            /**
+             * @description When the transfer was created, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            created_at: string;
+            /**
+             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            updated_at: string;
+        };
+        /** @description The open transfers you can see. Always one page. */
+        TransferSummaryPage: {
+            /** @description The open transfers, oldest first. */
+            data: components["schemas"]["TransferSummary"][];
         };
         /** @description The file to import, where its records go, and how to read them. */
         TransferImport: {
@@ -18344,6 +18401,129 @@ export interface operations {
             };
         };
     };
+    listTransfers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the open transfers you started, oldest first: every transfer that has not completed, failed, been canceled or expired. With `instance.maintain`, returns every open transfer. Use `GET /transfers/{id}` for one's preview or report. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *           "kind": "import",
+                     *           "phase": "previewed",
+                     *           "holder": "key",
+                     *           "yours": true,
+                     *           "created_at": "2026-10-03T09:30:00.000Z",
+                     *           "updated_at": "2026-10-03T09:30:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["TransferSummaryPage"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
     createTransfer: {
         parameters: {
             query?: never;
@@ -18483,7 +18663,7 @@ export interface operations {
             };
             /**
              * @description - `forbidden`: your credential can't read files.
-             *     - `type_not_permitted`: the caller is the owner's browser session or the local control socket, which hold no write on any type, so the transfer would only fail. Start it with an API key or an app's access token.
+             *     - `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or the caller is the owner's browser session or the local control socket, which hold no write on any type. Start it with an API key or an app's access token.
              */
             403: {
                 headers: {
@@ -18498,6 +18678,7 @@ export interface operations {
             };
             /**
              * @description - `blob_not_found`: no file you uploaded or can read has this hash.
+             *     - `item_not_found`: the item whose table the import fills doesn't exist, or you can't read it.
              *     - `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.
              */
             404: {
@@ -18509,7 +18690,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BlobNotFoundOrTransferNotFoundRefusal"];
+                    "application/json": components["schemas"]["BlobNotFoundOrItemNotFoundOrTransferNotFoundRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
@@ -18525,7 +18706,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `transfer_limit_reached`: 4 transfers are already open, or the files of the open transfers and this one would pass 128 MiB. Confirm or cancel one, or wait for a preview to expire.
+             * @description - `transfer_holder_limit_reached`: your key or app has 2 transfers open.
+             *     - `transfer_limit_reached`: 4 transfers are open, or their files and this one would pass 128 MiB.
+             *
+             *     Confirm or cancel one, or wait for a preview to expire.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
              */
             409: {
@@ -18537,7 +18721,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TransferLimitReachedRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                    "application/json": components["schemas"]["TransferHolderLimitReachedRefusal"] | components["schemas"]["TransferLimitReachedRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

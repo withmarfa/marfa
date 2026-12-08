@@ -260,6 +260,14 @@ pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> R
     .await
 }
 
+pub async fn open(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Reply {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &transfers::list(&app, &caller).await?,
+    ))
+}
+
 pub async fn read(
     State(app): State<Arc<App>>,
     caller: Caller,
