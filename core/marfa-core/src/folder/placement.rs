@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::bases::CopyPlacement;
 use super::{Folder, state};
 use crate::drain::{DrainReport, ReadBack};
 use crate::error::CoreError;
@@ -32,6 +31,26 @@ pub(super) struct Held {
     // folder-files/placement-refusal-cleared: the path the placement named when its move was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<String>,
+    #[serde(skip)]
+    hold: Hold,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Hold {
+    #[default]
+    Refused,
+    // folder-files/unproven-copy-pending: a copy whose placement is due, kept at its file's path.
+    Copy { landed: bool },
+}
+
+impl Held {
+    pub(super) fn refused(&self) -> bool {
+        self.hold == Hold::Refused
+    }
+
+    fn keeps(&self, path: &str) -> bool {
+        self.path == path || self.hold == Hold::Copy { landed: false }
+    }
 }
 
 const KEY_REREAD: Duration = Duration::from_secs(60);
@@ -66,11 +85,6 @@ struct Refused {
 }
 
 pub(super) type Rank = (bool, bool, bool, i64, String, String);
-
-enum CopyAsked {
-    Placed { copy: String, path: String },
-    Moved { copy: String, path: String },
-}
 
 fn asked_path(payload: &str) -> Option<String> {
     serde_json::from_str::<Value>(payload)
@@ -122,28 +136,15 @@ impl Folder {
         form: Option<Value>,
         withheld: &Withheld,
     ) -> Result<bool> {
-        Ok(self.placing(item_id, path, form, withheld)?.is_some())
-    }
-
-    fn placing(
-        &self,
-        item_id: &str,
-        path: &str,
-        form: Option<Value>,
-        withheld: &Withheld,
-    ) -> Result<Option<String>> {
-        if withheld
-            .get(item_id)
-            .is_some_and(|refused| refused.path == path)
-        {
-            return Ok(None);
+        if withheld.get(item_id).is_some_and(|held| held.keeps(path)) {
+            return Ok(false);
         }
         if crate::fault::named("purge-before-placement").as_deref() == Some(item_id) {
             store::purge_item(&*self.core.conn()?, item_id)?;
         }
         let placed = self.queue_placement(item_id, path, form);
         match placed {
-            Err(_) if !crate::store::item_held(&*self.core.conn()?, item_id)? => Ok(None),
+            Err(_) if !crate::store::item_held(&*self.core.conn()?, item_id)? => Ok(false),
             placed => placed,
         }
     }
@@ -173,12 +174,7 @@ impl Folder {
         Ok(ended)
     }
 
-    fn queue_placement(
-        &self,
-        item_id: &str,
-        path: &str,
-        form: Option<Value>,
-    ) -> Result<Option<String>> {
+    fn queue_placement(&self, item_id: &str, path: &str, form: Option<Value>) -> Result<bool> {
         let mut properties = Map::new();
         properties.insert(PATH_PROPERTY.into(), Value::String(path.into()));
         if let Some(form) = form {
@@ -188,168 +184,141 @@ impl Folder {
             Some(edge)
                 if path_of(&edge).is_some_and(|held| marfa_rules::names::same(held, path)) =>
             {
-                Ok(None)
+                return Ok(false);
             }
-            Some(edge) => Ok(self
-                .core
-                .update_edge(
+            Some(edge) => {
+                self.core.update_edge(
                     &edge.id,
                     &EdgeEdit {
                         properties,
                         base_version: Some(edge.version),
                         ..Default::default()
                     },
-                )?
-                .map(|write| write.id)),
-            None => Ok(Some(
-                self.core
-                    .create_edge(&EdgeDraft {
-                        from_id: item_id.to_string(),
-                        to_id: self.folder.clone(),
-                        edge_type: PLACEMENT_EDGE.into(),
-                        properties,
-                        id: None,
-                    })?
-                    .id,
-            )),
+                )?;
+            }
+            None => {
+                self.core.create_edge(&EdgeDraft {
+                    from_id: item_id.to_string(),
+                    to_id: self.folder.clone(),
+                    edge_type: PLACEMENT_EDGE.into(),
+                    properties,
+                    id: None,
+                })?;
+            }
         }
+        Ok(true)
     }
 
     pub(super) fn withheld(&self) -> Result<Withheld> {
         let mut withheld = self.refused_placements()?;
-        self.hold_unsettled_copies(&mut withheld)?;
+        for bound in state::bound_placement_due(&*self.core.conn()?)? {
+            if bound.held.is_some() || withheld.contains_key(&bound.item_id) {
+                continue;
+            }
+            let landed = self.landed(&bound.item_id)?;
+            withheld.insert(
+                bound.item_id,
+                Held {
+                    path: bound.path,
+                    at: None,
+                    from: None,
+                    hold: Hold::Copy { landed },
+                },
+            );
+        }
         Ok(withheld)
     }
 
-    // folder-files/unproven-copy-placed-unread
-    fn hold_unsettled_copies(&self, withheld: &mut Withheld) -> Result<()> {
-        let copies = state::bound_to_copies(&*self.core.conn()?)?;
-        for bound in copies {
-            let taken = match bound.bases.copy_placement {
-                Some(CopyPlacement::Due) => false,
-                Some(CopyPlacement::Taken) => true,
-                _ => continue,
-            };
-            if bound.held.is_some()
-                || withheld.contains_key(&bound.item_id)
-                || !self.placed_elsewhere(&bound)?
-            {
+    fn landed(&self, item_id: &str) -> Result<bool> {
+        Ok(self.core.get(item_id)?.is_some_and(|item| item.version > 0))
+    }
+
+    // folder-files/unproven-copy-placed: decided on the placement the copy's create answered with, as `add_copy_edges` waits for it.
+    pub(super) fn place_landed_copies(&self) -> Result<bool> {
+        let due = state::bound_placement_due(&*self.core.conn()?)?;
+        if due.is_empty() {
+            return Ok(false);
+        }
+        // Not `withheld`, which keeps each of these copies at its file's path.
+        let refused = self.refused_placements()?;
+        let mut queued = false;
+        for bound in due {
+            if bound.held.is_some() || !self.landed(&bound.item_id)? {
                 continue;
             }
-            let asking = taken
-                || self
-                    .copy_placement_asked(&bound.item_id)?
-                    .iter()
-                    .any(|row| row.verdict != Some(Verdict::Refused) || gives_way(row));
-            if asking {
-                withheld.insert(
-                    bound.item_id,
-                    Held {
-                        path: bound.path,
-                        at: None,
-                        from: None,
-                    },
-                );
+            if self.settle_placement_due(&bound.item_id)? {
+                continue;
             }
-        }
-        Ok(())
-    }
-
-    fn placed_elsewhere(&self, bound: &state::Bound) -> Result<bool> {
-        Ok(self
-            .placement(&bound.item_id)?
-            .as_ref()
-            .and_then(path_of)
-            .is_some_and(|path| !marfa_rules::names::same(path, &bound.path)))
-    }
-
-    fn copy_placement_asked(&self, copy: &str) -> Result<Vec<QueuedWrite>> {
-        self.copy_placement_writes(copy, WriteKind::CreateEdge)
-    }
-
-    fn copy_placement_moved(&self, bound: &state::Bound) -> Result<Option<String>> {
-        let rows = self.copy_placement_writes(&bound.item_id, WriteKind::UpdateEdge)?;
-        for row in rows.into_iter().rev() {
-            if asked_path(&store::payload_of(&*self.core.conn()?, &row.id)?)
-                .is_some_and(|asked| marfa_rules::names::same(&asked, &bound.path))
-            {
-                return Ok(Some(row.id));
+            let at_file = self.placement(&bound.item_id)?.is_some_and(|edge| {
+                path_of(&edge).is_some_and(|path| marfa_rules::names::same(path, &bound.path))
+            });
+            if at_file || self.placement_unanswered(&*self.core.conn()?, &bound.item_id)? {
+                continue;
             }
+            if crate::fault::named("copy-placement-move-fails").is_some() {
+                return Err(CoreError::Store(
+                    "injected failure to move a copy's placement".into(),
+                ));
+            }
+            queued |= self.place(&bound.item_id, &bound.path, &refused)?;
         }
-        Ok(None)
+        Ok(queued)
     }
 
-    fn copy_placement_writes(&self, copy: &str, kind: WriteKind) -> Result<Vec<QueuedWrite>> {
+    // folder-files/unproven-copy-placed-newer: a recorded refusal also proves it, and keeps the file.
+    fn settle_placement_due(&self, copy: &str) -> Result<bool> {
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        let Some(mut bound) = state::bound_to_item(&tx, copy)? else {
+            return Ok(false);
+        };
+        if !bound.bases.placement_due {
+            return Ok(true);
+        }
+        let refused = match store::meta_get(&tx, META_REFUSED)? {
+            Some(json) => serde_json::from_str::<Refused>(&json)
+                .is_ok_and(|record| record.placements.contains_key(copy)),
+            None => false,
+        };
+        let read_back = store::edges_from(&tx, copy)?
+            .into_iter()
+            .filter(|edge| edge.edge_type == PLACEMENT_EDGE && edge.to_id == self.folder)
+            .min_by_key(rank_of)
+            .is_some_and(|edge| {
+                edge.version > 0
+                    && path_of(&edge).is_some_and(|path| marfa_rules::names::same(path, &bound.path))
+            });
+        if !refused && !(read_back && !self.placement_unanswered(&tx, copy)?) {
+            return Ok(false);
+        }
+        bound.bases.placement_due = false;
+        state::bind(&tx, &bound)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn placement_unanswered(&self, conn: &rusqlite::Connection, copy: &str) -> Result<bool> {
         let rows = store::read_writes(
-            &*self.core.conn()?,
-            "WHERE kind = ?1 AND item_id = ?2 AND to_id = ?3
-               AND (verdict IS NULL OR verdict IN (?4, ?5, ?6))",
+            conn,
+            "WHERE kind IN (?1, ?2) AND item_id = ?3 AND to_id = ?4
+               AND (verdict IS NULL OR verdict IN (?5, ?6))",
             [
-                kind.as_str(),
+                WriteKind::CreateEdge.as_str(),
+                WriteKind::UpdateEdge.as_str(),
                 copy,
                 self.folder.as_str(),
                 Verdict::Blocked.as_str(),
                 Verdict::Dead.as_str(),
-                Verdict::Refused.as_str(),
             ],
         )?;
-        let mut asked = Vec::new();
         for row in rows {
-            if self.places_by(&row)? {
-                asked.push(row);
+            if places_by(conn, &self.folder, &row)? {
+                return Ok(true);
             }
         }
-        Ok(asked)
+        Ok(false)
     }
 
-    pub(super) fn settle_copy_placement(
-        &self,
-        bound: &state::Bound,
-    ) -> Result<Option<CopyPlacement>> {
-        let settled = match &bound.bases.copy_placement {
-            None => return Ok(None),
-            Some(CopyPlacement::Due) => {
-                self.placement(&bound.item_id)?
-                    .is_some_and(|edge| edge.version > 0)
-                    && self.copy_placement_asked(&bound.item_id)?.is_empty()
-            }
-            // The move can be queued with the mark not yet moved on to it.
-            Some(CopyPlacement::Taken) => match self.copy_placement_moved(bound)? {
-                Some(write) => {
-                    let moving = Some(CopyPlacement::Moving(write));
-                    self.mark_copy_placement(&bound.item_id, &bound.path, moving.clone())?;
-                    return Ok(moving);
-                }
-                None => !self.placed_elsewhere(bound)?,
-            },
-            Some(CopyPlacement::Moving(write)) => {
-                store::queued_write(&*self.core.conn()?, write)?.is_none()
-            }
-        };
-        if settled {
-            self.mark_copy_placement(&bound.item_id, &bound.path, None)?;
-            return Ok(None);
-        }
-        Ok(bound.bases.copy_placement.clone())
-    }
-
-    fn mark_copy_placement(
-        &self,
-        copy: &str,
-        path: &str,
-        marked: Option<CopyPlacement>,
-    ) -> Result<()> {
-        let conn = self.core.conn()?;
-        if let Some(mut bound) = state::bound_at(&conn, path)?
-            && bound.item_id == copy
-        {
-            bound.bases.copy_placement = marked;
-            state::bind(&conn, &bound)?;
-        }
-        Ok(())
-    }
-
-    // Answers as `withheld` only for an item with no placement here, which it never holds as an unsettled copy.
     pub(super) fn refused_placements(&self) -> Result<Withheld> {
         let Some(mut refused) = self.refused()? else {
             return Ok(Withheld::new());
@@ -495,16 +464,16 @@ impl Folder {
         &self,
         report: &mut DrainReport,
         watched: bool,
-    ) -> Result<(usize, HashSet<String>, bool)> {
+    ) -> Result<(usize, HashSet<String>)> {
         self.remember_refusals(report)?;
         if report.unavailable.is_some() || report.stopped.is_some() {
-            return Ok((0, HashSet::new(), false));
+            return Ok((0, HashSet::new()));
         }
-        let (gave_way, withdrawn, moved) = self.give_way(watched)?;
+        let (gave_way, withdrawn) = self.give_way(watched)?;
         report
             .verdicts
             .retain(|verdict| !withdrawn.contains(&verdict.id));
-        Ok((gave_way, withdrawn, moved))
+        Ok((gave_way, withdrawn))
     }
 
     pub(super) fn remember_refusals(&self, report: &DrainReport) -> Result<()> {
@@ -517,7 +486,7 @@ impl Folder {
             let Some(row) = row else {
                 continue;
             };
-            if gives_way(&row) || !self.places_by(&row)? {
+            if gives_way(&row) || !places_by(&*self.core.conn()?, &self.folder, &row)? {
                 continue;
             }
             if row.verdict == Some(Verdict::Refused)
@@ -540,7 +509,15 @@ impl Folder {
                         .filter(|from| *from != path),
                     None => None,
                 };
-                refused.push((item, Held { path, at, from }));
+                refused.push((
+                    item,
+                    Held {
+                        path,
+                        at,
+                        from,
+                        hold: Hold::Refused,
+                    },
+                ));
             }
         }
         if !refused.is_empty() {
@@ -549,11 +526,11 @@ impl Folder {
         Ok(())
     }
 
-    fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>, bool)> {
+    fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>)> {
         let queue = give_way_candidates(&*self.core.conn()?)?;
         let mut latest: Vec<QueuedWrite> = Vec::new();
         for row in queue {
-            if !gives_way(&row) || !self.places_by(&row)? {
+            if !gives_way(&row) || !places_by(&*self.core.conn()?, &self.folder, &row)? {
                 continue;
             }
             match latest.iter_mut().find(|held| held.edge_id == row.edge_id) {
@@ -568,28 +545,14 @@ impl Folder {
         unread.retain(|_, at| crate::clock::now().saturating_duration_since(*at) < GIVE_WAY_REREAD);
         let mut gave_way = 0;
         let mut withdrawn = HashSet::new();
-        let mut moved = false;
         for row in latest {
             if watched && unread.contains_key(&row.id) {
                 continue;
             }
-            let asked = self.copy_asked(&row)?;
-            let taking = match &asked {
-                Some(CopyAsked::Placed { copy, .. }) => Some(copy.as_str()),
-                _ => None,
-            };
-            match self.take_servers_placement(&row, taking) {
+            match self.take_servers_placement(&row) {
                 Ok(Some(left)) => {
                     gave_way += 1;
                     withdrawn.extend(left);
-                    if let Some(asked) = asked {
-                        if crate::fault::named("copy-placement-move-fails").is_some() {
-                            return Err(CoreError::Store(
-                                "injected failure to move a copy's placement".into(),
-                            ));
-                        }
-                        moved |= self.place_copy_at_its_file(asked)?;
-                    }
                 }
                 Ok(None) => {}
                 Err(error) if !goes_on(&error) => return Err(error),
@@ -603,115 +566,19 @@ impl Folder {
                 }
             }
         }
-        Ok((gave_way, withdrawn, moved))
+        Ok((gave_way, withdrawn))
     }
 
-    // Read before giving way withdraws the write and its payload.
-    fn copy_asked(&self, row: &QueuedWrite) -> Result<Option<CopyAsked>> {
-        let Some(copy) = row.item_id.clone() else {
-            return Ok(None);
-        };
-        let Some(bound) = state::bound_to_item(&*self.core.conn()?, &copy)? else {
-            return Ok(None);
-        };
-        if bound.bases.copy_of.is_none() || bound.held.is_some() {
-            return Ok(None);
-        }
-        Ok(match (&row.kind, &bound.bases.copy_placement) {
-            (WriteKind::CreateEdge, Some(CopyPlacement::Due)) => Some(CopyAsked::Placed {
-                copy,
-                path: bound.path,
-            }),
-            (WriteKind::UpdateEdge, Some(CopyPlacement::Moving(write)))
-                if *write == row.id
-                    && asked_path(&store::payload_of(&*self.core.conn()?, &row.id)?)
-                        .is_some_and(|asked| marfa_rules::names::same(&asked, &bound.path)) =>
-            {
-                Some(CopyAsked::Moved {
-                    copy,
-                    path: bound.path,
-                })
-            }
-            _ => None,
-        })
-    }
-
-    pub(super) fn move_taken_copy(&self, bound: &state::Bound) -> Result<bool> {
-        self.place_copy_at_its_file(CopyAsked::Placed {
-            copy: bound.item_id.clone(),
-            path: bound.path.clone(),
-        })
-    }
-
-    fn place_copy_at_its_file(&self, asked: CopyAsked) -> Result<bool> {
-        match asked {
-            // folder-files/unproven-copy-placed
-            CopyAsked::Placed { copy, path } => {
-                // Not `withheld`, which holds this copy at its file's path until the move is queued.
-                let moving = self.placing(&copy, &path, None, &self.refused_placements()?)?;
-                let moved = moving.is_some();
-                self.mark_copy_placement(&copy, &path, moving.map(CopyPlacement::Moving))?;
-                Ok(moved)
-            }
-            // folder-files/unproven-copy-placed-newer
-            CopyAsked::Moved { copy, path } => {
-                self.mark_copy_placement(&copy, &path, None)?;
-                let Some(current) = self.placement(&copy)? else {
-                    return Ok(false);
-                };
-                let from = path_of(&current).map(str::to_string);
-                if from
-                    .as_deref()
-                    .is_none_or(|from| marfa_rules::names::same(from, &path))
-                {
-                    return Ok(false);
-                }
-                self.remember_refused(vec![(
-                    copy,
-                    Held {
-                        path,
-                        at: Some((current.id, current.version)),
-                        from,
-                    },
-                )])?;
-                Ok(false)
-            }
-        }
-    }
-
-    fn places_by(&self, row: &QueuedWrite) -> Result<bool> {
-        if row.to_id.as_deref() != Some(self.folder.as_str()) {
-            return Ok(false);
-        }
-        let conn = self.core.conn()?;
-        let edge_type = match row.kind {
-            WriteKind::CreateEdge => {
-                serde_json::from_str::<Value>(&store::payload_of(&conn, &row.id)?)
-                    .ok()
-                    .and_then(|body| {
-                        body.get("edge_type")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
-            }
-            WriteKind::UpdateEdge => match row.edge_id.as_deref() {
-                Some(id) => store::edge_ends(&conn, id)?.map(|edge| edge.edge_type),
-                None => None,
-            },
-            _ => None,
-        };
-        Ok(edge_type.as_deref() == Some(PLACEMENT_EDGE))
-    }
-
-    fn take_servers_placement(
-        &self,
-        answered: &QueuedWrite,
-        taking: Option<&str>,
-    ) -> Result<Option<Vec<String>>> {
+    fn take_servers_placement(&self, answered: &QueuedWrite) -> Result<Option<Vec<String>>> {
         let (Some(source), Some(edge_id)) =
             (answered.item_id.as_deref(), answered.edge_id.as_deref())
         else {
             return Ok(None);
+        };
+        // Read before the transaction: reading the key can ask the server.
+        let mut refusals = match state::bound_to_item(&*self.core.conn()?, source)? {
+            Some(bound) if bound.bases.placement_due => Some(self.refusal_record()?),
+            _ => None,
         };
         let through = (answered.kind != WriteKind::CreateEdge).then_some(answered.id.as_str());
         let (context, known) = {
@@ -774,13 +641,8 @@ impl Folder {
             for read in &reads {
                 crate::drain::apply_read_back(&tx, read)?;
             }
-            // folder-files/unproven-copy-placed-stopped: marked in this transaction, so a stop before the move is queued still owes it.
-            if let Some(copy) = taking
-                && let Some(mut bound) = state::bound_to_item(&tx, copy)?
-                && bound.bases.copy_placement == Some(CopyPlacement::Due)
-            {
-                bound.bases.copy_placement = Some(CopyPlacement::Taken);
-                state::bind(&tx, &bound)?;
+            if let Some(record) = refusals.as_mut() {
+                self.refuse_due_copy(&tx, source, record)?;
             }
             tx.commit()?;
             Ok(Some(withdrawn))
@@ -800,19 +662,64 @@ impl Folder {
                 path: path.to_string(),
                 at: None,
                 from: None,
+                hold: Hold::Refused,
             },
         )])
     }
 
-    fn remember_refused(&self, placements: Vec<(String, Held)>) -> Result<()> {
-        let mut record = match self.refused()? {
+    fn refusal_record(&self) -> Result<Refused> {
+        Ok(match self.refused()? {
             Some(record) => record,
             None => Refused {
                 key: self.key_state().ok(),
                 settings: self.settings_version()?.unwrap_or(0),
                 placements: Withheld::new(),
             },
+        })
+    }
+
+    // folder-files/unproven-copy-placed-newer: in the give-way's transaction, so the file is never left to the server's placement.
+    fn refuse_due_copy(
+        &self,
+        tx: &rusqlite::Connection,
+        copy: &str,
+        record: &mut Refused,
+    ) -> Result<()> {
+        let Some(mut bound) = state::bound_to_item(tx, copy)? else {
+            return Ok(());
         };
+        if !bound.bases.placement_due {
+            return Ok(());
+        }
+        bound.bases.placement_due = false;
+        state::bind(tx, &bound)?;
+        let current = store::edges_from(tx, copy)?
+            .into_iter()
+            .filter(|edge| {
+                edge.edge_type == PLACEMENT_EDGE && edge.to_id == self.folder && edge.version > 0
+            })
+            .min_by_key(rank_of);
+        let Some(edge) = current else {
+            return Ok(());
+        };
+        let Some(from) = path_of(&edge).filter(|from| !marfa_rules::names::same(from, &bound.path))
+        else {
+            return Ok(());
+        };
+        record.placements.insert(
+            copy.to_string(),
+            Held {
+                path: bound.path,
+                at: Some((edge.id.clone(), edge.version)),
+                from: Some(from.to_string()),
+                hold: Hold::Refused,
+            },
+        );
+        store::meta_set(tx, META_REFUSED, &serde_json::to_string(record)?)
+    }
+
+    fn remember_refused(&self, placements: Vec<(String, Held)>) -> Result<()> {
+        let mut record = self.refusal_record()?;
         for (item, held) in placements {
             // A refused write that names no path, such as a form, keeps the refused move before it.
             if held.path.is_empty() && record.placements.contains_key(&item) {
@@ -835,6 +742,27 @@ fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> 
             BlockedReason::ConflictUnresolved.as_str(),
         ],
     )
+}
+
+fn places_by(conn: &rusqlite::Connection, folder: &str, row: &QueuedWrite) -> Result<bool> {
+    if row.to_id.as_deref() != Some(folder) {
+        return Ok(false);
+    }
+    let edge_type = match row.kind {
+        WriteKind::CreateEdge => serde_json::from_str::<Value>(&store::payload_of(conn, &row.id)?)
+            .ok()
+            .and_then(|body| {
+                body.get("edge_type")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            }),
+        WriteKind::UpdateEdge => match row.edge_id.as_deref() {
+            Some(id) => store::edge_ends(conn, id)?.map(|edge| edge.edge_type),
+            None => None,
+        },
+        _ => None,
+    };
+    Ok(edge_type.as_deref() == Some(PLACEMENT_EDGE))
 }
 
 fn gives_way(row: &QueuedWrite) -> bool {
@@ -1167,7 +1095,7 @@ mod tests {
         );
         let (_dir, folder) = moved_and_refused_as_stale(server.url());
         std::thread::scope(|scope| {
-            let giving_way = scope.spawn(|| folder.take_servers_placement(&blocked(&folder), None));
+            let giving_way = scope.spawn(|| folder.take_servers_placement(&blocked(&folder)));
             server.wait_for(listing, 1, Duration::from_secs(10));
             {
                 let mut conn = folder.core.conn().unwrap();
@@ -1230,7 +1158,7 @@ mod tests {
             store::put_server_edge(&folder.core.conn().unwrap(), &other(1)).unwrap();
             std::thread::scope(|scope| {
                 let giving_way =
-                    scope.spawn(|| folder.take_servers_placement(&blocked(&folder), None));
+                    scope.spawn(|| folder.take_servers_placement(&blocked(&folder)));
                 server.wait_for("/edges/other", 1, Duration::from_secs(10));
                 if moved_meanwhile {
                     store::put_server_edge(&folder.core.conn().unwrap(), &other(2)).unwrap();
@@ -1665,137 +1593,5 @@ mod tests {
         assert!(!places(&key(json!({ "*": "write", "in-folder": "read" }))));
         assert!(!places(&key(json!({ "references": "write" }))));
         assert!(!places(&json!({})));
-    }
-
-    fn bound_as_copy(folder: &Folder, marked: Option<CopyPlacement>) {
-        let conn = folder.core.conn().unwrap();
-        let mut bound = state::bound_at(&conn, "Note.md").unwrap().unwrap();
-        bound.bases.copy_of = Some("01a00000-0000-7000-8000-00000000c0f3".into());
-        bound.bases.copy_placement = marked;
-        state::bind(&conn, &bound).unwrap();
-    }
-
-    #[test]
-    fn only_a_copys_first_placement_request_and_the_move_it_queued_are_taken_as_the_copys() {
-        let (_dir, folder) = super::super::test_support::settled_notes(&["Note.md"]);
-        let copy = super::super::test_support::id_at(&folder, "Note.md");
-        let asked = |row: &QueuedWrite| match folder.copy_asked(row).unwrap() {
-            Some(CopyAsked::Placed { path, .. }) => format!("placed {path}"),
-            Some(CopyAsked::Moved { path, .. }) => format!("moved {path}"),
-            None => "ordinary".into(),
-        };
-        let create = store::read_writes(
-            &folder.core.conn().unwrap(),
-            "WHERE kind = ?1",
-            [WriteKind::CreateEdge.as_str()],
-        )
-        .unwrap()
-        .pop()
-        .unwrap();
-        bound_as_copy(&folder, Some(CopyPlacement::Due));
-        assert_eq!(asked(&create), "placed Note.md");
-        bound_as_copy(&folder, None);
-        assert_eq!(
-            asked(&create),
-            "ordinary",
-            "a later request to place a settled copy"
-        );
-
-        {
-            let conn = folder.core.conn().unwrap();
-            conn.execute("DELETE FROM queue", []).unwrap();
-            conn.execute("DELETE FROM edges WHERE edge_type = ?1", [PLACEMENT_EDGE])
-                .unwrap();
-            let mut placed =
-                store::testing::wire_edge("e-copy-placed", &copy, &folder.folder, PLACEMENT_EDGE);
-            placed
-                .properties
-                .insert(PATH_PROPERTY.into(), "Elsewhere.md".into());
-            store::upsert_edge(&conn, &placed).unwrap();
-        }
-        let moved = folder
-            .placing(&copy, "Note.md", None, &Withheld::new())
-            .unwrap()
-            .unwrap();
-        let moved = store::queued_write(&folder.core.conn().unwrap(), &moved)
-            .unwrap()
-            .unwrap();
-        assert_eq!(moved.kind, WriteKind::UpdateEdge);
-        bound_as_copy(&folder, Some(CopyPlacement::Moving(moved.id.clone())));
-        assert_eq!(asked(&moved), "moved Note.md");
-        bound_as_copy(&folder, Some(CopyPlacement::Moving("another".into())));
-        assert_eq!(
-            asked(&moved),
-            "ordinary",
-            "a move the copy's request did not queue"
-        );
-        bound_as_copy(&folder, None);
-        assert_eq!(
-            asked(&moved),
-            "ordinary",
-            "a person's move of a settled copy"
-        );
-    }
-
-    #[test]
-    fn a_copy_that_took_the_servers_placement_is_held_and_owes_its_move_until_the_move_is_queued() {
-        let (_dir, folder) = super::super::test_support::settled_notes(&["Note.md"]);
-        let copy = super::super::test_support::id_at(&folder, "Note.md");
-        let place_at = |path: &str| {
-            let conn = folder.core.conn().unwrap();
-            conn.execute("DELETE FROM queue", []).unwrap();
-            conn.execute("DELETE FROM edges WHERE edge_type = ?1", [PLACEMENT_EDGE])
-                .unwrap();
-            let mut placed =
-                store::testing::wire_edge("e-copy-placed", &copy, &folder.folder, PLACEMENT_EDGE);
-            placed.properties.insert(PATH_PROPERTY.into(), path.into());
-            store::upsert_edge(&conn, &placed).unwrap();
-        };
-        let bound = || {
-            state::bound_at(&folder.core.conn().unwrap(), "Note.md")
-                .unwrap()
-                .unwrap()
-        };
-        let held_at = || {
-            folder
-                .withheld()
-                .unwrap()
-                .get(&copy)
-                .map(|held| held.path.clone())
-        };
-        place_at("Elsewhere.md");
-
-        // The witness: a copy still marked due with nothing asked is neither held nor kept unsettled.
-        bound_as_copy(&folder, Some(CopyPlacement::Due));
-        assert_eq!(held_at(), None);
-        assert_eq!(folder.settle_copy_placement(&bound()).unwrap(), None);
-
-        bound_as_copy(&folder, Some(CopyPlacement::Taken));
-        assert_eq!(held_at().as_deref(), Some("Note.md"));
-        assert_eq!(
-            folder.settle_copy_placement(&bound()).unwrap(),
-            Some(CopyPlacement::Taken),
-            "settled on the placement taken from the original"
-        );
-
-        let moved = folder
-            .placing(&copy, "Note.md", None, &Withheld::new())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            folder.settle_copy_placement(&bound()).unwrap(),
-            Some(CopyPlacement::Moving(moved.clone())),
-            "a move queued before the mark moved on to it"
-        );
-        assert_eq!(
-            bound().bases.copy_placement,
-            Some(CopyPlacement::Moving(moved))
-        );
-
-        place_at("Note.md");
-        bound_as_copy(&folder, Some(CopyPlacement::Taken));
-        assert_eq!(held_at(), None);
-        assert_eq!(folder.settle_copy_placement(&bound()).unwrap(), None);
-        assert_eq!(bound().bases.copy_placement, None);
     }
 }

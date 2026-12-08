@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-use super::bases::{Bases, CopyPlacement, Generation, Since};
+use super::bases::{Bases, Generation, Since};
 use super::elsewhere::MovedCopy;
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
@@ -22,7 +22,7 @@ pub const SAME_AS_COPY: &str =
 // folder-files/unproven-copy-moved
 fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
     let mut bases = moved.record.bases.clone();
-    bases.copy_placement = Some(CopyPlacement::Due);
+    bases.placement_due = true;
     for sent in bases.sent_writes() {
         bases.remove_sent(&sent);
     }
@@ -664,7 +664,7 @@ impl Folder {
             queued |= self.place(&item.id, &file.key, &self.refused_placements()?)?;
         }
         let mut bases = Bases::fresh();
-        bases.copy_placement = copy_of.as_ref().map(|_| CopyPlacement::Due);
+        bases.placement_due = copy_of.is_some();
         bases.copy_of = copy_of;
         bases.executable = blob.as_ref().and(file.executable);
         bases.add_written(
@@ -863,7 +863,7 @@ impl Folder {
                 None => {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());
-                    bases.copy_placement = Some(CopyPlacement::Due);
+                    bases.placement_due = true;
                     bases.edges_due = !bytes_item;
                     bases.add_sent(
                         Generation {
@@ -1027,13 +1027,9 @@ impl Folder {
                 )?;
                 continue;
             }
-            if self.settle_copy_placement(&bound)? == Some(CopyPlacement::Taken)
-                && bound.held.is_none()
-            {
-                placed |= self.move_taken_copy(&bound)?;
-                continue;
-            }
-            if bound.held.is_some()
+            // folder-files/unproven-copy-placed: placed by `place_landed_copies` once it lands.
+            if bound.bases.placement_due
+                || bound.held.is_some()
                 || !crate::store::item_held(&*self.core.conn()?, &bound.item_id)?
                 || self.placement(&bound.item_id)?.is_some()
             {

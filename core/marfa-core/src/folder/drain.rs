@@ -274,7 +274,7 @@ impl Folder {
                 false => Ok(()),
             })
             // Before the pull writes a copy that just landed over its file.
-            .and_then(|()| match self.add_copy_edges()? {
+            .and_then(|()| match self.add_copy_edges()? | self.place_landed_copies()? {
                 true => self.drain_remaking(&one, &mut report),
                 false => Ok(()),
             })
@@ -297,24 +297,13 @@ impl Folder {
         }
         let settled = (|| {
             self.make_edges_gone_before_their_move()?;
-            let (mut gave_way, mut withdrawn, moved) =
-                self.settle_placements(&mut report, watched)?;
-            // Sent before the pull, which would write the copy at the placement it took from its original.
-            if moved {
-                if let Err(error) = self.drain_remaking(&one, &mut report) {
-                    self.remember_refusals(&report)?;
-                    self.settle_generations()?;
-                    self.hold_refused()?;
-                    return Err(error);
-                }
-                let (more, left, _) = self.settle_placements(&mut report, watched)?;
-                gave_way += more;
-                withdrawn.extend(left);
-            }
+            let gave_way = self.settle_placements(&mut report, watched)?;
+            // After the refusals and give-ways that settle a copy's placement, before the pull.
+            self.place_landed_copies()?;
             self.keep_wait(&report)?;
             self.settle_generations()?;
             self.hold_refused()?;
-            Ok((gave_way, withdrawn))
+            Ok(gave_way)
         })();
         let drained = |report, (gave_way, withdrawn)| Drained {
             report,
