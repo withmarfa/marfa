@@ -98,7 +98,6 @@ impl Walked {
             .any(|dir| matches!(dir.flag, "gone" | "unreadable"))
     }
 
-    /// Only a walk that read every directory can say a file is nowhere in the folder.
     pub(super) fn met(&self) -> Option<Met> {
         if self.incomplete() {
             return None;
@@ -106,29 +105,32 @@ impl Walked {
         let unchanged = self
             .unchanged
             .values()
-            .map(|file| file.identity.as_deref().and_then(identity::unplaced_of))
+            .map(|file| file.identity.clone())
             .collect::<Option<Vec<_>>>()?;
         let opened = self
             .opened
             .values()
-            .filter_map(|captured| identity::of(&captured.metadata.borrow()));
-        Some(Met(opened
-            .chain(self.unread.values().copied())
-            .map(|found| found.unplaced())
-            .chain(unchanged)
+            .filter_map(|captured| identity::of(&captured.metadata.borrow()))
+            .map(|found| found.key());
+        // As `identity::resolve` does for the claim, a key two files share names neither.
+        let mut seen: HashMap<String, bool> = HashMap::new();
+        for key in opened.chain(unchanged) {
+            seen.entry(key)
+                .and_modify(|once| *once = false)
+                .or_insert(true);
+        }
+        Some(Met(seen
+            .into_iter()
+            .filter_map(|(key, once)| once.then_some(key))
             .collect()))
     }
 }
 
-pub(super) struct Met(std::collections::HashSet<(u64, u128)>);
+pub(super) struct Met(std::collections::HashSet<String>);
 
 impl Met {
-    /// Without a birth time, any file with the inode counts.
-    pub(super) fn holds(&self, inode: u64, born: Option<u128>) -> bool {
-        match born.filter(|born| *born > 0) {
-            Some(born) => self.0.contains(&(inode, born)),
-            None => self.0.iter().any(|(met, _)| *met == inode),
-        }
+    pub(super) fn holds(&self, key: &str) -> bool {
+        self.0.contains(key)
     }
 }
 

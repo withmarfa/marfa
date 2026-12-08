@@ -31,20 +31,7 @@ mod rule {
         pub fn key(&self) -> String {
             format!("{}:{}:{}", self.device, self.inode, self.born_at)
         }
-
-        /// Without the device, which a remount can change.
-        pub fn unplaced(&self) -> (u64, u128) {
-            (self.inode, self.born_at)
-        }
     }
-}
-
-/// The inode and birth time a key from `Identity::key` names.
-pub fn unplaced_of(key: &str) -> Option<(u64, u128)> {
-    let mut parts = key.split(':').skip(1);
-    let inode = parts.next()?.parse().ok()?;
-    let born = parts.next()?.parse().ok()?;
-    parts.next().is_none().then_some((inode, born))
 }
 
 pub use rule::Identity;

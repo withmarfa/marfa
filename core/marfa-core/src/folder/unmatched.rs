@@ -996,4 +996,88 @@ mod tests {
         assert!(state::taken(&conn).unwrap().is_empty());
         assert!(state::bound_at(&conn, "new.md").unwrap().is_none());
     }
+
+    #[cfg(debug_assertions)]
+    fn settled_without_a_delete(folder: &Folder, id: &str, path: &str) {
+        assert!(deletes_queued(folder).is_empty());
+        let item = folder.core.get(id).unwrap().unwrap();
+        assert_eq!(item.state, crate::model::ItemState::Archived);
+        let conn = folder.core.conn().unwrap();
+        assert!(
+            state::taken(&conn).unwrap().is_empty(),
+            "the removal never settles"
+        );
+        drop(conn);
+        assert!(!held_in_status(folder, path));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_removal_stopped_before_the_move_aside_settles_once_its_file_moved_and_was_hard_linked() {
+        let (dir, folder, id) = removable();
+        let root = dir.path().to_path_buf();
+        let folder = stopped_at(folder, &root, "new.md", "crash-before-take-away");
+        if !births_kept(&root, "new.md") {
+            return held_until_removed(&folder, &root, "new.md");
+        }
+        std::fs::rename(root.join("new.md"), root.join("moved.md")).unwrap();
+        std::fs::hard_link(root.join("moved.md"), root.join("linked.md")).unwrap();
+
+        folder.scan().unwrap();
+        folder.scan().unwrap();
+
+        settled_without_a_delete(&folder, &id, "new.md");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_removal_stopped_before_the_move_aside_settles_once_its_file_moved_after_a_remount() {
+        let (dir, folder, id) = removable();
+        let root = dir.path().to_path_buf();
+        let folder = stopped_at(folder, &root, "new.md", "crash-before-take-away");
+        if !births_kept(&root, "new.md") {
+            return held_until_removed(&folder, &root, "new.md");
+        }
+        let conn = folder.core.conn().unwrap();
+        let mut bound = state::bound_at(&conn, "new.md").unwrap().unwrap();
+        let key = bound.identity.clone().unwrap();
+        let (device, rest) = key.split_once(':').unwrap();
+        let device: u64 = device.parse().unwrap();
+        bound.identity = Some(format!("{}:{rest}", device + 1));
+        state::bind(&conn, &bound).unwrap();
+        let (path, record) = state::taken(&conn).unwrap().pop().unwrap();
+        let mut record = record.unwrap();
+        assert_eq!(record.at.0, device);
+        record.at.0 = device + 1;
+        state::set_taken(&conn, &path, &record).unwrap();
+        drop(conn);
+        std::fs::rename(root.join("new.md"), root.join("moved.md")).unwrap();
+
+        folder.scan().unwrap();
+        folder.scan().unwrap();
+
+        settled_without_a_delete(&folder, &id, "new.md");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_removal_stopped_after_the_withdraw_keeps_its_binding_through_a_send_only_scan() {
+        let (dir, folder, id) = removable();
+        let root = dir.path().to_path_buf();
+        let folder = stopped_at(folder, &root, "new.md", "crash-after-withdraw");
+
+        folder.scan_keeping_files().unwrap();
+        let conn = folder.core.conn().unwrap();
+        let bound = state::bound_at(&conn, "new.md").unwrap();
+        assert_eq!(bound.map(|bound| bound.item_id), Some(id.clone()));
+        drop(conn);
+        folder.scan().unwrap();
+        folder.scan().unwrap();
+
+        assert!(updates_and_deletes(&folder).is_empty());
+        let conn = folder.core.conn().unwrap();
+        assert!(state::taken(&conn).unwrap().is_empty());
+        let bound = state::bound_at(&conn, "new.md").unwrap();
+        assert_eq!(bound.is_some(), root.join("new.md").exists());
+    }
 }

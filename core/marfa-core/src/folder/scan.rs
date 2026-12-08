@@ -574,6 +574,7 @@ impl Folder {
         for left in state_left {
             let _ = self.state_dir.unlink(&left);
         }
+        // Before the files are read, so nothing the scan sends was read before a stopped removal settled.
         let removing = self.settle_taken(|| walked.met().filter(|_| scoped.is_none()))?;
         report.flagged.extend(self.kept_report(&walked.kept)?);
         report.directories = walked.directories.clone();
