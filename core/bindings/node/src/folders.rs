@@ -346,6 +346,7 @@ pub enum KeptWriters {
 }
 /// A file a pull set aside under a `.marfa-kept-` name because a program might still write to it.
 /// `until` is the UTC discard date of an unchanged file, as `YYYY-MM-DD`, where Marfa cannot tell whether a program writes.
+/// `stoppedDiscard` marks a file a stopped discard left, which `discardKept` does not delete: listed until Marfa proves it gone or `forgetKept` clears its record.
 #[napi(object)]
 pub struct KeptFile {
     pub path: String,
@@ -353,6 +354,7 @@ pub struct KeptFile {
     pub writers: KeptWriters,
     pub until: Option<String>,
     pub reason: String,
+    pub stopped_discard: bool,
 }
 /// What `discardKept` did: the kept files deleted, the paths a written kept file went back to or was kept beside, and the records that remain.
 #[napi(object)]
@@ -1076,6 +1078,7 @@ fn kept_file(file: marfa_core::KeptFile) -> marfa_core::Result<KeptFile> {
         from: file.from,
         until: file.until,
         reason: file.reason,
+        stopped_discard: file.stopped_discard,
     })
 }
 

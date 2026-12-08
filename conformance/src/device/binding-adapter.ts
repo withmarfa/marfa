@@ -1035,6 +1035,7 @@ export interface BindingKeptFile {
   writers: "open" | "unknown" | "not_looked";
   until?: string;
   reason: string;
+  stoppedDiscard: boolean;
 }
 
 export class BindingFolder {

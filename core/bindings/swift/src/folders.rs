@@ -1235,6 +1235,8 @@ pub struct KeptFile {
     /// The UTC discard date for an unchanged file, when set, as `YYYY-MM-DD`.
     pub until: Option<String>,
     pub reason: String,
+    /// A file a stopped discard left, which `discard_kept` does not delete: listed until Marfa proves it gone or `forget_kept` clears its record.
+    pub stopped_discard: bool,
 }
 
 /// What `discard_kept` did.
@@ -1359,6 +1361,7 @@ fn kept_file(file: marfa_core::KeptFile) -> Result<KeptFile, MarfaError> {
         from: file.from,
         until: file.until,
         reason: file.reason,
+        stopped_discard: file.stopped_discard,
     })
 }
 
@@ -2250,6 +2253,7 @@ mod tests {
                 writers,
                 until: until.map(str::to_string),
                 reason: "set aside".into(),
+                stopped_discard: true,
             })
         };
         assert_eq!(
@@ -2260,6 +2264,7 @@ mod tests {
                 writers: KeptWriters::Unknown,
                 until: Some("2026-12-02".into()),
                 reason: "set aside".into(),
+                stopped_discard: true,
             }
         );
         assert_eq!(crossed("open", None).unwrap().writers, KeptWriters::Open);

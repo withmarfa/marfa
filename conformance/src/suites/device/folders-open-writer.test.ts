@@ -791,6 +791,7 @@ describe("a file a program holds open for writing", () => {
         from: "Note.md",
         writers: "unknown",
         until: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        stopped_discard: false,
       }),
     ]);
     const status = await harness.folder.status();
@@ -1015,6 +1016,12 @@ describe("a file a program holds open for writing", () => {
           /directory Marfa set it aside in is no longer at its path.*`marfa folders kept <DIR> --forget <PATH>`/,
         ),
       });
+      const kept = await harness.folder.kept();
+      expect(
+        kept.ok &&
+          kept.value.kept.find((file) => file.path === left)?.stopped_discard,
+        JSON.stringify(kept),
+      ).toBe(true);
       const moved = join(harness.dir, "Elsewhere", left.replace("Notes/", ""));
       expect(await forgotten(harness, [left])).toEqual({
         forgotten: [left],
@@ -1200,6 +1207,7 @@ describe("a file a program holds open for writing", () => {
             from: "Note.md",
             writers: "unknown",
             until: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+            stoppedDiscard: false,
           }),
         ]);
 
