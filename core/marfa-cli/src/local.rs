@@ -183,17 +183,14 @@ impl Transport for LocalTransport {
 mod tests {
     use super::*;
     use crate::remote::{Remote, request::Request};
+    use crate::scratch::Scratch;
     use marfa_acl::testing::{Grant, let_another_account};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
     #[test]
     fn local_transport_reaches_the_socket_without_authorization() {
-        let scratch = tempfile::Builder::new()
-            .prefix("marfa-local-")
-            .tempdir()
-            .unwrap();
-        let root = scratch.path().canonicalize().unwrap();
+        let root = crate::scratch::canonical("marfa-local-");
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -220,12 +217,8 @@ mod tests {
     fn serve_once(
         label: &str,
         answer: impl FnOnce(&str) -> (&'static str, &'static str, &'static str) + Send + 'static,
-    ) -> (tempfile::TempDir, PathBuf, std::thread::JoinHandle<()>) {
-        let scratch = tempfile::Builder::new()
-            .prefix(&format!("marfa-local-{label}-"))
-            .tempdir()
-            .unwrap();
-        let root = scratch.path().canonicalize().unwrap();
+    ) -> (Scratch, PathBuf, std::thread::JoinHandle<()>) {
+        let root = crate::scratch::canonical(&format!("marfa-local-{label}-"));
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -293,7 +286,7 @@ mod tests {
             let (status, content_type, body) = answer(&head);
             write!(socket,"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nX-Marfa-Contract: {}\r\nConnection: close\r\n\r\n{body}",body.len(),marfa_core::contract::CONTRACT_VERSION).unwrap();
         });
-        (scratch, path, serving)
+        (root, path, serving)
     }
 
     #[test]
@@ -567,17 +560,13 @@ mod tests {
         assert!(Remote::local(Path::new("/no-such-marfa-control/control.sock")).is_err());
     }
 
-    fn socket_folder(label: &str) -> (tempfile::TempDir, PathBuf, UnixListener) {
-        let scratch = tempfile::Builder::new()
-            .prefix(&format!("marfa-verify-{label}-"))
-            .tempdir()
-            .unwrap();
-        let root = scratch.path().canonicalize().unwrap();
+    fn socket_folder(label: &str) -> (Scratch, PathBuf, UnixListener) {
+        let root = crate::scratch::canonical(&format!("marfa-verify-{label}-"));
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        (scratch, path, listener)
+        (root, path, listener)
     }
 
     #[test]
@@ -589,7 +578,7 @@ mod tests {
     #[test]
     fn a_socket_folder_with_an_acl_for_another_account_is_refused() {
         let (root, path, _listener) = socket_folder("acl");
-        if !let_another_account(root.path(), Grant::Read) {
+        if !let_another_account(&root, Grant::Read) {
             crate::errln!("skipped: this file system keeps no ACLs");
             return;
         }
@@ -601,14 +590,14 @@ mod tests {
     fn a_folder_above_the_socket_folder_is_refused_only_for_an_acl_that_writes() {
         // macOS binds a socket path of at most 103 bytes, and its temporary folder is long.
         let (root, _, _listener) = socket_folder("up");
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
         for (name, grant, refused) in [
             ("r", Grant::Read, false),
             ("ir", Grant::InheritRead, false),
             ("w", Grant::Write, true),
             ("iw", Grant::InheritWrite, true),
         ] {
-            let above = root.path().join(name);
+            let above = root.join(name);
             let folder = above.join("c");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o755)).unwrap();
