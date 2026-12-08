@@ -451,7 +451,7 @@ pub fn unanswered_keyed_create(conn: &Connection, item: &Item) -> Result<bool, C
         }))
 }
 
-pub(crate) fn row_writes_wait(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+pub(super) fn row_writes_wait(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(waiting_writes_for_item(conn, id)?
         .iter()
         .any(|row| row.kind.subject() == Some(Subject::Item)))

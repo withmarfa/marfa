@@ -981,10 +981,8 @@ impl Folder {
             return Ok(false);
         }
         let conn = self.core.conn()?;
-        // Over a waiting write with no server row kept beneath it, the copy's row carries the write, not the server's content.
-        if crate::store::row_writes_wait(&conn, &item.id)?
-            && crate::store::beneath_item(&conn, &item.id)?.is_none()
-        {
+        // Under an untaken create the copy's row is the create, never server content.
+        if !crate::store::untaken_creates_for_item(&conn, &item.id)?.is_empty() {
             return Ok(false);
         }
         let held = super::bases::print_at(&conn, &item.id, item.version)?;
