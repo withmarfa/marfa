@@ -12254,9 +12254,10 @@ export interface components {
         };
         /** @description What to transfer: an import or an export. */
         TransferRequest: {
-            import?: components["schemas"]["TransferImport"] & unknown;
-            export?: components["schemas"]["TransferExport"] & unknown;
-        } & (unknown | unknown);
+            import: components["schemas"]["TransferImport"] & unknown;
+        } | {
+            export: components["schemas"]["TransferExport"] & unknown;
+        };
         /**
          * @description The records to write as a file and the format to write them in. Name one selection: `type` with an optional `filter`, `view` with an optional `type`, or `item` with `table`.
          * @example {
