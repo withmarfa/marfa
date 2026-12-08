@@ -37,6 +37,8 @@ pub struct Script {
     pub stop_at_read: Option<usize>,
     /// Each cancel is answered `500`.
     pub refuse_cancel: bool,
+    /// Each confirm is refused `400`.
+    pub refuse_confirm: bool,
 }
 
 impl Default for Script {
@@ -56,6 +58,7 @@ impl Default for Script {
             limit_read: None,
             stop_at_read: None,
             refuse_cancel: false,
+            refuse_confirm: false,
         }
     }
 }
@@ -390,10 +393,15 @@ impl State {
                     return None;
                 }
                 if self.script.stop_at_read == Some(self.reads) {
-                    crate::interrupt::stop().store(true, std::sync::atomic::Ordering::Release);
+                    crate::interrupt::raise_for_test();
                 }
                 self.read();
                 Some((200, self.transfer()))
+            }
+            ("POST", held)
+                if held == format!("{transfer}/confirm") && self.script.refuse_confirm =>
+            {
+                Some((400, refusal("invalid", "Refused.")))
             }
             ("POST", held) if held == format!("{transfer}/confirm") => {
                 if self.phase != "previewed" {

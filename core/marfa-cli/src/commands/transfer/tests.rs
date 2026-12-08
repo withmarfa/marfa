@@ -1148,6 +1148,37 @@ mod driving {
     }
 
     #[test]
+    fn a_confirm_that_fails_cancels_and_names_the_transfer_when_the_cancel_fails_too() {
+        let name = "a_confirm_that_fails_cancels_and_names_the_transfer_when_the_cancel_fails_too";
+        let said = apart(name, || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                refuse_confirm: true,
+                refuse_cancel: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(fake.said("POST", "/cancel"), 1);
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_confirm_that_fails_cancels_the_transfer() {
+        let dir = folder();
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            refuse_confirm: true,
+            ..Script::default()
+        });
+        assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+        assert_eq!(fake.said("POST", "/cancel"), 1);
+    }
+
+    #[test]
     fn a_ctrl_c_whose_cancel_fails_while_the_file_is_read_still_names_the_transfer() {
         let name = "a_ctrl_c_whose_cancel_fails_while_the_file_is_read_still_names_the_transfer";
         let said = apart(name, || {
@@ -1159,6 +1190,7 @@ mod driving {
                 ..Script::default()
             });
             assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(crate::interrupt::status(1), crate::interrupt::INTERRUPTED);
         });
         if let Some(said) = said {
             assert!(said.contains(&goes_on()), "{said}");
@@ -1178,6 +1210,7 @@ mod driving {
                 ..Script::default()
             });
             assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(crate::interrupt::status(1), crate::interrupt::INTERRUPTED);
             assert_eq!(fake.said("POST", "/confirm"), 1);
         });
         if let Some(said) = said {
@@ -1196,6 +1229,7 @@ mod driving {
                 ..Script::default()
             });
             assert!(run(&fake, &["rows", "export", "it", "wines"]).is_err());
+            assert_eq!(crate::interrupt::status(1), crate::interrupt::INTERRUPTED);
         });
         if let Some(said) = said {
             assert!(said.contains(&goes_on()), "{said}");

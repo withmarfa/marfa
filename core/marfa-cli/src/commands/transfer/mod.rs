@@ -639,7 +639,8 @@ fn import(
     }
 
     if let Err(error) = poll::confirm(remote, &id) {
-        poll::leave(remote, &id);
+        // The confirm may have reached the server, so a cancel that fails leaves the id named.
+        let _ = poll::cancel_or_name(remote, &id, "import");
         return Err(error);
     }
     let mut progress = Progress::new(out);

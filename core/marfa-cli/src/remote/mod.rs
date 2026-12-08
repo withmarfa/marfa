@@ -899,6 +899,8 @@ pub struct Watched {
     idle: Duration,
     held: Vec<u8>,
     at: usize,
+    /// Set once the reading thread's end-of-stream marker arrived: a closed channel without it is a stream that was cut.
+    ended: bool,
 }
 
 impl Watched {
@@ -926,6 +928,7 @@ impl Watched {
             idle,
             held: Vec::new(),
             at: 0,
+            ended: false,
         }
     }
 }
@@ -954,14 +957,26 @@ impl Watched {
                     self.held = chunk?;
                     self.at = 0;
                     if self.held.is_empty() {
+                        self.ended = true;
                         return Ok(Some(0));
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(Some(0)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return self.closed().map(Some),
             }
         }
         Ok(Some(self.take(into)))
+    }
+
+    fn closed(&self) -> std::io::Result<usize> {
+        if self.ended {
+            Ok(0)
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the stream ended before its end",
+            ))
+        }
     }
 
     fn take(&mut self, into: &mut [u8]) -> usize {
@@ -983,9 +998,10 @@ impl Read for Watched {
                 Ok(chunk) => {
                     self.held = chunk?;
                     self.at = 0;
+                    self.ended = self.held.is_empty();
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => return Err(silent()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return self.closed(),
             }
         }
         Ok(self.take(into))
@@ -1089,6 +1105,51 @@ pub fn join_pages(
 mod tests {
     use super::*;
     use crate::door::{Answer, Door, another_contract};
+
+    struct Scripted(Vec<std::io::Result<Vec<u8>>>);
+
+    impl Read for Scripted {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                panic!("the stream's reader died");
+            }
+            let bytes = self.0.remove(0)?;
+            into[..bytes.len()].copy_from_slice(&bytes);
+            Ok(bytes.len())
+        }
+    }
+
+    fn drain(watched: &mut Watched) -> std::io::Result<Vec<u8>> {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut got = Vec::new();
+        let mut buffer = [0u8; 16];
+        loop {
+            match watched.read_watching(&mut buffer, &stop)? {
+                Some(0) | None => return Ok(got),
+                Some(n) => got.extend_from_slice(&buffer[..n]),
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_whose_reader_ends_without_the_end_marker_is_an_error_not_a_whole_file() {
+        let source = Scripted(vec![Ok(b"half".to_vec())]);
+        let mut watched = Watched::new(Box::new(source), Duration::from_secs(5));
+        assert!(drain(&mut watched).is_err());
+        let source = Scripted(vec![Ok(b"all".to_vec()), Ok(Vec::new())]);
+        let mut watched = Watched::new(Box::new(source), Duration::from_secs(5));
+        assert_eq!(drain(&mut watched).unwrap(), b"all");
+    }
+
+    #[test]
+    fn a_stream_that_failed_stays_failed_when_it_is_read_again() {
+        let error = std::io::Error::from(std::io::ErrorKind::Interrupted);
+        let source = Scripted(vec![Ok(b"half".to_vec()), Err(error)]);
+        let mut watched = Watched::new(Box::new(source), Duration::from_secs(5));
+        let first = drain(&mut watched).unwrap_err();
+        assert_eq!(first.kind(), std::io::ErrorKind::Interrupted);
+        assert!(drain(&mut watched).is_err());
+    }
 
     fn remote_at(door: &Door, key: Option<&str>) -> Remote {
         match key {

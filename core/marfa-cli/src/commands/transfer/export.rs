@@ -311,7 +311,6 @@ fn download(remote: &Remote, id: &str, sink: &mut Sink) -> Result<bool, CliError
             Ok(None) => return Ok(false),
             Ok(Some(0)) => return Ok(true),
             Ok(Some(read)) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => {
                 return Err(CliError::Invalid(format!(
                     "the export's file stopped arriving ({error}); nothing was written, and marfa transfers file {} fetches it again",

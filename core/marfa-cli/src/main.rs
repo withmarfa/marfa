@@ -449,7 +449,7 @@ fn main() -> ExitCode {
         Err(CliError::ClosedOutput) => 0,
         Err(error) => {
             print_refusal(error, json, Some(&aim));
-            error.exit() as u8
+            interrupt::status(error.exit() as u8)
         }
     };
     telemetry.finish(

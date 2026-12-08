@@ -283,7 +283,10 @@ pub fn stop(remote: &Remote, id: &str, kind: &str) -> Result<Value, CliError> {
     );
     cancel(remote, id)
         .and_then(|()| until_ended(remote, id))
-        .inspect_err(|_| goes_on(kind, id))
+        .inspect_err(|_| {
+            goes_on(kind, id);
+            crate::interrupt::ended_by_interrupt();
+        })
 }
 
 /// Cancels a transfer the command leaves early, when the server can still be reached: a preview left open holds the server's runner until it expires.
