@@ -294,9 +294,9 @@ While a device holds a file under `folder-files/unproven-held`, when a program s
 
 If the copy holds the item at the version the folder last knew the file as with a different fingerprint, or holds the item at a lower version, then a device MUST hold the file under `folder-files/unproven-held` rather than write the item over it.
 
-**Reason:** the server was put back to an earlier point, so the file may hold the only copy of content the server lost; judging it keeps that content as a conflicted copy where no snapshot the restored server holds matches it.
+**Reason:** the server was put back to an earlier point, so the file may hold the only copy of content the server lost; judging it keeps that content as a conflicted copy where no snapshot the restored server holds matches it. A write to the item that waits, from the file or from elsewhere, makes no exception, since the restored server, not the write, says what the item holds; the write is still sent once the server answers, as any waiting write is.
 
-**Tests:** `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`, `device/folders-unproven-restores.test.ts › keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number`.
+**Tests:** `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`, `› holds a file whose server is put back %s while %s waits, keeps its text on disk, and sends the waiting write once the server answers`, `› keeps the text of a file whose own edit waits when its server is put back %s, as one copy, and leaves the edit blocked`, `device/folders-unproven-restores.test.ts › keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number`.
 
 ### `folder-files/unproven-same-adopted`
 

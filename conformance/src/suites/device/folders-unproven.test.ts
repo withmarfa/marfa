@@ -361,7 +361,11 @@ describe("a file whose base is unproven", () => {
     ["to a lower version", "nothing", 2],
     ["to a lower version", "a tag add from outside the file", 2],
     ["to the same version with other content", "nothing", 3],
-    ["to the same version with other content", "a tag add from outside the file", 3],
+    [
+      "to the same version with other content",
+      "a tag add from outside the file",
+      3,
+    ],
   ] as const)(
     "holds a file whose server is put back %s while %s waits, keeps its text on disk, and sends the waiting write once the server answers",
     async (_kind, waits, restoredVersion) => {
@@ -394,9 +398,9 @@ describe("a file whose base is unproven", () => {
       expect((await harness.folder.pull()).ok).toBe(true);
       expect(read(harness, "Note.md")).toContain("three\n");
       if (waiting) {
-        expect(
-          (await harness.folder.device().addTag(ID, "outside")).ok,
-        ).toBe(true);
+        expect((await harness.folder.device().addTag(ID, "outside")).ok).toBe(
+          true,
+        );
         expect((await harness.folder.push()).ok).toBe(true);
         const queue = await harness.folder.device().queue();
         // The witness: the add was sent, refused for now, and still waits.
@@ -408,6 +412,15 @@ describe("a file whose base is unproven", () => {
           JSON.stringify(queue),
         ).toEqual(["add_tag"]);
         expect(read(harness, "Note.md")).toContain('tags: ["outside"]\n');
+        // The waiting write alone holds nothing while the server stays as it was.
+        const again = await harness.folder.push();
+        expect(
+          again.ok && [
+            ...again.value.scan.flagged,
+            ...(again.value.pull?.flagged ?? []),
+          ],
+          JSON.stringify(again),
+        ).toEqual([]);
       }
       const restored = `${restoredVersion}, restored\n`;
       rows.set(ID, note(restoredVersion, restored));
@@ -423,6 +436,9 @@ describe("a file whose base is unproven", () => {
         read(harness, "Note.md"),
         "the restored item was written over the file",
       ).toContain("three\n");
+      expect(
+        pulled.ok && pulled.value.flagged.map((file) => [file.path, file.flag]),
+      ).toEqual([["Note.md", "unproven"]]);
       down = false;
       const pushed = await harness.folder.push();
       expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
@@ -438,15 +454,89 @@ describe("a file whose base is unproven", () => {
       ]);
       expect(sentUpdates(harness)).toEqual([]);
       if (waiting) {
-        expect(rows.get(ID)?.tags, "the waiting tag add was not sent").toEqual(
-          ["outside"],
-        );
+        expect(rows.get(ID)?.tags, "the waiting tag add was not sent").toEqual([
+          "outside",
+        ]);
         const queue = await harness.folder.device().queue();
         expect(
           queue.ok && queue.value.filter((write) => write.verdict === null),
           JSON.stringify(queue),
         ).toEqual([]);
       }
+    },
+  );
+
+  it.each([
+    ["to a lower version", 2],
+    ["to the same version with other content", 3],
+  ] as const)(
+    "keeps the text of a file whose own edit waits when its server is put back %s, as one copy, and leaves the edit blocked",
+    async (_kind, restoredVersion) => {
+      harness = await folderHarness(
+        `unproven-restored-own-${restoredVersion}`,
+        {
+          items: {
+            "core.note": [
+              {
+                item: {
+                  id: ID,
+                  version: 3,
+                  properties: { title: "Note", body: "three\n" },
+                },
+              },
+            ],
+          },
+        },
+      );
+      let down = true;
+      const rows = scriptFolderWrites(harness, {
+        door: (door) =>
+          door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
+        updating: () =>
+          down
+            ? refusal(503, "unavailable", "The fixture's edits are down")
+            : undefined,
+      });
+      expect((await harness.folder.pull()).ok).toBe(true);
+      const path = join(harness.dir, "Note.md");
+      writeFileSync(path, readFileSync(path, "utf8").replace("three", "mine"));
+      expect((await harness.folder.push()).ok).toBe(true);
+      // The witness: the edit was sent, refused for now, and still waits.
+      expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
+      const restored = `${restoredVersion}, restored\n`;
+      rows.set(ID, note(restoredVersion, restored));
+      harness.items["core.note"]![0]!.item = {
+        id: ID,
+        version: restoredVersion,
+        properties: { title: "Note", body: restored },
+      };
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      expect(
+        read(harness, "Note.md"),
+        "the restored item was written over the file",
+      ).toContain("mine\n");
+      down = false;
+      const pushed = await harness.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        pushed.ok &&
+          pushed.value.drain.verdicts
+            .filter((verdict) => verdict.kind === "update_item")
+            .map((verdict) => [verdict.verdict, verdict.reason]),
+      ).toEqual([["blocked", "ancestor_unavailable"]]);
+      expect((await harness.folder.push()).ok).toBe(true);
+      const texts = readdirSync(harness.dir)
+        .filter((name) => name.endsWith(".md"))
+        .map((name) => read(harness!, name));
+      expect(
+        texts.filter((text) => text.includes("mine\n")),
+        "the file's text left the disk",
+      ).toHaveLength(1);
+      expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
+        ID,
+      ]);
+      expect(rows.get(ID)?.properties.body).toBe(restored);
     },
   );
 
