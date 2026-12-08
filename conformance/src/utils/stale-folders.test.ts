@@ -2,25 +2,19 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BOOT_BUDGET_MS, sweepStaleFolders } from "./stale-folders.js";
+import { tempFolder } from "./temp-folder.js";
 
-const made: string[] = [];
 const children: number[] = [];
 
 function dir(): string {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), "marfa-sweep-test-")));
-  made.push(folder);
-  return folder;
+  return tempFolder("marfa-sweep-test-");
 }
 
 function deadPid(): number {
@@ -33,9 +27,6 @@ afterEach(() => {
     try {
       process.kill(pid, "SIGKILL");
     } catch {}
-  }
-  for (const folder of made.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
   }
 });
 

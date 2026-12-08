@@ -1203,7 +1203,7 @@ it.each([
 ])(
   "sends a usable origin socket for the database directory %s",
   async (label, fallback) => {
-    const folder = tempFolder(String(label), { parent: "/tmp" });
+    const folder = tempFolder(String(label), { short: true });
     const linked = await boot("connector-origin-path", {
       MARFA_DATABASE_PATH: join(folder, "marfa.db"),
     });

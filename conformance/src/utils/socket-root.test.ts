@@ -1,30 +1,20 @@
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
   realpathSync,
-  rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { socketRoot } from "./socket-root.js";
-
-const made: string[] = [];
+import { tempFolder } from "./temp-folder.js";
 
 function parent(): string {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), "marfa-root-test-")));
-  made.push(folder);
-  return folder;
+  return tempFolder("marfa-root-test-");
 }
-
-afterEach(() => {
-  for (const folder of made.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
 
 describe("the folder that holds sockets", () => {
   it("is made closed to group and others, and is the same folder every time", () => {
@@ -83,7 +73,7 @@ describe("the folder that holds sockets", () => {
     const where = parent();
     const uid = process.getuid?.();
     const file = join(where, `marfa-${String(uid)}`);
-    symlinkSync("/nonexistent", file);
+    writeFileSync(file, "");
     expect(() => socketRoot({ parent: where, uid })).toThrow(file);
   });
 
