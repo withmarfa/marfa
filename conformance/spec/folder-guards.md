@@ -84,9 +84,9 @@ When removal of an unmatched file is confirmed and the file is removed, a device
 
 When an unmatched file holds bytes other than those the device last wrote, a device MUST keep the file when asked to remove unmatched files.
 
-**Reason:** the bytes are the person's.
+**Reason:** the bytes are the person's. A file the device keeps this way is the file it was removing, proved by its identity, so its binding stays and its edit is sent; another file at the path is held (`folder-guards/unmatched-remove-replaced-held`).
 
-**Tests:** `device/folders-unmatched.test.ts › removes the files it may with --yes, ends their placements, and keeps the rest and says why`, `device/folders-unmatched.test.ts › goes on with the rest where a file was deleted or changed by hand while it asked`, `device/folders-unmatched.test.ts › keeps a file saved just as its removal reached it, and the next push places it again`, `device/folders-unmatched.test.ts › removes through a binding the unmatched files it may, and keeps the rest and says why`.
+**Tests:** `device/folders-unmatched.test.ts › removes the files it may with --yes, ends their placements, and keeps the rest and says why`, `device/folders-unmatched.test.ts › goes on with the rest where a file was deleted or changed by hand while it asked`, `device/folders-unmatched.test.ts › keeps a file saved just as its removal reached it, and the next push places it again`, `device/folders-unmatched.test.ts › removes through a binding the unmatched files it may, and keeps the rest and says why`, `device/folders-unmatched.test.ts › holds the binding of a file another file replaced while its removal took it, and never sends that file or deletes its item`.
 
 ### `folder-guards/unmatched-remove-waiting-kept`
 
@@ -169,6 +169,36 @@ If a scan that reads every directory of the folder finds the path of a stopped r
 **Reason:** a record the device cannot read would otherwise hold the path after its file is gone, with nothing the owner can do to settle it.
 
 **Tests:** `device/folders-unmatched.test.ts › settles a stopped removal whose record it cannot read once a scan that reads every directory finds its path empty, and never deletes its item`.
+
+### `folder-guards/unmatched-remove-replaced-held`
+
+If another file takes the path of an unmatched file while a device removes it, then a device MUST report the path as `held` in `folders status`, with the reason and the item it stays bound to.
+
+**Reason:** the file at the path is not the one the device was removing, so taking it as an edit would send another file's bytes as the item, and a later delete of it would send the item to the bin.
+
+**Tests:** `device/folders-unmatched.test.ts › holds the binding of a file another file replaced while its removal took it, and never sends that file or deletes its item`.
+
+### `folder-guards/unmatched-remove-replaced-unsent`
+
+If another file takes the path of an unmatched file while a device removes it, then a device MUST NOT send that file or queue the deletion of the removed file's item while it holds the path.
+
+**Tests:** `device/folders-unmatched.test.ts › holds the binding of a file another file replaced while its removal took it, and never sends that file or deletes its item`.
+
+### `folder-guards/unmatched-remove-held-unwritten`
+
+While a device holds the path of a removal it has not settled, a device MUST NOT write a file at that path.
+
+**Reason:** the file at the path may be one the device could not tell from the file it was removing, and a write over it would lose it.
+
+**Tests:** `device/folders-unmatched.test.ts › writes nothing at the path of a removal it holds, though it keeps the same unmatched file current before`.
+
+### `folder-guards/unmatched-remove-unread-own-binding`
+
+When the binding a removal record was made for ends, a device MUST end the record, even where it cannot read it.
+
+**Reason:** a record left at the path would hold the next item bound there as being removed, and a delete of that item's file would end its binding with nothing sent.
+
+**Tests:** `device/folders-unmatched.test.ts › ends a removal record it cannot read with its binding, so another item written at the path is deleted as any other`.
 
 ### `folder-guards/unmatched-remove-gone-kept`
 

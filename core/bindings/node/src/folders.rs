@@ -361,6 +361,17 @@ pub struct KeptDiscarded {
     pub put_back: Vec<String>,
     pub kept: Vec<KeptFile>,
 }
+/// What `forgetKept` did: the records cleared, and the paths whose record stays, each with why. No file is deleted.
+#[napi(object)]
+pub struct KeptForgotten {
+    pub forgotten: Vec<String>,
+    pub not_forgotten: Vec<NotForgotten>,
+}
+#[napi(object)]
+pub struct NotForgotten {
+    pub path: String,
+    pub reason: String,
+}
 #[allow(clippy::large_enum_variant)]
 #[napi(discriminant = "kind", discriminant_case = "camelCase")]
 pub enum FolderEvent {
@@ -565,6 +576,17 @@ impl Folders {
     #[napi(ts_return_type = "Promise<KeptDiscarded>")]
     pub fn discard_kept(&self, dir: String) -> AsyncTask<DiscardKept> {
         AsyncTask::new(DiscardKept { dir, failed: None })
+    }
+
+    /// Clears the records of stopped discards at the named paths that `kept` lists; a path where a file is keeps its record.
+    /// Deletes no file. Needs no server.
+    #[napi(ts_return_type = "Promise<KeptForgotten>")]
+    pub fn forget_kept(&self, dir: String, paths: Vec<String>) -> AsyncTask<ForgetKept> {
+        AsyncTask::new(ForgetKept {
+            dir,
+            paths,
+            failed: None,
+        })
     }
 
     /// The callbacks share one event-loop queue, so the end follows every event.
@@ -999,6 +1021,39 @@ impl Task for DiscardKept {
             })
         })()
         .map_err(|error| record(&mut self.failed, error))
+    }
+    fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
+        Ok(report)
+    }
+}
+
+pub struct ForgetKept {
+    dir: String,
+    paths: Vec<String>,
+    failed: Option<CoreError>,
+}
+#[napi]
+impl Task for ForgetKept {
+    type Output = KeptForgotten;
+    type JsValue = KeptForgotten;
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rejected(env, self.failed.take(), error, &self.dir))
+    }
+    fn compute(&mut self) -> Result<Self::Output> {
+        working(&self.dir, None)
+            .and_then(|folder| folder.forget_kept(&self.paths))
+            .map(|done| KeptForgotten {
+                forgotten: done.forgotten,
+                not_forgotten: done
+                    .not_forgotten
+                    .into_iter()
+                    .map(|file| NotForgotten {
+                        path: file.path,
+                        reason: file.reason,
+                    })
+                    .collect(),
+            })
+            .map_err(|error| record(&mut self.failed, error))
     }
     fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
         Ok(report)

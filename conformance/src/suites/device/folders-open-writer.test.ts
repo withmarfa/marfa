@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   chmodSync,
   closeSync,
+  existsSync,
+  mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -246,6 +249,92 @@ const keptNames = (harness: FolderHarness) =>
 
 const lastSentBody = (harness: FolderHarness) =>
   JSON.stringify(sentUpdates(harness).at(-1)?.body ?? {});
+
+/** A `.txt` note in `dir` set aside while Marfa could not tell whether a program writes to it, then a discard of it stopped after it moved the file to a private name. */
+async function stoppedDiscardIn(
+  name: string,
+  dir: string,
+): Promise<{ harness: FolderHarness; left: string }> {
+  const edges = new EdgeDoor();
+  harness = await folderHarness(name, { events: [edges.stream()] });
+  let door: FolderDoor | undefined;
+  scriptFolderWrites(harness, { edges, door: (made) => (door = made) });
+  put(harness, join(dir, "Note.txt"), "as read\n");
+  await push(harness);
+  const noteId = String(sentCreates(harness)[0]?.id);
+  edges.logItem(
+    "item.updated",
+    door!.update(noteId, {
+      properties: { body: "changed elsewhere\n" },
+      version: door!.rows.get(noteId)!.version,
+    }),
+  );
+  expect((await harness.folder.device().catchUp()).ok).toBe(true);
+  const pulled = await withFault("writers-unknown", () =>
+    harness!.folder.pull(),
+  );
+  expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+  const kept = keptIn(harness, dir);
+  expect(kept, "nothing was set aside").toHaveLength(1);
+  await expect(
+    withFault(`crash-after-private-rename=${kept[0]!}`, () =>
+      harness!.folder.discardKept(),
+    ),
+    "the discard did not stop where the fault asks",
+  ).rejects.toThrow(/crashing at/);
+  const left = keptIn(harness, dir);
+  expect(left, "the file is not under one name").toHaveLength(1);
+  expect(left[0], "the witness: the discard moved the file").not.toBe(kept[0]);
+  return { harness, left: join(dir, left[0]!) };
+}
+
+const keptIn = (harness: FolderHarness, dir: string) =>
+  readdirSync(join(harness.dir, dir)).filter((name) =>
+    name.startsWith(".marfa-kept-"),
+  );
+
+async function keptList(
+  harness: FolderHarness,
+): Promise<Array<{ path: string; reason: string }>> {
+  const kept = await harness.folder.kept();
+  expect(kept.ok, JSON.stringify(kept)).toBe(true);
+  if (!kept.ok) return [];
+  return kept.value.kept.map((file) => ({
+    path: file.path,
+    reason: file.reason,
+  }));
+}
+
+async function forgotten(
+  harness: FolderHarness,
+  paths: string[],
+): Promise<{ forgotten: string[]; refused: string[] }> {
+  const done = await harness.folder.forgetKept(paths);
+  expect(done.ok, JSON.stringify(done)).toBe(true);
+  if (!done.ok) return { forgotten: [], refused: [] };
+  return {
+    forgotten: done.value.forgotten,
+    refused: done.value.not_forgotten.map(
+      (file) => `${file.path}: ${file.reason}`,
+    ),
+  };
+}
+
+function unreadDiscardMark(harness: FolderHarness): void {
+  const db = new DatabaseSync(harness.folder.store);
+  try {
+    const changed = db
+      .prepare(
+        "UPDATE meta SET value = 'unreadable' WHERE key LIKE 'folder_discarding:%'",
+      )
+      .run();
+    expect(changed.changes, "there was no record of the discard to spoil").toBe(
+      1,
+    );
+  } finally {
+    db.close();
+  }
+}
 
 describe("a file a program holds open for writing", () => {
   it("leaves the file while the program holds it, and sends what the program wrote after the push", async () => {
@@ -855,6 +944,104 @@ describe("a file a program holds open for writing", () => {
       }
     },
   );
+
+  it("stops listing a file a stopped discard left once it is gone from the directory the discard used", async () => {
+    const { harness, left } = await stoppedDiscardIn(
+      "folder-discard-proved-gone",
+      "Notes",
+    );
+    expect((await keptList(harness)).map((file) => file.path)).toContain(left);
+    rmSync(join(harness.dir, left));
+
+    expect((await harness.folder.scan()).ok).toBe(true);
+
+    expect(await keptList(harness)).toEqual([]);
+  });
+
+  // The witness is `stops listing a file a stopped discard left once it is gone from the directory the discard used`.
+  it("keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it", async () => {
+    const { harness, left } = await stoppedDiscardIn(
+      "folder-discard-unproved",
+      "Notes",
+    );
+    renameSync(join(harness.dir, "Notes"), join(harness.dir, "Elsewhere"));
+    mkdirSync(join(harness.dir, "Notes"));
+
+    expect((await harness.folder.scan()).ok).toBe(true);
+
+    expect(await keptList(harness)).toContainEqual({
+      path: left,
+      reason: expect.stringMatching(
+        /another directory now has the name.*`marfa folders kept <DIR> --forget <PATH>`/,
+      ),
+    });
+    const moved = join(harness.dir, "Elsewhere", left.replace("Notes/", ""));
+    expect(existsSync(moved)).toBe(true);
+    expect(await forgotten(harness, [left])).toEqual({
+      forgotten: [left],
+      refused: [],
+    });
+    expect((await keptList(harness)).map((file) => file.path)).not.toContain(
+      left,
+    );
+    expect(existsSync(moved), "forgetting the record deleted the file").toBe(
+      true,
+    );
+  });
+
+  it("lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone", async () => {
+    const { harness, left } = await stoppedDiscardIn(
+      "folder-discard-unread-mark",
+      "",
+    );
+    unreadDiscardMark(harness);
+    expect(await keptList(harness)).toContainEqual({
+      path: left,
+      reason: expect.stringMatching(/Delete the file when it is not needed/),
+    });
+    expect(await forgotten(harness, [left])).toEqual({
+      forgotten: [],
+      refused: [expect.stringMatching(/a file is at this path/)],
+    });
+    expect(existsSync(join(harness.dir, left))).toBe(true);
+
+    rmSync(join(harness.dir, left));
+    expect((await harness.folder.scan()).ok).toBe(true);
+    expect((await harness.folder.scan()).ok).toBe(true);
+    expect(await keptList(harness)).toContainEqual({
+      path: left,
+      reason: expect.stringMatching(
+        /no file is at this path now.*`marfa folders kept <DIR> --forget <PATH>`/,
+      ),
+    });
+    expect(await forgotten(harness, [left])).toEqual({
+      forgotten: [left],
+      refused: [],
+    });
+    expect((await keptList(harness)).map((file) => file.path)).not.toContain(
+      left,
+    );
+  });
+
+  it("forgets no file it keeps and no path it holds no record for", async () => {
+    const harness = await noteFolder("folder-discard-forget-refused");
+    holdOpen(harness);
+    write("first half\n");
+    close();
+    await setAsideUnknown(harness);
+    const [name] = keptNames(harness);
+    expect(name).toBeDefined();
+
+    expect(await forgotten(harness, [name!, "Missing.md"])).toEqual({
+      forgotten: [],
+      refused: [
+        expect.stringMatching(/--discard/),
+        expect.stringMatching(/^Missing\.md: it names no record/),
+      ],
+    });
+    expect(keptNames(harness)).toEqual([name]);
+    expect((await keptList(harness)).map((file) => file.path)).toEqual([name]);
+  });
 
   it.each(["could not delete it", "stopped"] as const)(
     "lists a kept file under the name it is left at where a discard %s, until it is deleted",

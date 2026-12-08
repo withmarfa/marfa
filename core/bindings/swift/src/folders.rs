@@ -1248,6 +1248,22 @@ pub struct KeptDiscarded {
     pub kept: Vec<KeptFile>,
 }
 
+/// What `forget_kept` did. No file is deleted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeptForgotten {
+    /// The paths whose record is cleared.
+    pub forgotten: Vec<String>,
+    /// The paths whose record stays, each with why.
+    pub not_forgotten: Vec<NotForgotten>,
+}
+
+/// A path `forget_kept` left as it was.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NotForgotten {
+    pub path: String,
+    pub reason: String,
+}
+
 guarded! {
     #[uniffi::export]
     impl Folders {
@@ -1301,6 +1317,27 @@ guarded! {
                     .into_iter()
                     .map(kept_file)
                     .collect::<Result<_, _>>()?,
+            })
+        }
+
+        /// Clears the records of stopped discards at the named paths that `kept` lists, as `folders kept --forget` does once the person agrees.
+        /// A path keeps its record, with why, unless it names such a record and nothing is at it now. Deletes no file. Needs no server.
+        pub fn forget_kept(
+            &self,
+            dir: String,
+            paths: Vec<String>,
+        ) -> Result<KeptForgotten, MarfaError> {
+            let done = working(&dir, None, None)?.forget_kept(&paths)?;
+            Ok(KeptForgotten {
+                forgotten: done.forgotten,
+                not_forgotten: done
+                    .not_forgotten
+                    .into_iter()
+                    .map(|file| NotForgotten {
+                        path: file.path,
+                        reason: file.reason,
+                    })
+                    .collect(),
             })
         }
     }
@@ -2015,6 +2052,10 @@ mod tests {
             ("discard_kept", {
                 let (folders, path) = (folders.clone(), path.clone());
                 Box::new(move || folders.discard_kept(path.clone()).map(drop))
+            }),
+            ("forget_kept", {
+                let (folders, path) = (folders.clone(), path.clone());
+                Box::new(move || folders.forget_kept(path.clone(), Vec::new()).map(drop))
             }),
         ];
         for (name, call) in calls {

@@ -210,19 +210,28 @@ pub enum FoldersCommand {
     /// the program wrote; `--discard` puts such a file back too, in place of
     /// deleting it. One whose record Marfa could not read is deleted only
     /// while it holds the bytes Marfa set aside, and is listed still where it
-    /// holds anything else. With `--discard`, a watch holding the
+    /// holds anything else. A discard that stopped part way leaves a record
+    /// of the file it set aside, listed until Marfa proves that file gone from
+    /// the directory it used; where it cannot, or cannot read the record, the
+    /// list says so, and `--forget` clears the record once nothing is at its
+    /// path. With `--discard` or `--forget`, a watch holding the
     /// directory lets it go while this runs, and this is refused if the process
     /// holding the directory does not let it go within 10 seconds.
     Kept {
         /// The directory.
         dir: PathBuf,
         /// Delete the files, after a confirmation, whatever programs hold them.
-        #[arg(long)]
+        #[arg(long, group = "changes")]
         discard: bool,
-        /// Confirm the deletion without asking, for scripts. Without it, a
-        /// deletion asks at a terminal, and is refused with `--json` or
+        /// Clear the records of stopped discards at these listed paths, after a
+        /// confirmation. A path where a file still is keeps its record. No file
+        /// is deleted.
+        #[arg(long, num_args = 1.., value_name = "PATH", group = "changes")]
+        forget: Vec<String>,
+        /// Confirm without asking, for scripts. Without it, `--discard` and
+        /// `--forget` ask at a terminal, and are refused with `--json` or
         /// anywhere else.
-        #[arg(long, requires = "discard")]
+        #[arg(long, requires = "changes")]
         yes: bool,
     },
     /// List the files whose deletion the directory holds because Marfa cannot
@@ -831,7 +840,15 @@ pub fn run(
             )
         }
         FoldersCommand::Unmatched { dir, remove, yes } => unmatched(&dir, remove, yes, json),
-        FoldersCommand::Kept { dir, discard, yes } => kept(&dir, discard, yes, json),
+        FoldersCommand::Kept {
+            dir,
+            discard,
+            forget,
+            yes,
+        } => match forget.is_empty() {
+            true => kept(&dir, discard, yes, json),
+            false => forget_kept(&dir, &forget, yes, json),
+        },
         FoldersCommand::Held {
             dir,
             trash,
@@ -1026,6 +1043,67 @@ fn kept(dir: &Path, discard: bool, yes: bool, json: bool) -> Result<(), CliError
             lines.join("\n")
         },
     )
+}
+
+fn forget_kept(dir: &Path, paths: &[String], yes: bool, json: bool) -> Result<(), CliError> {
+    let at_terminal =
+        !json && std::io::stdin().is_terminal() && crate::output::stderr_is_terminal();
+    if !yes && !at_terminal {
+        return Err(CliError::Usage(
+            "`folders kept --forget` asks only at a terminal and without --json, and otherwise forgets nothing; pass --yes to confirm it".into(),
+        ));
+    }
+    let folder = working(dir, None)?;
+    let agreed = yes || asks_to_forget_records(dir, paths)?;
+    let done = if agreed {
+        folder.forget_kept(paths)?
+    } else {
+        Default::default()
+    };
+    output::report(
+        &serde_json::json!({
+            "forgotten": done.forgotten,
+            "not_forgotten": done.not_forgotten,
+            "declined": !agreed,
+        }),
+        json,
+        || {
+            if !agreed {
+                return "nothing was forgotten".into();
+            }
+            let mut lines = vec![format!(
+                "{} record(s) forgotten; no file was deleted",
+                done.forgotten.len()
+            )];
+            lines.extend(done.not_forgotten.iter().map(|file| {
+                format!(
+                    "{}: not forgotten, {}",
+                    printable(&file.path),
+                    printable(&file.reason)
+                )
+            }));
+            lines.join("\n")
+        },
+    )
+}
+
+fn asks_to_forget_records(dir: &Path, paths: &[String]) -> Result<bool, CliError> {
+    use std::io::{BufRead, Write};
+    let mut question = crate::output::stderr();
+    writeln!(
+        question,
+        "Marfa would forget its records of {} file(s) a stopped discard set aside in {}, where no file is at the path now. It deletes no file, and lists none of them again:",
+        paths.len(),
+        dir.display()
+    )?;
+    for path in paths {
+        writeln!(question, "  {}", printable(path))?;
+    }
+    write!(question, "Forget them? [y/N] ")?;
+    question.flush()?;
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 fn held_files(

@@ -1452,6 +1452,12 @@ export interface KeptDiscard {
   declined: boolean;
 }
 
+export interface KeptForgotten {
+  forgotten: string[];
+  not_forgotten: Array<{ path: string; reason: string }>;
+  declined: boolean;
+}
+
 export interface HeldFile {
   path: string;
   item: string;
@@ -1694,6 +1700,17 @@ export class CliFolder {
 
   async discardKept(): Promise<Outcome<KeptDiscard>> {
     return this.run(["folders", "kept", this.dir, "--discard", "--yes"]);
+  }
+
+  async forgetKept(paths: string[]): Promise<Outcome<KeptForgotten>> {
+    return this.run([
+      "folders",
+      "kept",
+      this.dir,
+      "--forget",
+      ...paths,
+      "--yes",
+    ]);
   }
 
   async held(): Promise<Outcome<{ held: HeldFile[] }>> {

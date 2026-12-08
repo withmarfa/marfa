@@ -238,6 +238,76 @@ async function removingIn(
     .map((file) => ({ path: file.path, reason: file.reason ?? null }));
 }
 
+async function unmatchedLive(
+  label: string,
+): Promise<Made & { change: (id: string, body: string) => void }> {
+  const items = [note(1), note(2)];
+  const edges = new EdgeDoor();
+  const harness = await folderHarness(label, {
+    items: { "core.note": items.map((item) => ({ item })) },
+    events: [edges.stream()],
+  });
+  started.push(harness);
+  let made: FolderDoor | undefined;
+  const door = scriptFolderWrites(harness, {
+    edges,
+    door: (opened: FolderDoor) => (made = opened),
+  });
+  const pulled = await harness.folder.pull();
+  expect(pulled.ok && pulled.value.written, JSON.stringify(pulled)).toBe(2);
+  for (const item of items) {
+    edges.logItem(
+      "item.updated",
+      made!.update(item.id, {
+        type: "core.bookmark",
+        retype: true,
+        version: 1,
+      }),
+    );
+  }
+  expect((await harness.folder.device().catchUp()).ok).toBe(true);
+  const pushed = await harness.folder.push();
+  expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+  expect(
+    pushed.ok && pushed.value.pull?.unmatched,
+    "the retype did not leave the files unmatched, so nothing below is about them",
+  ).toBe(2);
+  const change = (id: string, body: string) => {
+    const version = made!.rows.get(id)!.version;
+    edges.logItem(
+      "item.updated",
+      made!.update(id, { properties: { body }, version }),
+    );
+  };
+  return { harness, edges, door, change };
+}
+
+/** Holds a removal at each file once its record is written, and runs `meanwhile` for the files named. */
+async function removedWhile(
+  made: FolderHarness,
+  meanwhile: Array<() => void>,
+): Promise<Awaited<ReturnType<FolderHarness["folder"]["removeUnmatched"]>>> {
+  const gate = new Gate(aside(), "gate-folder-take-away-recorded");
+  const removing = withFault(`${gate.fault}=${gate.path}`, () =>
+    made.folder.removeUnmatched({ yes: true }),
+  );
+  for (const [at, change] of meanwhile.entries()) {
+    await vi.waitFor(() => expect(gate.reached()).toBe(at + 1), {
+      timeout: 15_000,
+      interval: 50,
+    });
+    change();
+    gate.release(at + 1);
+  }
+  gate.release("all");
+  return removing;
+}
+
+function renamedOver(made: FolderHarness, name: string, text: string): void {
+  writeFileSync(join(made.dir, `${name}.saved`), text);
+  renameSync(join(made.dir, `${name}.saved`), join(made.dir, name));
+}
+
 describe("a folder's unmatched files", () => {
   it("lists them, and says which removing would keep", async () => {
     const { harness: made } = await unmatchedFolder("unmatched-list");
@@ -768,6 +838,163 @@ describe("a folder's unmatched files", () => {
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     expect(door.get(note(1).id)?.version, "the item was changed").toBe(2);
+  });
+
+  it("holds the binding of a file another file replaced while its removal took it, and never sends that file or deletes its item", async () => {
+    const { harness: made, door } = await unmatchedFolder(
+      "unmatched-replaced-live",
+      2,
+    );
+    const removed = await removedWhile(made, [
+      () => renamedOver(made, "Note 1.md", "replacement text\n"),
+      () => appendFileSync(join(made.dir, "Note 2.md"), "edited in place\n"),
+    ]);
+    expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    if (!removed.ok) return;
+    expect(removed.value.removed).toEqual([]);
+    expect(removed.value.kept).toEqual([
+      expect.objectContaining({
+        path: "Note 1.md",
+        kept: expect.stringMatching(/another file is at its path/),
+      }),
+      expect.objectContaining({
+        path: "Note 2.md",
+        kept: "it changed while it was being removed",
+      }),
+    ]);
+    expect(await removingIn(made)).toEqual([
+      {
+        path: "Note 1.md",
+        reason: expect.stringMatching(/another file is at its path/),
+      },
+    ]);
+    expect((await made.folder.scan()).ok).toBe(true);
+    // The witness: the file edited in place during the same removal is sent.
+    expect(await itemWrites(made)).toEqual([
+      { kind: "update_item", item_id: note(2).id },
+    ]);
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(JSON.stringify(sentUpdates(made))).not.toContain("replacement text");
+    expect(read(made, "Note 1.md")).toBe("replacement text\n");
+    rmSync(join(made.dir, "Note 1.md"));
+    // The witness: the same folder sends a delete for a bound file a person deleted.
+    rmSync(join(made.dir, "Note 2.md"));
+    const graceStarted = Date.now();
+    await vi.waitFor(
+      async () => {
+        expect((await made.folder.scan()).ok).toBe(true);
+        expect(
+          (Date.now() - graceStarted) / 1000,
+          "the rename grace has not run out, so a missing file would not be a delete yet",
+        ).toBeGreaterThan(6);
+        expect(await itemWrites(made)).toEqual([
+          { kind: "delete_item", item_id: note(2).id },
+        ]);
+      },
+      { timeout: 25_000, interval: 1_000 },
+    );
+    expect(door.get(note(1).id)?.version, "the item was changed").toBe(2);
+  });
+
+  it("writes nothing at the path of a removal it holds, though it keeps the same unmatched file current before", async () => {
+    const { harness: made, change } = await unmatchedLive(
+      "unmatched-held-unwritten",
+    );
+    change(note(1).id, "first change elsewhere\n");
+    expect((await made.folder.device().catchUp()).ok).toBe(true);
+    expect((await made.folder.pull()).ok).toBe(true);
+    expect(
+      read(made, "Note 1.md"),
+      "the witness: an unmatched file is kept current",
+    ).toContain("first change elsewhere");
+
+    const removed = await removedWhile(made, [
+      () => renamedOver(made, "Note 1.md", "replacement text\n"),
+    ]);
+    expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    change(note(1).id, "second change elsewhere\n");
+    expect((await made.folder.device().catchUp()).ok).toBe(true);
+    const pulled = await made.folder.pull();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+
+    expect(read(made, "Note 1.md")).toBe("replacement text\n");
+    expect(await removingIn(made)).toEqual([
+      {
+        path: "Note 1.md",
+        reason: expect.stringMatching(/another file is at its path/),
+      },
+    ]);
+  });
+
+  it("ends a removal record it cannot read with its binding, so another item written at the path is deleted as any other", async () => {
+    const {
+      harness: made,
+      edges,
+      door,
+    } = await unmatchedLive("unmatched-unread-own-binding");
+    await stoppedBeforeTakeAway(made);
+    const db = new DatabaseSync(join(made.dir, ".marfa", "core.sqlite"));
+    try {
+      const changed = db
+        .prepare(
+          "UPDATE meta SET value = 'unreadable' WHERE key LIKE 'folder_taken:%'",
+        )
+        .run();
+      expect(changed.changes, "there was no removal record to spoil").toBe(1);
+    } finally {
+      db.close();
+    }
+    mkdirSync(join(made.dir, "Moved"));
+    renameSync(
+      join(made.dir, "Note 1.md"),
+      join(made.dir, "Moved", "Note 1.md"),
+    );
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await boundUnmatched(made)).toContainEqual([
+      "Moved/Note 1.md",
+      note(1).id,
+    ]);
+    const another = {
+      id: "01a00000-0000-7000-8000-0000000009a1",
+      properties: { title: "Note 1", body: "another item\n" },
+    };
+    door.set(another.id, {
+      properties: another.properties,
+      type: "core.note",
+      source_id: null,
+      version: 1,
+    });
+    edges.events.push(
+      copyItemEvent(
+        String(edges.events.length + 2),
+        "item.created",
+        wireItem({ ...another, type: "core.note", version: 1 }),
+      ),
+    );
+    expect((await made.folder.device().catchUp()).ok).toBe(true);
+    const pulled = await made.folder.pull();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    expect(read(made, "Note 1.md")).toContain("another item");
+    expect((await made.folder.scan()).ok).toBe(true);
+    expect(await removingIn(made)).toEqual([]);
+
+    rmSync(join(made.dir, "Note 1.md"));
+    const graceStarted = Date.now();
+    await vi.waitFor(
+      async () => {
+        expect((await made.folder.scan()).ok).toBe(true);
+        expect(
+          (Date.now() - graceStarted) / 1000,
+          "the rename grace has not run out, so a missing file would not be a delete yet",
+        ).toBeGreaterThan(6);
+        expect(await itemWrites(made)).toContainEqual({
+          kind: "delete_item",
+          item_id: another.id,
+        });
+      },
+      { timeout: 25_000, interval: 1_000 },
+    );
   });
 
   it("removes through a binding the unmatched files it may, and keeps the rest and says why", async () => {

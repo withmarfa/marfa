@@ -1536,11 +1536,41 @@ If a program writes to a file a folder keeps under a name of the form `.marfa-ke
 
 ### `folder-files/write-retained-discard-left-listed`
 
-If a discard leaves a kept file under a name other than the one it was listed at, as when the device stops or cannot delete the file, then a device MUST list the file in `folders kept` at the name that holds it until the file is put back or deleted.
+If a discard leaves a kept file under a name other than the one it was listed at, as when the device stops or cannot delete the file, then a device MUST list the file in `folders kept` at the name that holds it, whether or not it can read its record of the discard, until the file is put back, proved gone (`folder-files/write-retained-discard-proved-gone`) or its record is forgotten (`folder-files/write-retained-forget`).
 
 **Reason:** the owner needs the file's current name to recover or delete it.
 
-**Tests:** `device/folders-open-writer.test.ts › lists a kept file under the name it is left at where a discard %s, until it is deleted`.
+**Tests:** `device/folders-open-writer.test.ts › lists a kept file under the name it is left at where a discard %s, until it is deleted`, `› lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`.
+
+### `folder-files/write-retained-discard-proved-gone`
+
+If a discard stops after it moved a kept file to a name of its own, then a device MUST end its record of the file only once it finds that name empty in the directory the discard used.
+
+**Reason:** a directory with the same name may be another directory, and the file may still be in the one that moved away. A record the device made without the directory's identity, or cannot read, is ended only by the owner (`folder-files/write-retained-forget`).
+
+**Tests:** `device/folders-open-writer.test.ts › stops listing a file a stopped discard left once it is gone from the directory the discard used`, `› keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`.
+
+### `folder-files/write-retained-discard-unproved-listed`
+
+If a device cannot prove that the file a stopped discard left is gone, as when another directory has the name of the one the discard used or the device cannot read its record of the discard, then a device MUST list the file's path in `folders kept` with a reason that names `marfa folders kept --forget`.
+
+**Reason:** the owner can find and delete the file, and only the owner can say the record is no longer needed.
+
+**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`.
+
+### `folder-files/write-retained-forget`
+
+When the owner confirms `folders kept --forget` for a path, a device MUST clear its record of a stopped discard at that path only where `folders kept` lists that record and nothing is at the path.
+
+**Reason:** a path that holds a file, or that names a file the device still keeps, is not a record the owner can drop without losing track of a file.
+
+**Tests:** `device/folders-open-writer.test.ts › lists a file a stopped discard left under a record it cannot read until the owner forgets the record once the file is gone`, `› forgets no file it keeps and no path it holds no record for`, `› keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`.
+
+### `folder-files/write-retained-forget-no-delete`
+
+When the owner confirms `folders kept --forget`, a device MUST NOT delete any file.
+
+**Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› forgets no file it keeps and no path it holds no record for`.
 
 ## Deletion, purges and missing directories
 

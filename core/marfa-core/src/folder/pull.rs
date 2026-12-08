@@ -1900,7 +1900,10 @@ impl Folder {
                 };
                 state::set_taken(&conn, &row.path, &taken)?;
                 #[cfg(debug_assertions)]
-                crate::fault::hold(|| "folder-take-away-recorded");
+                {
+                    crate::fault::hold(|| "folder-take-away-recorded");
+                    crate::fault::gate("gate-folder-take-away-recorded");
+                }
                 landing::stop_if_asked(&path, "crash-before-take-away");
                 let still =
                     |found: &[u8]| row.written_hash.as_deref() == Some(state::hash(found).as_str());
