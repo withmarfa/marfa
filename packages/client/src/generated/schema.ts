@@ -8273,7 +8273,7 @@ export interface components {
                 };
             };
         };
-        /** @description A webhook sends the events you choose, as you can read them, to a URL. */
+        /** @description A webhook sends the events you choose, as you can read them, to a URL. An app's webhook reads with the scopes of the access token that created or last updated it, narrowed by the newest token of that token's refresh chain, and sends nothing once that chain ends. */
         Webhook: {
             /**
              * @description Unique identifier for the webhook.
@@ -8313,7 +8313,7 @@ export interface components {
             /** @description Always `null`: Marfa returns every webhook you can inspect in one page. */
             next_cursor: string | null;
         };
-        /** @description A webhook sends the events you choose, as you can read them, to a URL. */
+        /** @description A webhook sends the events you choose, as you can read them, to a URL. An app's webhook reads with the scopes of the access token that created or last updated it, narrowed by the newest token of that token's refresh chain, and sends nothing once that chain ends. */
         WebhookRead: components["schemas"]["Webhook"] & {
             /** @description The credential that registered this webhook. */
             maker: {

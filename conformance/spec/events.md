@@ -1534,6 +1534,14 @@ When a person approves more access for the client whose grant registered a subsc
 
 **Tests:** `compliance/app-widening.test.ts › keeps an app's subscription, its maker and its pending delivery`.
 
+### `events/webhook-chain-ended`
+
+When the refresh chain of the access token that registered or last updated an app's subscription ends, the server MUST deliver nothing more to the subscription.
+
+**Reason:** a chain ends when none of its access tokens is live and it holds no refresh token the server would take. An update from a token of another chain of the same grant moves the subscription to that chain.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › delivers nothing more to a webhook once its chain ends`.
+
 ## What a delivery is
 
 ### `events/delivery-matches`
@@ -1631,6 +1639,22 @@ When a delivery carries a mark that names another item, the server MUST name it 
 The server MUST deliver an item event only where the subscription's credential may read the item's type.
 
 **Tests:** `compliance/webhooks.test.ts › delivers to a credential that reads part of what is stored only that part`.
+
+### `events/delivery-app-chain-newest`
+
+Where an app's access token registered or last updated a subscription, the server MUST deliver to the subscription only what the newest access token of that token's refresh chain may read.
+
+**Reason:** a refresh that asks for fewer scopes narrows what the app may read, and its subscriptions read no more than it does.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › stops delivering a webhook a type once its chain's newest token cannot read it`, `compliance/app-standing-scopes.test.ts › delivers a webhook only the types the registering token can read`.
+
+### `events/delivery-app-saving-token`
+
+Where an app's access token registered or last updated a subscription, the server MUST NOT deliver to the subscription anything that access token could not read, even when a later token of its refresh chain may read it.
+
+**Reason:** a subscription reads with the scopes it was saved with. An update from a token that may read more saves the subscription with that token's scopes.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › delivers a webhook no more than the token that last saved it could read, until a wider token saves it`.
 
 ### `events/delivery-reach-edge-kind`
 
