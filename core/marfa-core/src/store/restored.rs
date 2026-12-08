@@ -532,8 +532,9 @@ pub(crate) fn receipts_seen_in(
             .stamp()
             .is_none_or(|taken| !taken.later_than(&event));
         // A purge shows the receipts of the life it ended, never of one made under the ID after it.
+        // With no row of the ID held, nothing is kept on what it shows.
         let shown = if gone {
-            life == Some(created_at)
+            life.is_none_or(|held| held == created_at)
         } else {
             match receipt.answered() {
                 Some((at, print)) if !receipt.moves_state() => {
@@ -1732,7 +1733,7 @@ mod tests {
     }
 
     #[test]
-    fn a_purge_shows_no_receipt_of_a_row_the_copy_does_not_know() {
+    fn a_purge_shows_every_receipt_of_an_id_the_copy_holds_no_row_of() {
         let conn = testing::conn();
         let create = queued(&conn, WriteKind::CreateItem, "a", None);
         keep_receipt(
@@ -1741,16 +1742,17 @@ mod tests {
             Some(r#"{"item":{"id":"a","version":1,"updated_at":"2026-11-19T11:00:00.000Z"}}"#),
         )
         .unwrap();
+        assert_eq!(unseen(&conn), vec![("a".into(), Some(1), false)]);
 
         let purge = purge_of(
             "a",
             1,
-            "2026-11-19T11:00:00.000Z",
+            "2026-11-19T09:00:00.000Z",
             "2026-11-19T11:00:00.000Z",
         );
         receipts_seen(&conn, "item.purged", &purge).unwrap();
 
-        assert_eq!(unseen(&conn), vec![("a".into(), Some(1), false)]);
+        assert_eq!(unseen(&conn), vec![]);
     }
 
     fn held_ids(conn: &Connection) -> Vec<(String, String)> {

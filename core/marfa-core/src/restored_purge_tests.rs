@@ -321,6 +321,45 @@ fn a_catch_up_whose_stream_withholds_the_purge_expires_the_copy() {
     );
 }
 
+// The copy let go of the row after its read-back, as of an item outside its slice, before an event showed the write.
+fn no_longer_held(server: &Scripted) -> Arc<Core> {
+    let core = edited(server, &["purged"]);
+    store::forget_item(&core.conn().unwrap(), "purged").unwrap();
+    gone(server, "purged");
+    core
+}
+
+#[test]
+fn a_catch_up_lets_go_of_a_write_to_an_item_it_no_longer_holds_where_its_stream_carries_the_purge()
+{
+    let server = Scripted::start();
+    let core = no_longer_held(&server);
+    server.on(
+        "/events",
+        vec![replay(vec![purged("20", "purged", 2)], "20")],
+    );
+
+    core.catch_up().unwrap();
+
+    assert!(server.seen("/items/purged").is_empty());
+}
+
+// The witness: with no purge in the stream, the same copy reads the item and expires.
+#[test]
+fn a_catch_up_reads_a_write_to_an_item_it_no_longer_holds_where_its_stream_withholds_the_purge() {
+    let server = Scripted::start();
+    let core = no_longer_held(&server);
+    server.on("/events", vec![replay(vec![], "20")]);
+
+    let error = core.catch_up().unwrap_err();
+
+    assert!(
+        matches!(error, crate::CoreError::CopyExpired { .. }),
+        "{error:?}"
+    );
+    assert_eq!(server.seen("/items/purged").len(), 1);
+}
+
 #[test]
 fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
     let server = Scripted::start();
