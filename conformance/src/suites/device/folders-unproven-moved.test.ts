@@ -656,6 +656,13 @@ describe("a file waiting on its conflicted copy, moved into another directory of
     const watch = first.folder.watchEvery();
     try {
       renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
+      // The server stays busy until the directory the file moved to asks for the copy: once the request it left is answered, the move proves nothing and a second copy is right.
+      await pollUntil(
+        "the directory the file moved to to ask for the copy",
+        async () =>
+          (await asking(second, made.copy)).length > 0 ? true : undefined,
+        context.signal,
+      );
       made.stopFailing();
       await pollUntil(
         "the watch to write the copy's id into the moved file",
