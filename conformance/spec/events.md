@@ -1538,7 +1538,7 @@ When a person approves more access for the client whose grant registered a subsc
 
 When the refresh chain that holds an app's subscription ends while the app's grant stands, the server MUST go on delivering to the subscription what its scopes and the grant allow.
 
-**Reason:** a chain ends on ordinary events, such as an access token issued without `offline_access` expiring, a refresh token left unused, or the person signing in again. Stopping the app's subscriptions there would stop them without a word while the person's approval stands. The grant bounds them (`events/delivery-app-grant`), and its revocation deletes them (`events/webhook-grant-revoked`).
+**Reason:** a chain ends on ordinary events, such as an access token issued without `offline_access` expiring, or a refresh token left unused until it expires. Stopping the app's subscriptions there would stop them without a word while the person's approval stands. The grant bounds them (`events/delivery-app-grant`), and its revocation deletes them (`events/webhook-grant-revoked`).
 
 **Tests:** `compliance/app-standing-scopes.test.ts › goes on delivering to a webhook after its chain ends, while its grant stands`.
 
