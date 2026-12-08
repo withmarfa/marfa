@@ -734,6 +734,72 @@ describe("a folder across a restore", () => {
       );
     },
   );
+
+  it("keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer's save becomes a copy", async () => {
+    const made = await restored("copy-unshown-line", undefined, {
+      others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
+    });
+    const harness = kept(made.harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const buffer = read(harness, "Note.md");
+    const shelved = {
+      id: "01a00000-0000-7000-8000-0000000c0e03",
+      from_id: ID,
+      to_id: SHELF,
+      edge_type: "about",
+    };
+    made.edges.create(shelved);
+    const edges = {
+      about: {
+        data: [wireEdge(made.edges.edges.get(shelved.id)!)],
+        next_cursor: null,
+      },
+    };
+    harness.items["core.note"]![0]!.item.edges = edges;
+    await pushed(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const pulled = read(harness, "Note.md");
+    expect(pulled, "the pull wrote the line").toContain("[[Shelf]]");
+    expect(pulled, "under the buffer's version line").toContain(
+      "marfa_version: 3\n",
+    );
+    const restoredAs = { title: "Note", body: "three, restored\n" };
+    made.rows.set(ID, {
+      ...made.rows.get(ID)!,
+      properties: restoredAs,
+      version: 3,
+    });
+    harness.items["core.note"]![0]!.item = {
+      id: ID,
+      version: 3,
+      properties: restoredAs,
+      edges,
+    };
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    saveAtomically(
+      harness,
+      "Note.md",
+      buffer.replace("three\n", "three, mine\n"),
+    );
+    await pushed(harness);
+    await pushed(harness);
+    const [asked] = copies(harness);
+    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
+    const copy = String(asked!.id);
+    // The witness that a save that becomes a copy removes the copy's edge is "takes the line out" above, where the buffer is the file that showed the line.
+    expect(
+      [...made.edges.edges.values()]
+        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
+        .map((edge) => edge.to_id),
+      "the copy's edge the buffer never showed",
+    ).toEqual([SHELF]);
+    const [name, file] =
+      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
+      [];
+    expect(file?.body).toBe("three, mine\n");
+    expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+  });
 });
 
 describe("a folder across an upgrade", () => {

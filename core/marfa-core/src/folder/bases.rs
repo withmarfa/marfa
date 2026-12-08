@@ -219,6 +219,18 @@ impl Bases {
             })
     }
 
+    /// Whether every buffer carrying `line` was read after the folder last wrote content into the file.
+    pub fn line_shows_last(&self, line: i64) -> bool {
+        let mut at = self
+            .held
+            .iter()
+            .filter(|generation| generation.line == Some(line))
+            .peekable();
+        at.peek().is_some()
+            && !self.twice.contains(&line)
+            && at.all(|generation| generation.since != Since::Content)
+    }
+
     pub fn waiting(&self) -> bool {
         self.held.iter().any(Generation::is_sent)
     }

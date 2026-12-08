@@ -864,8 +864,13 @@ impl Folder {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());
                     bases.copy_placement = Some(CopyPlacement::Due);
-                    // folder-files/unproven-copy-lines-kept: what the file showed while bound to the original.
-                    bases.original_lines.clone_from(&bound.lines);
+                    // folder-files/unproven-copy-lines-kept
+                    if file
+                        .line
+                        .is_some_and(|line| bound.bases.line_shows_last(line))
+                    {
+                        bases.original_lines.clone_from(&bound.lines);
+                    }
                     bases.edges_due = !bytes_item;
                     bases.add_sent(
                         Generation {
