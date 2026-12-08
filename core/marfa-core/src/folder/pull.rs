@@ -221,6 +221,28 @@ pub(super) enum TakenNow {
 
 pub(super) const REMOVING: &str = "removing";
 
+// Keyed by folded path: on a volume that folds case, another file can take the path under another case.
+pub(super) struct Removing<T>(HashMap<String, T>);
+
+impl<T> Default for Removing<T> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<T> Removing<T> {
+    fn insert(&mut self, path: &str, value: T) {
+        self.0.insert(marfa_rules::names::folded(path), value);
+    }
+
+    pub(super) fn get(&self, path: &str) -> Option<&T> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.get(&marfa_rules::names::folded(path))
+    }
+}
+
 enum Settles {
     Clear,
     End(String),
@@ -228,13 +250,16 @@ enum Settles {
 }
 
 const LINKED: &str = "a directory on its path is a symbolic link or no longer a directory";
+const ANOTHER: &str = "another file is at its path";
+const REMOVAL_UNSETTLED: &str = "Marfa has not settled a removal of the file at its path, so it writes nothing there until it does: `marfa folders status <DIR>` says why";
+const NOT_A_FILE: &str = "something other than a file is at its path";
 const UNREAD: &str = "Marfa cannot read its record of the removal, so it cannot tell whether the file at its path is the one it was removing";
 const UNWALKED: &str = "Marfa stopped while it took this file away. Its path is empty, and Marfa has not yet read every directory of the folder to check that the file did not move. Its item is not deleted. It settles once Marfa can read every directory of the folder: `marfa folders status <DIR>` lists each directory it cannot read";
 const MOVED: &str = "Marfa stopped while it took this file away, and the file is now at another path in the folder. Its item is not deleted. It settles once a scan moves the item to that path";
 const WITHDRAWN: &str = "Marfa stopped while it took this file away, and the file is still under the name Marfa gave it while it moved it. Its item is not deleted. It settles at the next scan that may change files, such as `marfa folders scan <DIR>`";
 
 fn held_removal(why: &str) -> String {
-    if why == Folder::UNTOLD || why == "another file is at its path" || why == UNREAD {
+    if why == Folder::UNTOLD || why == ANOTHER || why == UNREAD {
         return format!(
             "{why}. To keep the local file, move it outside the synced folder and run `marfa folders scan <DIR>`. The item stays in Marfa."
         );
@@ -254,6 +279,7 @@ fn withdrawn_from(conn: &rusqlite::Connection, path: &str) -> Result<bool> {
 pub(super) enum TakenAway {
     Ended(usize),
     Kept,
+    Held(String),
     Refused(String),
     Busy(String),
 }
@@ -775,8 +801,26 @@ impl Folder {
             pick: pick.as_ref(),
         };
         let mut refused = HashSet::new();
+        let removing: HashSet<String> = state::taken(&*self.core.conn()?)?
+            .into_iter()
+            .map(|(path, _)| marfa_rules::names::folded(&path))
+            .collect();
         for entry in placing {
             context.same_copy(&*self.core.conn()?)?;
+            // folder-guards/unmatched-remove-held-unwritten
+            if let Some(path) = std::iter::once(entry.want.as_str())
+                .chain(entry.bound.as_ref().map(|bound| bound.path.as_str()))
+                .find(|path| removing.contains(&marfa_rules::names::folded(path)))
+            {
+                report.not_written(
+                    NotWritten::Unwritten,
+                    &entry.item.id,
+                    path,
+                    REMOVAL_UNSETTLED,
+                );
+                refused.insert(marfa_rules::names::folded(&entry.want));
+                continue;
+            }
             match self.write_placed(&entry, &rendering, &withheld, Some(&leaving), report)? {
                 PlacementWrite::Waiting => waiting.push(entry),
                 PlacementWrite::Refused => {
@@ -1705,7 +1749,7 @@ impl Folder {
                     report.ended += ended;
                 }
                 TakenAway::Kept => report.kept += 1,
-                TakenAway::Refused(reason) => report.not_written(
+                TakenAway::Refused(reason) | TakenAway::Held(reason) => report.not_written(
                     NotWritten::Unwritten,
                     &row.item_id,
                     &row.path,
@@ -1840,11 +1884,14 @@ impl Folder {
         let conn = self.core.conn()?;
         context.check(&conn)?;
         let path = self.root.join(&row.path);
-        let metadata = self
-            .removal_file(&path)
-            .and_then(|entry| entry.map(|file| file.metadata()).transpose());
-        match metadata {
-            Ok(Some(metadata)) => {
+        match self.removal_file(&path) {
+            Ok(Some(file)) => {
+                if let Some(why) = self.removal_unsettled(&conn, &row.path)? {
+                    return Ok(TakenAway::Held(why));
+                }
+                let metadata = file.metadata().map_err(|error| {
+                    CoreError::Store(format!("cannot look at {}: {error}", path.display()))
+                })?;
                 let taken = state::Taken {
                     item_id: row.item_id.clone(),
                     at: landing::identity(&metadata),
@@ -1852,6 +1899,8 @@ impl Folder {
                     hash: row.written_hash.clone(),
                 };
                 state::set_taken(&conn, &row.path, &taken)?;
+                #[cfg(debug_assertions)]
+                crate::fault::hold(|| "folder-take-away-recorded");
                 landing::stop_if_asked(&path, "crash-before-take-away");
                 let still =
                     |found: &[u8]| row.written_hash.as_deref() == Some(state::hash(found).as_str());
@@ -1876,17 +1925,23 @@ impl Folder {
                     }
                 };
                 if let Some(kept) = kept {
+                    // `file` stays open until here, so no other file can reuse its inode.
                     match self.file_identity(&path) {
-                        Ok(Some(_)) => {
+                        Ok(Some(found)) if found == landing::identity(&metadata) => {
                             state::clear_taken(&conn, &row.path)?;
                             return Ok(kept);
                         }
+                        Ok(Some(_)) => {
+                            return Ok(TakenAway::Held(held_removal(ANOTHER)));
+                        }
+                        Ok(None) => return Ok(TakenAway::Held(held_removal(NOT_A_FILE))),
                         Err(error)
                             if error.kind() == std::io::ErrorKind::NotFound
                                 && matches!(removed, Ok(false)) => {}
                         _ => return Ok(kept),
                     }
                 }
+                drop(file);
                 landing::stop_if_asked(&path, "crash-after-take-away");
             }
             Ok(None) => {
@@ -1924,11 +1979,29 @@ impl Folder {
                 .unwrap_or_else(|error| {
                     TakenNow::Unsure(format!("Marfa cannot look at it: {error}"))
                 }),
-            Ok(None) => TakenNow::Unsure("something other than a file is at its path".into()),
+            Ok(None) => TakenNow::Unsure(NOT_A_FILE.into()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => TakenNow::Absent,
             Err(error) if beyond_a_link(&error) => TakenNow::Unsure(LINKED.into()),
             Err(error) => TakenNow::Unsure(format!("Marfa cannot look at it: {error}")),
         }
+    }
+
+    // A second removal would record whatever file is at the path now as the one it takes.
+    fn removal_unsettled(&self, conn: &rusqlite::Connection, path: &str) -> Result<Option<String>> {
+        Ok(match state::taken_at(conn, path)? {
+            None => None,
+            Some(None) => Some(held_removal(UNREAD)),
+            Some(Some(record)) => match state::bound_at(conn, path)? {
+                Some(bound) if bound.item_id == record.item_id => {
+                    match self.taken_now(path, &record) {
+                        TakenNow::Present => None,
+                        TakenNow::Absent => Some(held_removal(Self::UNTOLD)),
+                        TakenNow::Unsure(why) => Some(held_removal(&why)),
+                    }
+                }
+                _ => None,
+            },
+        })
     }
 
     fn removal_file(&self, path: &Path) -> std::io::Result<Option<std::fs::File>> {
@@ -1947,7 +2020,7 @@ impl Folder {
         taken: &state::Taken,
     ) -> std::io::Result<TakenNow> {
         let metadata = file.metadata()?;
-        let another = || TakenNow::Unsure("another file is at its path".into());
+        let another = || TakenNow::Unsure(ANOTHER.into());
         if !super::same_directory(
             landing::identity(&metadata),
             taken.at,
@@ -1989,9 +2062,9 @@ impl Folder {
     pub(super) fn settle_taken(
         &self,
         met: impl FnOnce() -> Option<super::Met>,
-    ) -> Result<HashMap<String, String>> {
+    ) -> Result<Removing<String>> {
         let taken = state::taken(&*self.core.conn()?)?;
-        let mut unsettled = HashMap::new();
+        let mut unsettled = Removing::default();
         if taken.is_empty() {
             return Ok(unsettled);
         }
@@ -1999,7 +2072,7 @@ impl Folder {
         let met = met.as_ref();
         if let Some(gone) = self.root_gone() {
             for (path, _) in taken {
-                unsettled.insert(path, held_removal(&gone));
+                unsettled.insert(&path, held_removal(&gone));
             }
             return Ok(unsettled);
         }
@@ -2013,7 +2086,7 @@ impl Folder {
                     state::journal_clear(&tx, &path, &item_id)?;
                 }
                 Settles::Held(why) => {
-                    unsettled.insert(path, why);
+                    unsettled.insert(&path, why);
                     continue;
                 }
             }
@@ -2026,28 +2099,28 @@ impl Folder {
     pub(super) fn taken_unsettled(
         &self,
         met: impl FnOnce() -> Option<super::Met>,
-    ) -> Result<HashMap<String, Option<String>>> {
+    ) -> Result<Removing<Option<String>>> {
         let taken = state::taken(&*self.core.conn()?)?;
         if taken.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(Removing::default());
         }
         let met = met();
         let met = met.as_ref();
         let gone = self.root_gone();
         let conn = self.core.conn()?;
-        let mut unsettled = HashMap::new();
+        let mut unsettled = Removing::default();
         for (path, record) in taken {
             if let Some(gone) = &gone {
-                unsettled.insert(path, Some(held_removal(gone)));
+                unsettled.insert(&path, Some(held_removal(gone)));
                 continue;
             }
             match self.taken_settles(&conn, &path, record.as_ref(), met)? {
                 Settles::Clear => {}
                 Settles::End(_) => {
-                    unsettled.insert(path, None);
+                    unsettled.insert(&path, None);
                 }
                 Settles::Held(why) => {
-                    unsettled.insert(path, Some(why));
+                    unsettled.insert(&path, Some(why));
                 }
             }
         }

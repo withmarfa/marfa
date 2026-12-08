@@ -1203,4 +1203,86 @@ mod tests {
             assert!(kept.contains(&(path, true)), "{private}: {kept:?}");
         }
     }
+
+    #[cfg(debug_assertions)]
+    fn stopped_discard(
+        unread: bool,
+    ) -> (
+        super::super::test_support::ScannedDir,
+        std::path::PathBuf,
+        String,
+    ) {
+        let (dir, folder, root, _) = kept_aside(unread);
+        {
+            let _stop = crate::fault::fail_on_this_thread("crash-after-private-rename");
+            let stopped =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| folder.discard_kept()));
+            assert!(stopped.is_err(), "it did not stop");
+        }
+        drop(folder);
+        let folder = Folder::open(&root, None).unwrap();
+        let marks = state::discarding(&folder.core.conn().unwrap()).unwrap();
+        assert_eq!(marks.len(), 1, "{marks:?}");
+        let private = marks[0].1.clone().unwrap().private;
+        (dir, root, private)
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn probe_case2_a_mark_is_cleared_against_a_directory_that_replaced_the_aside() {
+        let (_dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        // The witness: before the move, the private file is listed.
+        let before = listed(&root, &folder.kept_files().unwrap());
+        assert!(
+            before.contains(&(format!("Notes/{private}"), true)),
+            "{before:?}"
+        );
+        std::fs::rename(root.join("Notes"), root.join("Elsewhere")).unwrap();
+        std::fs::create_dir(root.join("Notes")).unwrap();
+        let listed_now = listed(&root, &folder.kept_files().unwrap());
+        eprintln!("PROBE2 listed after the move, before any scan: {listed_now:?}");
+        folder.scan().unwrap();
+        let marks = state::discarding(&folder.core.conn().unwrap()).unwrap();
+        let kept = listed(&root, &folder.kept_files().unwrap());
+        eprintln!("PROBE2 marks after scan: {marks:?}; listed: {kept:?}");
+        assert!(root.join("Elsewhere").join(&private).is_file());
+        assert!(
+            !marks.is_empty(),
+            "the mark was cleared while its private file is still in Elsewhere/"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn probe_case3_an_unreadable_mark_whose_file_is_gone_is_listed_for_ever() {
+        let (_dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        let changed = folder
+            .core
+            .conn()
+            .unwrap()
+            .execute(
+                "UPDATE meta SET value = 'unreadable' WHERE key LIKE 'folder_discarding:%'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+        // The witness: while the file is there, it is listed.
+        let before = listed(&root, &folder.kept_files().unwrap());
+        eprintln!("PROBE3 listed with the file present: {before:?}");
+        assert!(before.contains(&(format!("Notes/{private}"), true)));
+        std::fs::remove_file(root.join("Notes").join(&private)).unwrap();
+        folder.scan().unwrap();
+        folder.scan().unwrap();
+        let discarded = folder.discard_kept().unwrap();
+        eprintln!("PROBE3 discard_kept: {discarded:?}");
+        let kept = folder.kept_files().unwrap();
+        eprintln!("PROBE3 listed after scans and discard: {kept:?}");
+        assert!(
+            kept.iter()
+                .all(|file| file.path != format!("Notes/{private}")),
+            "an unreadable mark whose file is gone is still listed: {kept:?}"
+        );
+    }
 }
