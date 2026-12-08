@@ -84,7 +84,7 @@ If a file holds more than 100000 records, then the server MUST end the transfer 
 
 If a file is larger than 64 MiB, then the server MUST end the transfer as `failed` with the error code `file_too_large` and save no item.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails a file of more than 64 MiB with file_too_large and saves nothing`, `cli/transfer-files.test.ts › refuses a file of more than 64 MiB, and saves nothing`.
+**Tests:** `compliance/transfers-edges.test.ts › fails a file of more than 64 MiB with file_too_large and saves nothing`.
 
 ### `transfers/blob-held`
 

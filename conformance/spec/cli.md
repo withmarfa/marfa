@@ -3046,7 +3046,7 @@ If a file holds more than 100,000 records, then the CLI MUST exit 1.
 
 If a file is larger than 64 MiB, then the CLI MUST exit 1.
 
-**Reason:** a file is read into memory whole, so its size is bounded.
+**Reason:** the server ends a transfer of a larger file as `failed` (`transfers/size-limit`), so the CLI refuses the file before it sends it.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a file of more than 64 MiB, and saves nothing`.
 
