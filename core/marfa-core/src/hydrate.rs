@@ -361,6 +361,8 @@ fn attempt(
             drop(conn);
             #[cfg(debug_assertions)]
             crate::fault::hold(|| "hydration-replacing");
+            #[cfg(debug_assertions)]
+            crate::fault::gate("gate-hydration-replacing");
             first
         }
     };
