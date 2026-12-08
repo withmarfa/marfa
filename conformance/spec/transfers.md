@@ -232,6 +232,14 @@ Where an app's access token started a transfer, the server MUST NOT send a reque
 
 **Tests:** `compliance/transfers-credential.test.ts › writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing`, `› writes nothing when a token refreshed to read only confirms it, and writes when confirmed with the scopes it started with`, `› writes nothing once its refresh chain is refreshed to read only while it writes, and writes when released unrefreshed`.
 
+### `transfers/narrowed-at-refresh`
+
+When a refresh issues an access token with fewer scopes than a transfer that the token's chain holds, the server MUST NOT send a request for the transfer beyond that access token's scopes, also after that access token expires and is removed.
+
+**Reason:** the server narrows the transfer's stored scopes in the same write as the refresh, so the transfer never falls back to wider scopes once the narrower token is gone.
+
+**Tests:** `compliance/transfers-credential.test.ts › writes nothing after a refresh to read only, once that token expires and is removed`.
+
 ### `transfers/chain-outlives-token`
 
 While the refresh chain of the access token that started a transfer has not ended, the server MUST go on sending the transfer's requests after that access token expires or is revoked.

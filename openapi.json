@@ -11061,7 +11061,7 @@
           "created_at",
           "updated_at"
         ],
-        "description": "A webhook sends the events you choose, as you can read them, to a URL. An app's webhook reads with the scopes of the access token that created or last updated it, narrowed by the newest token of that token's refresh chain, and sends nothing once that chain ends."
+        "description": "A webhook sends the events you choose, as you can read them, to a URL. An app's webhook reads with the scopes of the access token that created or last updated it, never more than the app's grant allows. Each narrower token that token's refresh chain issues narrows it for good, and it goes on sending while the grant stands."
       },
       "WebhookPage": {
         "type": "object",
@@ -11132,7 +11132,7 @@
             ]
           }
         ],
-        "description": "A webhook sends the events you choose, as you can read them, to a URL. An app's webhook reads with the scopes of the access token that created or last updated it, narrowed by the newest token of that token's refresh chain, and sends nothing once that chain ends."
+        "description": "A webhook sends the events you choose, as you can read them, to a URL. An app's webhook reads with the scopes of the access token that created or last updated it, never more than the app's grant allows. Each narrower token that token's refresh chain issues narrows it for good, and it goes on sending while the grant stands."
       },
       "WebhookNotFoundRefusal": {
         "type": "object",

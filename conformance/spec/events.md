@@ -1536,11 +1536,35 @@ When a person approves more access for the client whose grant registered a subsc
 
 ### `events/webhook-chain-ended`
 
-When the refresh chain of the access token that registered or last updated an app's subscription ends, the server MUST deliver nothing more to the subscription.
+When the refresh chain that holds an app's subscription ends while the app's grant stands, the server MUST go on delivering to the subscription what its scopes and the grant allow.
 
-**Reason:** a chain ends when none of its access tokens is live and it holds no refresh token the server would take. An update from a token of another chain of the same grant moves the subscription to that chain.
+**Reason:** a chain ends on ordinary events, such as an access token issued without `offline_access` expiring, a refresh token left unused, or the person signing in again. Stopping the app's subscriptions there would stop them without a word while the person's approval stands. The grant bounds them (`events/delivery-app-grant`), and its revocation deletes them (`events/webhook-grant-revoked`).
 
-**Tests:** `compliance/app-standing-scopes.test.ts › delivers nothing more to a webhook once its chain ends`.
+**Tests:** `compliance/app-standing-scopes.test.ts › goes on delivering to a webhook after its chain ends, while its grant stands`.
+
+### `events/webhook-save-scopes`
+
+When an app's access token creates or updates a subscription, the server MUST hold the subscription by that token's refresh chain, with that token's scopes, in place of the chain and scopes that held it before.
+
+**Reason:** an app saves its subscription again to have it read what its current token may read, including more than an earlier, narrower token of the chain.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › delivers a webhook what a wider token of its chain may read once that token saves it`.
+
+### `events/webhook-save-moves-chain`
+
+When an access token of another refresh chain of the same grant updates an app's subscription, the server MUST judge the subscription by that token's chain from then on, and not by the chain that held it before.
+
+**Reason:** a person who signs the app in again on another device starts another chain, and a refresh of the earlier chain no longer speaks for the subscription that the later chain saved.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › moves a webhook to the refresh chain of the token that saves it`.
+
+### `events/webhook-narrowed-at-refresh`
+
+When a refresh issues an access token with fewer scopes than an app's subscription that the token's chain holds, the server MUST NOT deliver to the subscription anything that access token may not read, also after that access token expires and is removed.
+
+**Reason:** the server narrows the subscription's stored scopes in the same write as the refresh, so it never falls back to wider scopes once the narrower token is gone.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › delivers a webhook no more than a narrowing refresh allowed, after that token expires and is removed`.
 
 ## What a delivery is
 
@@ -1642,19 +1666,23 @@ The server MUST deliver an item event only where the subscription's credential m
 
 ### `events/delivery-app-chain-newest`
 
-Where an app's access token registered or last updated a subscription, the server MUST deliver to the subscription only what the newest access token of that token's refresh chain may read.
-
-**Reason:** a refresh that asks for fewer scopes narrows what the app may read, and its subscriptions read no more than it does.
+While the refresh chain that holds an app's subscription has a live access token, the server MUST NOT deliver to the subscription anything that chain's newest access token may not read.
 
 **Tests:** `compliance/app-standing-scopes.test.ts › stops delivering a webhook a type once its chain's newest token cannot read it`, `compliance/app-standing-scopes.test.ts › delivers a webhook only the types the registering token can read`.
 
 ### `events/delivery-app-saving-token`
 
-Where an app's access token registered or last updated a subscription, the server MUST NOT deliver to the subscription anything that access token could not read, even when a later token of its refresh chain may read it.
+Where an app's access token created or last updated a subscription, the server MUST NOT deliver to the subscription anything that access token could not read, even when a later token of its refresh chain may read it.
 
-**Reason:** a subscription reads with the scopes it was saved with. An update from a token that may read more saves the subscription with that token's scopes.
+**Tests:** `compliance/app-standing-scopes.test.ts › delivers a webhook no more than the token that last saved it could read`.
 
-**Tests:** `compliance/app-standing-scopes.test.ts › delivers a webhook no more than the token that last saved it could read, until a wider token saves it`.
+### `events/delivery-app-grant`
+
+The server MUST NOT deliver to an app's subscription anything the app's grant does not allow, also after the owner narrows the grant.
+
+**Reason:** narrowing a grant ends the refresh chains that hold more than it allows, and the subscriptions those chains held go on within the narrowed grant (`events/webhook-chain-ended`).
+
+**Tests:** `compliance/app-standing-scopes.test.ts › delivers a webhook only what its grant allows once the owner narrows the grant`.
 
 ### `events/delivery-reach-edge-kind`
 
