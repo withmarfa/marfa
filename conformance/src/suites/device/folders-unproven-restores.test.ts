@@ -650,7 +650,8 @@ describe("a folder across a restore", () => {
         .filter((edge) => edge.from_id === judged && edge.edge_type === "about")
         .map((edge) => `delete ${edge.id}`)
         .sort();
-      expect(shown).toHaveLength(differs ? 1 : 2);
+      // The copy holds the restored item's edge too (`versions/copy-edges-own`).
+      expect(shown).toHaveLength(2);
       edit(harness, name!, /^about:.*\n(?: {2}- .*\n)*/m, "");
       await pushed(harness);
       expect(

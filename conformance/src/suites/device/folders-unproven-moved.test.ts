@@ -37,7 +37,7 @@ async function pushed(harness: FolderHarness): Promise<void> {
 /** A directory whose file is bound to a conflicted copy the server answers 503 until `stopFailing` or refuses after `refuseCopies`, and a second directory of the folder on this Mac. */
 async function pendingCopy(
   label: string,
-  options: Pick<RestoredOptions, "at" | "settings"> = {},
+  options: Pick<RestoredOptions, "at" | "settings" | "placed"> = {},
 ) {
   let answering: "busy" | "refused" | "open" = "busy";
   let updates: "busy" | "open" = "open";
@@ -198,6 +198,32 @@ describe("a file bound to a conflicted copy, moved into another directory of the
       expect(made.rows.get(ID)?.properties.body).toBe("three\n");
     },
   );
+
+  it("places its copy at the file's path in the directory it moved to while its request is unanswered, where the original is placed at another path", async () => {
+    const made = await pendingCopy("copy-moved-elsewhere", {
+      placed: "Elsewhere.md",
+    });
+    const { first, second } = made;
+    renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
+    await pushed(second);
+    await pushed(first);
+    made.stopFailing();
+    for (const directory of [second, first, second, first]) {
+      await pushed(directory);
+    }
+    const standing = (id: string) =>
+      [...made.edges.edges.values()]
+        .filter((edge) => edge.edge_type === "in-folder" && edge.from_id === id)
+        .map((edge) => edge.properties?.path);
+    expect(settled(made).copies).toEqual([made.copy]);
+    expect(filesIn(second)["Note.md"]).toEqual({
+      id: made.copy,
+      body: "mine\n",
+    });
+    expect(filesIn(second)["Elsewhere.md"]?.id).toBe(ID);
+    expect(standing(made.copy), "the copy's placements").toEqual(["Note.md"]);
+    expect(standing(ID), "the original's placements").toEqual(["Elsewhere.md"]);
+  });
 
   it("keeps its text in a second copy when moved once the copy landed and before a pull wrote its id into the file", async () => {
     const made = await pendingCopy("copy-moved-landed");

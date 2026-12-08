@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-use super::bases::{Bases, Generation, Since};
+use super::bases::{Bases, CopyPlacement, Generation, Since};
 use super::elsewhere::MovedCopy;
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
@@ -22,6 +22,7 @@ pub const SAME_AS_COPY: &str =
 // folder-files/unproven-copy-moved
 fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
     let mut bases = moved.record.bases.clone();
+    bases.copy_placement = Some(CopyPlacement::Due);
     for sent in bases.sent_writes() {
         bases.remove_sent(&sent);
     }
@@ -660,9 +661,10 @@ impl Folder {
             }
         }
         if self.placement(&item.id)?.is_none() {
-            queued |= self.place(&item.id, &file.key, &self.withheld()?)?;
+            queued |= self.place(&item.id, &file.key, &self.refused_placements()?)?;
         }
         let mut bases = Bases::fresh();
+        bases.copy_placement = copy_of.as_ref().map(|_| CopyPlacement::Due);
         bases.copy_of = copy_of;
         bases.executable = blob.as_ref().and(file.executable);
         bases.add_written(
@@ -861,6 +863,7 @@ impl Folder {
                 None => {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());
+                    bases.copy_placement = Some(CopyPlacement::Due);
                     bases.edges_due = !bytes_item;
                     bases.add_sent(
                         Generation {
@@ -1015,6 +1018,7 @@ impl Folder {
     fn place_copies(&self) -> Result<bool> {
         let mut placed = false;
         let copies = state::bound_to_copies(&*self.core.conn()?)?;
+        let withheld = self.refused_placements()?;
         for bound in copies {
             if bound.held.is_none() && self.copy_withdrawn(&bound)? {
                 self.hold_withdrawn_copy(
@@ -1023,13 +1027,14 @@ impl Folder {
                 )?;
                 continue;
             }
+            self.settle_copy_placement(&bound)?;
             if bound.held.is_some()
                 || !crate::store::item_held(&*self.core.conn()?, &bound.item_id)?
                 || self.placement(&bound.item_id)?.is_some()
             {
                 continue;
             }
-            placed |= self.place(&bound.item_id, &bound.path, &self.withheld()?)?;
+            placed |= self.place(&bound.item_id, &bound.path, &withheld)?;
         }
         Ok(placed)
     }

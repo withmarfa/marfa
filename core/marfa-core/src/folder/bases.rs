@@ -31,9 +31,21 @@ pub struct Bases {
     /// folder-files/unproven-copy-edges: the file's edge lines wait to be added to its copy once it lands.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub edges_due: bool,
+    /// folder-files/unproven-copy-placed: how far the copy has taken the placement the server gave it from its original.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_placement: Option<CopyPlacement>,
     /// folder-files/unproven-executable-baseline: the permission a file had on disk when it was bound with no record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyPlacement {
+    /// The copy's own placement request is not yet answered or given way.
+    Due,
+    /// The queued write that moves the placement the copy took to its file's path.
+    Moving(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
