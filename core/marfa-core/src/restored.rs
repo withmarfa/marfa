@@ -640,7 +640,247 @@ fn metadata_lost(conn: &Connection, held: &Item, server: &Item) -> Result<bool> 
     )
 }
 
+const LOG_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Default)]
+struct Unfilled {
+    items: HashMap<String, store::restored::RowAt>,
+    edges: HashMap<String, store::restored::RowAt>,
+}
+
+impl Unfilled {
+    fn get(&self, subject: Subject, id: &str) -> Option<&store::restored::RowAt> {
+        match subject {
+            Subject::Item => self.items.get(id),
+            Subject::Edge => self.edges.get(id),
+        }
+    }
+}
+
+// `device/restored-purge-read`: a read that fails or proves nothing leaves what was set aside.
+fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
+    let (check, unfilled) = {
+        let conn = core.conn()?;
+        let Some(check) = store::restored::log_check(&conn)? else {
+            return Ok(());
+        };
+        let (items, edges) = store::restored::held_back(&conn)?;
+        let mut unfilled = Unfilled::default();
+        for item in items {
+            if filled_item(&conn, &item.id)?.is_none() {
+                let at = store::restored::RowAt::of_item(&item);
+                unfilled.items.insert(item.id, at);
+            }
+        }
+        for edge in edges {
+            if filled_edge(&conn, &edge.id)?.is_none() {
+                let at = store::restored::RowAt::of_edge(&edge);
+                unfilled.edges.insert(edge.id, at);
+            }
+        }
+        (check, unfilled)
+    };
+    if unfilled.items.is_empty() && unfilled.edges.is_empty() {
+        return Ok(());
+    }
+    let mut shown = Vec::new();
+    match read_log_naming(http, stop, &check, &unfilled, &mut shown) {
+        Err(CoreError::Canceled) => return Err(CoreError::Canceled),
+        Err(error) => crate::telemetry::degraded!(&error),
+        Ok(()) => {}
+    }
+    if shown.is_empty() {
+        return Ok(());
+    }
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    for (kind, payload, held_shown) in &shown {
+        let life = store::restored::life_before(&tx, kind, payload)?;
+        if store::restored::release_purged(&tx, kind, payload, *held_shown)? {
+            store::restored::receipts_seen_in(&tx, kind, payload, life.as_deref())?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct Names<'a> {
+    #[serde(borrow, default)]
+    item: Option<Named<'a>>,
+    #[serde(borrow, default)]
+    edge: Option<Named<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct Named<'a> {
+    #[serde(borrow)]
+    id: std::borrow::Cow<'a, str>,
+}
+
+// Whether a frame can name a row set aside, read without decoding the rest of it.
+fn may_name(data: &str, unfilled: &Unfilled) -> bool {
+    match serde_json::from_str::<Names>(data) {
+        Ok(Names {
+            item: Some(item), ..
+        }) => unfilled.items.contains_key(item.id.as_ref()),
+        Ok(Names {
+            edge: Some(edge), ..
+        }) => unfilled.edges.contains_key(edge.id.as_ref()),
+        Ok(_) => false,
+        // Decoded whole, which refuses it.
+        Err(_) => true,
+    }
+}
+
+pub(crate) fn brought_as_set_aside(conn: &Connection, payload: &EventPayload) -> Result<bool> {
+    Ok(match (&payload.item, &payload.edge) {
+        (Some(item), _) => match (
+            store::restored::held_item(conn, &item.id)?,
+            filled_item(conn, &item.id)?,
+        ) {
+            (Some(held), Some(filled)) => {
+                held.version == filled.version
+                    && held.fingerprint().is_some()
+                    && held.fingerprint() == filled.fingerprint()
+            }
+            _ => false,
+        },
+        (None, Some(edge)) => match (
+            store::restored::held_edge(conn, &edge.id)?,
+            filled_edge(conn, &edge.id)?,
+        ) {
+            (Some(held), Some(filled)) => {
+                held.version == filled.version && held.fingerprint() == filled.fingerprint()
+            }
+            _ => false,
+        },
+        (None, None) => false,
+    })
+}
+
+// Only events after the copy's own last event, read in one stream that starts with it, prove anything.
+fn read_log_naming(
+    http: &Http,
+    stop: &AtomicBool,
+    check: &store::restored::LogCheck,
+    unfilled: &Unfilled,
+    shown: &mut Vec<(String, EventPayload, bool)>,
+) -> Result<()> {
+    #[cfg(debug_assertions)]
+    if crate::fault::fails(|| "restore-check-log-read")
+        || crate::fault::named("restore-check-log-read").is_some()
+    {
+        return Err(CoreError::Network("restore-check-log-read".into()));
+    }
+    let mut renewed = false;
+    'read: loop {
+        shown.clear();
+        let mut held_shown = HashSet::new();
+        let asked = (check.anchor - 1).to_string();
+        let reader = ask_unless_stopped(stop, http, move |http| {
+            http.open_events(Some(&asked), LOG_READ_TIMEOUT)
+        })?;
+        let opened_under = http.authorization();
+        let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
+        let mut head = None;
+        let mut anchored = false;
+        loop {
+            crate::catch_up::refuse_if_stopped(stop)?;
+            let frame = frames
+                .next_frame()
+                .map_err(|error| CoreError::Network(error.to_string()))?;
+            crate::catch_up::refuse_if_stopped(stop)?;
+            let (id, name, data) = match frame {
+                Some(crate::sse::Frame::Event { id, name, data }) => (id, name, data),
+                Some(_) => continue,
+                None => return Ok(()),
+            };
+            let Some(at) = id.as_deref() else {
+                let payload = crate::reach::event_payload(name.as_deref(), None, &data)?;
+                let kind = name.as_deref().unwrap_or(&payload.event_type);
+                match (kind, head) {
+                    ("stream_cursor", None) => {
+                        head = Some(
+                            payload
+                                .cursor
+                                .as_deref()
+                                .and_then(crate::reach::cursor)
+                                .ok_or_else(crate::reach::invalid)?,
+                        );
+                        continue;
+                    }
+                    ("stream_incomplete", _) => {
+                        let ended = crate::catch_up::stream_ended(&payload);
+                        if renewed || !crate::catch_up::credential_ended_the_stream(&ended) {
+                            return Err(ended);
+                        }
+                        crate::catch_up::renew_for_ended_stream(http, stop, opened_under, ended)?;
+                        renewed = true;
+                        continue 'read;
+                    }
+                    // Live, aged out, behind or reached anew: what was proved stands.
+                    _ => return Ok(()),
+                }
+            };
+            let at = crate::reach::cursor(at).ok_or_else(crate::reach::invalid)?;
+            let head = head.ok_or_else(crate::reach::invalid)?;
+            if at > head {
+                return Ok(());
+            }
+            if !anchored {
+                let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+                let kind = name.as_deref().unwrap_or(&payload.event_type);
+                if at != check.anchor
+                    || !store::restored::same_print(
+                        &check.print,
+                        &store::restored::event_print(kind, &payload),
+                    )
+                {
+                    return Ok(());
+                }
+                anchored = true;
+                continue;
+            }
+            // An event the copy would have taken: this log is not the one it read.
+            if at <= check.cursor {
+                shown.clear();
+                return Ok(());
+            }
+            // Decoding every frame of a long log costs more than reading it.
+            if name.as_deref().is_some_and(|name| {
+                !name.starts_with("item.")
+                    && !name.starts_with("edge.")
+                    && name != "metadata.changed"
+            }) || !may_name(&data, unfilled)
+            {
+                continue;
+            }
+            let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+            let kind = name.unwrap_or_else(|| payload.event_type.clone());
+            let row = match (&payload.item, &payload.edge) {
+                (Some(item), _) => (Subject::Item, item.id.clone()),
+                (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
+                (None, None) => continue,
+            };
+            let (Some(held), Some(carried)) = (
+                unfilled.get(row.0, &row.1),
+                store::restored::RowAt::carried(&payload),
+            ) else {
+                continue;
+            };
+            if store::restored::removes_row(&kind) {
+                let shown_first = held_shown.contains(&row);
+                shown.push((kind, payload, shown_first));
+            } else if held.same_as(&carried) {
+                held_shown.insert(row);
+            }
+        }
+    }
+}
+
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
+    release_purged_since(core, http, stop)?;
     let (held_items, held_edges, removals, restored) = {
         let conn = core.conn()?;
         if !store::restored::comparing(&conn)? {

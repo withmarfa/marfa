@@ -145,6 +145,14 @@ pub(super) fn take(
                 behind,
             });
         }
+        // Read before this event marks the row listed or removes it: `device/restored-purge-replayed`.
+        let removes = store::restored::removes_row(kind);
+        let restore_found = removes && store::restored::restore_held(&tx)?;
+        let life = store::restored::life_before(&tx, kind, payload)?;
+        let release = removes
+            && !restore_found
+            && context.building()
+            && crate::restored::brought_as_set_aside(&tx, payload)?;
         // Judged outside the transaction, and again once taken.
         let outside = entering.outside
             && match &payload.item {
@@ -177,7 +185,14 @@ pub(super) fn take(
             Some(reread) => crate::tables::take_reread(&tx, reread)?,
             None => Vec::new(),
         };
-        store::restored::receipts_seen(&tx, kind, payload)?;
+        // A purge on a restored server's log says nothing of what this device wrote before the restore.
+        if !restore_found {
+            store::restored::receipts_seen_in(&tx, kind, payload, life.as_deref())?;
+        }
+        if release {
+            // The fill brought the row as set aside, so a later version was made over it.
+            store::restored::release_purged(&tx, kind, payload, true)?;
+        }
         // The last id applied, never the highest seen: where an event is not
         // applied, a high-water mark would step over it forever.
         let behind = leave_skipped && !applied && reread.is_empty();
