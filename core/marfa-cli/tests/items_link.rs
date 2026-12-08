@@ -6,10 +6,15 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use door::{Answer, Door};
+use scratch_dir::Scratch;
 use serde_json::{Value, json};
 
 const ID: &str = "01a1011e-87bd-7ab7-bbab-538453d75381";
@@ -23,11 +28,8 @@ struct Ran {
     stderr: String,
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("marfa-items-link-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(dir).unwrap()
+fn scratch(name: &str) -> Scratch {
+    scratch_dir::canonical(&format!("marfa-items-link-{name}-"))
 }
 
 fn item(state: &str) -> Value {
@@ -51,7 +53,6 @@ fn run(url: &str, path: Option<&Path>, args: &[&str]) -> Ran {
         command.env("PATH", path);
     }
     let output = command.args(["items", "link"]).args(args).output().unwrap();
-    let _ = std::fs::remove_dir_all(home);
     Ran {
         code: output.status.code().unwrap(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -201,7 +202,6 @@ fn prints_nothing_the_server_gave_that_is_not_an_address_in_its_scheme() {
         !witness.exists(),
         "the opener was handed a link that is not an address"
     );
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -213,7 +213,6 @@ fn opens_the_web_url_and_prints_nothing_with_open() {
     assert_eq!(ran.code, 0, "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
     assert_eq!(std::fs::read_to_string(witness).unwrap(), WEB);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -230,7 +229,6 @@ fn prints_nothing_with_json_and_open_when_the_opener_takes_the_link() {
         assert_eq!(ran.stdout, "", "{args:?}");
         let wanted = if args.contains(&"--app") { APP } else { WEB };
         assert_eq!(std::fs::read_to_string(&witness).unwrap(), wanted);
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }
 
@@ -250,8 +248,6 @@ fn prints_the_json_object_when_json_and_open_and_the_opener_does_not_take_it() {
         assert_eq!(output, json!({"web_url": WEB, "app_url": APP}));
         assert!(ran.stderr.contains("could not open"), "{}", ran.stderr);
     }
-    std::fs::remove_dir_all(folder).unwrap();
-    std::fs::remove_dir_all(empty).unwrap();
 }
 
 #[test]
@@ -263,7 +259,6 @@ fn opens_the_marfa_link_with_app_and_open() {
     assert_eq!(ran.code, 0, "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
     assert_eq!(std::fs::read_to_string(witness).unwrap(), APP);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -281,6 +276,4 @@ fn prints_the_link_and_fails_where_the_opener_refuses_or_is_absent() {
         assert_eq!(ran.stdout, format!("{WEB}\n"));
         assert!(ran.stderr.contains("could not open"), "{}", ran.stderr);
     }
-    std::fs::remove_dir_all(folder).unwrap();
-    std::fs::remove_dir_all(empty).unwrap();
 }

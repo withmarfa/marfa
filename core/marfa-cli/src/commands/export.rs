@@ -527,23 +527,17 @@ mod tests {
         }
     }
 
-    fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "marfa-export-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("marfa-export-test-")
+            .tempdir()
+            .unwrap()
     }
 
     #[test]
     fn leaves_nothing_at_the_path_when_the_stream_is_cut_and_says_so() {
         let dir = scratch();
-        let path = dir.join("backup.tar");
+        let path = dir.path().join("backup.tar");
         // The witness: an earlier archive at the path is neither cut nor replaced.
         std::fs::write(&path, b"an earlier archive").unwrap();
         let error = write_whole(&path, &mut ArchiveTap::new(CutShort(100_000))).unwrap_err();
@@ -559,7 +553,6 @@ mod tests {
         assert_eq!(written, whole.len() as u64);
         assert_eq!(std::fs::read(&path).unwrap(), whole);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn names_in(dir: &Path) -> Vec<String> {
@@ -586,8 +579,8 @@ mod tests {
         let whole = archive(&[("sha256:aa", "carried")]);
 
         let dir = scratch();
-        let path = dir.join("nightly.tar");
-        let incomplete = dir.join("nightly.tar.incomplete");
+        let path = dir.path().join("nightly.tar");
+        let incomplete = dir.path().join("nightly.tar.incomplete");
 
         // The earlier complete archive stays byte for byte, an earlier file
         // of the incomplete name is the only thing replaced.
@@ -621,22 +614,27 @@ mod tests {
         assert_eq!(error.exit(), crate::error::Exit::Refused);
         assert_eq!(std::fs::read(&path).unwrap(), whole);
         assert_eq!(std::fs::read(&incomplete).unwrap(), lacking);
-        assert_eq!(names_in(&dir), ["nightly.tar", "nightly.tar.incomplete"]);
+        assert_eq!(
+            names_in(dir.path()),
+            ["nightly.tar", "nightly.tar.incomplete"]
+        );
 
         // The witness: a whole archive replaces the path and leaves no
         // partial file; the earlier incomplete archive is not its to remove.
         let newer = archive(&[("sha256:bb", "carried")]);
         assert_eq!(written(&path, &newer).unwrap(), newer.len() as u64);
         assert_eq!(std::fs::read(&path).unwrap(), newer);
-        assert_eq!(names_in(&dir), ["nightly.tar", "nightly.tar.incomplete"]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            names_in(dir.path()),
+            ["nightly.tar", "nightly.tar.incomplete"]
+        );
     }
 
     #[test]
     fn keeps_an_archive_that_lacks_blobs_beside_a_path_where_nothing_was_and_says_so() {
         let lacking = archive(&[("sha256:aa", "not_carried")]);
         let dir = scratch();
-        let path = dir.join("first.tar");
+        let path = dir.path().join("first.tar");
         let error = written(&path, &lacking).unwrap_err();
         assert!(
             matches!(
@@ -653,11 +651,10 @@ mod tests {
         assert!(message.contains("nothing there lacks files"), "{message}");
         assert!(!path.exists(), "an archive that lacks files is at the path");
         assert_eq!(
-            std::fs::read(dir.join("first.tar.incomplete")).unwrap(),
+            std::fs::read(dir.path().join("first.tar.incomplete")).unwrap(),
             lacking
         );
-        assert_eq!(names_in(&dir), ["first.tar.incomplete"]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names_in(dir.path()), ["first.tar.incomplete"]);
     }
 
     #[test]
@@ -665,8 +662,8 @@ mod tests {
         let lacking = archive(&[("sha256:aa", "not_carried")]);
         let whole = archive(&[("sha256:bb", "carried")]);
         let dir = scratch();
-        let path = dir.join("nightly.tar");
-        let incomplete = dir.join("nightly.tar.incomplete");
+        let path = dir.path().join("nightly.tar");
+        let incomplete = dir.path().join("nightly.tar.incomplete");
         std::fs::write(&path, &whole).unwrap();
         std::fs::create_dir(&incomplete).unwrap();
         let error = written(&path, &lacking).unwrap_err();
@@ -693,20 +690,18 @@ mod tests {
         assert_eq!(std::fs::read(kept).unwrap(), lacking);
         assert_eq!(std::fs::read(&path).unwrap(), whole);
         assert!(incomplete.is_dir());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn leaves_the_path_and_no_partial_file_when_the_manifest_cannot_be_read() {
         let dir = scratch();
-        let path = dir.join("backup.tar");
+        let path = dir.path().join("backup.tar");
         std::fs::write(&path, b"an earlier archive").unwrap();
         let error = written(&path, b"not a tar").unwrap_err();
         assert!(matches!(error, CliError::Invalid(_)), "{error:?}");
         assert!(error.to_string().contains("nothing was written"), "{error}");
         assert_eq!(std::fs::read(&path).unwrap(), b"an earlier archive");
-        assert_eq!(names_in(&dir), ["backup.tar"]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names_in(dir.path()), ["backup.tar"]);
     }
 
     #[test]
@@ -775,7 +770,7 @@ mod tests {
         let bytes = archive(&[]);
         let url = slow_server(Duration::from_millis(1_500), bytes.clone(), bytes.len(), 2);
         let dir = scratch();
-        let path = dir.join("big.tar");
+        let path = dir.path().join("big.tar");
         let budget = Duration::from_millis(400);
 
         // The witness: the same server and the same budget end a request
@@ -788,15 +783,14 @@ mod tests {
 
         run(archive_to(&path), &answering_within(&url, budget), &QUIET).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert_eq!(names_in(&dir), ["big.tar"]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names_in(dir.path()), ["big.tar"]);
     }
 
     #[test]
     fn gives_up_on_an_archive_whose_first_byte_never_comes() {
         let url = slow_server(Duration::from_secs(8), Vec::new(), 0, 1);
         let dir = scratch();
-        let path = dir.join("never.tar");
+        let path = dir.path().join("never.tar");
         let started = std::time::Instant::now();
         let error = run_waiting(
             archive_to(&path),
@@ -807,8 +801,11 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, CliError::Core(_)), "{error:?}");
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            names_in(dir.path()).is_empty(),
+            "{:?}",
+            names_in(dir.path())
+        );
     }
 
     #[test]
@@ -821,7 +818,7 @@ mod tests {
             1,
         );
         let dir = scratch();
-        let path = dir.join("cut.tar");
+        let path = dir.path().join("cut.tar");
         std::fs::write(&path, b"an earlier archive").unwrap();
         let error = run(
             archive_to(&path),
@@ -831,8 +828,7 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("nothing was written"), "{error}");
         assert_eq!(std::fs::read(&path).unwrap(), b"an earlier archive");
-        assert_eq!(names_in(&dir), ["cut.tar"]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names_in(dir.path()), ["cut.tar"]);
     }
 
     #[test]

@@ -1235,6 +1235,8 @@ pub struct KeptFile {
     /// The UTC discard date for an unchanged file, when set, as `YYYY-MM-DD`.
     pub until: Option<String>,
     pub reason: String,
+    /// A file a stopped discard left, which `discard_kept` does not delete: listed until Marfa proves it gone or `forget_kept` clears its record.
+    pub stopped_discard: bool,
 }
 
 /// What `discard_kept` did.
@@ -1246,6 +1248,22 @@ pub struct KeptDiscarded {
     pub put_back: Vec<String>,
     /// The files whose records remain after the discard.
     pub kept: Vec<KeptFile>,
+}
+
+/// What `forget_kept` did. No file is deleted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeptForgotten {
+    /// The paths whose record is cleared.
+    pub forgotten: Vec<String>,
+    /// The paths whose record stays, each with why.
+    pub not_forgotten: Vec<NotForgotten>,
+}
+
+/// A path `forget_kept` left as it was.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NotForgotten {
+    pub path: String,
+    pub reason: String,
 }
 
 guarded! {
@@ -1303,6 +1321,27 @@ guarded! {
                     .collect::<Result<_, _>>()?,
             })
         }
+
+        /// Clears the records of stopped discards at the named paths that `kept` lists, as `folders kept --forget` does once the person agrees.
+        /// A path keeps its record, with why, unless it names such a record and nothing is at it now. Deletes no file. Needs no server.
+        pub fn forget_kept(
+            &self,
+            dir: String,
+            paths: Vec<String>,
+        ) -> Result<KeptForgotten, MarfaError> {
+            let done = working(&dir, None, None)?.forget_kept(&paths)?;
+            Ok(KeptForgotten {
+                forgotten: done.forgotten,
+                not_forgotten: done
+                    .not_forgotten
+                    .into_iter()
+                    .map(|file| NotForgotten {
+                        path: file.path,
+                        reason: file.reason,
+                    })
+                    .collect(),
+            })
+        }
     }
 }
 
@@ -1322,6 +1361,7 @@ fn kept_file(file: marfa_core::KeptFile) -> Result<KeptFile, MarfaError> {
         from: file.from,
         until: file.until,
         reason: file.reason,
+        stopped_discard: file.stopped_discard,
     })
 }
 
@@ -2016,6 +2056,10 @@ mod tests {
                 let (folders, path) = (folders.clone(), path.clone());
                 Box::new(move || folders.discard_kept(path.clone()).map(drop))
             }),
+            ("forget_kept", {
+                let (folders, path) = (folders.clone(), path.clone());
+                Box::new(move || folders.forget_kept(path.clone(), Vec::new()).map(drop))
+            }),
         ];
         for (name, call) in calls {
             let started = Instant::now();
@@ -2209,6 +2253,7 @@ mod tests {
                 writers,
                 until: until.map(str::to_string),
                 reason: "set aside".into(),
+                stopped_discard: true,
             })
         };
         assert_eq!(
@@ -2219,6 +2264,7 @@ mod tests {
                 writers: KeptWriters::Unknown,
                 until: Some("2026-12-02".into()),
                 reason: "set aside".into(),
+                stopped_discard: true,
             }
         );
         assert_eq!(crossed("open", None).unwrap().writers, KeptWriters::Open);

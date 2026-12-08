@@ -5530,7 +5530,7 @@ marfa folders unmatched [OPTIONS] <DIR>
 
 ### marfa folders kept
 
-List the files the directory keeps under a reserved name because a program might still write to them, and with `--discard` delete them. When a pull replaces or removes a file that a program holds open for writing, or one where Marfa cannot tell, it sets the old file aside under a name starting `.marfa-kept-`. Marfa deletes it once no program holds it, or, where it cannot tell, once it has been unchanged for 7 days. A file a program wrote to goes back to its path, and the next push sends what the program wrote; `--discard` puts such a file back too, in place of deleting it. One whose record Marfa could not read is deleted only while it holds the bytes Marfa set aside, and is listed still where it holds anything else. With `--discard`, a watch holding the directory lets it go while this runs, and this is refused if the process holding the directory does not let it go within 10 seconds.
+List the files the directory keeps under a reserved name because a program might still write to them, and with `--discard` delete them. When a pull replaces or removes a file that a program holds open for writing, or one where Marfa cannot tell, it sets the old file aside under a name starting `.marfa-kept-`. Marfa deletes it once no program holds it, or, where it cannot tell, once it has been unchanged for 7 days. A file a program wrote to goes back to its path, and the next push sends what the program wrote; `--discard` puts such a file back too, in place of deleting it. One whose record Marfa could not read is deleted only while it holds the bytes Marfa set aside, and is listed still where it holds anything else. A discard that stopped part way leaves a record of the file it set aside, listed until Marfa proves that file gone from the directory it used; where it cannot, or cannot read the record, the list counts the file apart and says why, `--discard` leaves it, and `--forget` clears the record once Marfa can see that nothing is at its path. With `--discard` or `--forget`, a watch holding the directory lets it go while this runs, and this is refused if the process holding the directory does not let it go within 10 seconds.
 
 ```text
 marfa folders kept [OPTIONS] <DIR>
@@ -5543,7 +5543,8 @@ marfa folders kept [OPTIONS] <DIR>
 | Option | Description |
 | --- | --- |
 | `--discard` | Delete the files, after a confirmation, whatever programs hold them. |
-| `--yes` | Confirm the deletion without asking, for scripts. Without it, a deletion asks at a terminal, and is refused with `--json` or anywhere else. |
+| `--forget <PATH>...` | Clear the records of stopped discards at these listed paths, after a confirmation. A path where a file still is keeps its record. No file is deleted. |
+| `--yes` | Confirm without asking, for scripts. Without it, `--discard` and `--forget` ask at a terminal, and are refused with `--json` or anywhere else. |
 
 ### marfa folders held
 

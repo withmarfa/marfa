@@ -810,12 +810,15 @@ mod tests {
 
     const AT: &str = "2030-01-02T03:04:05.678Z";
 
-    fn scratch(name: &str) -> (PathBuf, Folder) {
-        let dir = std::env::temp_dir().join(format!("marfa-record-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn scratch(name: &str) -> (PathBuf, Folder, tempfile::TempDir) {
+        let scratch = tempfile::Builder::new()
+            .prefix(&format!("marfa-record-{name}-"))
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path().to_path_buf();
         fs::create_dir_all(dir.join("bin")).unwrap();
         let folder = Folder::beside(&dir.join("data/marfa.db"));
-        (dir, folder)
+        (dir, folder, scratch)
     }
 
     fn pending(bin: &Path) -> Pending {
@@ -832,7 +835,7 @@ mod tests {
 
     #[test]
     fn the_record_reads_what_was_kept_and_a_missing_one_reads_as_none() {
-        let (dir, record) = scratch("kept");
+        let (dir, record, _scratch) = scratch("kept");
         assert_eq!(record.path(), dir.join("data/update"));
         assert_eq!(record.pending().unwrap(), None);
         assert_eq!(record.last().unwrap(), None);
@@ -861,12 +864,11 @@ mod tests {
             ("rolled_back", "0.0.75", AT)
         );
         assert!(last.ends(&kept));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_record_its_folders_and_its_lock_are_private_to_this_account() {
-        let (dir, record) = scratch("private");
+        let (dir, record, _scratch) = scratch("private");
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let _lock = record.supervisor_lock().unwrap();
         record.keep_pending(&pending(&dir.join("bin"))).unwrap();
@@ -879,12 +881,11 @@ mod tests {
         for file in [SUPERVISOR, PENDING, UPGRADE, LAST] {
             assert_eq!(mode(&record.path().join(file)), 0o600, "{file}");
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn closing_an_update_keeps_its_outcome_before_its_record_goes() {
-        let (dir, record) = scratch("close-order");
+        let (dir, record, _scratch) = scratch("close-order");
         record.keep_pending(&pending(&dir.join("bin"))).unwrap();
         let mut at_removal = None;
         let closed = record.close_with(
@@ -901,7 +902,6 @@ mod tests {
         closed.cleared.unwrap();
         assert_eq!(at_removal.expect("no outcome yet").outcome, "succeeded");
         assert_eq!(record.pending().unwrap(), None);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn unwritable(record: &Folder, name: &str) {
@@ -918,7 +918,7 @@ mod tests {
 
     #[test]
     fn an_outcome_that_cannot_be_written_marks_the_record_as_ended_and_reads_as_the_last() {
-        let (dir, record) = scratch("close-marked");
+        let (dir, record, _scratch) = scratch("close-marked");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         record.mark_upgrade(Upgrade::Ended).unwrap();
@@ -947,12 +947,11 @@ mod tests {
         );
         assert!(last.ends(&kept));
         assert!(record.marked().unwrap());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_kept_record_whose_outcome_cannot_be_written_stays_and_is_marked_as_ended() {
-        let (dir, record) = scratch("end-marked");
+        let (dir, record, _scratch) = scratch("end-marked");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -965,12 +964,11 @@ mod tests {
             ("failed", AT)
         );
         assert!(last.ends(&kept));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_marked_outcome_is_written_once_it_can_be_and_only_then_its_marker_goes() {
-        let (dir, record) = scratch("unmark");
+        let (dir, record, _scratch) = scratch("unmark");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -987,12 +985,11 @@ mod tests {
         );
         assert_eq!(written.attempt.as_deref(), Some("second"));
         record.unmark().unwrap();
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_outcome_written_after_a_marker_is_not_replaced_by_it() {
-        let (dir, record) = scratch("marker-older");
+        let (dir, record, _scratch) = scratch("marker-older");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -1010,12 +1007,11 @@ mod tests {
             (last.outcome.as_str(), last.finished_at.as_str()),
             ("succeeded", later)
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_newest_of_two_markers_is_the_last_outcome_and_both_go_once_it_is_written() {
-        let (dir, record) = scratch("two-markers");
+        let (dir, record, _scratch) = scratch("two-markers");
         let kept = pending(&dir.join("bin"));
         record
             .end(AT, Outcome::Succeeded, "0.0.70", None, None)
@@ -1037,7 +1033,6 @@ mod tests {
         record.unmark().unwrap();
         assert!(!marker(&record, "failed").exists() && !marker(&record, "rolled_back").exists());
         assert_eq!(record.last().unwrap().unwrap().outcome, "rolled_back");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn marked_at(record: &Folder, outcome: &str, kept: &Pending, at: &str) -> PathBuf {
@@ -1065,7 +1060,7 @@ mod tests {
 
     #[test]
     fn a_marker_that_names_no_outcome_or_does_not_read_is_skipped_and_named_by_the_retry() {
-        let (dir, record) = scratch("marker-unread");
+        let (dir, record, _scratch) = scratch("marker-unread");
         let kept = pending(&dir.join("bin"));
         let earlier = "2030-01-01T00:00:00.000Z";
         record
@@ -1108,12 +1103,11 @@ mod tests {
             unknown.exists() && broken.exists(),
             "a marker that does not read is never removed"
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_last_outcome_that_does_not_read_gives_way_to_a_marker() {
-        let (dir, record) = scratch("last-unread");
+        let (dir, record, _scratch) = scratch("last-unread");
         let kept = pending(&dir.join("bin"));
         fs::create_dir_all(record.path()).unwrap();
         fs::write(record.path().join(LAST), "not a record").unwrap();
@@ -1131,12 +1125,11 @@ mod tests {
             (written.outcome.as_str(), written.finished_at.as_str()),
             ("succeeded", AT)
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_kept_record_closed_with_the_outcome_it_was_marked_with_goes() {
-        let (dir, record) = scratch("close-same-marker");
+        let (dir, record, _scratch) = scratch("close-same-marker");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -1151,12 +1144,11 @@ mod tests {
         closed.cleared.unwrap();
         assert_eq!(record.pending().unwrap(), None);
         assert_eq!(record.last().unwrap().unwrap().finished_at, later);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_later_ending_never_moves_the_time_of_an_earlier_marker() {
-        let (dir, record) = scratch("marker-time");
+        let (dir, record, _scratch) = scratch("marker-time");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -1175,12 +1167,11 @@ mod tests {
             (last.outcome.as_str(), last.finished_at.as_str()),
             ("rolled_back", later)
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn markers_retried_at_once_from_many_threads_are_written_once_without_an_error() {
-        let (dir, record) = scratch("unmark-race");
+        let (dir, record, _scratch) = scratch("unmark-race");
         let kept = pending(&dir.join("bin"));
         fs::create_dir_all(record.path()).unwrap();
         for round in 0..100 {
@@ -1204,12 +1195,11 @@ mod tests {
             assert!(failed.is_empty(), "round {round}: {failed:?}");
             assert!(!record.marked().unwrap());
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_record_that_cannot_be_marked_either_is_still_removed() {
-        let (dir, record) = scratch("close-lost");
+        let (dir, record, _scratch) = scratch("close-lost");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -1222,12 +1212,11 @@ mod tests {
         );
         closed.cleared.unwrap();
         assert_eq!(record.pending().unwrap(), None);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_record_of_another_update_is_never_marked_as_this_one_ending() {
-        let (dir, record) = scratch("mark-other");
+        let (dir, record, _scratch) = scratch("mark-other");
         let kept = pending(&dir.join("bin"));
         record.keep_pending(&kept).unwrap();
         unwritable(&record, LAST);
@@ -1239,12 +1228,11 @@ mod tests {
         assert!(matches!(ending, Ending::Lost { .. }), "{ending:?}");
         assert!(!record.marked().unwrap());
         assert_eq!(record.pending().unwrap(), Some(kept));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_partial_write_left_behind_is_replaced_and_never_followed() {
-        let (dir, record) = scratch("partial");
+        let (dir, record, _scratch) = scratch("partial");
         fs::create_dir_all(record.path()).unwrap();
         let elsewhere = dir.join("elsewhere");
         fs::write(&elsewhere, "not the record's").unwrap();
@@ -1254,7 +1242,6 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "not the record's");
         assert_eq!(record.last().unwrap().unwrap().outcome, "failed");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1281,7 +1268,7 @@ mod tests {
 
     #[test]
     fn a_record_kept_without_an_attempt_reads_as_none() {
-        let (dir, record) = scratch("no-attempt");
+        let (_dir, record, _scratch) = scratch("no-attempt");
         fs::create_dir_all(record.path()).unwrap();
         fs::write(
             record.path().join(PENDING),
@@ -1289,7 +1276,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(record.pending().unwrap().unwrap().attempt, None);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn shell(script: &str) -> Command {
@@ -1326,9 +1312,11 @@ mod tests {
 
     #[test]
     fn the_release_is_the_last_word_a_program_prints_and_only_when_it_succeeds() {
-        let dir = std::env::temp_dir().join(format!("marfa-record-{}-release", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-record-release-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let program = |name: &str, body: &str| {
             let path = dir.join(name);
             fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -1345,12 +1333,11 @@ mod tests {
         let hangs = release_of(&program("hangs", "exec sleep 30"), limit).unwrap_err();
         assert!(hangs.contains("in time"), "{hangs}");
         assert!(release_of(&dir.join("absent"), limit).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_old_release_comes_back_only_when_its_server_opens_the_database_at_the_old_schema() {
-        let (dir, _) = scratch("can-open");
+        let (dir, _, _scratch) = scratch("can-open");
         let bin = dir.join("bin");
         let pending = pending(&bin);
         let database = dir.join("data/marfa.db");
@@ -1383,12 +1370,11 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
         );
         old("echo something else");
         assert!(asked().unwrap().contains("do not read"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_upgrade_mark_reads_as_kept_and_goes_with_the_record() {
-        let (dir, record) = scratch("upgrade");
+        let (dir, record, _scratch) = scratch("upgrade");
         assert_eq!(record.upgrade().unwrap(), None);
         record.clear_upgrade().unwrap();
         record.mark_upgrade(Upgrade::Began).unwrap();
@@ -1401,18 +1387,16 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
         record.keep_pending(&pending(&dir.join("bin"))).unwrap();
         record.clear_pending().unwrap();
         assert_eq!(record.upgrade().unwrap(), None);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_record_that_does_not_read_is_an_error_and_not_nothing() {
-        let (dir, record) = scratch("unreadable");
+        let (_dir, record, _scratch) = scratch("unreadable");
         fs::create_dir_all(record.path()).unwrap();
         fs::write(record.path().join(PENDING), "{\"from\":").unwrap();
         let error = record.pending().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("pending.json"), "{error}");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn programs(dir: &Path) -> PathBuf {
@@ -1434,7 +1418,7 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
 
     #[test]
     fn finishing_the_swap_puts_the_new_marfa_in_place_and_keeps_the_old_one() {
-        let (dir, _) = scratch("finish");
+        let (dir, _, _scratch) = scratch("finish");
         let bin = programs(&dir);
         fs::write(previous_of(&bin, MARFA), "a copy from an earlier update").unwrap();
         finish_swap(&bin).unwrap();
@@ -1447,12 +1431,11 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
             "old marfa",
             "a second finish changes nothing"
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn putting_back_restores_the_server_and_drops_the_waiting_marfa() {
-        let (dir, _) = scratch("back");
+        let (dir, _, _scratch) = scratch("back");
         let bin = programs(&dir);
         fs::write(previous_of(&bin, MARFA), "a copy from an earlier update").unwrap();
         put_back(&bin, false).unwrap();
@@ -1470,12 +1453,11 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
         put_back(&bin, true).unwrap();
         assert_eq!(text(bin.join(SERVER)), "old server");
         assert_eq!(text(bin.join(MARFA)), "old marfa");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn putting_back_with_no_old_server_kept_says_so() {
-        let (dir, _) = scratch("nothing-kept");
+        let (dir, _, _scratch) = scratch("nothing-kept");
         let bin = programs(&dir);
         fs::remove_file(previous_of(&bin, SERVER)).unwrap();
         let error = put_back(&bin, false).unwrap_err();
@@ -1484,12 +1466,11 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
             "{error}"
         );
         assert_eq!(text(bin.join(SERVER)), "new server");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_release_served_is_kept_whole_beside_the_database_and_read_back() {
-        let (dir, _) = scratch("served");
+        let (dir, _, _scratch) = scratch("served");
         let database = dir.join("data/marfa.db");
         fs::create_dir_all(dir.join("data")).unwrap();
         assert_eq!(release_record(&database), dir.join("data/marfa.db.release"));
@@ -1516,6 +1497,5 @@ echo '{{"schema":{schema},"standing":"current"}}'"#,
         }
         fs::write(release_record(&database), "9".repeat(100)).unwrap();
         assert!(served_release(&database).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

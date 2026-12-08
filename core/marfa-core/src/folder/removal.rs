@@ -113,10 +113,12 @@ impl Folder {
             match self.take_away(&row, &mut context)? {
                 super::pull::TakenAway::Ended(_) => confirmed.removed += 1,
                 super::pull::TakenAway::Kept => {}
-                super::pull::TakenAway::Refused(reason) => confirmed.refused.push(Unsure {
-                    path: path.clone(),
-                    reason: format!("Marfa left the file rather than remove it: {reason}"),
-                }),
+                super::pull::TakenAway::Refused(reason) | super::pull::TakenAway::Held(reason) => {
+                    confirmed.refused.push(Unsure {
+                        path: path.clone(),
+                        reason: format!("Marfa left the file rather than remove it: {reason}"),
+                    })
+                }
                 super::pull::TakenAway::Busy(reason) => confirmed.refused.push(Unsure {
                     path: path.clone(),
                     reason: format!("Marfa left the file for now: {reason}"),

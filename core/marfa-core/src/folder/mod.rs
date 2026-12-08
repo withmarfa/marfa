@@ -50,7 +50,7 @@ pub(crate) use judge::judge_recovered;
 pub(crate) use paused::paused;
 pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored};
-pub use retained::{KeptDiscarded, KeptFile};
+pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
 mod health;
 #[cfg(all(test, debug_assertions))]
 mod probe;
@@ -126,8 +126,8 @@ use pull::{Departing, PullPlan};
 pub use registry::{REGISTRY_ENV, Registered, Registry};
 use scan::{Missing, Sweep};
 use walk::{
-    Captured, Met, Unchanged, WalkRoute, Walked, captured_identities, changed_at, is_loop,
-    same_birth, same_file, take_file, walk,
+    Captured, Met, Unchanged, WalkRoute, Walked, captured_identities, is_loop, same_birth,
+    same_file, take_file, walk,
 };
 
 pub use settings::{FOLDER_TYPE, OutsideQuery, Settings};

@@ -3459,12 +3459,14 @@ describe("what a folder never does to a person's text", () => {
     }
   });
 
+  // The save after the last look renames a new file over the path, so the removal holds it as
+  // another file (`folder-guards/unmatched-remove-replaced-held`) rather than keeping it bound.
   it.each([
-    ["before", "save-before-last-look", "saved meanwhile"],
-    ["after", "save-after-last-look", "saved after the last look"],
+    ["before", "save-before-last-look", "saved meanwhile", [0, 1, 1]],
+    ["after", "save-after-last-look", "saved after the last look", [0, 0, 2]],
   ])(
     "leaves a file it would take away or rewrite where the person saved it %s its last look",
-    async (_, fault, saved) => {
+    async (_, fault, saved, counts) => {
       const going = {
         id: "01a00000-0000-7000-8000-00000000fa91",
         version: 1,
@@ -3514,7 +3516,7 @@ describe("what a folder never does to a person's text", () => {
       expect(
         [pulled.value.removed, pulled.value.kept, pulled.value.unwritten],
         "a pull took away or wrote over a file the person saved after it chose to",
-      ).toEqual([0, 1, 1]);
+      ).toEqual(counts);
       expect(read(harness, "Going.md")).toContain(saved);
       expect(read(harness, "Kept.md")).toContain(saved);
       expect(read(harness, "Kept.md")).not.toContain("changed elsewhere");

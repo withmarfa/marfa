@@ -131,7 +131,7 @@ struct ScanState {
     files: Vec<Scanned>,
     stale: HashMap<String, String>,
     held_carried: HashMap<String, HeldCarried>,
-    removing: HashMap<String, String>,
+    removing: super::pull::Removing<String>,
 }
 
 struct HeldCarried {

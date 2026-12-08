@@ -471,8 +471,11 @@ fn a_whole_number_a_float_would_change_is_refused_at_every_door_that_sends_prope
     };
     refused(folder.read().unwrap_err(), "folder defaults");
 
-    let dir = std::env::temp_dir().join(format!("marfa-cli-bulk-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = tempfile::Builder::new()
+        .prefix("marfa-cli-bulk-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path();
     let file = dir.join("items.json");
     std::fs::write(
         &file,
@@ -483,11 +486,9 @@ fn a_whole_number_a_float_would_change_is_refused_at_every_door_that_sends_prope
         file: file.clone(),
         ..Default::default()
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     refused(bulk.unwrap_err(), "items bulk");
 
     let edges = dir.join("edges.json");
-    std::fs::create_dir_all(&dir).unwrap();
     for (text, expected) in [
         (
             r#"[{"from_id":"a","to_id":"b","edge_type":"references","properties":{"n":99999999999999999999999}}]"#,
@@ -515,7 +516,6 @@ fn a_whole_number_a_float_would_change_is_refused_at_every_door_that_sends_prope
         file: edges.clone(),
         ..Default::default()
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(kept.is_ok(), "{kept:?}");
 
     // The witnesses: the same shapes with a number a float keeps, and a string.
@@ -2434,8 +2434,11 @@ mod dispatch {
 
     #[test]
     fn attach_uploads_then_creates_the_file_item_then_the_edge_from_it() {
-        let dir = std::env::temp_dir().join(format!("marfa-attach-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-attach-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let file = dir.join("avatar.png");
         std::fs::write(&file, b"png bytes").unwrap();
         let door = Door::open(vec![
@@ -2648,8 +2651,11 @@ mod dispatch {
 
     #[test]
     fn add_uploads_then_creates_the_file_item_and_links_nothing() {
-        let dir = std::env::temp_dir().join(format!("marfa-add-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-add-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let file = dir.join("novel.epub");
         std::fs::write(&file, b"epub bytes").unwrap();
         let door = Door::open(vec![
@@ -2765,8 +2771,11 @@ fn summaries_send_only_name_type_and_page_filters() {
 
 #[test]
 fn an_avatar_is_put_to_its_door_as_the_file_itself() {
-    let dir = std::env::temp_dir().join(format!("marfa-avatar-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = tempfile::Builder::new()
+        .prefix("marfa-avatar-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path();
     let file = dir.join("me.png");
     std::fs::write(&file, b"avatar bytes").unwrap();
     let request = profile::avatar_request(&file).unwrap();
@@ -2779,7 +2788,6 @@ fn an_avatar_is_put_to_its_door_as_the_file_itself() {
             content_type: "application/octet-stream".into()
         }
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -2796,10 +2804,12 @@ fn an_avatar_that_cannot_be_read_is_refused_before_any_request_is_built() {
 
 #[test]
 fn an_avatar_path_that_is_a_directory_is_refused_before_any_request_is_built() {
-    let dir = std::env::temp_dir().join(format!("marfa-avatar-dir-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let result = profile::avatar_request(&dir);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let scratch = tempfile::Builder::new()
+        .prefix("marfa-avatar-dir-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path();
+    let result = profile::avatar_request(dir);
     match result {
         Err(CliError::Invalid(message)) => {
             assert_eq!(
@@ -2813,8 +2823,11 @@ fn an_avatar_path_that_is_a_directory_is_refused_before_any_request_is_built() {
 
 #[test]
 fn an_avatar_over_two_mebibytes_is_refused_before_any_request_is_built() {
-    let dir = std::env::temp_dir().join(format!("marfa-avatar-big-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = tempfile::Builder::new()
+        .prefix("marfa-avatar-big-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path();
     let file = dir.join("big.png");
     let limit = 2 * 1024 * 1024;
     // A sparse file: the size is what the check reads, not the bytes.
@@ -2823,7 +2836,6 @@ fn an_avatar_over_two_mebibytes_is_refused_before_any_request_is_built() {
     let over = profile::avatar_request(&file);
     handle.set_len(limit).unwrap();
     let exact = profile::avatar_request(&file);
-    std::fs::remove_dir_all(&dir).unwrap();
     match over {
         Err(CliError::Invalid(message)) => assert_eq!(
             message,

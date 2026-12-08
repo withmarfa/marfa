@@ -19613,42 +19613,46 @@
         "description": "The file to import, where its records go, and how to read them."
       },
       "TransferRequest": {
-        "type": "object",
-        "properties": {
-          "import": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TransferImport"
-              },
-              {
-                "description": "The file to import and how to read it."
-              }
-            ]
-          },
-          "export": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TransferExport"
-              },
-              {
-                "description": "The records to write as a file."
-              }
-            ]
-          }
-        },
         "oneOf": [
           {
+            "type": "object",
+            "properties": {
+              "import": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferImport"
+                  },
+                  {
+                    "description": "The file to import and how to read it."
+                  }
+                ]
+              }
+            },
             "required": [
               "import"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
+            "type": "object",
+            "properties": {
+              "export": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TransferExport"
+                  },
+                  {
+                    "description": "The records to write as a file."
+                  }
+                ]
+              }
+            },
             "required": [
               "export"
-            ]
+            ],
+            "additionalProperties": false
           }
         ],
-        "additionalProperties": false,
         "description": "What to transfer: an import or an export."
       },
       "TransferExport": {
