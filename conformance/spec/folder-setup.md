@@ -1126,7 +1126,7 @@ If a confirmed folder that has unanswered or blocked queued writes is removed wh
 
 **Reason:** the other instance holds neither the folder nor its key, so no write the copy holds can be sent to it, and a directory added again with a key for that instance sends the changes once they are made in it again.
 
-**Tests:** `device/folders.test.ts › removes a folder whose server answers as another instance while writes wait, and answers the folder's ID, how many writes were not sent and each file holding a change by kind`, `› removes a folder whose writes wait where its server cannot be asked, after another instance answered there`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
+**Tests:** `device/folders.test.ts › removes a folder whose server answers as another instance while writes wait, and answers the folder's ID, how many writes were not sent and each file holding a change by kind`, `› removes a folder whose writes wait where its server cannot be asked, after another instance answered there`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-setup/remove-instance-changed-files`
 

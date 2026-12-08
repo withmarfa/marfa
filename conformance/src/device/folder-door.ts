@@ -482,7 +482,7 @@ export class FolderDoor {
 
   private acknowledged(id: string): Answer {
     const { edges: _edges, ...stored } = this.wire(id);
-    return this.marked(answers.upserted(stored));
+    return this.marked(answers.upserted(stored, this.rows.get(id)?.tags ?? []));
   }
 
   private marked(answer: Answer): Answer {

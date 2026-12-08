@@ -2,6 +2,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use super::bases::{Bases, Generation, Since};
+use super::elsewhere::MovedCopy;
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
     BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
@@ -17,6 +18,29 @@ pub const COPY_WITHDRAWN: &str = "the conflicted copy asked for it was withdrawn
 /// The words a file shows that holds the text of a conflicted copy another file here is bound to.
 pub const SAME_AS_COPY: &str =
     "it holds the text of a conflicted copy another file here is bound to";
+
+// folder-files/unproven-copy-moved
+fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
+    let mut bases = moved.record.bases.clone();
+    for sent in bases.sent_writes() {
+        bases.remove_sent(&sent);
+    }
+    let create = moved.create.clone();
+    let bytes = create
+        .bytes
+        .clone()
+        .unwrap_or_else(|| moved.record.content_hash.clone());
+    bases.add_sent(
+        Generation {
+            bytes: create.bytes,
+            read_back: create.read_back,
+            own: create.own,
+            ..Generation::sent(write, 0, create.line, false)
+        },
+        None,
+    );
+    (bases, bytes)
+}
 
 pub(super) fn unproven_hold() -> String {
     format!("{}{BASE_UNPROVEN}", state::UNPROVEN)
@@ -226,7 +250,14 @@ impl Folder {
                 None => Ok(false),
             };
         }
-        self.make_copy(judging, &file, held.as_ref(), settings, catalog, edge_types)
+        self.make_copy(
+            judging,
+            &file,
+            (held.as_ref(), None),
+            settings,
+            catalog,
+            edge_types,
+        )
     }
 
     /// folder-files/unproven-recovery-replaced: the edits of the file's item kept after a restore whose content the file shows, by its record or its text.
@@ -695,23 +726,67 @@ impl Folder {
         Ok(())
     }
 
+    // folder-files/unproven-copy-moved
+    pub(super) fn ask_moved_copy(
+        &self,
+        moved: &MovedCopy,
+        file: &Scanned,
+        settings: &Settings,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<bool> {
+        let Some(original) = moved.record.bases.copy_of.clone() else {
+            return Ok(false);
+        };
+        let bound = state::Bound {
+            path: file.key.clone(),
+            item_id: original.clone(),
+            identity: file.recorded_mark(),
+            content_hash: file.hash.clone(),
+            written_hash: None,
+            held: None,
+            own: None,
+            writes: state::Writes::default(),
+            bases: Bases::fresh(),
+            ..moved.record.clone()
+        };
+        let held = self.core.get(&original)?;
+        self.make_copy(
+            (&bound, &[]),
+            file,
+            (held.as_ref(), Some(moved)),
+            settings,
+            catalog,
+            edge_types,
+        )
+    }
+
     /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step.
     fn make_copy(
         &self,
         (bound, carried): (&state::Bound, &[String]),
         file: &Scanned,
-        held: Option<&Item>,
+        (held, again): (Option<&Item>, Option<&MovedCopy>),
         settings: &Settings,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
     ) -> Result<bool> {
         let original = bound.item_id.clone();
-        let copy_id = uuid::Uuid::now_v7().to_string();
+        let copy_id = again.map_or_else(
+            || uuid::Uuid::now_v7().to_string(),
+            |moved| moved.record.item_id.clone(),
+        );
         let bytes_item = bound.blob.is_some()
             || held.is_some_and(|item| bytes_of(item, catalog).is_some())
             || !is_document(&file.path);
         let mut lines = fields::Lines::default();
-        let mut draft = if bytes_item {
+        let laid = again
+            .and_then(|moved| moved.draft.clone())
+            .filter(|_| !bytes_item);
+        let mut draft = if let Some(laid) = laid {
+            lines.tags = Some(laid.tags.clone());
+            laid
+        } else if bytes_item {
             let file_type = held
                 .map(|item| item.r#type.clone())
                 .or_else(|| bytes_type(&file.path, catalog))
@@ -753,42 +828,51 @@ impl Folder {
         if !self.unchanged(file) {
             return Ok(false);
         }
-        let own = file.line.map(|line| {
-            let mut tags = draft.tags.clone();
-            tags.sort();
-            fields::OwnBase {
-                line,
-                agreed: fields::Own {
-                    r#type: draft.r#type.clone(),
-                    tier: draft.tier,
-                    tags,
-                    state: ItemState::Active,
-                    occurred_at: draft
-                        .occurred_at
-                        .as_deref()
-                        .map(marfa_rules::time::projected)
-                        .unwrap_or_default(),
-                },
-                moved: Default::default(),
-            }
-        });
+        let own = match again {
+            Some(moved) => moved.record.own.clone(),
+            None => file.line.map(|line| {
+                let mut tags = draft.tags.clone();
+                tags.sort();
+                fields::OwnBase {
+                    line,
+                    agreed: fields::Own {
+                        r#type: draft.r#type.clone(),
+                        tier: draft.tier,
+                        tags,
+                        state: ItemState::Active,
+                        occurred_at: draft
+                            .occurred_at
+                            .as_deref()
+                            .map(marfa_rules::time::projected)
+                            .unwrap_or_default(),
+                    },
+                    moved: Default::default(),
+                }
+            }),
+        };
         let presentation = (!bytes_item).then(|| file.document().presentation());
         let blob = bytes_item
             .then(|| file.source.as_deref().map(crate::blob::name_of))
             .flatten();
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
             Self::withdraw_replaced(tx, bound, carried)?;
-            let mut bases = Bases::fresh();
-            bases.copy_of = Some(original.clone());
-            bases.edges_due = !bytes_item;
-            bases.add_sent(
-                Generation {
-                    bytes: Some(file.hash.clone()),
-                    read_back: true,
-                    ..Generation::sent(&queued.id, 0, file.line, false)
-                },
-                None,
-            );
+            let (bases, content_hash) = match again {
+                Some(moved) => moved_bases(moved, &queued.id),
+                None => {
+                    let mut bases = Bases::fresh();
+                    bases.copy_of = Some(original.clone());
+                    bases.edges_due = !bytes_item;
+                    bases.add_sent(
+                        Generation {
+                            bytes: Some(file.hash.clone()),
+                            read_back: true,
+                            ..Generation::sent(&queued.id, 0, file.line, false)
+                        },
+                        None,
+                    );
+                    (bases, file.hash.clone())
+                }
+            };
             state::journal_clear(tx, &bound.path, &bound.item_id)?;
             state::bind(
                 tx,
@@ -796,7 +880,7 @@ impl Folder {
                     path: file.key.clone(),
                     item_id: copy_id.clone(),
                     identity: file.recorded_mark(),
-                    content_hash: file.hash.clone(),
+                    content_hash,
                     presentation,
                     blob,
                     written_hash: None,

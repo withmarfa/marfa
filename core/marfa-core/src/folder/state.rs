@@ -1125,6 +1125,34 @@ impl Journaled {
     }
 }
 
+// The create of the copy `bound` names, while this queue holds it unanswered.
+pub(super) fn copy_asked(
+    conn: &Connection,
+    bound: &Bound,
+) -> Result<Option<super::bases::Generation>, CoreError> {
+    if bound.bases.copy_of.is_none() {
+        return Ok(None);
+    }
+    // An edit queued before the copy was answered is sent on version 0 too, so the create is told apart by its row.
+    for generation in bound
+        .bases
+        .held
+        .iter()
+        .filter(|generation| generation.is_sent())
+    {
+        let Some(write) = generation.write() else {
+            continue;
+        };
+        if let Some(queued) = crate::store::queued_write(conn, write)?
+            && queued.kind == WriteKind::CreateItem
+        {
+            // An answered row stays in the queue until it is cleared.
+            return Ok(unsent(&queued).then(|| generation.clone()));
+        }
+    }
+    Ok(None)
+}
+
 pub fn journal_keep(
     conn: &Connection,
     path: &str,

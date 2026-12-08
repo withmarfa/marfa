@@ -152,6 +152,8 @@ export function scriptFolderWrites(
     edges?: EdgeDoor;
     tagging?: (request: RecordedRequest) => Answer | undefined;
     creating?: (answer: Answer, request: RecordedRequest) => Answer;
+    /** An answer given instead of the door's, which then applies nothing. */
+    updating?: (request: RecordedRequest) => Answer | undefined;
     reading?: (answer: Answer, request: RecordedRequest) => Answer;
   } = {},
 ): Map<string, DoorItem> {
@@ -190,6 +192,8 @@ export function scriptFolderWrites(
     ],
     update: [
       (request) => {
+        const instead = options.updating?.(request);
+        if (instead !== undefined) return instead;
         const answer = door.update(
           request.pathname.split("/").at(-1) ?? "unknown",
           JSON.parse(request.body) as Parameters<FolderDoor["update"]>[1],

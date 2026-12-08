@@ -1508,7 +1508,9 @@ impl Folder {
             had_unattached: bound
                 .map(|bound| bound.writes.unattached.clone())
                 .unwrap_or_default(),
-            had_lines: bound.map(|bound| bound.lines.clone()).unwrap_or_default(),
+            had_lines: bound
+                .map(|bound| lines_read(bound, file))
+                .unwrap_or_default(),
             embeds: Vec::new(),
             refused_lookups: BTreeMap::new(),
         }
@@ -1551,6 +1553,28 @@ impl Folder {
 const LOCAL_ADMISSION_REFUSAL: &str = "refused: local item validation: ";
 
 const OVER_LIMIT_SAID: &str = "This file is ";
+
+// folder-files/unproven-copy-link-kept
+fn lines_read(bound: &state::Bound, file: &Scanned) -> Vec<state::Line> {
+    let Some(original) = bound
+        .bases
+        .copy_of
+        .as_deref()
+        .filter(|original| file.id.as_deref() == Some(*original))
+    else {
+        return bound.lines.clone();
+    };
+    bound
+        .lines
+        .iter()
+        .filter(|line| {
+            !(line.edge_type == crate::CONFLICTED_COPY_EDGE
+                && line.end == marfa_rules::catalog::End::From
+                && line.other == original)
+        })
+        .cloned()
+        .collect()
+}
 
 fn over_limit_words(held: &str) -> Option<&str> {
     held.strip_prefix(LOCAL_ADMISSION_REFUSAL)?

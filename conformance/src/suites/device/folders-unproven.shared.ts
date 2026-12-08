@@ -53,7 +53,11 @@ export interface Restored {
 export interface RestoredOptions {
   door?: (door: FolderDoor) => void;
   creating?: (answer: Answer, request: RecordedRequest) => Answer;
+  /** An answer given instead of the door's to an update, which then applies nothing. */
+  updating?: (request: RecordedRequest) => Answer | undefined;
   refuseCopies?: boolean;
+  /** Where in the directory the file is written; `Note.md` with none. */
+  at?: string;
   /** The original's in-folder path; with none the original has no placement in the folder. */
   placed?: string;
   settings?: FolderSettings;
@@ -127,6 +131,7 @@ export async function restored(
       options.door?.(door);
     },
     ...(options.creating === undefined ? {} : { creating: options.creating }),
+    ...(options.updating === undefined ? {} : { updating: options.updating }),
   });
   held = rows;
   const hydrated = await harness.folder.hydrate();
@@ -136,7 +141,7 @@ export async function restored(
       `the fixture could not hydrate: ${JSON.stringify(hydrated)}`,
     );
   }
-  if (file !== undefined) put(harness, "Note.md", file);
+  if (file !== undefined) put(harness, options.at ?? "Note.md", file);
   return { harness, rows, edges };
 }
 
