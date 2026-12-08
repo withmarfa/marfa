@@ -723,6 +723,92 @@ describe("marfa_get", () => {
   });
 });
 
+describe("marfa_create by source_id", () => {
+  it("creates the item under the source_id when no item holds it", async () => {
+    const sourceId = `notice-${ctx.runId}-new`;
+    const made = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "first" },
+        source_id: sourceId,
+      }),
+    );
+    trackItem(ctx, made.id as string);
+    expect(made).toMatchObject({ created: true, updated: false });
+    const read = await client.getItem(made.id as string);
+    expect(read.data.item.source_id).toBe(sourceId);
+  });
+
+  it("updates the item a source_id of the credential's source holds and creates none", async () => {
+    const sourceId = `notice-${ctx.runId}-repeat`;
+    const first = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "first" },
+        source_id: sourceId,
+      }),
+    );
+    trackItem(ctx, first.id as string);
+    const again = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "second" },
+        source_id: sourceId,
+      }),
+    );
+    expect(again).toMatchObject({
+      id: first.id,
+      created: false,
+      updated: true,
+    });
+    expect(again.version).toBeGreaterThan(first.version as number);
+    const read = await client.getItem(first.id as string);
+    expect(read.data.item.properties.body).toBe("second");
+    const held = await client.listItems({ source: ctx.source, limit: 100 });
+    const matching = held.data.data.filter(
+      (item) => item.source_id === sourceId,
+    );
+    expect(matching.map((item) => item.id)).toEqual([first.id]);
+  });
+
+  it("refuses a stale version as POST /items refuses it", async () => {
+    const sourceId = `notice-${ctx.runId}-stale`;
+    const first = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "first" },
+        source_id: sourceId,
+      }),
+    );
+    trackItem(ctx, first.id as string);
+    const moved = await client.updateItem(first.id as string, {
+      version: first.version as number,
+      properties: { body: "moved" },
+    });
+    expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+
+    const direct = await client.createItem({
+      type: "core.note",
+      properties: { body: "late" },
+      source_id: sourceId,
+      version: first.version as number,
+    });
+    expect(direct.status).toBe(409);
+    const refused = toolError(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "late" },
+        source_id: sourceId,
+        version: first.version,
+      }),
+    );
+    expect(refused.code).toBe(direct.error?.error.code);
+    expect(refused.code).toBe("version_conflict");
+    const read = await client.getItem(first.id as string);
+    expect(read.data.item.properties.body).toBe("moved");
+  });
+});
+
 describe("marfa_update", () => {
   it("answers a stale version with version_conflict, the item as it is now and the fields changed since", async () => {
     const made = await note("one");

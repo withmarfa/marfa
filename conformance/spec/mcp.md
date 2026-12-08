@@ -2436,6 +2436,34 @@ If a `marfa_manage_webhook` call with `action` `replace_secret` names `url`, `ev
 
 **Tests:** `compliance/mcp.test.ts › replaces a webhook's secret in one call, answering the new one`.
 
+## Saving under a natural key
+
+`marfa_create` takes a `source_id` and a `version`, and decides the item they name as `POST /items` does: by the credential's source and `source_id`.
+
+### `mcp/create-source-id-new`
+
+When `marfa_create` names a `source_id` that no item of the credential's source holds, the server MUST create the item with that `source_id` and answer `created` `true` and `updated` `false`.
+
+**Reason:** an agent gives a stable key to find its item again on a later call (`mcp/create-source-id-update`).
+
+**Tests:** `compliance/mcp.test.ts › creates the item under the source_id when no item holds it`.
+
+### `mcp/create-source-id-update`
+
+When `marfa_create` names a `source_id` that an item of the credential's source holds, the server MUST update that item with the call's fields, create no item, and answer that item's `id` with `created` `false` and `updated` `true`.
+
+**Reason:** an agent that raises a notice on each run updates the open one instead of adding another, as `POST /items` does for the same body.
+
+**Tests:** `compliance/mcp.test.ts › updates the item a source_id of the credential's source holds and creates none`.
+
+### `mcp/create-source-id-stale`
+
+If `marfa_create` names a `source_id` that an item holds and a `version` that is not the item's version, then the server MUST refuse it with the code `POST /items` answers for the same body, leaving the item as it was.
+
+**Reason:** an update by natural key applies only to the item the agent read.
+
+**Tests:** `compliance/mcp.test.ts › refuses a stale version as POST /items refuses it`.
+
 ## Saving a file
 
 `marfa_create` saves a file from a web address in `url`, or from the `download_url` of a file a chat attached in `file`.

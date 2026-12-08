@@ -740,6 +740,50 @@ async fn transition(instance: &Instance, token: &str, id: &str, state: &str) {
 }
 
 #[tokio::test]
+async fn a_source_id_repeat_updates_an_archived_item_and_leaves_a_binned_one_as_stored() {
+    let instance = Instance::start(&[]).await;
+    let token = instance.writer().await;
+    let save = |body: &'static str, key: &'static str| json!({ "type": "core.note", "properties": { "body": body }, "source_id": key });
+    for (key, state) in [("held-archived", "archived"), ("held-binned", "trashed")] {
+        let first = instance
+            .tool(&token, "marfa_create", save("first", key))
+            .await;
+        assert_eq!(first.payload()["created"], true, "{}", first.value);
+        let id = first.payload()["id"].as_str().unwrap().to_string();
+        transition(&instance, &token, &id, "archived").await;
+        if state == "trashed" {
+            transition(&instance, &token, &id, "trashed").await;
+        }
+        let again = instance
+            .tool(&token, "marfa_create", save("second", key))
+            .await;
+        assert_eq!(again.payload()["id"], id.as_str(), "{}", again.value);
+        assert_eq!(again.payload()["created"], false, "{}", again.value);
+        assert_eq!(
+            again.payload()["updated"],
+            state == "archived",
+            "{}",
+            again.value
+        );
+        let rest = instance
+            .call(
+                &token,
+                Method::POST,
+                "/items",
+                Some(json!({ "type": "core.note", "properties": { "body": "third" }, "source_id": key })),
+            )
+            .await;
+        assert_eq!(rest.body["item"]["id"], id.as_str(), "{}", rest.body);
+        assert_eq!(
+            rest.body["acknowledged"].as_bool().unwrap_or(false),
+            state == "trashed",
+            "{}",
+            rest.body
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_restore_names_the_state_the_agent_read_and_a_trashed_item_stays_trashed_otherwise() {
     let instance = Instance::start(&[]).await;
     let token = instance.writer().await;
