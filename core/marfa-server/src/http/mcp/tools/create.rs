@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::edges::write::{Create, Op};
 use crate::app::items::write::{self, Change};
-use crate::app::items::{captions, file_fields};
+use crate::app::items::{Door, captions, file_fields};
 use crate::app::mcp::fetch::{self, Failed, Reason};
 use crate::app::refusal::{Code, Refusal};
 use crate::http::items::put_from;
@@ -23,8 +23,8 @@ pub(super) const EDGES: &str = "Edges, as edge type to item IDs, such as {\"in-c
 pub fn definition() -> Definition {
     Definition {
         name: NAME,
-        title: "Save a new item",
-        description: "Use to save something new: a note, task, record or other item, or a file from a web address or the chat. Read the type with marfa_overview first, several at once if you are choosing, and pick the type whose guidance fits. To change an existing item, use marfa_update instead. Give the person the new item's web_url.",
+        title: "Save an item",
+        description: "Use to save something new: a note, task, record or other item, or a file from a web address or the chat. Read the type with marfa_overview first, several at once if you are choosing, and pick the type whose guidance fits. To change an existing item, use marfa_update instead. Give source_id to have a repeat call update the item that holds it rather than save another, such as one open notice a check raises each time it runs; send the item's version, as read, so a change made since is not overwritten. An item in the trash is left as it stands. Give the person the item's web_url.",
         input: json!({
             "type": "object",
             "properties": {
@@ -33,16 +33,20 @@ pub fn definition() -> Definition {
                 "properties": { "type": "object",
                     "description": "The item's fields, as the type defines them." },
                 "tags": { "type": "array", "items": { "type": "string", "minLength": 1 },
-                    "description": "Tags to add." },
+                    "description": "Tags to add. On an item that already holds the source_id, these replace all its tags, a person's included: leave tags out of a repeat unless you mean to replace them." },
                 "edges": { "type": "object",
                     "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                    "description": EDGES },
+                    "description": format!("{EDGES} On an item that holds the source_id, this replaces its edges of each type listed and only adds by a reverse name.") },
                 "tier": { "type": "string", "enum": ["library", "feed"],
                     "description": "`library` for something the person keeps; the credential's default when left out." },
                 "occurred_at": { "type": "string",
                     "description": "The item's own time, such as a meeting's date (RFC 3339)." },
                 "id": { "type": "string", "minLength": 1,
                     "description": "Leave out unless a retry must not save twice. Then send a new random UUIDv7 you generate, never a made-up or patterned one." },
+                "source_id": { "type": "string", "minLength": 1,
+                    "description": "Your own stable key for the item. If this credential's source already has an item with it, that item is updated and none is saved." },
+                "version": { "type": "integer",
+                    "description": "With source_id: the item's version as you read it, so a change made since is not overwritten." },
                 "url": { "type": "string", "minLength": 1,
                     "description": "A public http or https address of a file to save. Redirects are not followed." },
                 "file": {
@@ -75,7 +79,9 @@ pub fn definition() -> Definition {
                 "title": { "type": "string" },
                 "tags": { "type": "array", "items": { "type": "string" } },
                 "created": { "type": "boolean",
-                    "description": "`false` when this id was saved before, so nothing was written and the item is as stored." },
+                    "description": "`true` when a new item was saved." },
+                "updated": { "type": "boolean",
+                    "description": "`true` when the call wrote to an item it did not create: a field, a tag, or an edge from or to it. Both `created` and `updated` are `false` when nothing was written: the item is as stored, or in the trash." },
                 "file": { "type": "object",
                     "properties": {
                         "hash": { "type": "string" },
@@ -86,7 +92,7 @@ pub fn definition() -> Definition {
                 },
                 "attached_to": { "type": "string" },
             },
-            "required": ["id", "type", "web_url", "app_url", "version", "title", "tags", "created"],
+            "required": ["id", "type", "web_url", "app_url", "version", "title", "tags", "created", "updated"],
         }),
         annotations: json!({
             "readOnlyHint": false,
@@ -249,7 +255,15 @@ pub async fn run(
     let mut sent = Map::new();
     sent.insert("type".into(), item_type.into());
     sent.insert("properties".into(), Value::Object(properties));
-    for name in ["id", "tags", "edges", "tier", "occurred_at"] {
+    for name in [
+        "id",
+        "source_id",
+        "version",
+        "tags",
+        "edges",
+        "tier",
+        "occurred_at",
+    ] {
         if let Some(value) = arguments.get(name) {
             sent.insert(name.into(), value.clone());
         }
@@ -266,9 +280,22 @@ pub async fn run(
         .unwrap_or_default()
         .to_string();
     let acknowledged = created.get("acknowledged").and_then(Value::as_bool) == Some(true);
+    let made = done.status == 201;
+    let put_wrote = made || !acknowledged;
+    let in_trash = acknowledged && field("state").as_str() == Some("trashed");
 
     let mut attached: Option<String> = None;
+    let mut attach_wrote = false;
     if let Some(target) = attach_to {
+        let item_ref = json!({ "id": item_id_made, "type": field("type"), "version": field("version"), "web_url": field("web_url"), "app_url": field("app_url") });
+        if in_trash {
+            return Err(Stop::refused(Door::Write.in_the_bin())
+                .with("item", item_ref)
+                .with(
+                    "hint",
+                    "Restore the item with marfa_update, state active and from trashed, then save the file again.",
+                ));
+        }
         let edge = Op::Create(Create {
             id: None,
             from_id: item_id_made.clone(),
@@ -278,7 +305,7 @@ pub async fn run(
             from_version: None,
         });
         match crate::app::edges::write::run(app, caller, None, edge).await {
-            Ok(_) => {}
+            Ok(_) => attach_wrote = true,
             Err(refusal) => {
                 // A repeat of a call that attached the file finds the edge it wrote.
                 let already = refusal.code == Code::EdgeConstraintViolation
@@ -289,16 +316,20 @@ pub async fn run(
                         .and_then(Value::as_str)
                         == Some("duplicate");
                 if !already {
-                    return Err(Stop::refused(refusal)
-                        .with(
-                            "saved",
-                            json!({ "id": item_id_made, "type": field("type"), "version": field("version"), "web_url": field("web_url"), "app_url": field("app_url") }),
-                        )
-                        .with(
+                    let stop = Stop::refused(refusal);
+                    return Err(if put_wrote {
+                        stop.with("saved", item_ref)
+                            .with(
+                                "hint",
+                                "The file was saved, but attaching it failed. Attach it with marfa_update on the saved item, adding an attached-to edge.",
+                            )
+                            .wrote(true)
+                    } else {
+                        stop.with("item", item_ref).with(
                             "hint",
-                            "The file was saved, but attaching it failed. Attach it with marfa_update on the saved item, adding an attached-to edge.",
+                            "The item is as stored, and attaching the file failed. Attach it with marfa_update on the item, adding an attached-to edge.",
                         )
-                        .wrote(true));
+                    });
                 }
             }
         }
@@ -323,7 +354,11 @@ pub async fn run(
     answer.insert("version".into(), field("version"));
     answer.insert("title".into(), title.into());
     answer.insert("tags".into(), tags);
-    answer.insert("created".into(), (!acknowledged).into());
+    answer.insert("created".into(), made.into());
+    answer.insert(
+        "updated".into(),
+        (!made && (put_wrote || attach_wrote)).into(),
+    );
     if let Some(file) = file {
         let stored_here = item
             .get("properties")

@@ -15,6 +15,12 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
+  connect,
+  issuerOrigin,
+  registerApp,
+  signIn,
+} from "../../utils/signed-in.js";
+import {
   callTool,
   connectMcp,
   toolError,
@@ -72,7 +78,7 @@ afterAll(async () => {
   await stopFreshServers();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-async function connectWithNewKey(label: string): Promise<McpConnection> {
+async function newKey(label: string): Promise<string> {
   const minted = await new MarfaClient({
     baseUrl: server.apiUrl,
     apiKey: server.workingKey,
@@ -81,7 +87,11 @@ async function connectWithNewKey(label: string): Promise<McpConnection> {
     source: `mcp-scripted-${label}`,
   });
   expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-  return connectMcp(server.apiUrl, minted.data.key);
+  return minted.data.key;
+}
+
+async function connectWithNewKey(label: string): Promise<McpConnection> {
+  return connectMcp(server.apiUrl, await newKey(label));
 }
 
 function owner(): MarfaClient {
@@ -255,6 +265,210 @@ describe("marfa_create with a file", () => {
     } finally {
       await agent.close();
     }
+  });
+
+  it("refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge", async () => {
+    const key = await newKey("attach-in-trash");
+    const agent = await connectMcp(server.apiUrl, key);
+    const api = new MarfaClient({ baseUrl: server.apiUrl, apiKey: key });
+    try {
+      const host = await fileHost((_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/pdf" });
+        res.end("%PDF-1.7 receipt");
+      });
+      const url = await host.at("trash.test", "/receipt.pdf");
+      for (const lands of [
+        { source_id: `receipt-${uuidv7()}` },
+        { id: uuidv7() },
+      ]) {
+        const note = await owner().createItem({
+          type: "core.note",
+          properties: { title: "Receipts" },
+        });
+        expect(note.status).toBe(201);
+        const target = note.data.item.id;
+        const attachedTo = async (): Promise<string[]> => {
+          const listed = await owner().listItemBackrefs(target, {
+            edge_type: "attached-to",
+          });
+          expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+          return listed.data.data.map((edge) => edge.from_id);
+        };
+        const first = toolResult(
+          await callTool(agent, "marfa_create", { ...lands, url }),
+        );
+        expect(first.created, JSON.stringify(lands)).toBe(true);
+        const id = first.id as string;
+        expect((await owner().deleteItem(id)).status).toBe(200);
+
+        const refused = toolError(
+          await callTool(agent, "marfa_create", {
+            ...lands,
+            url,
+            attach_to: target,
+          }),
+        );
+        const patched = await api.updateItem(id, {
+          version: first.version as number,
+          properties: { title: "renamed" },
+        });
+        expect(patched.status).toBe(404);
+        const direct = patched.error?.error;
+        expect(direct?.details).toEqual({ trashed: true });
+        expect(refused, JSON.stringify(lands)).toMatchObject({
+          code: direct?.code,
+          message: direct?.message,
+          details: direct?.details,
+          item: { id },
+        });
+        expect((await owner().getItem(id, "any")).data.item.state).toBe(
+          "trashed",
+        );
+
+        // An edge from an item in the trash is not listed, so the item is restored before the edges are read.
+        expect((await owner().restoreItem(id)).status).toBe(200);
+        expect(await attachedTo()).toEqual([]);
+        // The witness: the same call attaches the file once the item is out of the trash.
+        const attached = toolResult(
+          await callTool(agent, "marfa_create", {
+            ...lands,
+            url,
+            attach_to: target,
+          }),
+        );
+        expect(attached, JSON.stringify(lands)).toMatchObject({
+          id,
+          created: false,
+          updated: true,
+          attached_to: target,
+        });
+        expect(await attachedTo()).toEqual([id]);
+      }
+    } finally {
+      await agent.close();
+    }
+  });
+
+  it("names the saved item when an attach fails after the save wrote, and the item as it stands when the save wrote nothing", async () => {
+    const agent = await connectWithNewKey("attach-failed");
+    try {
+      const host = await fileHost((_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/pdf" });
+        res.end("%PDF-1.7 invoice");
+      });
+      const url = await host.at("invoices.test", "/invoice.pdf");
+      const nowhere = uuidv7();
+      for (const lands of [
+        { source_id: `invoice-${uuidv7()}` },
+        { id: uuidv7() },
+      ]) {
+        const made = toolError(
+          await callTool(agent, "marfa_create", {
+            ...lands,
+            url,
+            attach_to: nowhere,
+          }),
+        );
+        expect(made.code, JSON.stringify(lands)).toBe("item_not_found");
+        const saved = made.saved as { id: string; version: number };
+        expect(typeof saved.id).toBe("string");
+        expect(made).not.toHaveProperty("item");
+        const stored = await owner().getItem(saved.id);
+        expect(stored.data.item.version).toBe(saved.version);
+
+        const repeat = toolError(
+          await callTool(agent, "marfa_create", {
+            ...lands,
+            url,
+            attach_to: nowhere,
+          }),
+        );
+        expect(repeat, JSON.stringify(lands)).toMatchObject({
+          code: "item_not_found",
+          item: { id: saved.id, version: saved.version },
+        });
+        expect(repeat).not.toHaveProperty("saved");
+        const kept = await owner().getItem(saved.id);
+        expect(kept.data.item.version).toBe(saved.version);
+      }
+
+      // A repeat by source_id that changes the item wrote, so it names the item saved.
+      const sourceId = `invoice-${uuidv7()}`;
+      const first = toolError(
+        await callTool(agent, "marfa_create", {
+          source_id: sourceId,
+          url,
+          attach_to: nowhere,
+        }),
+      );
+      const id = (first.saved as { id: string }).id;
+      const changed = toolError(
+        await callTool(agent, "marfa_create", {
+          source_id: sourceId,
+          url,
+          properties: { title: "Invoice, renamed" },
+          attach_to: nowhere,
+        }),
+      );
+      expect(changed).toMatchObject({ code: "item_not_found", saved: { id } });
+      expect(changed).not.toHaveProperty("item");
+      const renamed = await owner().getItem(id);
+      expect(renamed.data.item.properties.title).toBe("Invoice, renamed");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  it("challenges an app's repeated save that wrote nothing when its attach lacks a scope, and answers the tool's error when the save wrote", async () => {
+    const origin = await issuerOrigin(server);
+    const cookie = await signIn(server, origin);
+    const scope = "core.file:read core.file:write core.note:read";
+    const app = await registerApp(server, scope);
+    const accessToken = (await connect(server, origin, cookie, app, scope))
+      .access_token!;
+    const note = await owner().createItem({
+      type: "core.note",
+      properties: { title: "Contracts" },
+    });
+    expect(note.status).toBe(201);
+    const host = await fileHost((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/pdf" });
+      res.end("%PDF-1.7 contract");
+    });
+    const args = {
+      id: uuidv7(),
+      url: await host.at("contracts.test", "/contract.pdf"),
+      attach_to: note.data.item.id,
+    };
+    const call = () =>
+      fetch(`${server.apiUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "marfa_create", arguments: args },
+        }),
+      });
+
+    const wrote = await call();
+    expect(wrote.status).toBe(200);
+    const text = await wrote.text();
+    expect(text).toContain("type_not_permitted");
+    expect(text).toContain("saved");
+    expect((await owner().getItem(args.id)).status).toBe(200);
+
+    const challenged = await call();
+    expect(challenged.status).toBe(403);
+    const header = challenged.headers.get("www-authenticate") ?? "";
+    expect(header).toContain('error="insufficient_scope"');
+    expect(header).toContain('scope="edge.attached-to:write"');
+    await challenged.body?.cancel();
   });
 
   it("leaves file out of a repeated save whose stored item holds other bytes", async () => {

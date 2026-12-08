@@ -278,6 +278,79 @@ describe("marfa_create with a reverse name", () => {
   });
 });
 
+describe("marfa_create by source_id with edges", () => {
+  async function upsert(
+    sourceId: string,
+    edges?: Record<string, string[]>,
+  ): Promise<Record<string, unknown>> {
+    const result = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "kept" },
+        source_id: sourceId,
+        ...(edges === undefined ? {} : { edges }),
+      }),
+    );
+    if (result.created === true) trackItem(ctx, result.id as string);
+    return result;
+  }
+
+  it("replaces the item's edges of a type listed by source_id and only adds those of a reverse name", async () => {
+    const sourceId = `s-${randomUUID()}`;
+    const [oldList, newList] = [
+      await save("core.collection", { title: "old" }),
+      await save("core.collection", { title: "new" }),
+    ];
+    const [held, added, unwanted] = [await save(), await save(), await save()];
+    const first = await upsert(sourceId, {
+      "in-collection": [oldList.id],
+      "has-attachment": [held.id],
+    });
+    const id = first.id as string;
+    await link(added.id, "attached-to", id);
+
+    const moved = await upsert(sourceId, {
+      "in-collection": [newList.id],
+      "has-attachment": [unwanted.id],
+    });
+    expect(moved).toMatchObject({ id, created: false, updated: true });
+    expect(await targetsOf(id, "in-collection")).toEqual([newList.id]);
+    expect(await sourcesOf(id, "attached-to")).toEqual(
+      [held.id, added.id, unwanted.id].sort(),
+    );
+
+    const none = await upsert(sourceId, { "has-attachment": [] });
+    expect(none).toMatchObject({ id, created: false, updated: false });
+    expect(await sourcesOf(id, "attached-to")).toEqual(
+      [held.id, added.id, unwanted.id].sort(),
+    );
+  });
+
+  it("answers updated when a repeat adds only an edge to the item by a reverse name, at the version it held", async () => {
+    const sourceId = `s-${randomUUID()}`;
+    const parent = await task();
+    const first = await upsert(sourceId);
+    const id = first.id as string;
+
+    const linked = await upsert(sourceId, { "child-of": [parent.id] });
+    expect(linked).toMatchObject({
+      id,
+      version: first.version,
+      created: false,
+      updated: true,
+    });
+    expect(await sourcesOf(id, "parent-of")).toEqual([parent.id]);
+
+    const again = await upsert(sourceId, { "child-of": [parent.id] });
+    expect(again).toMatchObject({
+      id,
+      version: first.version,
+      created: false,
+      updated: false,
+    });
+  });
+});
+
 describe("marfa_bulk_save edges", () => {
   it("writes each entry's edges, by edge type and by reverse name", async () => {
     const parent = await task();

@@ -403,7 +403,7 @@ pub enum Door {
 }
 
 impl Door {
-    fn in_the_bin(&self) -> Refusal {
+    pub(crate) fn in_the_bin(&self) -> Refusal {
         let text = match self {
             Door::Get(_) => "This item is in the trash. Read it with state=trashed, or restore it.",
             Door::Read => "This item is in the trash. Restore it to read this.",
