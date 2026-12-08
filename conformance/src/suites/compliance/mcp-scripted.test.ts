@@ -257,6 +257,78 @@ describe("marfa_create with a file", () => {
     }
   });
 
+  it("refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge", async () => {
+    const agent = await connectWithNewKey("attach-in-trash");
+    try {
+      const host = await fileHost((_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/pdf" });
+        res.end("%PDF-1.7 receipt");
+      });
+      const url = await host.at("trash.test", "/receipt.pdf");
+      for (const key of [
+        { source_id: `receipt-${uuidv7()}` },
+        { id: uuidv7() },
+      ]) {
+        const note = await owner().createItem({
+          type: "core.note",
+          properties: { title: "Receipts" },
+        });
+        expect(note.status).toBe(201);
+        const target = note.data.item.id;
+        const attachedTo = async (): Promise<string[]> => {
+          const listed = await owner().listItemBackrefs(target, {
+            edge_type: "attached-to",
+          });
+          expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+          return listed.data.data.map((edge) => edge.from_id);
+        };
+        const first = toolResult(
+          await callTool(agent, "marfa_create", { ...key, url }),
+        );
+        expect(first.created, JSON.stringify(key)).toBe(true);
+        const id = first.id as string;
+        expect((await owner().deleteItem(id)).status).toBe(200);
+
+        const refused = toolError(
+          await callTool(agent, "marfa_create", {
+            ...key,
+            url,
+            attach_to: target,
+          }),
+        );
+        expect(refused, JSON.stringify(key)).toMatchObject({
+          code: "item_not_found",
+          details: { trashed: true },
+          item: { id },
+        });
+        expect((await owner().getItem(id, "any")).data.item.state).toBe(
+          "trashed",
+        );
+
+        // An edge from an item in the trash is not listed, so the item is restored before the edges are read.
+        expect((await owner().restoreItem(id)).status).toBe(200);
+        expect(await attachedTo()).toEqual([]);
+        // The witness: the same call attaches the file once the item is out of the trash.
+        const attached = toolResult(
+          await callTool(agent, "marfa_create", {
+            ...key,
+            url,
+            attach_to: target,
+          }),
+        );
+        expect(attached, JSON.stringify(key)).toMatchObject({
+          id,
+          created: false,
+          updated: true,
+          attached_to: target,
+        });
+        expect(await attachedTo()).toEqual([id]);
+      }
+    } finally {
+      await agent.close();
+    }
+  });
+
   it("leaves file out of a repeated save whose stored item holds other bytes", async () => {
     const agent = await connectWithNewKey("other-bytes");
     try {

@@ -725,16 +725,31 @@ describe("marfa_get", () => {
 });
 
 describe("marfa_create by source_id", () => {
-  it("creates the item under the source_id when no item holds it", async () => {
-    const sourceId = `notice-${randomUUID()}`;
+  async function saved(
+    sourceId: string,
+    fields: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
     const made = toolResult(
       await callTool(mcp, "marfa_create", {
         type: "core.note",
         properties: { body: "first" },
         source_id: sourceId,
+        ...fields,
       }),
     );
     trackItem(ctx, made.id as string);
+    return made;
+  }
+
+  async function tagsOf(id: string): Promise<string[]> {
+    const read = await client.getItem(id, "any");
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    return [...read.data.metadata.tags].sort();
+  }
+
+  it("creates the item under the source_id when no item holds it", async () => {
+    const sourceId = `notice-${randomUUID()}`;
+    const made = await saved(sourceId);
     expect(made).toMatchObject({ created: true, updated: false });
     const read = await client.getItem(made.id as string);
     expect(read.data.item.source_id).toBe(sourceId);
@@ -742,14 +757,7 @@ describe("marfa_create by source_id", () => {
 
   it("updates the item a source_id of the credential's source holds and creates none", async () => {
     const sourceId = `notice-${randomUUID()}`;
-    const first = toolResult(
-      await callTool(mcp, "marfa_create", {
-        type: "core.note",
-        properties: { body: "first" },
-        source_id: sourceId,
-      }),
-    );
-    trackItem(ctx, first.id as string);
+    const first = await saved(sourceId);
     const again = toolResult(
       await callTool(mcp, "marfa_create", {
         type: "core.note",
@@ -774,16 +782,105 @@ describe("marfa_create by source_id", () => {
     expect(held.data.data.map((item) => item.id)).toEqual([first.id]);
   });
 
-  it("refuses a stale version as POST /items refuses it", async () => {
+  it("answers created and updated false for a repeat that would leave the item as it stands", async () => {
     const sourceId = `notice-${randomUUID()}`;
-    const first = toolResult(
+    const first = await saved(sourceId, { tags: ["notice"] });
+    const again = toolResult(
       await callTool(mcp, "marfa_create", {
         type: "core.note",
         properties: { body: "first" },
         source_id: sourceId,
       }),
     );
-    trackItem(ctx, first.id as string);
+    expect(again).toMatchObject({
+      id: first.id,
+      version: first.version,
+      created: false,
+      updated: false,
+    });
+    const read = await client.getItem(first.id as string);
+    expect(read.data.item.version).toBe(first.version);
+  });
+
+  it("updates an archived item a source_id holds and leaves one in the trash as it stands", async () => {
+    const archivedKey = `notice-${randomUUID()}`;
+    const archived = await saved(archivedKey);
+    const shelved = await client.transitionItem(
+      archived.id as string,
+      "archived",
+    );
+    expect(shelved.ok, JSON.stringify(shelved.error)).toBe(true);
+    const updated = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "second" },
+        source_id: archivedKey,
+      }),
+    );
+    expect(updated).toMatchObject({
+      id: archived.id,
+      created: false,
+      updated: true,
+    });
+    const readArchived = await client.getItem(archived.id as string, "any");
+    expect(readArchived.data.item).toMatchObject({
+      state: "archived",
+      properties: { body: "second" },
+    });
+
+    const binnedKey = `notice-${randomUUID()}`;
+    const binned = await saved(binnedKey);
+    const trashed = await client.deleteItem(binned.id as string);
+    expect(trashed.ok, JSON.stringify(trashed.error)).toBe(true);
+    const held = await client.getItem(binned.id as string, "any");
+    const again = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "second" },
+        source_id: binnedKey,
+      }),
+    );
+    expect(again).toMatchObject({
+      id: binned.id,
+      created: false,
+      updated: false,
+    });
+    const readBinned = await client.getItem(binned.id as string, "any");
+    expect(readBinned.data.item).toMatchObject({
+      state: "trashed",
+      version: held.data.item.version,
+      properties: { body: "first" },
+    });
+  });
+
+  it("refuses a source_id an item of another type holds with type_mismatch, as POST /items does", async () => {
+    const sourceId = `notice-${randomUUID()}`;
+    const first = await saved(sourceId);
+    const direct = await client.createItem({
+      type: "core.task",
+      properties: { title: "late" },
+      source_id: sourceId,
+    });
+    expect(direct.status).toBe(409);
+    const refused = toolError(
+      await callTool(mcp, "marfa_create", {
+        type: "core.task",
+        properties: { title: "late" },
+        source_id: sourceId,
+      }),
+    );
+    expect(refused.code).toBe(direct.error?.error.code);
+    expect(refused.code).toBe("type_mismatch");
+    const read = await client.getItem(first.id as string);
+    expect(read.data.item).toMatchObject({
+      type: "core.note",
+      version: first.version,
+    });
+  });
+
+  it("refuses a stale version that changes a field changed since with version_conflict, and writes nothing", async () => {
+    const sourceId = `notice-${randomUUID()}`;
+    const first = await saved(sourceId);
     const moved = await client.updateItem(first.id as string, {
       version: first.version as number,
       properties: { body: "moved" },
@@ -808,7 +905,72 @@ describe("marfa_create by source_id", () => {
     expect(refused.code).toBe(direct.error?.error.code);
     expect(refused.code).toBe("version_conflict");
     const read = await client.getItem(first.id as string);
-    expect(read.data.item.properties.body).toBe("moved");
+    expect(read.data.item).toMatchObject({
+      version: moved.data.item.version,
+      properties: { body: "moved" },
+    });
+  });
+
+  it("merges a stale version that changes no field changed since", async () => {
+    const sourceId = `notice-${randomUUID()}`;
+    const first = await saved(sourceId, {
+      properties: { title: "first title", body: "first" },
+    });
+    const moved = await client.updateItem(first.id as string, {
+      version: first.version as number,
+      properties: { body: "moved" },
+    });
+    expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+
+    const merged = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { title: "new title" },
+        source_id: sourceId,
+        version: first.version,
+      }),
+    );
+    expect(merged).toMatchObject({
+      id: first.id,
+      created: false,
+      updated: true,
+    });
+    expect(merged.version).toBeGreaterThan(moved.data.item.version);
+    const read = await client.getItem(first.id as string);
+    expect(read.data.item.properties).toMatchObject({
+      title: "new title",
+      body: "moved",
+    });
+  });
+
+  it("replaces the item's tags when a repeat names tags, and keeps a person's tag when it names none", async () => {
+    const sourceId = `notice-${randomUUID()}`;
+    const first = await saved(sourceId, { tags: ["notice"] });
+    const id = first.id as string;
+    const added = await client.addTags(id, ["mine"]);
+    expect(added.ok, JSON.stringify(added.error)).toBe(true);
+    expect(await tagsOf(id)).toEqual(["mine", "notice"]);
+
+    const untagged = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "second" },
+        source_id: sourceId,
+      }),
+    );
+    expect(untagged).toMatchObject({ id, updated: true });
+    expect(await tagsOf(id)).toEqual(["mine", "notice"]);
+
+    const tagged = toolResult(
+      await callTool(mcp, "marfa_create", {
+        type: "core.note",
+        properties: { body: "second" },
+        source_id: sourceId,
+        tags: ["raised"],
+      }),
+    );
+    expect(tagged).toMatchObject({ id, updated: true, tags: ["raised"] });
+    expect(await tagsOf(id)).toEqual(["raised"]);
   });
 });
 

@@ -2438,31 +2438,115 @@ If a `marfa_manage_webhook` call with `action` `replace_secret` names `url`, `ev
 
 ## Saving under a natural key
 
-`marfa_create` takes a `source_id` and a `version`, and decides the item they name as `POST /items` does: by the credential's source and `source_id`.
+`marfa_create` takes a `source_id` and a `version`, and lands on the item they name as `POST /items` does: by the credential's source and `source_id`. Its answer says what the call did in `created` and `updated`.
 
 ### `mcp/create-source-id-new`
 
-When `marfa_create` names a `source_id` that no item of the credential's source holds, the server MUST create the item with that `source_id` and answer `created` `true` and `updated` `false`.
+When `marfa_create` names a `source_id` that no item of the credential's source holds, the server MUST create an item with that `source_id`.
 
 **Reason:** an agent gives a stable key to find its item again on a later call (`mcp/create-source-id-update`).
 
 **Tests:** `compliance/mcp.test.ts › creates the item under the source_id when no item holds it`.
 
+### `mcp/create-new-answer`
+
+When `marfa_create` creates an item, the server MUST answer `created` `true` and `updated` `false`.
+
+**Tests:** `compliance/mcp.test.ts › creates the item under the source_id when no item holds it`.
+
 ### `mcp/create-source-id-update`
 
-When `marfa_create` names a `source_id` that an item of the credential's source holds, the server MUST update that item with the call's fields, create no item, and answer that item's `id` with `created` `false` and `updated` `true`.
+When `marfa_create` names a `source_id` that an active or archived item of the credential's source holds, of the type the call names, the server MUST apply the call to that item as an update instead of creating an item.
 
-**Reason:** an agent that raises a notice on each run updates the open one instead of adding another, as `POST /items` does for the same body.
+**Reason:** an agent that raises a notice on each run updates the open one instead of adding another, as `POST /items` does for the same body (`items/natural-key-upsert`).
 
-**Tests:** `compliance/mcp.test.ts › updates the item a source_id of the credential's source holds and creates none`.
+**Tests:** `compliance/mcp.test.ts › updates the item a source_id of the credential's source holds and creates none`, `› updates an archived item a source_id holds and leaves one in the trash as it stands`.
+
+### `mcp/create-updated-answer`
+
+When `marfa_create` writes a field, a tag or an edge of an item it does not create, an edge to the item that a reverse name adds included, the server MUST answer `created` `false` and `updated` `true`.
+
+**Reason:** `updated` says the call wrote to an item that was already saved. An edge is not one of the item's own fields, so a call that writes only edges answers the version the item held (`versions/update-edges-only`).
+
+**Tests:** `compliance/mcp.test.ts › updates the item a source_id of the credential's source holds and creates none`, `compliance/mcp-item-edges.test.ts › answers updated when a repeat adds only an edge to the item by a reverse name, at the version it held`, `compliance/mcp-scripted.test.ts › refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge`.
+
+### `mcp/create-unchanged-answer`
+
+When `marfa_create` lands on an active or archived item by its `source_id` or its `id` and writes nothing, the server MUST answer that item's `id` with `created` `false` and `updated` `false`.
+
+**Reason:** a repeat that would leave the item, its tags and its edges as they stand writes nothing, as `POST /items` acknowledges it (`versions/unchanged-upsert`).
+
+**Tests:** `compliance/mcp.test.ts › answers created and updated false for a repeat that would leave the item as it stands`.
+
+### `mcp/create-source-id-bin`
+
+When `marfa_create` names a `source_id` that an item of the credential's source in the trash holds, of the type the call names, the server MUST leave the item as it stands, in the trash.
+
+**Reason:** an agent repeating a save must neither bring back an item the person deleted nor fail, as `POST /items` acknowledges it (`items/natural-key-trashed`).
+
+**Tests:** `compliance/mcp.test.ts › updates an archived item a source_id holds and leaves one in the trash as it stands`.
+
+### `mcp/create-bin-answer`
+
+When a `marfa_create` call that names no `attach_to` lands on an item in the trash by its `source_id` or its `id`, the server MUST answer that item's `id` with `created` `false` and `updated` `false`.
+
+**Tests:** `compliance/mcp.test.ts › updates an archived item a source_id holds and leaves one in the trash as it stands`.
+
+### `mcp/create-source-id-other-type`
+
+If `marfa_create` names a `source_id` that an item of the credential's source holds and a `type` other than that item's, then the server MUST answer a tool error with code `type_mismatch`.
+
+**Reason:** a write does not move an item to another type, as `POST /items` refuses it (`items/natural-key-other-type`).
+
+**Tests:** `compliance/mcp.test.ts › refuses a source_id an item of another type holds with type_mismatch, as POST /items does`.
 
 ### `mcp/create-source-id-stale`
 
-If `marfa_create` names a `source_id` that an item holds and a `version` that is not the item's version, then the server MUST refuse it with the code `POST /items` answers for the same body, leaving the item as it was.
+If `marfa_create` names a `source_id` that an active or archived item holds, a `version` the item no longer holds and a change to a field that has changed since, then the server MUST answer a tool error with code `version_conflict` and leave the item as it was.
 
-**Reason:** an update by natural key applies only to the item the agent read.
+**Reason:** an update by natural key never lands on a change the agent has not seen, as `POST /items` refuses it (`versions/create-stale-collides`).
 
-**Tests:** `compliance/mcp.test.ts › refuses a stale version as POST /items refuses it`.
+**Tests:** `compliance/mcp.test.ts › refuses a stale version that changes a field changed since with version_conflict, and writes nothing`.
+
+### `mcp/create-source-id-stale-merge`
+
+When `marfa_create` names a `source_id` that an active or archived item holds and a `version` the item no longer holds, whose snapshot the credential may read, and carries no change to a field that has changed since, the server MUST apply the call's changes over the current item.
+
+**Reason:** the change made since and the agent's change touch different fields, so both are kept, as `POST /items` merges them (`versions/create-stale-merges`).
+
+**Tests:** `compliance/mcp.test.ts › merges a stale version that changes no field changed since`.
+
+### `mcp/create-source-id-tags`
+
+When `marfa_create` lands on an item by its `source_id` and names `tags`, the server MUST replace the item's tags with the tags it names.
+
+**Reason:** the list is read as `POST /items` reads it (`items/natural-key-tags-named`), so a tag a person added goes unless the list names it.
+
+**Tests:** `compliance/mcp.test.ts › replaces the item's tags when a repeat names tags, and keeps a person's tag when it names none`.
+
+### `mcp/create-source-id-tags-kept`
+
+When `marfa_create` lands on an item by its `source_id` and names no `tags`, the server MUST leave the item's tags as they stand.
+
+**Reason:** an agent that raises a notice again leaves `tags` out to keep the tags a person added (`items/natural-key-tags`).
+
+**Tests:** `compliance/mcp.test.ts › replaces the item's tags when a repeat names tags, and keeps a person's tag when it names none`.
+
+### `mcp/create-source-id-edges`
+
+When `marfa_create` lands on an item by its `source_id` and names an edge type's ID in `edges`, the server MUST replace the item's outbound edges of that type with edges to the items listed.
+
+**Reason:** the list is read as `POST /items` reads it (`items/update-inline-edges-all`).
+
+**Tests:** `compliance/mcp-item-edges.test.ts › replaces the item's edges of a type listed by source_id and only adds those of a reverse name`.
+
+### `mcp/create-source-id-reverse-adds`
+
+When `marfa_create` lands on an item by its `source_id` and names a reverse name in `edges`, the server MUST NOT remove any edge to the item, including where the list is empty.
+
+**Reason:** an edge to the item belongs to the item it runs from, which the call does not describe.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › replaces the item's edges of a type listed by source_id and only adds those of a reverse name`.
 
 ## Saving a file
 
@@ -2526,11 +2610,25 @@ When `marfa_create` names an `attach_to` item that the item it saved, or the ite
 
 **Tests:** `compliance/mcp-scripted.test.ts › answers a repeated save naming attach_to as attached, with one edge`.
 
+### `mcp/create-attach-in-trash`
+
+If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, then the server MUST answer a tool error with code `item_not_found`, `details.trashed` `true` and the item's `id` in `item.id`.
+
+**Reason:** the call writes nothing to an item in the trash, so the agent learns which item to restore before it saves the file again.
+
+**Tests:** `compliance/mcp-scripted.test.ts › refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge`.
+
+### `mcp/create-attach-in-trash-no-edge`
+
+If `marfa_create` names `attach_to` and its `source_id` or its `id` resolves an item in the trash, then the server MUST NOT write an `attached-to` edge from that item.
+
+**Tests:** `compliance/mcp-scripted.test.ts › refuses to attach a file to the item in the trash a repeat lands on, by source_id or id, and writes no edge`.
+
 ### `mcp/file-repeat-other-bytes`
 
 When `marfa_create` answers with `created: false` and the stored item's `blob_ref` is not the hash of the file the call fetched, the server MUST leave `file` out of the answer.
 
-**Reason:** `file` describes the file the item holds, and a repeat writes nothing to the item.
+**Reason:** `file` describes the file the item holds, and a repeat leaves the item's file as stored.
 
 **Tests:** `compliance/mcp-scripted.test.ts › leaves file out of a repeated save whose stored item holds other bytes`.
 
