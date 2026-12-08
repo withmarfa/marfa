@@ -275,13 +275,24 @@ describe("the file an export holds", () => {
     expect((await client.getExport(transfer.id)).status).toBe(200);
     expect((await client.getTransferFile(transfer.id)).status).toBe(200);
     expect(await orphans()).not.toContain(hash);
+    expect((await maintainer().downloadBlob(hash)).status).toBe(200);
 
     await server.advanceClock(2 * 24 * 60 * 60_000);
     await sweep("transfer-cleanup");
     await sweep("blob-orphans");
     expect((await client.getExport(transfer.id)).status).toBe(404);
     expect((await client.getTransferFile(transfer.id)).status).toBe(404);
-    expect(await orphans()).toContain(hash);
+    // The grace is 0, so a run purges what an earlier run reported, and the scheduler may run in between: the file is released once it is reported or already purged.
+    await pollUntil(
+      "the file of the removed transfer to be reported or purged",
+      async () => {
+        if ((await orphans()).includes(hash)) return true;
+        if ((await maintainer().downloadBlob(hash)).status === 404) return true;
+        await sweep("blob-orphans");
+        return undefined;
+      },
+      signal,
+    );
   });
 });
 
