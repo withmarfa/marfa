@@ -642,6 +642,9 @@ pub(crate) struct Discarding {
     pub(crate) from: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) left: Option<String>,
+    // The directory the discard used: without it, no file missing at `private` proves the file gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) aside_at: Option<(u64, u64)>,
 }
 
 impl Discarding {

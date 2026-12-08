@@ -1222,7 +1222,11 @@ mod tests {
         });
 
         held_as_another_file(&folder, &done, &id);
-        assert!(std::fs::read_dir(&root).unwrap().any(|entry| entry.unwrap().file_name() == "New.md"));
+        assert!(
+            std::fs::read_dir(&root)
+                .unwrap()
+                .any(|entry| entry.unwrap().file_name() == "New.md")
+        );
         folder.scan().unwrap();
         folder.scan().unwrap();
         assert!(
@@ -1366,7 +1370,10 @@ mod tests {
         assert_eq!(bound.map(|bound| bound.item_id), Some(id));
         assert!(held_in_status(&folder, "a.md"));
         folder.scan().unwrap();
-        assert!(!sent_saying(&folder, "replacement text"), "it sent the replacement");
+        assert!(
+            !sent_saying(&folder, "replacement text"),
+            "it sent the replacement"
+        );
     }
 
     #[cfg(debug_assertions)]

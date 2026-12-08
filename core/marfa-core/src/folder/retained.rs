@@ -36,6 +36,23 @@ pub struct KeptDiscarded {
     pub kept: Vec<KeptFile>,
 }
 
+/// What forgetting the records of stopped discards did. No file is deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct KeptForgotten {
+    /// The paths whose record is cleared.
+    pub forgotten: Vec<String>,
+    /// The paths whose record stays, each with why.
+    pub not_forgotten: Vec<NotForgotten>,
+}
+
+/// A path `forget_kept` left as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotForgotten {
+    pub path: String,
+    /// Why, as a clause.
+    pub reason: String,
+}
+
 fn until(retained: &landing::Retained) -> String {
     i64::try_from(retained.since.saturating_add(landing::RETAINED_FOR))
         .ok()
@@ -70,6 +87,26 @@ fn unread_file(row: &state::Unread) -> KeptFile {
         until: None,
         reason: UNREAD.into(),
     }
+}
+
+const UNREAD_MARK: &str = "Marfa could not read its record of discarding this file. Delete the file when it is not needed; then `marfa folders kept <DIR> --forget <PATH>` clears the record";
+const UNREAD_MARK_EMPTY: &str = "Marfa could not read its record of discarding a file it set aside under this name, and no file is at this path now; `marfa folders kept <DIR> --forget <PATH>` clears the record";
+const ASIDE_GONE: &str = "the directory Marfa set it aside in is no longer at its path";
+const ASIDE_REPLACED: &str = "another directory now has the name of the one Marfa set it aside in";
+const ASIDE_UNTOLD: &str = "no file is at this path, and Marfa cannot tell whether this directory is the one it set the file aside in";
+
+fn unproved_reason(why: &str) -> String {
+    format!(
+        "Marfa stopped as it discarded a file it set aside under this name, and {why}, so it cannot tell whether that file is gone. Delete the file wherever it is when it is not needed; then `marfa folders kept <DIR> --forget <PATH>` clears the record"
+    )
+}
+
+// Where a discard mark's private file is, as far as Marfa can prove it.
+enum MarkAt {
+    Found(Directory),
+    Gone,
+    Unproved(&'static str),
+    Unread,
 }
 
 fn left_reason(left: &str) -> String {
@@ -388,22 +425,32 @@ impl Folder {
         let mut files = Vec::new();
         for (path, mark) in state::discarding(&conn)? {
             match mark {
-                Some(mark) => {
-                    let gone = self
-                        .place_dir(&mark.aside)
-                        .and_then(|aside| aside.entry_identity(Path::new(&mark.private)))
-                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-                    if !gone {
+                Some(mark) => match self.discard_mark(&mark) {
+                    MarkAt::Gone => {}
+                    MarkAt::Found(_) | MarkAt::Unread => {
                         moved.entry(mark.id.clone()).or_default().push((path, mark));
                     }
+                    MarkAt::Unproved(why) => files.push(KeptFile {
+                        path,
+                        from: mark.from,
+                        writers: "unknown",
+                        until: None,
+                        reason: unproved_reason(why),
+                    }),
+                },
+                None => {
+                    let reason = match self.mark_found(&path) {
+                        Ok(false) => UNREAD_MARK_EMPTY.to_string(),
+                        _ => UNREAD_MARK.to_string(),
+                    };
+                    files.push(KeptFile {
+                        path,
+                        from: String::new(),
+                        writers: "unknown",
+                        until: None,
+                        reason,
+                    });
                 }
-                None => files.push(KeptFile {
-                    path,
-                    from: String::new(),
-                    writers: "unknown",
-                    until: None,
-                    reason: format!("{UNREAD}; delete it when it is not needed"),
-                }),
             }
         }
         for row in state::retained(&conn)? {
@@ -532,6 +579,108 @@ impl Folder {
         Ok(looked)
     }
 
+    // folder-files/write-retained-discard-proved-gone
+    fn discard_mark(&self, mark: &state::Discarding) -> MarkAt {
+        let aside = match self.place_dir(&mark.aside) {
+            Ok(aside) => aside,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return MarkAt::Unproved(ASIDE_GONE);
+            }
+            Err(_) => return MarkAt::Unread,
+        };
+        if let Some(at) = mark.aside_at {
+            match aside.metadata() {
+                Ok(found)
+                    if super::same_directory(
+                        landing::identity(&found),
+                        at,
+                        device(&self.root_dir),
+                    ) => {}
+                Ok(_) => return MarkAt::Unproved(ASIDE_REPLACED),
+                Err(_) => return MarkAt::Unread,
+            }
+        }
+        match aside.entry_kind(Path::new(&mark.private)) {
+            Ok(_) => MarkAt::Found(aside),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match mark.aside_at {
+                Some(_) => MarkAt::Gone,
+                None => MarkAt::Unproved(ASIDE_UNTOLD),
+            },
+            Err(_) => MarkAt::Unread,
+        }
+    }
+
+    // Whether anything is at a mark's path in whatever directory has the name now; a missing directory holds nothing.
+    fn mark_found(&self, path: &str) -> std::io::Result<bool> {
+        let path = Path::new(path);
+        let (Some(place), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "it names no file",
+            ));
+        };
+        let aside = match self.place_dir(&place.to_string_lossy()) {
+            Ok(aside) => aside,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match aside.entry_kind(Path::new(name)) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Clears the named records of stopped discards that `kept_files` lists, readable or not, and deletes no file.
+    /// A path is refused, with why, unless it names such a record and nothing is at it now.
+    pub fn forget_kept(&self, paths: &[String]) -> Result<KeptForgotten> {
+        self.refuse_if_gone()?;
+        let conn = self.core.conn()?;
+        let marks: std::collections::HashSet<String> = state::discarding(&conn)?
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        let rows: std::collections::HashSet<String> = state::retained(&conn)?
+            .into_iter()
+            .map(|row| match row {
+                Ok(row) => joined(&row.aside, &row.retained.kept),
+                Err(row) => joined(&row.aside, &row.kept),
+            })
+            .collect();
+        let mut done = KeptForgotten::default();
+        let mut named = std::collections::HashSet::new();
+        for path in paths {
+            if !named.insert(path.as_str()) {
+                continue;
+            }
+            let refused = |reason: String| NotForgotten {
+                path: path.clone(),
+                reason,
+            };
+            if !marks.contains(path) {
+                done.not_forgotten.push(refused(if rows.contains(path) {
+                    "it is a file Marfa keeps, not the record of a stopped discard; `marfa folders kept <DIR> --discard` deletes it".into()
+                } else {
+                    "it names no record of a stopped discard; `marfa folders kept <DIR>` lists them".into()
+                }));
+                continue;
+            }
+            match self.mark_found(path) {
+                Ok(false) => {
+                    state::clear_discarding_at(&conn, path)?;
+                    done.forgotten.push(path.clone());
+                }
+                Ok(true) => done.not_forgotten.push(refused(
+                    "a file is at this path; delete it when it is not needed, then forget its record".into(),
+                )),
+                Err(error) => done.not_forgotten.push(refused(format!(
+                    "Marfa cannot look at this path: {error}"
+                ))),
+            }
+        }
+        Ok(done)
+    }
+
     fn settle_discarding(&self, conn: &rusqlite::Connection) -> Result<()> {
         let marks = state::discarding(conn)?;
         if marks.is_empty() {
@@ -546,18 +695,15 @@ impl Folder {
             .collect();
         for (path, mark) in marks {
             let Some(mark) = mark else { continue };
-            let Ok(aside) = self.place_dir(&mark.aside) else {
-                continue;
-            };
-            let private = Path::new(&mark.private);
-            match aside.entry_identity(private) {
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let aside = match self.discard_mark(&mark) {
+                MarkAt::Found(aside) => aside,
+                MarkAt::Gone => {
                     state::clear_discarding_at(conn, &path)?;
                     continue;
                 }
-                Err(_) => continue,
-            }
+                MarkAt::Unproved(_) | MarkAt::Unread => continue,
+            };
+            let private = Path::new(&mark.private);
             if !rows.contains(&mark.id) {
                 continue;
             }
@@ -610,6 +756,7 @@ impl Folder {
         if !unchanged {
             return Ok(RowSettled::Kept);
         }
+        let aside_at = aside.metadata().ok().map(|found| landing::identity(&found));
         let name = Path::new(&row.kept);
         let still = |private: &Path| {
             Ok(aside
@@ -624,6 +771,7 @@ impl Folder {
                 private: private.to_string_lossy().into_owned(),
                 from: row.from.clone(),
                 left: None,
+                aside_at,
             };
             state::mark_discarding(conn, discarding, mark)
                 .map_err(|error| std::io::Error::other(error.to_string()))
@@ -1228,34 +1376,179 @@ mod tests {
     }
 
     #[cfg(debug_assertions)]
+    fn marks(folder: &Folder) -> Vec<(String, Option<state::Discarding>)> {
+        state::discarding(&folder.core.conn().unwrap()).unwrap()
+    }
+
+    #[cfg(debug_assertions)]
+    fn listed_saying(folder: &Folder, path: &str, said: &str) -> bool {
+        folder
+            .kept_files()
+            .unwrap()
+            .iter()
+            .any(|file| file.path == path && file.reason.contains(said))
+    }
+
+    #[cfg(debug_assertions)]
+    fn forgotten(folder: &Folder, path: &str) -> super::KeptForgotten {
+        folder.forget_kept(&[path.to_string()]).unwrap()
+    }
+
+    #[cfg(debug_assertions)]
     #[test]
-    fn probe_case2_a_mark_is_cleared_against_a_directory_that_replaced_the_aside() {
+    fn a_discard_mark_whose_file_is_gone_from_its_own_directory_clears() {
         let (_dir, root, private) = stopped_discard(false);
         let folder = Folder::open(&root, None).unwrap();
-        // The witness: before the move, the private file is listed.
-        let before = listed(&root, &folder.kept_files().unwrap());
+        std::fs::remove_file(root.join("Notes").join(&private)).unwrap();
+
+        folder.scan().unwrap();
+
+        assert!(marks(&folder).is_empty());
+        let path = format!("Notes/{private}");
         assert!(
-            before.contains(&(format!("Notes/{private}"), true)),
-            "{before:?}"
+            folder
+                .kept_files()
+                .unwrap()
+                .iter()
+                .all(|file| file.path != path)
         );
+    }
+
+    // The witness is `a_discard_mark_whose_file_is_gone_from_its_own_directory_clears`.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_discard_mark_stays_listed_while_another_directory_has_its_directorys_name() {
+        let (_dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        let path = format!("Notes/{private}");
+        assert!(listed(&root, &folder.kept_files().unwrap()).contains(&(path.clone(), true)));
         std::fs::rename(root.join("Notes"), root.join("Elsewhere")).unwrap();
         std::fs::create_dir(root.join("Notes")).unwrap();
-        let listed_now = listed(&root, &folder.kept_files().unwrap());
-        eprintln!("PROBE2 listed after the move, before any scan: {listed_now:?}");
+
         folder.scan().unwrap();
-        let marks = state::discarding(&folder.core.conn().unwrap()).unwrap();
-        let kept = listed(&root, &folder.kept_files().unwrap());
-        eprintln!("PROBE2 marks after scan: {marks:?}; listed: {kept:?}");
-        assert!(root.join("Elsewhere").join(&private).is_file());
+
+        assert_eq!(marks(&folder).len(), 1);
+        assert!(listed_saying(
+            &folder,
+            &path,
+            "another directory now has the name"
+        ));
+        assert!(listed_saying(&folder, &path, "--forget"));
+        assert_eq!(
+            listed(&root, &Folder::kept_of(&root).unwrap())
+                .iter()
+                .filter(|(at, _)| *at == path)
+                .count(),
+            1
+        );
+        let done = forgotten(&folder, &path);
+        assert_eq!(done.forgotten, [path.clone()], "{done:?}");
+        assert!(marks(&folder).is_empty());
         assert!(
-            !marks.is_empty(),
-            "the mark was cleared while its private file is still in Elsewhere/"
+            root.join("Elsewhere").join(&private).is_file(),
+            "it deleted the file"
         );
     }
 
     #[cfg(debug_assertions)]
     #[test]
-    fn probe_case3_an_unreadable_mark_whose_file_is_gone_is_listed_for_ever() {
+    fn a_discard_mark_stays_listed_while_its_directory_is_gone() {
+        let (_dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        let elsewhere = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
+        std::fs::rename(root.join("Notes"), elsewhere.path().join("Notes")).unwrap();
+
+        folder.scan().unwrap();
+
+        assert_eq!(marks(&folder).len(), 1);
+        let path = format!("Notes/{private}");
+        assert!(listed_saying(&folder, &path, "no longer at its path"));
+        assert!(elsewhere.path().join("Notes").join(&private).is_file());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_discard_mark_stays_while_its_directory_cannot_be_read() {
+        let (dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        let path = format!("Notes/{private}");
+        {
+            let _locked = crate::test_folders::locked(root.join("Notes"), 0o000);
+            folder.scan().unwrap();
+            assert_eq!(marks(&folder).len(), 1);
+            assert!(
+                folder
+                    .kept_files()
+                    .unwrap()
+                    .iter()
+                    .any(|file| file.path == path)
+            );
+            let done = forgotten(&folder, &path);
+            assert!(done.forgotten.is_empty(), "{done:?}");
+            assert_eq!(marks(&folder).len(), 1);
+        }
+        assert!(root.join(&path).is_file());
+        drop(dir);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_discard_mark_proves_its_directory_across_a_remount() {
+        let (_dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        let (key, mark) = marks(&folder).pop().unwrap();
+        let mut mark = mark.unwrap();
+        let (device, inode) = mark.aside_at.unwrap();
+        mark.aside_at = Some((device.wrapping_add(1), inode));
+        state::set_discarding(&folder.core.conn().unwrap(), &mark).unwrap();
+        assert_eq!(marks(&folder)[0].0, key);
+        std::fs::remove_file(root.join("Notes").join(&private)).unwrap();
+
+        folder.scan().unwrap();
+
+        assert!(marks(&folder).is_empty());
+    }
+
+    // The witness is `a_discard_mark_whose_file_is_gone_from_its_own_directory_clears`.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_discard_mark_with_no_directory_identity_stays_listed_until_forgotten() {
+        let (_dir, root, private) = stopped_discard(false);
+        let folder = Folder::open(&root, None).unwrap();
+        let mark = marks(&folder).pop().unwrap().1.unwrap();
+        state::set_discarding(
+            &folder.core.conn().unwrap(),
+            &state::Discarding {
+                aside_at: None,
+                ..mark
+            },
+        )
+        .unwrap();
+        let path = format!("Notes/{private}");
+        std::fs::remove_file(root.join(&path)).unwrap();
+
+        folder.scan().unwrap();
+
+        assert_eq!(marks(&folder).len(), 1);
+        assert!(listed_saying(
+            &folder,
+            &path,
+            "cannot tell whether this directory"
+        ));
+        assert_eq!(forgotten(&folder, &path).forgotten, [path.clone()]);
+        assert!(marks(&folder).is_empty());
+        assert!(
+            folder
+                .kept_files()
+                .unwrap()
+                .iter()
+                .all(|file| file.path != path)
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn an_unreadable_discard_mark_is_listed_until_forgotten_once_its_file_is_gone() {
         let (_dir, root, private) = stopped_discard(false);
         let folder = Folder::open(&root, None).unwrap();
         let changed = folder
@@ -1268,21 +1561,60 @@ mod tests {
             )
             .unwrap();
         assert_eq!(changed, 1);
-        // The witness: while the file is there, it is listed.
-        let before = listed(&root, &folder.kept_files().unwrap());
-        eprintln!("PROBE3 listed with the file present: {before:?}");
-        assert!(before.contains(&(format!("Notes/{private}"), true)));
-        std::fs::remove_file(root.join("Notes").join(&private)).unwrap();
-        folder.scan().unwrap();
-        folder.scan().unwrap();
-        let discarded = folder.discard_kept().unwrap();
-        eprintln!("PROBE3 discard_kept: {discarded:?}");
-        let kept = folder.kept_files().unwrap();
-        eprintln!("PROBE3 listed after scans and discard: {kept:?}");
+        let path = format!("Notes/{private}");
+        assert!(listed_saying(
+            &folder,
+            &path,
+            "Delete the file when it is not needed"
+        ));
+        let done = forgotten(&folder, &path);
+        assert!(done.forgotten.is_empty(), "{done:?}");
         assert!(
-            kept.iter()
-                .all(|file| file.path != format!("Notes/{private}")),
-            "an unreadable mark whose file is gone is still listed: {kept:?}"
+            done.not_forgotten[0]
+                .reason
+                .contains("a file is at this path"),
+            "{done:?}"
         );
+        assert!(root.join(&path).is_file());
+
+        std::fs::remove_file(root.join(&path)).unwrap();
+        folder.scan().unwrap();
+        folder.scan().unwrap();
+        folder.discard_kept().unwrap();
+
+        assert!(listed_saying(&folder, &path, "no file is at this path now"));
+        assert!(listed_saying(&folder, &path, "--forget"));
+        assert_eq!(forgotten(&folder, &path).forgotten, [path.clone()]);
+        assert!(marks(&folder).is_empty());
+        assert!(
+            folder
+                .kept_files()
+                .unwrap()
+                .iter()
+                .all(|file| file.path != path)
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn forgetting_refuses_a_kept_file_and_a_path_with_no_record() {
+        let (_dir, folder, root, path) = kept_aside(false);
+
+        let done = folder
+            .forget_kept(&[path.clone(), "Notes/missing.md".into(), path.clone()])
+            .unwrap();
+
+        assert!(done.forgotten.is_empty(), "{done:?}");
+        let refused: Vec<(&str, &str)> = done
+            .not_forgotten
+            .iter()
+            .map(|file| (file.path.as_str(), file.reason.as_str()))
+            .collect();
+        assert_eq!(refused.len(), 2, "{done:?}");
+        assert_eq!(refused[0].0, path);
+        assert!(refused[0].1.contains("--discard"), "{done:?}");
+        assert_eq!(refused[1].0, "Notes/missing.md");
+        assert!(root.join(&path).is_file());
+        assert_eq!(listed(&root, &folder.kept_files().unwrap()), [(path, true)]);
     }
 }

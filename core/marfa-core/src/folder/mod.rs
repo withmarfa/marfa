@@ -50,7 +50,7 @@ pub(crate) use judge::judge_recovered;
 pub(crate) use paused::paused;
 pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored};
-pub use retained::{KeptDiscarded, KeptFile};
+pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
 mod health;
 #[cfg(all(test, debug_assertions))]
 mod probe;

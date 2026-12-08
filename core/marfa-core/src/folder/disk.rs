@@ -180,6 +180,7 @@ impl landing::Ledger for Rows<'_> {
             private: private.to_string_lossy().into_owned(),
             from: joined(&self.dir, &retained.target),
             left: None,
+            aside_at: Some(self.aside_at),
         };
         state::mark_discarding(self.conn, discarding, mark)
             .map_err(|error| std::io::Error::other(error.to_string()))
