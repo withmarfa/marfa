@@ -22,6 +22,7 @@ import {
   EVERY_CREDENTIAL_SCHEMA_TOOLS,
   READ_TOOLS,
   SCHEMA_TOOLS,
+  TRANSFER_READ_TOOLS,
   toolError,
   toolNames,
   toolResult,
@@ -1114,7 +1115,11 @@ describe("the schema and admin endpoints", () => {
     );
     try {
       expect(await toolNames(reader)).toEqual(
-        [...READ_TOOLS, ...EVERY_CREDENTIAL_SCHEMA_TOOLS].sort(),
+        [
+          ...READ_TOOLS,
+          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
+          ...TRANSFER_READ_TOOLS,
+        ].sort(),
       );
     } finally {
       await reader.close();
@@ -1192,7 +1197,9 @@ describe("the schema and admin endpoints", () => {
       expect(withheld.test("marfa_restore")).toBe(true);
       expect(withheld.test("marfa_restore_backup")).toBe(false);
       expect(
-        tools.map((tool) => tool.name).filter((name) => withheld.test(name)),
+        tools
+          .map((tool) => tool.name)
+          .filter((name) => name !== "marfa_export" && withheld.test(name)),
       ).toEqual([]);
     } finally {
       await admin.close();
@@ -1211,7 +1218,11 @@ describe("the schema and admin endpoints", () => {
         name: "read only",
         type_map: reads,
         reach: {},
-        tools: [...READ_TOOLS, ...EVERY_CREDENTIAL_SCHEMA_TOOLS],
+        tools: [
+          ...READ_TOOLS,
+          ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
+          ...TRANSFER_READ_TOOLS,
+        ],
       },
       {
         name: "schema.write alone",
@@ -1220,6 +1231,7 @@ describe("the schema and admin endpoints", () => {
         tools: [
           ...READ_TOOLS,
           ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
+          ...TRANSFER_READ_TOOLS,
           "marfa_save_type",
         ],
       },
@@ -1230,6 +1242,7 @@ describe("the schema and admin endpoints", () => {
         tools: [
           ...READ_TOOLS,
           ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
+          ...TRANSFER_READ_TOOLS,
           "marfa_save_type",
         ],
       },
@@ -1242,6 +1255,8 @@ describe("the schema and admin endpoints", () => {
           "marfa_save_view",
           "marfa_move_items",
           "marfa_bulk_save",
+          "marfa_import",
+          ...TRANSFER_READ_TOOLS,
           "marfa_create",
           "marfa_delete",
           "marfa_find",
@@ -1261,6 +1276,8 @@ describe("the schema and admin endpoints", () => {
           ...EVERY_CREDENTIAL_SCHEMA_TOOLS,
           "marfa_move_items",
           "marfa_bulk_save",
+          "marfa_import",
+          ...TRANSFER_READ_TOOLS,
         ],
       },
     ];
@@ -1468,11 +1485,18 @@ describe("what a client is told about the tools", () => {
     "marfa_revoke_key",
     "marfa_save_type",
     "marfa_save_view",
+    "marfa_transfer",
     "marfa_update",
     "marfa_update_server",
     "marfa_write_rows",
   ];
-  const ADDITIVE = ["marfa_create", "marfa_make_endpoint", "marfa_take_backup"];
+  const ADDITIVE = [
+    "marfa_create",
+    "marfa_export",
+    "marfa_import",
+    "marfa_make_endpoint",
+    "marfa_take_backup",
+  ];
   const IDEMPOTENT = ["marfa_name_source", "marfa_rename_sign_in"];
   const DESTRUCTIVE_IDEMPOTENT = ["marfa_change_settings"];
 

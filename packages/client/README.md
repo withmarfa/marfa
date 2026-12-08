@@ -38,9 +38,28 @@ The client carries the contract version it was generated for as `CONTRACT_VERSIO
 
 Every list or search response, including a page of table rows, has the shape `{ data, next_cursor }`. `pages` walks one to the end, following `next_cursor` until it is `null`. A page can be short, or empty, with a cursor still to follow, so the walk never stops on a short page.
 
+## Spreadsheet transfers
+
+Helpers start, follow and end the server's spreadsheet transfers. `uploadAndImport` uploads a file and starts an import that stops at `previewed`. `waitForTransfer` reads a transfer with growing pauses, honors `Retry-After` on a `429` and stops when its `AbortSignal` aborts, which does not cancel the transfer. `confirmTransfer` and `cancelTransfer` act on one by ID, and `exportAndDownload` starts an export and returns its file. A refusal throws `TransferRefusedError` with its `status` and `code`, and a transfer that ends in a phase you did not wait for throws `TransferEndedError` with the transfer.
+
+```ts
+const started = await uploadAndImport(marfa, file, {
+  format: "csv",
+  type: "acme.deal",
+  name: "deals-2026",
+  contentType: "text/csv",
+});
+const preview = await waitForTransfer(marfa, started.id, {
+  until: ["previewed"],
+});
+// Show preview.preview to the person, then:
+await confirmTransfer(marfa, started.id);
+const report = await waitForTransfer(marfa, started.id);
+```
+
 ## What it does not do
 
-It sends what the document declares and hands back what the server answered. It does not retry, poll a bulk job, read the event stream, verify a webhook's signature or resolve a conflict: a refusal comes back as the server's envelope, with `Retry-After` on the response where the server sent one.
+It sends what the document declares and hands back what the server answered. Apart from the transfer helpers, it does not retry, poll a bulk job, read the event stream, verify a webhook's signature or resolve a conflict: a refusal comes back as the server's envelope, with `Retry-After` on the response where the server sent one.
 
 ## Generating
 
