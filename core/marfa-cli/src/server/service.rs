@@ -527,9 +527,11 @@ mod socket_tests {
 
     #[test]
     fn a_call_as_the_account_carries_nothing_of_the_callers() {
-        let dir = std::env::temp_dir().join(format!("marfa-socket-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::Builder::new()
+            .prefix("marfa-socket-")
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path();
         let program = dir.join("show");
         std::fs::write(
             &program,
@@ -544,7 +546,7 @@ mod socket_tests {
             gid: unsafe { libc::getgid() },
         };
         let socket = dir.join("marfa.sock");
-        let output = socket_command(&program, &dir, &socket, Some(me), &["setup", "status"])
+        let output = socket_command(&program, dir, &socket, Some(me), &["setup", "status"])
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
@@ -560,7 +562,7 @@ mod socket_tests {
         ] {
             assert!(said.lines().any(|set| set == line), "{line}\n{said}");
         }
-        let here = std::fs::canonicalize(&dir).unwrap();
+        let here = std::fs::canonicalize(dir).unwrap();
         assert!(
             said.lines().any(|line| line == here.display().to_string()),
             "{said}"
@@ -572,7 +574,6 @@ mod socket_tests {
             )),
             "{said}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

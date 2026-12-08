@@ -66,10 +66,8 @@ impl RotatingLog {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("marfa-logs-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn scratch(name: &str) -> crate::scratch::Scratch {
+        crate::scratch::scratch(&format!("marfa-logs-{name}-"))
     }
 
     #[test]

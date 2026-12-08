@@ -6,6 +6,10 @@ mod door;
 #[path = "support/quiet.rs"]
 mod quiet;
 
+#[allow(dead_code)]
+#[path = "../src/scratch.rs"]
+mod scratch_dir;
+
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -106,9 +110,7 @@ fn ids(answer: &Value) -> Vec<String> {
 
 #[test]
 fn all_reads_every_page_and_without_all_only_the_first_is_read() {
-    let home = std::env::temp_dir().join(format!("marfa-device-rows-all-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
+    let home = scratch_dir::canonical("marfa-device-rows-all-");
     let store = home.join("copy.sqlite");
     let store = store.to_str().unwrap();
     let (url, queries) = serving_seven_rows();
@@ -155,6 +157,4 @@ fn all_reads_every_page_and_without_all_only_the_first_is_read() {
     assert!(queries.iter().all(|query| query.contains("limit=3")));
     assert!(queries[1].contains("cursor=after-3"), "{queries:?}");
     assert!(queries[2].contains("cursor=after-6"), "{queries:?}");
-
-    let _ = std::fs::remove_dir_all(&home);
 }

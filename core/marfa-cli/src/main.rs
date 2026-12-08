@@ -21,6 +21,8 @@ mod profiles;
 #[cfg(test)]
 mod reference;
 mod remote;
+#[cfg(test)]
+mod scratch;
 mod server;
 mod storage;
 mod style;

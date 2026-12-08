@@ -279,10 +279,12 @@ fn command_line(
     Err("the arguments never settled".to_string())
 }
 
-fn fixture(label: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("marfa-driven-{label}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("bytes.bin");
+fn fixture(label: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("marfa-driven-{label}-"))
+        .tempdir()
+        .unwrap();
+    let file = dir.path().join("bytes.bin");
     (dir, file)
 }
 
@@ -348,7 +350,7 @@ fn every_command_refuses_a_redirect_the_same_way() {
         "",
         false,
     );
-    let (dir, file) = fixture("redirects");
+    let (_dir, file) = fixture("redirects");
     let mut driven = 0;
     let mut elsewhere = Vec::new();
     for leaf in every_leaf() {
@@ -379,7 +381,6 @@ fn every_command_refuses_a_redirect_the_same_way() {
             other => elsewhere.push(format!("`marfa {name}` answered {:?}", other.map(|_| ()))),
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(elsewhere.is_empty(), "{}", elsewhere.join("\n"));
     assert!(
         driven > 60,
@@ -395,7 +396,7 @@ fn socket_only_commands_require_a_socket_without_sending_http() {
         "",
         false,
     );
-    let (dir, file) = fixture("socket-only");
+    let (_dir, file) = fixture("socket-only");
     let commands: Vec<_> = every_leaf()
         .into_iter()
         .filter(|leaf| socket_only(&leaf.words))
@@ -415,7 +416,6 @@ fn socket_only_commands_require_a_socket_without_sending_http() {
         );
     }
     assert!(server.take().is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -853,7 +853,7 @@ fn required_enum_flags_are_driven_and_held_to_the_document() {
         .expect("a required enum flag was excluded from the walk");
     assert_eq!(flag.values, ["active", "archived", "trashed"]);
     let server = Server::answering("400 Bad Request", "", "{}", true);
-    let (dir, file) = fixture("required-enum");
+    let (_dir, file) = fixture("required-enum");
     let document = Document::read();
     let mut renamed = Document(document.0.clone());
     renamed.0["paths"]["/items/{id}/transition"]["post"]["requestBody"]["content"]["application/json"]
@@ -878,7 +878,6 @@ fn required_enum_flags_are_driven_and_held_to_the_document() {
         assert!(document.held(&asked[0], named).is_ok());
         assert!(renamed.held(&asked[0], named).is_err());
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -890,7 +889,7 @@ fn every_request_a_command_sends_is_one_the_document_publishes() {
         true,
     );
     let document = Document::read();
-    let (dir, file) = fixture("wire");
+    let (_dir, file) = fixture("wire");
     let mut reached: Vec<String> = Vec::new();
     let mut wrong = Vec::new();
     let mut sent = 0;
@@ -945,7 +944,6 @@ fn every_request_a_command_sends_is_one_the_document_publishes() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // Every operation a command is named for is sent by some command, but
     // the ones whose first request is another, or that are not driven here.

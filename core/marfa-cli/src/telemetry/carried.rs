@@ -240,11 +240,8 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("marfa-carried-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        dir
+    fn scratch(name: &str) -> crate::scratch::Scratch {
+        crate::scratch::scratch(&format!("marfa-carried-{name}-"))
     }
 
     fn mine() -> u32 {
@@ -268,7 +265,6 @@ mod tests {
             read_private(&path, mine()).as_deref(),
             Ok("OTEL_SERVICE_NAME=from-file\n")
         );
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -279,7 +275,6 @@ mod tests {
             let said = read_private(&path, mine()).expect_err("refused");
             assert!(said.contains("only you can read"), "{mode:o}: {said}");
             assert!(!said.contains("from-file"));
-            std::fs::remove_dir_all(dir).ok();
         }
     }
 
@@ -291,7 +286,6 @@ mod tests {
         assert!(read_private(&path, mine()).is_ok());
         let said = read_private(&path, mine().wrapping_add(1)).expect_err("refused");
         assert!(said.contains("only you can read"), "{said}");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -303,7 +297,6 @@ mod tests {
         assert!(read_private(&target, mine()).is_ok());
         let said = read_private(&link, mine()).expect_err("refused");
         assert!(said.contains("only you can read"), "{said}");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -324,7 +317,6 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("mode");
         let said = read_private(&dir, mine()).expect_err("a directory is refused");
         assert!(said.contains("only you can read"), "{said}");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -369,7 +361,8 @@ mod tests {
         ] {
             assert_eq!(reach(command), (Ok(()), vec![]), "{command}");
         }
-        let loose = file_with(&scratch("reach-loose"), 0o644);
+        let folder = scratch("reach-loose");
+        let loose = file_with(&folder, 0o644);
         let mut set = Vec::new();
         let result = load_with(
             "marfa folders watch",
@@ -379,6 +372,5 @@ mod tests {
             &mut |name, value| set.push((name.to_string(), value.to_string())),
         );
         assert!(result.is_err() && set.is_empty());
-        std::fs::remove_dir_all(dir).ok();
     }
 }

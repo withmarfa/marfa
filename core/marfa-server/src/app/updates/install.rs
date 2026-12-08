@@ -97,13 +97,12 @@ mod tests {
         })
     }
 
-    fn folder(test: &str, with_marfa: bool) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "marfa-install-{}-{test}-{with_marfa}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn folder(test: &str, with_marfa: bool) -> (PathBuf, tempfile::TempDir) {
+        let scratch = tempfile::Builder::new()
+            .prefix(&format!("marfa-install-{test}-{with_marfa}-"))
+            .tempdir()
+            .unwrap();
+        let dir = scratch.path().to_path_buf();
         for name in ["marfa-server"]
             .into_iter()
             .chain(with_marfa.then_some("marfa"))
@@ -112,12 +111,12 @@ mod tests {
             std::fs::write(&path, "").unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        dir
+        (dir, scratch)
     }
 
     #[test]
     fn a_service_with_writable_programs_beside_marfa_can_swap_them() {
-        let dir = folder("service", true);
+        let (dir, _scratch) = folder("service", true);
         let exe = dir.join("marfa-server");
         for manager in ["launchd", "systemd"] {
             assert_eq!(
@@ -128,12 +127,11 @@ mod tests {
                 }
             );
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn nothing_else_swaps_its_programs() {
-        let dir = folder("nothing", true);
+        let (dir, _scratch) = folder("nothing", true);
         let exe = dir.join("marfa-server");
         assert_eq!(
             detect_in(None, &exe, false, true),
@@ -155,19 +153,17 @@ mod tests {
             detect_in(Some("launchd"), cellar, false, true),
             Install::Other
         );
-        let alone = folder("nothing", false);
+        let (alone, _alone) = folder("nothing", false);
         assert_eq!(
             detect_in(Some("systemd"), &alone.join("marfa-server"), false, true),
             Install::Other,
             "no marfa beside it"
         );
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&alone);
     }
 
     #[test]
     fn a_server_no_counting_marfa_started_never_swaps_its_programs() {
-        let dir = folder("unsupervised", true);
+        let (dir, _scratch) = folder("unsupervised", true);
         let exe = dir.join("marfa-server");
         let with = |install_dir: Option<&Path>| {
             detect_with(&Facts {
@@ -184,15 +180,13 @@ mod tests {
         );
         assert_eq!(with(None), Install::Other);
         assert_eq!(with(Some(Path::new("relative"))), Install::Other);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_folder_the_account_cannot_write_is_not_writable_and_its_own_is() {
-        let dir = folder("writable", true);
+        let (dir, _scratch) = folder("writable", true);
         assert!(writable(&dir));
         assert!(!writable(&dir.join("absent")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
