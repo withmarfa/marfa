@@ -31,24 +31,33 @@ fn put(core: &Core, rows: &[Value]) {
 }
 
 fn unseen_edit(core: &Core, id: &str, version: i64) {
-    let print = core.get(id).unwrap().unwrap().fingerprint().unwrap();
-    core.conn()
-        .unwrap()
-        .execute(
-            "INSERT INTO answer_receipts
-               (write_id, subject, id, version, updated_at, removal, answered_at, seen,
-                fingerprint, kind, base)
-             VALUES (?1, 'item', ?2, ?3, ?4, 0, ?5, 0, ?6, 'update_item', 'unproven')",
-            rusqlite::params![
-                format!("w-{id}"),
-                id,
-                version,
-                HELD_AT,
-                store::now_millis() - 1_000,
-                print
-            ],
-        )
+    unseen_write(core, id, version, WriteKind::UpdateItem);
+}
+
+// Replaces any receipt of `id` with this device's unseen `kind` answered at `version`.
+fn unseen_write(core: &Core, id: &str, version: i64, kind: WriteKind) {
+    let removal = kind == WriteKind::DeleteItem;
+    let print = (!removal).then(|| core.get(id).unwrap().unwrap().fingerprint().unwrap());
+    let conn = core.conn().unwrap();
+    conn.execute("DELETE FROM answer_receipts WHERE id = ?1", [id])
         .unwrap();
+    conn.execute(
+        "INSERT INTO answer_receipts
+           (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+            fingerprint, kind, base)
+         VALUES (?1, 'item', ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, 'unproven')",
+        rusqlite::params![
+            format!("w-{id}"),
+            id,
+            version,
+            HELD_AT,
+            removal,
+            store::now_millis() - 1_000,
+            print,
+            kind.as_str()
+        ],
+    )
+    .unwrap();
 }
 
 fn purged_as(cursor: &str, id: &str, version: i64, updated_at: &str, created_at: &str) -> String {
@@ -1096,4 +1105,164 @@ fn a_refill_keeps_an_edge_whose_deletion_the_log_shows_without_proof_of_the_row_
 
         assert_eq!(edges_kept(&core), [WriteKind::CreateEdge], "{case}");
     }
+}
+
+// Another client's frame of `kind`, stamped after this device's writes.
+fn framed(cursor: &str, kind: &str, id: &str, version: i64, title: &str) -> String {
+    let mut payload: Value =
+        serde_json::from_str(&scripted::item_payload(kind, id, "core.note", version)).unwrap();
+    payload["item"]["properties"]["title"] = title.into();
+    payload["item"]["updated_at"] = "2026-01-02T00:00:00Z".into();
+    if kind == "metadata.changed" {
+        payload["metadata"]["tags"] = json!(["theirs"]);
+    }
+    payload["listed"] = true.into();
+    scripted::event(cursor, kind, &payload.to_string())
+}
+
+fn refilled_with(core: &Core, server: &Scripted, events: Vec<String>) {
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            anchored("60"),
+            replay(vec![], "60"),
+            log(events, "60"),
+        ],
+    );
+    hydrate(core).unwrap();
+}
+
+// A transition keeps the version and fingerprint, so another client's frame matches what the copy held before it.
+#[test]
+fn a_refill_keeps_an_item_whose_state_this_device_moved_wherever_the_log_shows_it_purged() {
+    let cases = [
+        // The witness: what a refill that reads no purge of it keeps.
+        ("no purge", vec![]),
+        (
+            "a purge at the version set aside",
+            vec![purged("20", "moved", 2)],
+        ),
+        (
+            "a purge at a later version over the version set aside",
+            vec![
+                framed("16", "item.state_changed", "moved", 2, "moved"),
+                framed("17", "item.updated", "moved", 3, "theirs"),
+                purged("20", "moved", 3),
+            ],
+        ),
+    ];
+    let mut outcomes = Vec::new();
+    let mut expected = Vec::new();
+    for (case, moved_purged) in cases {
+        let server = Scripted::start();
+        let core = owing_a_refill(&server, &["edited", "moved"]);
+        unseen_write(&core, "moved", 2, WriteKind::TransitionItem);
+        let mut events = moved_purged;
+        events.push(purged("30", "edited", 2));
+
+        refilled_with(&core, &server, events);
+
+        outcomes.push((case, kept(&core)));
+        // The content edit in the same refill is let go on its proof.
+        expected.push((case, vec![kept_create("moved")]));
+    }
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn a_refill_keeps_an_item_this_device_moved_to_the_bin_where_the_log_shows_it_purged() {
+    let outcome = |events: Vec<String>| {
+        let server = Scripted::start();
+        let core = owing_a_refill(&server, &["binned"]);
+        unseen_write(&core, "binned", 2, WriteKind::DeleteItem);
+        refilled_with(&core, &server, events);
+        (kept(&core), held(&core))
+    };
+
+    // The witness: what a refill that reads no purge keeps.
+    let unpurged = outcome(vec![]);
+
+    assert_eq!(outcome(vec![purged("20", "binned", 2)]), unpurged);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_replay_keeps_an_item_whose_state_this_device_moved_where_another_client_s_frame_shows_its_version()
+ {
+    for (kind, kept_moved) in [
+        // The witness: the replay lets go of a content edit the fill brought.
+        (WriteKind::UpdateItem, false),
+        (WriteKind::TransitionItem, true),
+    ] {
+        let server = Scripted::start();
+        let core = brought(&server, "moved");
+        unseen_write(&core, "moved", 2, kind);
+        // The state change, stamped after the transition, marks its receipt seen by time.
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                anchored("60"),
+                replay(
+                    vec![
+                        framed("61", "item.state_changed", "moved", 2, "moved"),
+                        purged("62", "moved", 2),
+                    ],
+                    "62",
+                ),
+            ],
+        );
+        let _unread = crate::fault::fail_on_this_thread("restore-check-log-read");
+
+        hydrate(&core).unwrap();
+
+        assert_eq!(
+            kept(&core),
+            kept_moved
+                .then(|| kept_create("moved"))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refill_lets_go_of_an_item_purged_at_a_later_version_where_a_metadata_frame_shows_the_version_set_aside()
+ {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+
+    refilled_with(
+        &core,
+        &server,
+        vec![
+            framed("15", "metadata.changed", "purged", 2, "purged"),
+            framed("16", "item.updated", "purged", 3, "theirs"),
+            purged("20", "purged", 3),
+        ],
+    );
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
+    assert_eq!(held(&core), 0);
+}
+
+// The witness: a metadata frame shows the row set aside only at its content.
+#[test]
+fn a_refill_keeps_an_item_purged_at_a_later_version_where_a_metadata_frame_shows_other_content() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+
+    refilled_with(
+        &core,
+        &server,
+        vec![
+            framed("15", "metadata.changed", "purged", 2, "theirs"),
+            framed("16", "item.updated", "purged", 3, "theirs, again"),
+            purged("20", "purged", 3),
+        ],
+    );
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
 }

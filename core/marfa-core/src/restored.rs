@@ -848,10 +848,11 @@ fn read_log_naming(
                 return Ok(());
             }
             // Decoding every frame of a long log costs more than reading it.
-            if name
-                .as_deref()
-                .is_some_and(|name| !name.starts_with("item.") && !name.starts_with("edge."))
-                || !may_name(&data, unfilled)
+            if name.as_deref().is_some_and(|name| {
+                !name.starts_with("item.")
+                    && !name.starts_with("edge.")
+                    && name != "metadata.changed"
+            }) || !may_name(&data, unfilled)
             {
                 continue;
             }

@@ -631,6 +631,52 @@ fn purged_as_held(held: &RowAt, purged: &RowAt, held_shown: bool) -> bool {
         || (held_shown && held.created_at == purged.created_at && purged.version > held.version)
 }
 
+fn keeps_version(receipt: &Receipt) -> bool {
+    !receipt.seen && (receipt.moves_state() || receipt.removal)
+}
+
+// A move of state or to the bin leaves the version and fingerprint as they were, so no frame shows it.
+fn keeps_its_version(conn: &Connection, subject: Subject, id: &str) -> Result<bool, CoreError> {
+    if version_keeping_held(conn)?.contains(&(subject_name(subject).to_string(), id.to_string())) {
+        return Ok(true);
+    }
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
+        params![subject_name(subject), id],
+    )?
+    .iter()
+    .any(keeps_version))
+}
+
+fn version_keeping_held(conn: &Connection) -> Result<HashSet<(String, String)>, CoreError> {
+    Ok(match super::meta_get(conn, META_KEEPS_VERSION)? {
+        Some(held) => serde_json::from_str(&held)?,
+        None => HashSet::new(),
+    })
+}
+
+// Kept from when the row was set aside: a frame the fill replays can mark such a receipt seen by its time.
+fn hold_version_keeping(conn: &Connection, receipts: &[Receipt]) -> Result<(), CoreError> {
+    let mut held = version_keeping_held(conn)?;
+    let before = held.len();
+    held.extend(
+        receipts
+            .iter()
+            .filter(|receipt| keeps_version(receipt))
+            .map(|receipt| {
+                (
+                    subject_name(receipt.subject).to_string(),
+                    receipt.id.clone(),
+                )
+            }),
+    );
+    if held.len() > before {
+        super::meta_set(conn, META_KEEPS_VERSION, &serde_json::to_string(&held)?)?;
+    }
+    Ok(())
+}
+
 // `device/restored-purge-read`, `device/restored-purge-replayed`.
 pub(crate) fn release_purged(
     conn: &Connection,
@@ -652,7 +698,9 @@ pub(crate) fn release_purged(
         _ => return Ok(false),
     };
     let released = match (held, RowAt::carried(payload)) {
-        (Some(held), Some(purged)) => purged_as_held(&held, &purged, held_shown),
+        (Some(held), Some(purged)) => {
+            purged_as_held(&held, &purged, held_shown) && !keeps_its_version(conn, subject, id)?
+        }
         _ => false,
     };
     if released {
@@ -986,6 +1034,8 @@ const META_HELD_AT: &str = "held_states_at";
 
 const META_LOG_CHECK: &str = "restore_check_log";
 
+const META_KEEPS_VERSION: &str = "restore_check_keeps_version";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LogCheck {
     pub(crate) cursor: u64,
@@ -1254,7 +1304,9 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
     if restore_held(conn)? {
         return Ok(());
     }
-    let named: Vec<(Subject, String)> = unseen_receipts(conn, i64::MAX)?
+    let unseen = unseen_receipts(conn, i64::MAX)?;
+    hold_version_keeping(conn, &unseen)?;
+    let named: Vec<(Subject, String)> = unseen
         .into_iter()
         .map(|receipt| (receipt.subject, receipt.id))
         .collect();
@@ -1464,6 +1516,7 @@ pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     release_held_states(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
     super::meta_delete(conn, META_LOG_CHECK)?;
+    super::meta_delete(conn, META_KEEPS_VERSION)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
 
