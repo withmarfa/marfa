@@ -126,15 +126,15 @@ While a device cannot tell whether the file of a stopped removal is still at its
 
 ### `folder-guards/unmatched-remove-stopped-first`
 
-When a device scans a folder that holds a stopped removal, a device MUST settle the removal before it reads the files of the folder.
+If a scan reads another file at the path of a stopped removal and the removal's file is back at the path before the scan sends, then a device MUST NOT send what it read.
 
-**Reason:** if the device read the path first, the file of the removal could be put back after the read, and the device would send the bytes it read as the item's change.
+**Reason:** the bytes the scan read belong to a file that has left the path, and sending them would change the item to a file that is not its own.
 
 **Tests:** `device/folders-unmatched.test.ts › settles a stopped removal before it reads the folder's files, so it never sends a file that held the path as it read`.
 
 ### `folder-guards/unmatched-remove-stopped-moved`
 
-If a scan finds the file of a stopped removal at another path in the folder, then a device MUST keep the file bound to its item at that path.
+If a scan finds the file of a stopped removal at exactly one other path in the folder, then a device MUST keep the file bound to its item at that path.
 
 **Reason:** the removal did not end, and ending the binding would make the moved file a second item.
 
