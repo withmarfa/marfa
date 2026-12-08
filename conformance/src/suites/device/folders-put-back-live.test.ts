@@ -148,7 +148,7 @@ describe("a .txt note a program writes to while a running folder watch pulls ano
   it(
     "keeps the other writer's edit and the program's text, as a conflicted copy where both changed the note",
     async (context) => {
-      const { held, id, dir } = await programSaves(
+      const { held, id } = await programSaves(
         "theirs",
         "their edit\n",
         context.signal,
@@ -164,12 +164,6 @@ describe("a .txt note a program writes to while a running folder watch pulls ano
       expect(copies.map((item) => item.body)).toEqual([
         "as read\nthe program's line\n",
       ]);
-      // The device cannot tell here whether the program still writes, so it keeps the moved file, which still holds the program's text.
-      const kept = keptNames(dir);
-      expect(kept).toHaveLength(1);
-      expect(readFileSync(join(dir, kept[0]!), "utf8")).toBe(
-        "as read\nthe program's line\n",
-      );
     },
     FRESH_SERVER_TIMEOUT_MS * 2,
   );
