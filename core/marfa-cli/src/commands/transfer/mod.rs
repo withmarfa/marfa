@@ -565,8 +565,7 @@ fn import(
     let transfer = match poll::follow(remote, &id, previewed, |_| {}) {
         Ok(Sent::Answered(transfer)) => transfer,
         Ok(Sent::Stopped) => {
-            poll::cancel(remote, &id)?;
-            poll::until_ended(remote, &id)?;
+            poll::stop(remote, &id, "import")?;
             if out.json {
                 out.value(&document(None, None, false, None))?;
             }
@@ -592,7 +591,7 @@ fn import(
     let counts = preview.counts;
     let writes = counts.new + counts.changed > 0 || matches!(place, Place::NewTable { .. });
     if flags.preview {
-        poll::cancel(remote, &id)?;
+        poll::cancel_or_name(remote, &id, "import")?;
         if out.json {
             out.value(&document(Some(&preview_value), None, false, None))?;
         } else {
@@ -620,8 +619,10 @@ fn import(
             qualified(counts.changed, "changed", noun)
         );
         let answer = ask(&question);
-        if !matches!(answer, Ok(Some(true))) {
-            poll::cancel(remote, &id)?;
+        if matches!(answer, Ok(None)) {
+            poll::stop(remote, &id, "import")?;
+        } else if !matches!(answer, Ok(Some(true))) {
+            poll::cancel_or_name(remote, &id, "import")?;
         }
         match answer? {
             Some(true) => {}
@@ -646,15 +647,9 @@ fn import(
     progress.end();
     let (transfer, stopped) = match followed {
         Ok(Sent::Answered(transfer)) => (transfer, false),
-        Ok(Sent::Stopped) => {
-            poll::cancel(remote, &id)?;
-            (poll::until_ended(remote, &id)?, true)
-        }
+        Ok(Sent::Stopped) => (poll::stop(remote, &id, "import")?, true),
         Err(error) => {
-            crate::errln!(
-                "The import goes on in Marfa: marfa transfers show {} reads how it ends.",
-                crate::hint::shell_word(&id)
-            );
+            poll::goes_on("import", &id);
             return Err(error);
         }
     };

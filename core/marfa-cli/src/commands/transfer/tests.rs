@@ -1118,4 +1118,169 @@ mod driving {
         assert!(error.to_string().contains("more than one type"), "{error}");
         assert_eq!(fake.said("GET", "/file"), 0);
     }
+
+    const CHILD: &str = "MARFA_TEST_TRANSFER_CHILD";
+
+    /// Runs `body` in a process of its own, since the stop it raises stays raised, and answers that process's standard error once it passed.
+    fn apart(name: &str, body: impl FnOnce()) -> Option<String> {
+        if std::env::var(CHILD).as_deref() == Ok(name) {
+            body();
+            return None;
+        }
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("commands::transfer::tests::driving::{name}"),
+                "--nocapture",
+            ])
+            .env(CHILD, name)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert!(
+            ran.status.success(),
+            "{}{stderr}",
+            String::from_utf8_lossy(&ran.stdout)
+        );
+        Some(stderr)
+    }
+
+    fn goes_on() -> String {
+        format!("goes on in Marfa: marfa transfers show {}", fake::ID)
+    }
+
+    #[test]
+    fn a_ctrl_c_whose_cancel_fails_while_the_file_is_read_still_names_the_transfer() {
+        let name = "a_ctrl_c_whose_cancel_fails_while_the_file_is_read_still_names_the_transfer";
+        let said = apart(name, || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                reading: 3,
+                stop_at_read: Some(1),
+                refuse_cancel: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_ctrl_c_whose_cancel_fails_while_it_writes_still_names_the_transfer() {
+        let name = "a_ctrl_c_whose_cancel_fails_while_it_writes_still_names_the_transfer";
+        let said = apart(name, || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                writing: 5,
+                stop_at_read: Some(3),
+                refuse_cancel: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(fake.said("POST", "/confirm"), 1);
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_ctrl_c_whose_cancel_fails_while_an_export_is_read_still_names_the_transfer() {
+        let name = "a_ctrl_c_whose_cancel_fails_while_an_export_is_read_still_names_the_transfer";
+        let said = apart(name, || {
+            let fake = Fake::start(Script {
+                reading: 3,
+                stop_at_read: Some(1),
+                refuse_cancel: true,
+                ..Script::default()
+            });
+            assert!(run(&fake, &["rows", "export", "it", "wines"]).is_err());
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+            assert!(said.contains("The export goes on"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_ctrl_c_while_the_export_file_is_silent_stops_at_once_and_leaves_no_file() {
+        let name = "a_ctrl_c_while_the_export_file_is_silent_stops_at_once_and_leaves_no_file";
+        apart(name, || {
+            let dir = folder();
+            let path = dir.path().join("out.csv");
+            std::fs::write(&path, "before\n").unwrap();
+            let output = path.display().to_string();
+            let fake = Fake::start(Script {
+                report: fake::export_report(json!({ "records": 2 })),
+                file: b"name\nAlba\nBruno\n".to_vec(),
+                stall_file: true,
+                ..Script::default()
+            });
+            let began = std::time::Instant::now();
+            run(
+                &fake,
+                &["rows", "export", "it", "wines", "--output", &output],
+            )
+            .unwrap();
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(10),
+                "{:?}",
+                began.elapsed()
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "before\n");
+            let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+            assert_eq!(left.len(), 1, "a partial file was left behind");
+        });
+    }
+
+    #[test]
+    fn a_wait_the_server_asks_for_past_the_retry_budget_fails_at_once() {
+        let dir = folder();
+        let file = csv(&dir);
+        let fake = Fake::start(Script {
+            reading: 3,
+            limit_read: Some(1),
+            ..Script::default()
+        });
+        let (sent, ran) = std::sync::mpsc::channel();
+        let url = fake.url.clone();
+        std::thread::spawn(move || {
+            let line = [
+                "marfa",
+                "--json",
+                "--url",
+                &url,
+                "--key",
+                "marfa_k1_x",
+                "rows",
+                "import",
+                "it",
+                "wines",
+                &file,
+                "--yes",
+            ];
+            let _ = sent.send(crate::run(crate::Cli::try_parse_from(line).unwrap()).is_err());
+        });
+        let failed = ran
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the command waited out the server's hour");
+        assert!(failed);
+        assert_eq!(fake.said("POST", "/confirm"), 0);
+    }
+
+    #[test]
+    fn a_file_larger_than_a_transfer_reads_is_refused_before_it_is_sent() {
+        let dir = folder();
+        let path = dir.path().join("huge.csv");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(64 * 1024 * 1024 + 1).unwrap();
+        let fake = Fake::start(Script::default());
+        let error = import(&fake, &path.display().to_string(), &["--yes"]).unwrap_err();
+        assert_eq!(error.exit(), Exit::Refused);
+        assert!(error.to_string().contains("67108865 bytes"), "{error}");
+        assert_eq!(fake.said("POST", "/blobs"), 0);
+    }
 }

@@ -1,8 +1,7 @@
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -275,7 +274,7 @@ fn exported(
     let transfer = match poll::follow(remote, &id, |_| false, |_| {}) {
         Ok(Sent::Answered(transfer)) => transfer,
         Ok(Sent::Stopped) => {
-            poll::cancel(remote, &id)?;
+            poll::stop(remote, &id, "export")?;
             return stopped();
         }
         Err(error) => {
@@ -303,17 +302,15 @@ fn exported(
     Ok(Some(report))
 }
 
-/// Answers false when a Ctrl-C stopped the download.
+/// Answers false when a Ctrl-C stopped the download, at once even while the server is silent.
 fn download(remote: &Remote, id: &str, sink: &mut Sink) -> Result<bool, CliError> {
-    let (_, mut reader) = remote.stream(&file_request(id))?;
+    let mut reader = remote.watched(&file_request(id))?;
     let mut buffer = vec![0u8; CHUNK];
     loop {
-        if interrupt::stop().load(Ordering::Acquire) {
-            return Ok(false);
-        }
-        let read = match reader.read(&mut buffer) {
-            Ok(0) => return Ok(true),
-            Ok(read) => read,
+        let read = match reader.read_watching(&mut buffer, interrupt::stop()) {
+            Ok(None) => return Ok(false),
+            Ok(Some(0)) => return Ok(true),
+            Ok(Some(read)) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => {
                 return Err(CliError::Invalid(format!(

@@ -865,19 +865,23 @@ impl Remote {
     }
 
     pub fn stream(&self, request: &Request) -> Result<(String, Box<dyn Read + Send>), CliError> {
-        self.stream_within(request, STREAM_IDLE)
+        let (content_type, reader) = self.stream_within(request, STREAM_IDLE)?;
+        Ok((content_type, Box::new(reader)))
+    }
+
+    /// A stream whose reads can also end on a stop, for a command that must answer Ctrl-C while the server is silent.
+    pub fn watched(&self, request: &Request) -> Result<Watched, CliError> {
+        Ok(self.stream_within(request, STREAM_IDLE)?.1)
     }
 
     fn stream_within(
         &self,
         request: &Request,
         idle: Duration,
-    ) -> Result<(String, Box<dyn Read + Send>), CliError> {
+    ) -> Result<(String, Watched), CliError> {
         let reply = self.call(request)?;
         match reply.body {
-            ReplyBody::Stream(reader) => {
-                Ok((reply.content_type, Box::new(Watched::new(reader, idle))))
-            }
+            ReplyBody::Stream(reader) => Ok((reply.content_type, Watched::new(reader, idle))),
             ReplyBody::Text(text) => Err(self.refusal(
                 request,
                 reply.status,
@@ -890,7 +894,7 @@ impl Remote {
 }
 
 /// The HTTP client bounds a phase, not a silence, and a stream meant to outlast any phase has none. The source is read on a thread of its own, left behind when a read gives up on it.
-struct Watched {
+pub struct Watched {
     chunks: mpsc::Receiver<std::io::Result<Vec<u8>>>,
     idle: Duration,
     held: Vec<u8>,
@@ -926,6 +930,52 @@ impl Watched {
     }
 }
 
+/// How often a read that watches a stop looks at it while the server is silent.
+const STOP_LOOK: Duration = Duration::from_millis(100);
+
+impl Watched {
+    /// Reads as `read` does, or answers `None` once `stop` is raised, looking at it while the server is silent.
+    pub fn read_watching(
+        &mut self,
+        into: &mut [u8],
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> std::io::Result<Option<usize>> {
+        let until = std::time::Instant::now() + self.idle;
+        while self.at == self.held.len() {
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(None);
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(silent());
+            }
+            match self.chunks.recv_timeout(left.min(STOP_LOOK)) {
+                Ok(chunk) => {
+                    self.held = chunk?;
+                    self.at = 0;
+                    if self.held.is_empty() {
+                        return Ok(Some(0));
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(Some(0)),
+            }
+        }
+        Ok(Some(self.take(into)))
+    }
+
+    fn take(&mut self, into: &mut [u8]) -> usize {
+        let n = into.len().min(self.held.len() - self.at);
+        into[..n].copy_from_slice(&self.held[self.at..self.at + n]);
+        self.at += n;
+        n
+    }
+}
+
+fn silent() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, "the server went silent")
+}
+
 impl Read for Watched {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         if self.at == self.held.len() {
@@ -934,19 +984,11 @@ impl Read for Watched {
                     self.held = chunk?;
                     self.at = 0;
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "the server went silent",
-                    ));
-                }
+                Err(mpsc::RecvTimeoutError::Timeout) => return Err(silent()),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
             }
         }
-        let n = into.len().min(self.held.len() - self.at);
-        into[..n].copy_from_slice(&self.held[self.at..self.at + n]);
-        self.at += n;
-        Ok(n)
+        Ok(self.take(into))
     }
 }
 
@@ -1913,26 +1955,54 @@ mod tests {
         );
     }
 
+    /// A server that sends one event-stream chunk, then stays silent with the connection open.
+    fn silent_after_one_chunk() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let mut chunk = [0u8; 4096];
+                let _ = Read::read(&mut socket, &mut chunk);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{}: {}\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n:\n\n\r\n",
+                    marfa_core::http::CONTRACT_HEADER,
+                    marfa_core::contract::CONTRACT_VERSION,
+                );
+                let _ = std::io::Write::write_all(&mut socket, head.as_bytes());
+                std::thread::sleep(Duration::from_secs(10));
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_read_that_watches_a_stop_ends_on_it_while_the_server_is_silent() {
+        let mut reader = Remote::with_http(
+            Http::new(&silent_after_one_chunk(), "marfa_k1_x").unwrap(),
+            Some("marfa_k1_x"),
+        )
+        .watched(&Request::get(&["events"]).streamed())
+        .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut first = [0u8; 3];
+        assert_eq!(reader.read_watching(&mut first, &stop).unwrap(), Some(3));
+        let raised = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            raised.store(true, std::sync::atomic::Ordering::Release);
+        });
+        let began = std::time::Instant::now();
+        assert_eq!(reader.read_watching(&mut first, &stop).unwrap(), None);
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
+    }
+
     #[test]
     fn a_stream_gone_silent_fails_a_read_and_one_with_gaps_does_not() {
-        let silent = {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            std::thread::spawn(move || {
-                if let Ok((mut socket, _)) = listener.accept() {
-                    let mut chunk = [0u8; 4096];
-                    let _ = Read::read(&mut socket, &mut chunk);
-                    let head = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{}: {}\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n:\n\n\r\n",
-                        marfa_core::http::CONTRACT_HEADER,
-                        marfa_core::contract::CONTRACT_VERSION,
-                    );
-                    let _ = std::io::Write::write_all(&mut socket, head.as_bytes());
-                    std::thread::sleep(Duration::from_secs(10));
-                }
-            });
-            url
-        };
+        let silent = silent_after_one_chunk();
         let (_, mut reader) = Remote::with_http(
             Http::new(&silent, "marfa_k1_x").unwrap(),
             Some("marfa_k1_x"),

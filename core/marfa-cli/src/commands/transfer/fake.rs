@@ -29,6 +29,14 @@ pub struct Script {
     pub file: Vec<u8>,
     /// The file's answer promises more bytes than it sends.
     pub cut_file: bool,
+    /// The file's answer sends half its bytes, then raises the command's stop and stays silent with the connection open. Only for a test run in a process of its own.
+    pub stall_file: bool,
+    /// The read of the transfer, counted from 1, answered `503` with a `Retry-After` of an hour.
+    pub limit_read: Option<usize>,
+    /// The read of the transfer, counted from 1, that raises the command's stop as Ctrl-C does. Only for a test run in a process of its own.
+    pub stop_at_read: Option<usize>,
+    /// Each cancel is answered `500`.
+    pub refuse_cancel: bool,
 }
 
 impl Default for Script {
@@ -44,6 +52,10 @@ impl Default for Script {
             drop_read: None,
             file: Vec::new(),
             cut_file: false,
+            stall_file: false,
+            limit_read: None,
+            stop_at_read: None,
+            refuse_cancel: false,
         }
     }
 }
@@ -366,6 +378,20 @@ impl State {
                 if self.script.drop_read == Some(self.reads) {
                     return None;
                 }
+                if self.script.limit_read == Some(self.reads) {
+                    let text = refusal("unavailable", "Busy.").to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 503 Busy\r\nContent-Type: application/json\r\nRetry-After: 3600\r\n{}: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                        marfa_core::http::CONTRACT_HEADER,
+                        marfa_core::contract::CONTRACT_VERSION,
+                        text.len(),
+                    );
+                    return None;
+                }
+                if self.script.stop_at_read == Some(self.reads) {
+                    crate::interrupt::stop().store(true, std::sync::atomic::Ordering::Release);
+                }
                 self.read();
                 Some((200, self.transfer()))
             }
@@ -376,6 +402,9 @@ impl State {
                 self.phase = "writing";
                 self.since = 0;
                 Some((202, self.transfer()))
+            }
+            ("POST", held) if held == format!("{transfer}/cancel") && self.script.refuse_cancel => {
+                Some((500, refusal("internal", "Broken.")))
             }
             ("POST", held) if held == format!("{transfer}/cancel") => {
                 if !super::poll::ENDED.contains(&self.phase) {
@@ -388,6 +417,16 @@ impl State {
                 let file = &self.script.file;
                 if self.script.cut_file {
                     send(stream, 200, "text/csv", &file[..file.len() / 2], file.len());
+                } else if self.script.stall_file {
+                    let mut held = stream.try_clone().unwrap();
+                    let half = file[..file.len() / 2].to_vec();
+                    let length = file.len();
+                    std::thread::spawn(move || {
+                        send(&mut held, 200, "text/csv", &half, length);
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        crate::interrupt::stop().store(true, std::sync::atomic::Ordering::Release);
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                    });
                 } else {
                     send(stream, 200, "text/csv", file, file.len());
                 }

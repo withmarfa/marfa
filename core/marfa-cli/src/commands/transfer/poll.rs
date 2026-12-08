@@ -65,34 +65,70 @@ pub enum Sent<T> {
     Stopped,
 }
 
-/// Sends a request that is safe to send again until it is answered: a dropped connection, a timeout, a `429` or a `503` is sent again after a wait, a `Retry-After` honored.
+/// How long to wait before sending again within what is left of the retry budget, or `None` when the server asked for longer than that.
+fn wait_within(asked: Option<Duration>, backoff: Duration, left: Duration) -> Option<Duration> {
+    match asked {
+        Some(asked) if asked > left => None,
+        Some(asked) => Some(asked),
+        None => Some(backoff.min(left)),
+    }
+}
+
+/// The waits between sends of one request, bounded together by `RETRY_FOR`.
+struct Patience {
+    first_failure: Option<Instant>,
+    backoff: Duration,
+}
+
+impl Patience {
+    fn new() -> Patience {
+        Patience {
+            first_failure: None,
+            backoff: FIRST_WAIT,
+        }
+    }
+
+    /// How long to wait before sending again, or the error when another send would fare no better or the budget would be passed.
+    fn wait(&mut self, error: CliError) -> Result<Duration, CliError> {
+        let Some(asked) = retry_wait(&error) else {
+            return Err(error);
+        };
+        let since = *self.first_failure.get_or_insert_with(Instant::now);
+        let left = RETRY_FOR.saturating_sub(since.elapsed());
+        if left.is_zero() {
+            return Err(error);
+        }
+        let Some(wait) = wait_within(asked, self.backoff, left) else {
+            crate::errln!(
+                "Marfa asked for a wait of {} seconds before the request is sent again, more than the {} seconds left to try, so nothing more is sent.",
+                asked.unwrap_or_default().as_secs(),
+                left.as_secs()
+            );
+            return Err(error);
+        };
+        self.backoff = (self.backoff * 2).min(LONGEST_WAIT);
+        if wait >= Duration::from_secs(5) {
+            crate::errln!(
+                "Marfa asked for a wait of {} seconds; sending again then.",
+                wait.as_secs()
+            );
+        }
+        Ok(wait)
+    }
+}
+
+/// Sends a request that is safe to send again until it is answered: a dropped connection, a timeout, a `429` or a `503` is sent again after a wait, a `Retry-After` honored within the retry budget.
 fn patiently(
     remote: &Remote,
     request: &crate::remote::request::Request,
     watching: bool,
 ) -> Result<Sent<Value>, CliError> {
-    let mut first_failure: Option<Instant> = None;
-    let mut backoff = FIRST_WAIT;
+    let mut patience = Patience::new();
     loop {
         match remote.json(request) {
             Ok(answer) => return Ok(Sent::Answered(answer)),
             Err(error) => {
-                let Some(asked) = retry_wait(&error) else {
-                    return Err(error);
-                };
-                let since = *first_failure.get_or_insert_with(Instant::now);
-                if since.elapsed() > RETRY_FOR {
-                    return Err(error);
-                }
-                let wait = asked.unwrap_or(backoff);
-                backoff = (backoff * 2).min(LONGEST_WAIT);
-                if wait >= Duration::from_secs(5) {
-                    crate::errln!(
-                        "Marfa asked for a wait of {} seconds; sending again then.",
-                        wait.as_secs()
-                    );
-                }
-                if pause(wait, watching) {
+                if pause(patience.wait(error)?, watching) {
                     return Ok(Sent::Stopped);
                 }
             }
@@ -107,8 +143,17 @@ fn answered(sent: Sent<Value>) -> Value {
     }
 }
 
+/// The largest file a transfer reads. The server holds the limit; this check only spares sending a file it would refuse.
+const FILE_MOST: u64 = 64 * 1024 * 1024;
+
 /// Uploads the file as a blob and answers its hash.
 pub fn upload(remote: &Remote, path: &Path) -> Result<String, CliError> {
+    let size = std::fs::metadata(path).map_or(0, |held| held.len());
+    if size > FILE_MOST {
+        return Err(CliError::Invalid(format!(
+            "the file is {size} bytes, more than the {FILE_MOST} bytes (64 MiB) a transfer reads; nothing was sent or saved"
+        )));
+    }
     let mime = marfa_core::mime_type_for(path, None);
     let blob = remote.json(&super::super::items::upload_request(path, &mime))?;
     blob.get("hash")
@@ -176,13 +221,20 @@ pub fn follow(
     }
 }
 
-/// Reads the transfer until it ends, whatever the stop says, as after a cancel.
+/// Reads the transfer until it ends, whatever the stop says, as after a cancel; a transfer still open after `RETRY_FOR` is left.
 pub fn until_ended(remote: &Remote, id: &str) -> Result<Value, CliError> {
+    let since = Instant::now();
     let mut wait = FIRST_WAIT;
     loop {
         let transfer = answered(patiently(remote, &show_request(id), false)?);
         if ended(&transfer) {
             return Ok(transfer);
+        }
+        if since.elapsed() > RETRY_FOR {
+            return Err(CliError::Invalid(format!(
+                "the transfer {id} had not ended {} seconds after its cancel",
+                RETRY_FOR.as_secs()
+            )));
         }
         pause(wait, false);
         wait = (wait * 2).min(LONGEST_WAIT);
@@ -191,22 +243,13 @@ pub fn until_ended(remote: &Remote, id: &str) -> Result<Value, CliError> {
 
 /// A confirm whose answer was lost is sent again only while the transfer still reads as previewed, so the write is never asked for twice.
 pub fn confirm(remote: &Remote, id: &str) -> Result<(), CliError> {
-    let mut first_failure: Option<Instant> = None;
-    let mut backoff = FIRST_WAIT;
+    let mut patience = Patience::new();
     loop {
         let error = match remote.json(&confirm_request(id)) {
             Ok(_) => return Ok(()),
             Err(error) => error,
         };
-        let Some(asked) = retry_wait(&error) else {
-            return Err(error);
-        };
-        let since = *first_failure.get_or_insert_with(Instant::now);
-        if since.elapsed() > RETRY_FOR {
-            return Err(error);
-        }
-        pause(asked.unwrap_or(backoff), false);
-        backoff = (backoff * 2).min(LONGEST_WAIT);
+        pause(patience.wait(error)?, false);
         let transfer = answered(patiently(remote, &show_request(id), false)?);
         if phase(&transfer) != "previewed" {
             return Ok(());
@@ -219,6 +262,30 @@ pub fn cancel(remote: &Remote, id: &str) -> Result<(), CliError> {
     patiently(remote, &cancel_request(id), false).map(|_| ())
 }
 
+/// Names a transfer the command leaves without seeing it end, so its id is never lost.
+pub fn goes_on(kind: &str, id: &str) {
+    crate::errln!(
+        "The {kind} goes on in Marfa: marfa transfers show {} reads how it ends.",
+        crate::hint::shell_word(id)
+    );
+}
+
+/// A cancel that fails names the transfer before the error is returned.
+pub fn cancel_or_name(remote: &Remote, id: &str, kind: &str) -> Result<(), CliError> {
+    cancel(remote, id).inspect_err(|_| goes_on(kind, id))
+}
+
+/// Cancels after a Ctrl-C and reads the transfer until it ends. Its id is named first, since a second Ctrl-C ends the process at once.
+pub fn stop(remote: &Remote, id: &str, kind: &str) -> Result<Value, CliError> {
+    crate::errln!(
+        "Canceling the {kind} in Marfa. A second Ctrl-C leaves it to end there, and marfa transfers show {} reads how it ends.",
+        crate::hint::shell_word(id)
+    );
+    cancel(remote, id)
+        .and_then(|()| until_ended(remote, id))
+        .inspect_err(|_| goes_on(kind, id))
+}
+
 /// Cancels a transfer the command leaves early, when the server can still be reached: a preview left open holds the server's runner until it expires.
 pub fn leave(remote: &Remote, id: &str) {
     let _ = remote.json(&cancel_request(id));
@@ -227,6 +294,21 @@ pub fn leave(remote: &Remote, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_is_held_to_what_is_left_of_the_retry_budget() {
+        let second = Duration::from_secs(1);
+        let left = Duration::from_secs(120);
+        assert_eq!(
+            wait_within(Some(3 * second), second, left),
+            Some(3 * second)
+        );
+        assert_eq!(wait_within(Some(3600 * second), second, left), None);
+        assert_eq!(
+            wait_within(None, second, Duration::from_millis(300)),
+            Some(Duration::from_millis(300))
+        );
+    }
 
     #[test]
     fn a_dropped_or_limited_answer_is_sent_again_and_a_refusal_is_not() {
