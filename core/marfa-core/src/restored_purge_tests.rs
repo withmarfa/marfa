@@ -212,7 +212,17 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
         vec![
             head("60"),
             replay(vec![], "60"),
-            replay(vec![purged("20", "purged", 2)], "60"),
+            replay(
+                vec![
+                    scripted::event(
+                        "15",
+                        "item.updated",
+                        &scripted::item_payload("item.updated", "other", "core.note", 2),
+                    ),
+                    purged("20", "purged", 2),
+                ],
+                "60",
+            ),
         ],
     );
 

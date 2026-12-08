@@ -685,6 +685,13 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
     Ok(())
 }
 
+// serde_json 1.0.157 escapes only a quote, a backslash and a control character; a miss keeps the row.
+fn json_unescaped(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c == '"' || c == '\\' || c.is_control())
+}
+
 /// Collects the events after `from`, up to the head the stream opens with, that name a row in `named`, until the log says no more.
 fn read_log_naming(
     http: &Http,
@@ -710,11 +717,11 @@ fn read_log_naming(
             Some(_) => continue,
             None => return Ok(()),
         };
-        let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
-        let kind = name.unwrap_or_else(|| payload.event_type.clone());
         // A marker after the first says the log is live, aged out, behind, reached anew or cut short.
         let Some(at) = id.as_deref() else {
-            match (kind.as_str(), head) {
+            let payload = crate::reach::event_payload(name.as_deref(), None, &data)?;
+            let kind = name.as_deref().unwrap_or(&payload.event_type);
+            match (kind, head) {
                 ("stream_cursor", None) => {
                     head = Some(
                         payload
@@ -732,6 +739,15 @@ fn read_log_naming(
         if head.is_none_or(|head| at > head) {
             return Ok(());
         }
+        // Decoding every frame of a long log costs more than reading it, so a frame that cannot name a row set aside is passed over.
+        if !named
+            .iter()
+            .any(|(_, row)| !json_unescaped(row) || data.contains(row.as_str()))
+        {
+            continue;
+        }
+        let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+        let kind = name.unwrap_or_else(|| payload.event_type.clone());
         let row = match (&payload.item, &payload.edge) {
             (Some(item), _) => (Subject::Item, item.id.clone()),
             (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
