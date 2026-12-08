@@ -313,7 +313,7 @@ impl Folder {
         if bound.item_id != item_id || bound.blob.is_some() || !is_document(&file.path) {
             return Ok(false);
         }
-        // Nothing recorded, so every line the file holds only adds.
+        // Only a line the binding recorded is judged removed.
         let pending = self.edge_work(file, item_id, Some(&bound));
         let mut resolver = Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
         let names = pending.lookup_names(edge_types);
@@ -864,6 +864,8 @@ impl Folder {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());
                     bases.copy_placement = Some(CopyPlacement::Due);
+                    // folder-files/unproven-copy-lines-kept: what the file showed while bound to the original.
+                    bases.original_lines.clone_from(&bound.lines);
                     bases.edges_due = !bytes_item;
                     bases.add_sent(
                         Generation {
