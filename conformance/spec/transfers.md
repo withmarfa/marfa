@@ -816,7 +816,7 @@ When an export names a saved view, the server MUST write the items of the view i
 
 If the items of a saved view are of more than one type and the export names no type, then the server MUST end the export as `failed` with the error code `invalid_export` naming the types, and keep no file.
 
-**Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+**Tests:** `compliance/transfers-export.test.ts › fails an export whose selection holds several types or no type, with no file`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`.
 
 ### `transfers/export-no-type`
 
@@ -944,7 +944,7 @@ If an export names a filter and no type, and the items the filter matches are of
 
 **Reason:** a file holds one type's fields, so a mixed selection has no single set of columns.
 
-**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+**Tests:** `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
 ### `transfers/export-view-archived`
 
