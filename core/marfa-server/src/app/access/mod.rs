@@ -4,6 +4,7 @@
 mod blobs;
 mod connectors;
 mod edges;
+mod holder;
 mod items;
 mod jobs;
 mod levers;
@@ -29,6 +30,7 @@ use super::oauth;
 use super::refusal::{Code, Refusal, Result};
 use super::sources;
 pub use connectors::Mapped;
+pub use holder::{Holder, standing_of_holder};
 pub use items::printable;
 pub use jobs::{Setting, standing_holder};
 pub use levers::{Holding, Levers, OwnLevers, Standing, report_unread};
@@ -36,12 +38,11 @@ pub use maps::{Axis, Level, Map};
 pub use overview::Described;
 pub use schema::{Door, SchemaKind};
 pub use tools::AdminTask;
-pub use transfers::{Holder, standing_transfer_holder};
 pub use vendors::{
     app_key_reach, as_stored, bind_app_key, bind_sign_in, key_reach, named_by, reach_of, reaching,
     sign_in_reach, unknown_maker_reach,
 };
-pub use webhooks::{Listener, Maker, attention_listeners, standing_maker};
+pub use webhooks::{Listener, Maker, attention_listeners, standing_subscriber};
 pub use writers::types_without_writer;
 
 macro_rules! permissions {

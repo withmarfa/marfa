@@ -13,7 +13,7 @@ use marfa_rules::catalog::Catalog as Rules;
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
-use super::access::{Caller, Maker, standing_maker};
+use super::access::{Caller, Maker, standing_subscriber};
 use super::catalog;
 use super::clock::Stamp;
 use super::events::fanout;
@@ -308,6 +308,7 @@ pub async fn create(app: &App, caller: &Caller, request: Create) -> Result<Value
 
 pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> {
     let maker = unit.caller.webhook_maker()?;
+    let holder = unit.caller.webhook_holder()?;
     let tx = unit.tx();
     if store::count(tx, &maker)? >= MAX_PER_MAKER {
         return Err(Refusal::new(
@@ -332,6 +333,7 @@ pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> 
         active: true,
         version: 1,
         maker,
+        holder,
         starts_after: fanout::newest(tx)?,
         created_at: unit.at.clone(),
         updated_at: unit.at.clone(),
@@ -406,12 +408,14 @@ pub fn apply_update(
     .filter_map(|(field, named)| named.then_some(field))
     .collect();
     let maker = unit.caller.webhook_maker()?;
+    let holder = unit.caller.webhook_holder()?;
     let tx = unit.tx();
     let existing = registered_by(tx, &unit.caller, &id, &maker)?;
     if let Some(named) = request.version.filter(|named| *named != existing.version) {
         return Err(stale(named, existing.version));
     }
     let mut next = existing.clone();
+    next.holder = holder;
     if let Some(address) = request.url {
         next.url = address.text;
     }
@@ -578,7 +582,7 @@ pub async fn redeliver(
                 "The webhook is turned off. Turn it on, then redeliver.",
             ));
         }
-        if standing_maker(tx, &subscription.maker, &unit.at)?.is_none() {
+        if standing_subscriber(tx, &subscription, &unit.at)?.is_none() {
             return Err(redelivery_refused(
                 "credential_unavailable",
                 "The key or app that registered this webhook has been revoked, has expired or no \

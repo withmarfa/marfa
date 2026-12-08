@@ -284,6 +284,14 @@ pub const MIGRATIONS: &[Migration] = &[
         done: None,
         fill: None,
     },
+    Migration {
+        version: 36,
+        sql: include_str!("migrations/0036_webhook_chains.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') WHERE name = 'chain_id')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

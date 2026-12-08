@@ -1,12 +1,12 @@
 use rusqlite::Transaction;
 
-use super::{Caller, Permission, standing_holder, unauthorized};
+use super::{Caller, Holder, Permission, standing_of_holder, unauthorized};
 use crate::app::attention::RAISED;
 use crate::app::clock::Stamp;
-use crate::app::refusal::Result;
+use crate::app::refusal::{Refusal, Result};
 use crate::app::webhooks::Subscription;
 
-/// App subscriptions belong to the grant, not an individual token.
+/// An app's subscriptions are managed by its grant, and each is held by one refresh chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Maker {
     Key(String),
@@ -21,6 +21,11 @@ impl Caller {
             Caller::App { grant, .. } => Ok(Maker::Grant(grant.grant_id.clone())),
             Caller::Local(_) | Caller::Owner(_) | Caller::Server => Err(unauthorized()),
         }
+    }
+
+    pub fn webhook_holder(&self) -> Result<Holder> {
+        self.require(Permission::WebhooksManage)?;
+        self.holder()
     }
 
     pub fn webhook_reach(&self) -> Result<Option<Maker>> {
@@ -50,8 +55,19 @@ impl Caller {
     }
 }
 
-pub fn standing_maker(tx: &Transaction<'_>, maker: &Maker, at: &str) -> Result<Option<Caller>> {
-    let caller = standing_holder(tx, maker, at)?;
+pub fn standing_subscriber(
+    tx: &Transaction<'_>,
+    subscription: &Subscription,
+    at: &str,
+) -> Result<Option<Caller>> {
+    let held = &subscription.holder;
+    let caller = match (&subscription.maker, held) {
+        (Maker::Key(made), Holder::Key(id)) if made == id => standing_of_holder(tx, held, at)?,
+        (Maker::Grant(grant_id), Holder::Chain { .. }) => standing_of_holder(tx, held, at)?.filter(
+            |caller| matches!(caller, Caller::App { grant, .. } if grant.grant_id == *grant_id),
+        ),
+        _ => return Err(Refusal::unread("a webhook's holder is not its maker's")),
+    };
     Ok(caller.filter(|caller| caller.holds(Permission::WebhooksManage)))
 }
 
@@ -74,27 +90,30 @@ pub fn attention_listeners(
         .filter(|subscription| {
             subscription.active && subscription.events.iter().any(|name| name == RAISED)
         })
-        .filter_map(
-            |subscription| match listening(tx, &subscription.maker, at) {
-                Ok(Some(expires_at)) => Some(Listener {
-                    webhook_id: subscription.id,
-                    maker: subscription.maker,
-                    url: subscription.url,
-                    secret: subscription.secret,
-                    expires_at,
-                }),
-                Ok(None) => None,
-                Err(refused) => {
-                    tracing::warn!(error = %refused, "A webhook's maker could not be read");
-                    None
-                }
-            },
-        )
+        .filter_map(|subscription| match listening(tx, &subscription, at) {
+            Ok(Some(expires_at)) => Some(Listener {
+                webhook_id: subscription.id,
+                maker: subscription.maker,
+                url: subscription.url,
+                secret: subscription.secret,
+                expires_at,
+            }),
+            Ok(None) => None,
+            Err(refused) => {
+                tracing::warn!(error = %refused, "A webhook's maker could not be read");
+                None
+            }
+        })
         .collect()
 }
 
-fn listening(tx: &Transaction<'_>, maker: &Maker, at: &str) -> Result<Option<Option<Stamp>>> {
-    let Some(caller) = standing_maker(tx, maker, at)?.filter(Caller::reads_attention) else {
+fn listening(
+    tx: &Transaction<'_>,
+    subscription: &Subscription,
+    at: &str,
+) -> Result<Option<Option<Stamp>>> {
+    let Some(caller) = standing_subscriber(tx, subscription, at)?.filter(Caller::reads_attention)
+    else {
         return Ok(None);
     };
     Ok(Some(match &caller {

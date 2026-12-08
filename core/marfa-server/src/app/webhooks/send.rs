@@ -16,7 +16,7 @@ use super::{
     selects,
 };
 use crate::app::App;
-use crate::app::access::standing_maker;
+use crate::app::access::standing_subscriber;
 use crate::app::catalog::{self, Catalog};
 use crate::app::connectors::{ReadOnly, read_only};
 use crate::app::events::{Head, Judge, Judged};
@@ -83,7 +83,7 @@ fn prepare(
     ) {
         return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_UNSELECTED)));
     }
-    let caller = match standing_maker(tx, &subscription.maker, at) {
+    let caller = match standing_subscriber(tx, &subscription, at) {
         Ok(Some(caller)) => caller,
         Ok(None) => return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_CREDENTIAL))),
         Err(refused) if refused.unread => {

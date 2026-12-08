@@ -1,7 +1,8 @@
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use crate::app::access::Maker;
+use crate::app::access::{Holder, Maker};
 use crate::app::clock::{Stamp, Unread, readable};
+use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::{Refusal, Result};
 
 #[derive(Clone, Debug)]
@@ -14,25 +15,34 @@ pub struct Subscription {
     pub active: bool,
     pub version: i64,
     pub maker: Maker,
+    pub holder: Holder,
     pub starts_after: i64,
     pub created_at: String,
     pub updated_at: String,
 }
 
 const SUBSCRIPTION: &str = "SELECT id, url, events, type_filter, secret, active, key_id, grant_id, \
-     starts_after, created_at, updated_at, version FROM webhooks";
+     starts_after, created_at, updated_at, version, chain_id, chain_scopes FROM webhooks";
 
 fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     let events: String = row.get(2)?;
     let key_id: Option<String> = row.get(6)?;
     let grant_id: Option<String> = row.get(7)?;
-    let maker = match (key_id, grant_id) {
-        (Some(id), _) => Maker::Key(id),
-        (None, Some(id)) => Maker::Grant(id),
-        (None, None) => {
+    let chain_id: Option<String> = row.get(12)?;
+    let chain_scopes: Option<String> = row.get(13)?;
+    let (maker, holder) = match (key_id, grant_id, chain_id, chain_scopes) {
+        (Some(id), None, None, None) => (Maker::Key(id.clone()), Holder::Key(id)),
+        (None, Some(grant), Some(chain), Some(scopes)) => (
+            Maker::Grant(grant),
+            Holder::Chain {
+                id: chain,
+                scopes: ScopeSet::parse(&scopes),
+            },
+        ),
+        _ => {
             return Err(rusqlite::Error::InvalidColumnType(
-                6,
-                "key_id".into(),
+                12,
+                "chain_id".into(),
                 rusqlite::types::Type::Null,
             ));
         }
@@ -47,6 +57,7 @@ fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
         secret: row.get(4)?,
         active: row.get(5)?,
         maker,
+        holder,
         starts_after: row.get(8)?,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
@@ -66,11 +77,20 @@ fn events_text(events: &[String]) -> Result<String> {
         .map_err(|_| Refusal::internal("a subscription's events did not print"))
 }
 
+fn chain_columns(holder: &Holder) -> (Option<&str>, Option<String>) {
+    match holder {
+        Holder::Key(_) => (None, None),
+        Holder::Chain { id, scopes } => (Some(id), Some(scopes.to_text())),
+    }
+}
+
 pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
     let (key_id, grant_id) = maker_columns(&subscription.maker);
+    let (chain_id, chain_scopes) = chain_columns(&subscription.holder);
     tx.execute(
         "INSERT INTO webhooks (id, url, events, type_filter, secret, active, key_id, grant_id, \
-         starts_after, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         starts_after, created_at, updated_at, chain_id, chain_scopes) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             subscription.id,
             subscription.url,
@@ -83,12 +103,15 @@ pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             subscription.starts_after,
             subscription.created_at,
             subscription.updated_at,
+            chain_id,
+            chain_scopes,
         ],
     )?;
     turn(tx, &subscription.maker)
 }
 
 pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
+    let (chain_id, chain_scopes) = chain_columns(&subscription.holder);
     tx.execute(
         "UPDATE webhooks SET \
          version = version + (url IS NOT ?2 OR events IS NOT ?3 OR type_filter IS NOT ?4 \
@@ -96,7 +119,8 @@ pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
          updated_at = CASE WHEN url IS NOT ?2 OR events IS NOT ?3 OR type_filter IS NOT ?4 \
                                 OR active IS NOT ?5 THEN ?6 ELSE updated_at END, \
          failing_since = CASE WHEN url = ?2 AND active = ?5 THEN failing_since END, \
-         url = ?2, events = ?3, type_filter = ?4, active = ?5 WHERE id = ?1",
+         url = ?2, events = ?3, type_filter = ?4, active = ?5, chain_id = ?7, chain_scopes = ?8 \
+         WHERE id = ?1",
         params![
             subscription.id,
             subscription.url,
@@ -104,6 +128,8 @@ pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             subscription.type_filter,
             subscription.active,
             subscription.updated_at,
+            chain_id,
+            chain_scopes,
         ],
     )?;
     Ok(())

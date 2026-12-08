@@ -18,7 +18,7 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use super::App;
-use super::access::{Caller, Holder, standing_transfer_holder};
+use super::access::{Caller, Holder, standing_of_holder};
 use super::clock::Stamp;
 use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
@@ -441,7 +441,7 @@ pub async fn queue(
     job: Job,
     claim: Option<Claim>,
 ) -> Result<(u16, String)> {
-    let holder = caller.transfer_holder()?;
+    let holder = caller.holder()?;
     caller.require_reach()?;
     let hash = match job.file() {
         Some(File::Blob { hash }) => Some(super::blobs::Hash::parse(hash)?),
@@ -617,7 +617,7 @@ fn judge_file(
         },
         (holder, _) => holder.clone(),
     };
-    let answer = match standing_transfer_holder(tx, &judged, at)? {
+    let answer = match standing_of_holder(tx, &judged, at)? {
         Some(reader) => exported(tx, &reader, &held),
         None => Err(file_not_found()),
     };

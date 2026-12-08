@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 
 use super::selects;
 use super::store::{self, Queued, Subscription};
-use crate::app::access::{Caller, standing_maker};
+use crate::app::access::{Caller, standing_subscriber};
 use crate::app::catalog::Catalog;
 use crate::app::connectors::ReadOnly;
 use crate::app::events::fanout::{self, Logged};
@@ -171,7 +171,7 @@ pub fn pass(tx: &Transaction<'_>, context: &Context<'_>) -> Result<Pass> {
 fn entitled(tx: &Transaction<'_>, at: &str) -> Result<Vec<Entitled>> {
     let mut entitled = Vec::new();
     for subscription in store::active(tx)? {
-        let caller = match standing_maker(tx, &subscription.maker, at) {
+        let caller = match standing_subscriber(tx, &subscription, at) {
             Ok(Some(caller)) => caller,
             Ok(None) => continue,
             Err(refused) if refused.unread => {
