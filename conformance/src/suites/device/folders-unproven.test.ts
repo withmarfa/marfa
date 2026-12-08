@@ -1060,7 +1060,7 @@ describe("a conflicted copy a restore hold keeps", () => {
   );
 
   it.each(RESTORE_KINDS)(
-    "keeps the person's file at its path and sends no placement write for its copy while the copy's create is unanswered, when the server is put back %s with the original placed at another path",
+    "sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when the server is put back %s with the original placed at another path",
     async (_kind, restoredVersion) => {
       const { copy, onDisk, standing, h, answerCopies } = await restoreHoldCopy(
         rowLabel("unproven-copy-unanswered", restoredVersion, "nothing"),
@@ -1084,20 +1084,29 @@ describe("a conflicted copy a restore hold keeps", () => {
       expect(standing(ID), "the original's placements").toEqual([
         "Elsewhere.md",
       ]);
+      renameSync(join(h.dir, "Note.md"), join(h.dir, "Mine.md"));
+      for (let pass = 0; pass < 2; pass += 1) {
+        expect((await h.folder.push()).ok).toBe(true);
+      }
+      expect(read(h, "Mine.md")).toContain("three\n");
+      expect(
+        placementWrites(),
+        "a placement write for the copy after the rename",
+      ).toEqual([]);
       answerCopies();
       for (let pass = 0; pass < 2; pass += 1) {
         expect((await h.folder.push()).ok).toBe(true);
       }
-      // The witness: once the copy lands, the device moves its placement to the file's path.
+      // The witness: once the copy lands, the device moves its placement to where the file is.
       expect(
         placementWrites()
           .map((request) => JSON.parse(request.body).properties?.path)
           .filter((path) => path !== undefined),
-      ).toEqual(["Note.md"]);
-      expect(read(h, "Note.md"), "the file once the copy lands").toContain(
+      ).toEqual(["Mine.md"]);
+      expect(read(h, "Mine.md"), "the file once the copy lands").toContain(
         `marfa_id: ${copy}\n`,
       );
-      expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
+      expect(standing(copy), "the copy's placements").toEqual(["Mine.md"]);
       expect(standing(ID), "the original's placements").toEqual([
         "Elsewhere.md",
       ]);

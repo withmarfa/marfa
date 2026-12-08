@@ -372,11 +372,11 @@ When a conflicted copy a device asked for under `folder-files/unproven-copy-boun
 
 ### `folder-files/unproven-copy-placed-landed`
 
-While a conflicted copy a device asked for under `folder-files/unproven-copy-bound` has not landed, a device MUST NOT send a request to place the copy.
+While a conflicted copy a device asked for under `folder-files/unproven-copy-bound` has not landed, a device MUST NOT ask to place the copy, including after the person moves the copy's file.
 
-**Reason:** the server makes the copy with a placement of its own, copied from the original, so a request sent before the copy lands meets a placement the device has not read.
+**Reason:** a request asked before the copy lands is sent after it, where it meets the placement the server gave the copy from its original (`versions/copy-edges-own`) as a duplicate. Once the copy lands, the device asks once, for the path the file then has (`folder-files/unproven-copy-placed`).
 
-**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and sends no placement write for its copy while the copy's create is unanswered, when the server is put back %s with the original placed at another path`.
+**Tests:** `device/folders-unproven.test.ts › sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when the server is put back %s with the original placed at another path`.
 
 ### `folder-files/unproven-copy-placed-held`
 
@@ -384,7 +384,7 @@ While a device has not shown that the placement of a conflicted copy it asked fo
 
 **Reason:** the device shows it by reading back a placement at that path with no request to place the copy unanswered, or by recording the placement as refused (`folder-files/unproven-copy-placed-newer`, `folder-files/placement-refused-file-kept`). The device records that the copy's placement is unshown in the same step as it binds the file to the copy, so a device that stops after binding the copy, or after the copy lands and before it asks to place it, keeps the file at its path on every later pass until it is shown.
 
-**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path while %s waits, and the device ends after binding the copy and before sending it`, `› keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after the copy lands and before it moves the copy's placement`, `› keeps the person's file at its path and sends no placement write for its copy while the copy's create is unanswered, when the server is put back %s with the original placed at another path`.
+**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path while %s waits, and the device ends after binding the copy and before sending it`, `› keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after the copy lands and before it moves the copy's placement`, `› sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when the server is put back %s with the original placed at another path`.
 
 ### `folder-files/unproven-copy-placed-newer`
 
