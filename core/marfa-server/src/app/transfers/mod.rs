@@ -442,7 +442,7 @@ pub async fn queue(
     job: Job,
     claim: Option<Claim>,
 ) -> Result<(u16, String)> {
-    let holder = caller.transfer_holder()?;
+    caller.transfer_holder()?;
     caller.require_reach()?;
     let hash = match job.file() {
         Some(File::Blob { hash }) => Some(super::blobs::Hash::parse(hash)?),
@@ -453,6 +453,7 @@ pub async fn queue(
     let answered = app
         .write(caller, "transfers.start", move |unit| {
             let tx = unit.tx();
+            let holder = unit.caller.queued_transfer_holder(tx, &unit.at)?;
             let (blob, file_bytes) = match (&hash, job.file()) {
                 (Some(hash), _) => {
                     let found = App::proved_in(tx, &unit.caller, hash)?;

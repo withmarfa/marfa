@@ -1,4 +1,5 @@
 mod deferred;
+mod held;
 mod request;
 mod roster;
 mod schedule;
@@ -27,12 +28,12 @@ use crate::settings::registry::AUDIT_RETENTION_DAYS;
 use request::invalid;
 use store::{Delivery, Status};
 
+pub(crate) use held::fill_held;
 pub use request::{
     Address, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
 };
 pub use roster::{Handed, tell as tell_from_memory};
 pub use sender::{Webhooks, start};
-pub(crate) use store::fill_held;
 pub use store::{Subscription, UNREAD_DELIVERIES, narrow_chain};
 
 #[cfg(test)]

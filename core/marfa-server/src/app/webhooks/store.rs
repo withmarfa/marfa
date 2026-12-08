@@ -1,11 +1,10 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::app::access::{Maker, Owner};
 use crate::app::clock::{Stamp, Unread, readable};
-use crate::app::oauth;
 use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::{Refusal, Result};
 
@@ -134,33 +133,6 @@ pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             held_scopes,
         ],
     )?;
-    Ok(())
-}
-
-/// Binds each app's subscription to its grant's newest chain, at the grant's scopes within that
-/// chain's live access token.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "an upgrade runs before the clock starts"
-)]
-pub(crate) fn fill_held(conn: &Connection) -> rusqlite::Result<()> {
-    let refused = |refused: Refusal| rusqlite::Error::UserFunctionError(refused.to_string().into());
-    let now = Stamp::from_ms(jiff::Timestamp::now().as_millisecond()).map_err(refused)?;
-    let held: Vec<(String, String)> = conn
-        .prepare("SELECT id, grant_id FROM webhooks WHERE grant_id IS NOT NULL")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, grant_id) in held {
-        let Some((chain_id, scopes)) =
-            oauth::upgrade_hold(conn, &grant_id, now).map_err(refused)?
-        else {
-            continue;
-        };
-        conn.execute(
-            "UPDATE webhooks SET chain_id = ?2, held_scopes = ?3 WHERE id = ?1",
-            params![id, chain_id, scopes.to_text()],
-        )?;
-    }
     Ok(())
 }
 

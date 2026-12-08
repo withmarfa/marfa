@@ -175,21 +175,6 @@ fn bounded(
     )
 }
 
-/// The chain an upgrade binds a grant's work to, and the scopes that work keeps: the grant's,
-/// within that chain's live access token. None when no grant has this id.
-pub fn upgrade_hold(
-    tx: &Connection,
-    grant_id: &str,
-    now: Stamp,
-) -> Result<Option<(Option<String>, ScopeSet)>> {
-    let Some(consent) = store::consent_by_grant(tx, grant_id)? else {
-        return Ok(None);
-    };
-    let chain_id = store::newest_chain_of_grant(tx, grant_id)?;
-    let scopes = bounded(tx, &consent, chain_id.as_deref(), &consent.scopes, now)?;
-    Ok(Some((chain_id, scopes)))
-}
-
 /// The scopes a token of the grant saves work with. None once the grant has ended.
 pub fn saved_scopes(
     tx: &Connection,

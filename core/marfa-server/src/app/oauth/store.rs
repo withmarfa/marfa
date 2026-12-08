@@ -935,25 +935,6 @@ pub fn newest_access_token_of_chain(
         .optional()?)
 }
 
-/// The chain of the grant's newest token, access or refresh, in any state.
-pub fn newest_chain_of_grant(tx: &Connection, grant_id: &str) -> Result<Option<String>> {
-    Ok(tx
-        .query_row(
-            "SELECT chain_id FROM ( \
-             SELECT t.chain_id, t.created_at, t.id FROM oauth_access_tokens t \
-             JOIN oauth_consents c ON c.client_id = t.client_id AND c.owner_id = t.owner_id \
-             WHERE c.grant_id = ?1 \
-             UNION ALL \
-             SELECT r.chain_id, r.created_at, r.id FROM oauth_refresh_tokens r \
-             JOIN oauth_consents c ON c.client_id = r.client_id AND c.owner_id = r.owner_id \
-             WHERE c.grant_id = ?1) \
-             ORDER BY created_at DESC, id DESC LIMIT 1",
-            [grant_id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
 pub fn unspent_refresh_token_of_chain(
     tx: &Connection,
     chain_id: &str,
