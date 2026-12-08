@@ -963,10 +963,10 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
-    "keeps nothing of an item another client purged after this device edited it, where the hydration's own replay carries the purge",
+    "keeps nothing of an item another client purged after the hydration brought it, where the replay carries the purge and the log cannot be read",
     async ({ signal }) => {
       const w = await world("purged-replayed");
-      const held = await note(w.client(), "purged during the fill");
+      const held = await note(w.client(), "purged during the replay");
       value(await w.device.catchUp());
       value(
         await w.device.update(held.id, {
@@ -976,19 +976,19 @@ describe("a server restored behind work this device sent it", () => {
       );
       expect((await sent(w.device)).answered).toBe(1);
 
-      // Held after the hydration read the log's head, so the purge lands in its replay.
+      // Held after the fill brought the item, so the purge lands in the replay; the failed read of the log leaves the replay's own proof alone.
       const gate = new Gate(
         tempFolder("marfa-purged-replayed-"),
-        "gate-hydration-replacing",
+        "gate-hydration-replay",
       );
-      process.env.MARFA_TEST_FAULT = gate.env.MARFA_TEST_FAULT;
+      process.env.MARFA_TEST_FAULT = `${gate.env.MARFA_TEST_FAULT},restore-check-log-read`;
       try {
         const hydration = w.device.hydrate(
           ["core.note", "core.task"],
           "library",
         );
         await pollUntil(
-          "the hydration to read the log's head",
+          "the hydration to fill before its replay",
           () => (gate.reached() === 1 ? true : undefined),
           signal,
         );
@@ -1002,9 +1002,59 @@ describe("a server restored behind work this device sent it", () => {
 
       expect(
         await keptBlocked(w.device),
-        "an item the hydration's replay showed purged was kept as lost to a restore",
+        "an item the replay showed purged after the fill brought it was kept as lost to a restore",
       ).toEqual([]);
       expect((await w.device.get(held.id)).ok).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item another client purged during the replay of a hydration that found a restore",
+    async ({ signal }) => {
+      const w = await world("purged-restored-replay");
+      const held = await note(w.client(), "purged on the restored server");
+      value(await w.device.catchUp());
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "edited here" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      const image = await w.original.image();
+      const lost = await made(w.device, "made since the backup");
+      expect((await sent(w.device)).answered).toBe(1);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      const gate = new Gate(
+        tempFolder("marfa-purged-restored-replay-"),
+        "gate-hydration-replay",
+      );
+      process.env.MARFA_TEST_FAULT = gate.env.MARFA_TEST_FAULT;
+      try {
+        const hydration = w.device.hydrate(["core.note"], "library");
+        await pollUntil(
+          "the hydration to fill before its replay",
+          () => (gate.reached() === 1 ? true : undefined),
+          signal,
+        );
+        expect((await w.client().deleteItem(held.id)).ok).toBe(true);
+        expect((await w.client().purgeItem(held.id)).ok).toBe(true);
+        gate.release("all");
+        value(await hydration);
+      } finally {
+        delete process.env.MARFA_TEST_FAULT;
+      }
+
+      // A purge on the restored server says nothing of what it lost, so the item stays for the person to withdraw.
+      expect((await keptBlocked(w.device)).sort()).toEqual(
+        [
+          ["create_item", held.id],
+          ["create_item", lost],
+        ].sort(),
+      );
     },
     TIMEOUT,
   );
