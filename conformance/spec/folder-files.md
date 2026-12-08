@@ -366,7 +366,7 @@ While a conflicted copy a device asked for under `folder-files/unproven-copy-bou
 
 When a program saves a file after the device bound it to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST send the save as an edit of the copy.
 
-**Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the copy nor lost. It is judged against the tags and state the file held when it was bound, so no tag the copy took from the original is removed because the file lacks it.
+**Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the copy nor lost. It is judged against the tags and state the file held when it was bound, and its edge lines as `folder-files/unproven-copy-lines-kept` says, so no tag or edge the copy took from the original is removed because the file lacks it.
 
 **Tests:** `device/folders-unproven.test.ts › sends a later save of a file bound to its copy as an edit of the copy`, `device/folders-unproven-restores.test.ts › sends each save of a buffer that never reloads as an edit of the copy, across the copy landing and the pull writing its id`, `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`.
 
@@ -377,6 +377,14 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 **Reason:** the buffer was read before the copy was asked for, so it never showed the link, and its lack is not the person's choice. A save of the file the pull wrote, which names the copy and shows the line, removes the link when the person takes the line out.
 
 **Tests:** `device/folders-unproven-moved.test.ts › keeps the copy's link to its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› removes the copy's link to its original when a save of the file the pull wrote takes its line out`.
+
+### `folder-files/unproven-copy-lines-kept`
+
+When a program saves a file bound to a conflicted copy under `folder-files/unproven-copy-bound` from a buffer whose ID line still names the original, a device MUST remove an edge of the copy only where an earlier buffer of the file that named the original showed the edge's line.
+
+**Reason:** a pull writes every edge line the copy holds into the file, among them the edges the server gave it from its original (`versions/copy-edges-own`) and any added since, which a buffer read before that pull never showed, so their lack is not the person's choice. A line such a buffer showed and the person took out is removed, and so is a line taken out of the file the pull wrote, which names the copy.
+
+**Tests:** `device/folders-unproven-moved.test.ts › keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`.
 
 ### `folder-files/unproven-copy-original-line`
 

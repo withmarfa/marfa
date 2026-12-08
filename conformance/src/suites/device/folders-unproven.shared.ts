@@ -67,6 +67,8 @@ export interface RestoredOptions {
   others?: WireItemOptions[];
   /** The item's tags. */
   tags?: string[];
+  /** Edges of the item the server holds, which a conflicted copy of it is given. */
+  edges?: WireEdgeOptions[];
 }
 
 /** A folder over a directory another instance wrote: the item is at version 3 with "three", and its history holds 1 and 2. */
@@ -120,6 +122,22 @@ export async function restored(
     harness.items["core.note"]![0]!.item.edges = {
       "in-folder": {
         data: [wireEdge(edges.edges.get(edge.id)!)],
+        next_cursor: null,
+      },
+    };
+  }
+  for (const edge of options.edges ?? []) {
+    edges.hold(edge);
+    const item = harness.items["core.note"]![0]!.item;
+    const listed = (item.edges ?? {}) as Record<string, { data: unknown[] }>;
+    const type = edge.edge_type ?? "references";
+    item.edges = {
+      ...listed,
+      [type]: {
+        data: [
+          ...(listed[type]?.data ?? []),
+          wireEdge(edges.edges.get(edge.id)!),
+        ],
         next_cursor: null,
       },
     };

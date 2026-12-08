@@ -7,12 +7,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
-import { refusal } from "../../device/marfa-answers.js";
+import { refusal, wireEdge } from "../../device/marfa-answers.js";
 import { folderHarness } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
 import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
 import {
+  EdgeDoor,
   put,
   read,
   scriptFolderWrites,
@@ -88,6 +89,39 @@ async function restored(
 
 function lined(version: number, body: string): string {
   return `---\nmarfa_id: ${ID}\nmarfa_version: ${version}\ntitle: Note\n---\n${body}`;
+}
+
+/** Puts the scripted server back to an earlier point that holds `version` with `body`, as a whole database: the door, the edges and the listing agree, and the item keeps its placements only where the point holds them. */
+function putBack(
+  h: FolderHarness,
+  rows: Map<string, DoorItem>,
+  edges: EdgeDoor,
+  version: number,
+  body: string,
+  placements: "kept" | "dropped",
+): void {
+  rows.set(ID, note(version, body));
+  const placed = [...edges.edges.values()].filter(
+    (edge) => edge.from_id === ID && edge.edge_type === "in-folder",
+  );
+  if (placements === "dropped") {
+    for (const edge of placed) edges.edges.delete(edge.id);
+  }
+  h.items["core.note"]![0]!.item = {
+    id: ID,
+    version,
+    properties: { title: "Note", body },
+    ...(placements === "kept" && placed.length > 0
+      ? {
+          edges: {
+            "in-folder": {
+              data: placed.map((edge) => wireEdge(edge)),
+              next_cursor: null,
+            },
+          },
+        }
+      : {}),
+  };
 }
 
 function copies(h: FolderHarness): Array<Record<string, unknown>> {
@@ -390,7 +424,9 @@ describe("a file whose base is unproven", () => {
         },
       );
       let down = true;
+      const edges = new EdgeDoor();
       const rows = scriptFolderWrites(harness, {
+        edges,
         door: (door) =>
           door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
         tagging: () =>
@@ -426,12 +462,15 @@ describe("a file whose base is unproven", () => {
         ).toEqual([]);
       }
       const restored = `${restoredVersion}, restored\n`;
-      rows.set(ID, note(restoredVersion, restored));
-      harness.items["core.note"]![0]!.item = {
-        id: ID,
-        version: restoredVersion,
-        properties: { title: "Note", body: restored },
-      };
+      // A point before version 3 predates the placement the first pull made.
+      putBack(
+        harness,
+        rows,
+        edges,
+        restoredVersion,
+        restored,
+        restoredVersion < 3 ? "dropped" : "kept",
+      );
       expect((await harness.folder.hydrate()).ok).toBe(true);
       if (extending) {
         const queued = await harness.folder
@@ -500,7 +539,9 @@ describe("a file whose base is unproven", () => {
         },
       );
       let down = true;
+      const edges = new EdgeDoor();
       const rows = scriptFolderWrites(harness, {
+        edges,
         door: (door) =>
           door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
         updating: () =>
@@ -515,12 +556,15 @@ describe("a file whose base is unproven", () => {
       // The witness: the edit was sent, refused for now, and still waits.
       expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
       const restored = `${restoredVersion}, restored\n`;
-      rows.set(ID, note(restoredVersion, restored));
-      harness.items["core.note"]![0]!.item = {
-        id: ID,
-        version: restoredVersion,
-        properties: { title: "Note", body: restored },
-      };
+      // A point before version 3 predates the placement the first pull made.
+      putBack(
+        harness,
+        rows,
+        edges,
+        restoredVersion,
+        restored,
+        restoredVersion < 3 ? "dropped" : "kept",
+      );
       expect((await harness.folder.hydrate()).ok).toBe(true);
       const pulled = await harness.folder.pull();
       expect(
@@ -638,4 +682,105 @@ describe("a file whose base is unproven", () => {
     ).toBe(false);
     expect(existsSync(path), "the pull wrote the item back").toBe(true);
   });
+});
+
+describe("a conflicted copy a restore hold keeps", () => {
+  it.each([
+    ["to a lower version", "nothing", 2],
+    ["to a lower version", "a tag add from outside the file", 2],
+    ["to a lower version", "the file's own edit", 2],
+    ["to the same version with other content", "nothing", 3],
+    [
+      "to the same version with other content",
+      "a tag add from outside the file",
+      3,
+    ],
+    ["to the same version with other content", "the file's own edit", 3],
+  ] as const)(
+    "places the copy of a file whose server is put back %s while %s waits at the numbered path it lands at, and leaves the original one placement",
+    async (_kind, waits, restoredVersion) => {
+      const tagging = waits === "a tag add from outside the file";
+      const own = waits === "the file's own edit";
+      const edges = new EdgeDoor();
+      harness = await folderHarness(
+        `unproven-copy-placed-${restoredVersion}-${tagging ? "tag" : own ? "own" : "none"}`,
+        {
+          items: {
+            "core.note": [
+              {
+                item: {
+                  id: ID,
+                  version: 3,
+                  properties: { title: "Note", body: "three\n" },
+                },
+              },
+            ],
+          },
+        },
+      );
+      let down = true;
+      const rows = scriptFolderWrites(harness, {
+        edges,
+        door: (door) =>
+          door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
+        tagging: () =>
+          down && tagging
+            ? refusal(503, "unavailable", "The fixture's tags are down")
+            : undefined,
+        updating: () =>
+          down && own
+            ? refusal(503, "unavailable", "The fixture's edits are down")
+            : undefined,
+      });
+      expect((await harness.folder.pull()).ok).toBe(true);
+      expect((await harness.folder.push()).ok).toBe(true);
+      if (tagging) {
+        expect((await harness.folder.device().addTag(ID, "outside")).ok).toBe(
+          true,
+        );
+        expect((await harness.folder.push()).ok).toBe(true);
+      }
+      if (own) {
+        const path = join(harness.dir, "Note.md");
+        writeFileSync(
+          path,
+          readFileSync(path, "utf8").replace("three", "mine"),
+        );
+        expect((await harness.folder.push()).ok).toBe(true);
+      }
+      putBack(
+        harness,
+        rows,
+        edges,
+        restoredVersion,
+        `${restoredVersion}, restored\n`,
+        "kept",
+      );
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      const pulled = await harness.folder.pull();
+      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+      down = false;
+      const h = harness;
+      for (let pass = 0; pass < 2; pass += 1) {
+        const pushed = await harness.folder.push();
+        expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      }
+      const [copy] = copies(h).map((sent) => String(sent.id));
+      const standing = (id: string) =>
+        [...edges.edges.values()]
+          .filter(
+            (edge) => edge.edge_type === "in-folder" && edge.from_id === id,
+          )
+          .map((edge) => edge.properties?.path);
+      const onDisk = Object.fromEntries(
+        readdirSync(h.dir)
+          .filter((name) => name.endsWith(".md"))
+          .map((name) => [/marfa_id: (\S+)/.exec(read(h, name))?.[1], name]),
+      );
+      expect(onDisk[ID]).toBe("Note.md");
+      expect(onDisk[copy!]).toBe("Note (2).md");
+      expect(standing(ID), "the original's placements").toEqual(["Note.md"]);
+      expect(standing(copy!), "the copy's placements").toEqual(["Note (2).md"]);
+    },
+  );
 });

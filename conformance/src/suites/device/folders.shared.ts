@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -184,10 +185,13 @@ export function scriptFolderWrites(
   scriptWrites(harness.server, {
     create: [
       (request) => {
-        const { answer } = door.create(JSON.parse(request.body) as DoorCreate);
+        const asked = JSON.parse(request.body) as DoorCreate;
+        const { answer } = door.create(asked);
         const sent = options.creating?.(answer, request) ?? answer;
         edges.logItem("item.created", sent);
-        return sent;
+        return asked.conflicted_copy_of === undefined
+          ? sent
+          : edges.copyEdges(asked.conflicted_copy_of, sent);
       },
     ],
     update: [
@@ -509,6 +513,44 @@ export class EdgeDoor {
         feed,
       };
     };
+  }
+
+  /** Gives a copy the create answered each outbound edge of its original, in the answer and as events, as `versions/copy-edges-own` does for the edge types the fixtures use. */
+  copyEdges(original: string, answer: Answer): Answer {
+    if (answer.kind !== "json" || answer.status !== 201) return answer;
+    const body = answer.body as { item?: Record<string, unknown> };
+    const copy = String(body.item?.id);
+    const given = [...this.edges.values()]
+      .filter(
+        (edge) =>
+          edge.from_id === original && edge.edge_type !== "derived-from",
+      )
+      .map((edge) => {
+        const made = {
+          ...edge,
+          id: randomUUID(),
+          from_id: copy,
+          version: 1,
+          created_at: this.stamp(),
+        };
+        this.edges.set(made.id, made);
+        this.log("edge.created", made);
+        return made;
+      });
+    if (given.length === 0) return answer;
+    const held = (body.item?.edges ?? {}) as Record<
+      string,
+      { data: unknown[]; next_cursor: null }
+    >;
+    const edges = { ...held };
+    for (const edge of given) {
+      const type = edge.edge_type ?? "references";
+      edges[type] = {
+        data: [...(edges[type]?.data ?? []), wireEdge(edge)],
+        next_cursor: null,
+      };
+    }
+    return { ...answer, body: { ...body, item: { ...body.item, edges } } };
   }
 
   logItem(kind: string, answer: Answer): void {
