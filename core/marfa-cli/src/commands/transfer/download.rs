@@ -103,18 +103,14 @@ impl Sink {
     }
 }
 
-enum Attempt {
-    /// The file did not arrive whole; fetching it again may.
-    Dropped(CliError),
-    /// Nothing a second fetch would change.
-    Refused(CliError),
-}
-
-/// One fetch from the start: answers the content type of a whole file, or `None` once a Ctrl-C stopped it, at once even while the server is silent.
-fn fetch(remote: &Remote, id: &str, size: u64, sink: &mut Sink) -> Result<Option<String>, Attempt> {
-    let (content_type, mut reader) = remote
-        .watched(&file_request(id))
-        .map_err(Attempt::Dropped)?;
+/// One fetch from the start: answers the content type of a whole file, or `None` once a Ctrl-C stopped it, at once even while the server is silent. A file that stops early is a dropped connection, which another fetch may mend; one that is too long is not.
+fn fetch(
+    remote: &Remote,
+    id: &str,
+    size: u64,
+    sink: &mut Sink,
+) -> Result<Option<String>, CliError> {
+    let (content_type, mut reader) = remote.watched(&file_request(id))?;
     let mut buffer = vec![0u8; CHUNK];
     let mut held = 0u64;
     loop {
@@ -124,22 +120,22 @@ fn fetch(remote: &Remote, id: &str, size: u64, sink: &mut Sink) -> Result<Option
             Ok(Some(read)) => {
                 held += read as u64;
                 if held > size {
-                    return Err(Attempt::Refused(CliError::Invalid(format!(
+                    return Err(CliError::Invalid(format!(
                         "the file is longer than the {size} bytes the export reported"
-                    ))));
+                    )));
                 }
-                sink.write(&buffer[..read]).map_err(Attempt::Refused)?;
+                sink.write(&buffer[..read])?;
             }
             Err(error) => {
-                return Err(Attempt::Dropped(CliError::Core(CoreError::Network(
-                    format!("the file stopped arriving: {error}"),
+                return Err(CliError::Core(CoreError::Network(format!(
+                    "the file stopped arriving: {error}"
                 ))));
             }
         }
     }
     if held != size {
-        return Err(Attempt::Dropped(CliError::Core(CoreError::Network(
-            format!("the file ended after {held} of the {size} bytes the export reported"),
+        return Err(CliError::Core(CoreError::Network(format!(
+            "the file ended after {held} of the {size} bytes the export reported"
         ))));
     }
     Ok(Some(content_type))
@@ -157,11 +153,7 @@ pub(in crate::commands) fn download(
         sink.reset()?;
         let error = match fetch(remote, id, size, sink) {
             Ok(fetched) => return Ok(fetched),
-            Err(Attempt::Refused(error)) => {
-                poll::file_not_written(id);
-                return Err(error);
-            }
-            Err(Attempt::Dropped(error)) => error,
+            Err(error) => error,
         };
         match patience.wait(error) {
             Ok(wait) => {

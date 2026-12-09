@@ -838,7 +838,7 @@ describe("rows export", () => {
     }
   });
 
-  it("leaves the file it was asked to write as it was when the export stops arriving partway", async () => {
+  it("leaves the file it was asked to write as it was until the whole export has arrived, fetching it again when it stops partway", async () => {
     const item = await ledger();
     const lines = ["Code,Name"];
     for (let n = 1; n <= 1100; n++)
@@ -868,18 +868,28 @@ describe("rows export", () => {
 
     writeFileSync(path, "kept");
     let cut = 0;
+    let kept = 0;
     const proxy = await front({
+      before: async (method, url) => {
+        if (method === "GET" && /^\/transfers\/[^/]+\/file$/.test(url)) {
+          if (cut === 1 && readFileSync(path, "utf8") === "kept") kept += 1;
+        }
+      },
       cut: (method, url) => {
         const file = method === "GET" && /^\/transfers\/[^/]+\/file$/.test(url);
-        if (file) cut += 1;
-        return file;
+        if (file && cut === 0) {
+          cut += 1;
+          return true;
+        }
+        return false;
       },
     });
-    const broken = await c.cli
+    const again = await c.cli
       .at(proxy)
       .run(["rows", "export", item, "lines", "--output", path]);
     expect(cut).toBe(1);
-    expect(broken.code).not.toBe(0);
-    expect(readFileSync(path, "utf8")).toBe("kept");
+    expect(kept).toBe(1);
+    expect(again.code, again.stderr).toBe(0);
+    expect(readFileSync(path, "utf8").split("\r\n")).toHaveLength(1102);
   });
 });
