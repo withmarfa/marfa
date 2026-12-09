@@ -148,6 +148,7 @@ pub enum Change {
         original: String,
         id: String,
         put: Box<Put>,
+        placement: Option<edges::AskedPlacement>,
     },
     Update(Box<Update>),
     SetTags {
@@ -1004,7 +1005,12 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             Change::View(change) => self.view(change),
             Change::Folder(change) => self.folder(change),
             Change::Put(put) => self.put(*put),
-            Change::Copy { original, id, put } => self.asked_copy(&original, id, *put),
+            Change::Copy {
+                original,
+                id,
+                put,
+                placement,
+            } => self.asked_copy(&original, id, *put, placement.as_ref()),
             Change::Update(update) => self.update(*update),
             Change::SetTags {
                 id,
@@ -1540,7 +1546,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     // Judged as giving the original the copy's type under its source: no `row_gate`, no bin check.
-    fn asked_copy(&self, original_id: &str, id: String, put: Put) -> Result<Done> {
+    fn asked_copy(
+        &self,
+        original_id: &str,
+        id: String,
+        put: Put,
+        placement: Option<&edges::AskedPlacement>,
+    ) -> Result<Done> {
         let tx = self.unit.tx();
         let original = self.gate().readable_row(original_id)?;
         self.gate().note(Need::Item {
@@ -1564,7 +1576,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 .with_detail("existing_id", id));
             }
             if rows::asked_copy_of(tx, &held)?.as_deref() == Some(original.id.as_str()) {
-                return self.acknowledge(&held);
+                let displaced = match placement {
+                    Some(asked) => edges::displaced(&self.edge_writing(), asked)?,
+                    None => String::new(),
+                };
+                return self.answer(200, &held, &format!(",\"acknowledged\":true{displaced}"));
             }
             return Err(Refusal::new(
                 Code::IdReused,
@@ -1580,12 +1596,25 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let mut inherited = held;
         inherited.push(COPY_TAG.to_string());
         validation::tag_count(distinct(&inherited).len(), tags.len()).map_err(ruled)?;
+        // Before the copy, so its `item.created` follows the moves: `versions/copy-asked-placement-first`.
+        let at = placement
+            .map(|asked| edges::make_room(&self.edge_writing(), asked))
+            .transpose()?;
         let copy = self.copy_created(&original, put, &id)?;
         rows::record_asked_copy(tx, &copy, &original.id)?;
         rows::set_tags(tx, copy.seq, &tags)?;
         self.announce("item.created", &copy)?;
         let links = super::copy_links(self.unit, &self.catalog, &copy, &original, None)?;
-        edges::copy_edges(&self.edge_writing(), &original, &copy, &links.dropped)?;
+        edges::copy_edges(
+            &self.edge_writing(),
+            &original,
+            &copy,
+            &links.dropped,
+            placement.map(|asked| asked.folder.as_str()),
+        )?;
+        if let (Some(asked), Some(at)) = (placement, at) {
+            edges::place_copy(&self.edge_writing(), &copy, &asked.folder, at)?;
+        }
         edges::copy_references(&self.edge_writing(), &copy, &links.named)?;
         self.unit.audit(
             "item",
@@ -1593,7 +1622,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             Some(json!({ "type": copy.type_id, "conflicted_copy_of": original.id })),
         )?;
         let copy = rows::by_id(tx, &copy.id)?.ok_or_else(not_found)?;
-        self.answer_edges(201, &copy, "")
+        let displaced = match placement {
+            Some(asked) => edges::displaced(&self.edge_writing(), asked)?,
+            None => String::new(),
+        };
+        self.answer_edges(201, &copy, &displaced)
     }
 
     fn copy_created(&self, original: &Item, put: Put, id: &str) -> Result<Item> {
@@ -1907,7 +1940,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 row,
                 settled.base_body.as_deref(),
             )?;
-            edges::copy_edges(&self.edge_writing(), row, copy, &links.dropped)?;
+            edges::copy_edges(&self.edge_writing(), row, copy, &links.dropped, None)?;
             edges::copy_references(&self.edge_writing(), copy, &links.named)?;
         }
         self.announce("item.updated", &item)?;

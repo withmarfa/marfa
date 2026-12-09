@@ -2464,6 +2464,13 @@
           "acknowledged": {
             "type": "boolean",
             "description": "`true` when Marfa accepted a write and stored nothing: a create repeats an `id` you already created, its natural key matches a trashed item, or an update or upsert leaves the item as it is, so `item` is at the version it holds. Absent otherwise."
+          },
+          "displaced": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "description": "Each edge a conflicted copy's `placement.displacing` names that you can read, as it now stands. Present only in the answer to a request that names `placement`."
           }
         },
         "required": [
@@ -20376,6 +20383,56 @@
                     "type": "string",
                     "example": "019537a0-7b80-7000-8000-000000000001",
                     "description": "The ID of an item you can read, in the bin or out of it, to keep this content beside as a conflicted copy. Marfa writes the copy under that item's source, tagged `conflicted-copy` beside its tags, with its edges and a `derived-from` edge to it, in one write. You need the right to write `type` under that source. Name an `id` of your own, which a conflicted copy requires: a repeat returns the copy as it stands with `acknowledged: true`, and an `id` that names another item is `id_reused`. Can't be sent with `source`, `source_id`, `version`, `mode`, `state` or `edges`. A link value the original holds is left off the copy."
+                  },
+                  "placement": {
+                    "type": "object",
+                    "properties": {
+                      "folder": {
+                        "type": "string",
+                        "example": "019537a0-7b80-7000-8000-000000000002",
+                        "description": "The ID of the folder to place the copy in."
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024,
+                        "example": "Notes/Plan.md",
+                        "description": "The path of the copy's file, relative to the folder's root."
+                      },
+                      "displacing": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "edge_id": {
+                              "type": "string",
+                              "example": "019537a0-7b80-7000-8000-000000000003",
+                              "description": "The ID of an `in-folder` edge to the folder at `path`."
+                            },
+                            "version": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "example": 2,
+                              "description": "The version of the edge you read."
+                            }
+                          },
+                          "required": [
+                            "edge_id",
+                            "version"
+                          ],
+                          "additionalProperties": false,
+                          "description": "A placement at `path` that you read."
+                        },
+                        "description": "The placements at `path` you read. If each placement there is listed at its version, Marfa moves each to a numbered path. Otherwise the copy takes a numbered path. Defaults to none."
+                      }
+                    },
+                    "required": [
+                      "folder",
+                      "path"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Where to place the copy in a folder, with `conflicted_copy_of`: Marfa gives the copy an `in-folder` edge at `path` in place of the original's in that folder. Leave it out to copy the original's."
                   }
                 },
                 "required": [

@@ -35,6 +35,77 @@ pub fn title_of(path: &str) -> String {
     }
 }
 
+/// The longest name, in bytes of UTF-8, that APFS and ext4 take.
+pub const NAME_LIMIT: usize = 255;
+
+const EXTENSION_LIMIT: usize = 32;
+
+pub fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 && name.len() - at <= EXTENSION_LIMIT => name.split_at(at),
+        _ => (name, ""),
+    }
+}
+
+/// `stem` cut to leave room for `tail` within [`NAME_LIMIT`], on a character boundary.
+pub fn fitted(stem: &str, tail: &str) -> String {
+    let room = NAME_LIMIT.saturating_sub(tail.len());
+    if stem.len() <= room {
+        return format!("{stem}{tail}");
+    }
+    let mut end = room;
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{tail}", stem[..end].trim_end())
+}
+
+/// A stem without its ` (n)` number, and the number's digits.
+pub fn unnumbered(stem: &str) -> (&str, Option<&str>) {
+    if let Some(open) = stem.rfind(" (")
+        && let Some(digits) = stem[open + 2..].strip_suffix(')')
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return (&stem[..open], Some(digits));
+    }
+    (stem, None)
+}
+
+/// A path inside a folder with empty and `.` names dropped; `None` for one that names `..` or nothing.
+pub fn cleaned(path: &str) -> Option<String> {
+    let names: Vec<&str> = path
+        .split('/')
+        .filter(|name| !name.is_empty() && *name != ".")
+        .collect();
+    if names.is_empty() || names.contains(&"..") {
+        return None;
+    }
+    Some(names.join("/"))
+}
+
+/// Whether two paths inside a folder name one file: `./Note.md`, `note.md/` and `Note.md` do.
+pub fn same_path(one: &str, other: &str) -> bool {
+    matches!((cleaned(one), cleaned(other)), (Some(one), Some(other)) if same(&one, &other))
+}
+
+/// The first numbered name beside `path`, counted from 2 on its bare stem, that `taken` does not hold.
+pub fn beside(path: &str, taken: impl Fn(&str) -> bool) -> String {
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((dir, name)) => (format!("{dir}/"), name),
+        None => (String::new(), path),
+    };
+    let (stem, extension) = split_extension(name);
+    let (stem, _) = unnumbered(stem);
+    (2u64..)
+        .map(|n| {
+            let name = fitted(stem, &format!(" ({n}){extension}"));
+            format!("{dir}{name}")
+        })
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| path.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

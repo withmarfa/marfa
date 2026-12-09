@@ -4481,6 +4481,8 @@ export interface components {
             metadata: components["schemas"]["Metadata"] & unknown;
             /** @description `true` when Marfa accepted a write and stored nothing: a create repeats an `id` you already created, its natural key matches a trashed item, or an update or upsert leaves the item as it is, so `item` is at the version it holds. Absent otherwise. */
             acknowledged?: boolean;
+            /** @description Each edge a conflicted copy's `placement.displacing` names that you can read, as it now stands. Present only in the answer to a request that names `placement`. */
+            displaced?: components["schemas"]["Edge"][];
         };
         /** @description An error response. */
         EdgeConstraintViolationOrEdgeCycleOrInvalidIdOrInvalidPropertiesOrMissingRequiredFieldOrUnknownTypeOrValidationErrorRefusal: {
@@ -12847,6 +12849,32 @@ export interface operations {
                      * @example 019537a0-7b80-7000-8000-000000000001
                      */
                     conflicted_copy_of?: string;
+                    /** @description Where to place the copy in a folder, with `conflicted_copy_of`: Marfa gives the copy an `in-folder` edge at `path` in place of the original's in that folder. Leave it out to copy the original's. */
+                    placement?: {
+                        /**
+                         * @description The ID of the folder to place the copy in.
+                         * @example 019537a0-7b80-7000-8000-000000000002
+                         */
+                        folder: string;
+                        /**
+                         * @description The path of the copy's file, relative to the folder's root.
+                         * @example Notes/Plan.md
+                         */
+                        path: string;
+                        /** @description The placements at `path` you read. If each placement there is listed at its version, Marfa moves each to a numbered path. Otherwise the copy takes a numbered path. Defaults to none. */
+                        displacing?: {
+                            /**
+                             * @description The ID of an `in-folder` edge to the folder at `path`.
+                             * @example 019537a0-7b80-7000-8000-000000000003
+                             */
+                            edge_id: string;
+                            /**
+                             * @description The version of the edge you read.
+                             * @example 2
+                             */
+                            version: number;
+                        }[];
+                    };
                 };
             };
         };

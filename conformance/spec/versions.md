@@ -1364,9 +1364,9 @@ When the server writes a conflicted copy, the server MUST give it the original's
 
 ### `versions/copy-edges-own`
 
-When the server writes a conflicted copy, the server MUST give it a copy of each outbound edge of the original whose type is written from its from end or from neither end and each inbound edge whose type is written from its to end, that no other rule of this section withholds.
+When the server writes a conflicted copy, the server MUST give it a copy of each outbound edge of the original whose type is written from its from end or from neither end and each inbound edge whose type is written from its to end, that no other rule of this section withholds or replaces.
 
-**Reason:** a track names its album, so the copy takes the album's place under its parent and what the album is about, and is not made the album of the tracks. A copy with no edges and no tags sits outside every project, tag and view the original was in, which is where nobody looks for it. An edge no file writes, such as a file's place in a folder, stays with the item it leaves, so the copy has a place too.
+**Reason:** a track names its album, so the copy takes the album's place under its parent and what the album is about, and is not made the album of the tracks. A copy with no edges and no tags sits outside every project, tag and view the original was in, which is where nobody looks for it. An edge no file writes, such as a file's place in a folder, stays with the item it leaves, so the copy has a place too, except in a folder whose place for the copy the request names (`versions/copy-asked-placement`).
 
 **Tests:** `sync/conflict.test.ts › gives the conflicted copy the original's tags and every edge a second copy may hold`, `› gives the conflicted copy only the edges the original's own file writes, none that cascade or block`.
 
@@ -1548,9 +1548,69 @@ When the server writes a conflicted copy that `POST /items` asks for of a type o
 
 If `POST /items` names `conflicted_copy_of` beside `source`, `source_id`, `version`, `mode`, `state` or `edges`, then the server MUST answer `400 validation_error` naming the first of them, and write nothing.
 
-**Reason:** a conflicted copy takes the original's source (`versions/copy-source`), no natural key (`versions/copy-no-key`), version 1 (`versions/copy-version`), the state `active` and its edges from the original (`versions/copy-edges-own`), so a request that named any of them would ask for what it does not get.
+**Reason:** a conflicted copy takes the original's source (`versions/copy-source`), no natural key (`versions/copy-no-key`), version 1 (`versions/copy-version`), the state `active` and its edges from the original (`versions/copy-edges-own`), so a request that named any of them would ask for what it does not get. The one edge a request names is the copy's place in a folder, which it names in `placement` (`versions/copy-asked-placement`).
 
 **Tests:** `compliance/conflicted-copy-asked.test.ts › refuses a request naming what a copy takes from its original with 400 validation_error naming the first, and writes nothing`.
+
+### `versions/copy-asked-placement`
+
+When `POST /items` names `conflicted_copy_of` and a `placement`, the server MUST give the copy one `in-folder` edge to the folder that `placement.folder` names, at the path that `versions/copy-asked-placement-displaced` or `versions/copy-asked-placement-live-kept` gives, in place of a copy of any `in-folder` edge of the original to that folder.
+
+**Reason:** a device asks for a copy of a file whose text the original may not hold, such as after a restore. The original's placement names where the original stands, which after a restore is where the backup had it, not where the person's file is. A copy placed at the file's path in the write that makes it is never seen at the original's path, so no device moves or numbers the person's file in between. The original's `in-folder` edges to other folders are copied as `versions/copy-edges-own` gives.
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › places the copy at the path asked in place of a copy of the original's placement in that folder, and copies its placement in another folder`.
+
+### `versions/copy-asked-placement-displaced`
+
+When `POST /items` names `conflicted_copy_of` and a `placement`, and `placement.displacing` lists, at the version it holds, every `in-folder` edge to that folder whose path names the placement's path, the server MUST place the copy at the placement's path and move each of those edges to the first numbered path beside it that no `in-folder` edge to the folder names, in the same write.
+
+**Reason:** a device lists the placements it saw at the file's path when it judged the file, such as another note a restore put back at the path the person had given their own. The person's file keeps its path and the other note's file is written beside it on every device, which follow placements alone. Paths compare as file names do, without regard to case or Unicode form, and the number is the one a device gives (`folder-files/placement-collision-number`). A copy and its moves are one write (`versions/copy-asked-atomic`).
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › moves each placement listed at the path to the first free numbered path in the same write, and places the copy at the path`, `› takes a placement whose path differs only in case or Unicode form as at the path`.
+
+### `versions/copy-asked-placement-live-kept`
+
+If `POST /items` names `conflicted_copy_of` and a `placement`, and an `in-folder` edge to that folder whose path names the placement's path is not listed in `placement.displacing` at the version it holds, or is one the credential may not update, then the server MUST place the copy at the first numbered path beside the placement's path that no `in-folder` edge to the folder names, and move no edge.
+
+**Reason:** such an edge was placed or moved to the path after the device judged its file, or is the original's own placement there, so it keeps the path as the ordinary order gives (`folder-files/placement-collision-order`), and the copy is written beside it. A list that a long wait left stale meets the edge at a later version and moves nothing.
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › places the copy at the first free numbered path and moves nothing where a placement at the path is not listed, or is listed at another version`.
+
+### `versions/copy-asked-placement-first`
+
+When the server moves an `in-folder` edge under `versions/copy-asked-placement-displaced`, the server MUST write the edge's `edge.updated` event before the copy's `item.created` event.
+
+**Reason:** a device that follows the stream then sees the path free before it sees the copy there, and never numbers the copy for a placement the same write has moved.
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › moves each placement listed at the path to the first free numbered path in the same write, and places the copy at the path`.
+
+### `versions/copy-asked-placement-answered`
+
+When the server answers `POST /items` that names `conflicted_copy_of` and a `placement`, the server MUST answer `displaced` with each `in-folder` edge that `placement.displacing` names and the credential may read, as it stands.
+
+**Reason:** the device that asked takes them with the copy, so a pull it makes before the stream brings their moves does not find the copy beside a placement the server has moved. A repeat of the request answers them as they stand then (`versions/copy-asked-repeat`).
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › moves each placement listed at the path to the first free numbered path in the same write, and places the copy at the path`, `› answers a repeat with the copy and the listed placements as they stand, and moves nothing again`.
+
+### `versions/copy-asked-placement-form`
+
+If `POST /items` names `conflicted_copy_of` and a `placement` that is not an object naming a `folder` id and a `path` an `in-folder` edge takes, with `displacing`, where named, a list of at most 100 objects that each name an `edge_id` and a `version` of 1 or more, then the server MUST answer `400 validation_error` naming the field, and write nothing.
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a malformed placement 400 validation_error naming the field, and one sent without conflicted_copy_of, and writes nothing`.
+
+### `versions/copy-asked-placement-alone`
+
+If `POST /items` names `placement` and no `conflicted_copy_of`, then the server MUST answer `400 validation_error` naming `placement`, and write nothing.
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a malformed placement 400 validation_error naming the field, and one sent without conflicted_copy_of, and writes nothing`.
+
+### `versions/copy-asked-placement-refused`
+
+If `POST /items` names `conflicted_copy_of` and a `placement` whose `in-folder` edge from the copy `POST /edges` would refuse, then the server MUST answer that refusal and write nothing.
+
+**Reason:** a placement left out would leave the device that asked with a copy it must place itself, at the original's path or none, which is what the request exists to avoid. The device keeps its file bound to the copy it asked for and asks for no other (`device/conflicted-copy-refused`).
+
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a placement in a folder no item holds as POST /edges refuses it, and writes nothing`.
 
 ### `versions/copy-asked-id`
 
@@ -1634,19 +1694,19 @@ If `POST /items` names `conflicted_copy_of`, an `id` no item holds, and, in the 
 
 ### `versions/copy-asked-atomic`
 
-If any part of a write for `POST /items` naming `conflicted_copy_of` fails, then the server MUST write none of the copy, its tags, its edges and its link.
+If any part of a write for `POST /items` naming `conflicted_copy_of` fails, then the server MUST write none of the copy, its tags, its edges, its link and the moves of the placements it displaces.
 
 **Reason:** a copy without its link is a copy nobody finds beside its original, and a link without its copy names nothing.
 
-**Tests:** `compliance/conflicted-copy-asked-reach.test.ts › writes none of the copy, its tags, its edges or its link when the write fails, and all of them when the same request does not`.
+**Tests:** `compliance/conflicted-copy-asked-reach.test.ts › writes none of the copy, its tags, its edges or its link when the write fails, and all of them when the same request does not`, `compliance/conflicted-copy-asked-placement.test.ts › writes none of the copy or the moves of the placements it displaces when the write fails, and all of them when the same request does not`.
 
 ### `versions/copy-asked-repeat`
 
-When `POST /items` names `conflicted_copy_of` and an `id` that a copy `versions/copy-asked-recorded` records as asked for of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original, once `versions/copy-asked-authorized` lets the credential write the request's `type`.
+When `POST /items` names `conflicted_copy_of` and an `id` that a copy `versions/copy-asked-recorded` records as asked for of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link, properties and placement the request names, and write no second link to the original and move no `in-folder` edge, once `versions/copy-asked-authorized` lets the credential write the request's `type`.
 
 **Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made without overwriting an edit made to it since, even once the copy holds the link the request names. `items/create-repeat` covers a create that names no `conflicted_copy_of`. A repeat is answered only to a credential that could make the copy now, so one that has lost the right to write the type is refused as `versions/copy-asked-authorized` gives, and is not handed the copy.
 
-**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat at the copy's id with the copy as it stands and acknowledged, whatever it names, after the copy was edited and lost its tag and link, and writes no second link`, `› answers a repeat whose link the copy took with the copy, asking the id before the link`, `› refuses a repeat from a key that has lost the right to write the type, as the first request would be`.
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat at the copy's id with the copy as it stands and acknowledged, whatever it names, after the copy was edited and lost its tag and link, and writes no second link`, `› answers a repeat whose link the copy took with the copy, asking the id before the link`, `› refuses a repeat from a key that has lost the right to write the type, as the first request would be`, `compliance/conflicted-copy-asked-placement.test.ts › answers a repeat with the copy and the listed placements as they stand, and moves nothing again`.
 
 ### `versions/copy-asked-recorded`
 

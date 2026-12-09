@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use marfa_rules::catalog::{EdgeType, End, Lineage, lineage_of};
 use marfa_rules::edges::{self, OnDelete, Proposed, Refused};
 use marfa_rules::error::Code as RuleCode;
-use marfa_rules::{number, validation};
+use marfa_rules::{names, number, validation};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -782,6 +782,19 @@ impl<'c> Writing<'_, '_, 'c> {
         Ok(())
     }
 
+    fn may_update(&self, edge: &Edge) -> Result<bool> {
+        let Some(from) = items::row(self.tx(), &edge.from_id)? else {
+            return Ok(false);
+        };
+        let caller = self.caller();
+        Ok(caller.require_reach().is_ok()
+            && caller.may_read_edge_from(&edge.edge_type, &from.type_id, &from.source)
+            && caller
+                .require_item_type(&from.type_id, &from.source, Level::Write)
+                .is_ok()
+            && caller.require_edge(&edge.edge_type, Level::Write).is_ok())
+    }
+
     pub(super) fn may_read(&self, edge: &Edge) -> Result<bool> {
         Ok(items::type_of(self.tx(), &edge.from_id)?
             .is_some_and(|from| self.caller().may_read_edge(&edge.edge_type, &from)))
@@ -1016,7 +1029,7 @@ fn names_a_file_inside_folder(text: &str) -> bool {
     edges::depth_inside_folder(text).is_some_and(|depth| depth > 0)
 }
 
-pub(super) fn folder_path_accepted(text: &str) -> bool {
+pub(crate) fn folder_path_accepted(text: &str) -> bool {
     has_folder_path_length(text) && names_a_file_inside_folder(text)
 }
 
@@ -1483,6 +1496,7 @@ pub(crate) fn copy_edges(
     original: &Item,
     copy: &Item,
     dropped: &[String],
+    placed_in: Option<&str>,
 ) -> Result<()> {
     let writing = &Writing::of(writing.unit, writing.catalog, None);
     let store = writing.store();
@@ -1503,6 +1517,7 @@ pub(crate) fn copy_edges(
             || (outbound && on_delete == OnDelete::Cascade)
             || (outbound && kind.id == DERIVED_FROM)
             || (outbound && kind.id == REFERENCES && dropped.contains(other))
+            || (outbound && kind.id == FOLDER_EDGE && Some(other.as_str()) == placed_in)
         {
             continue;
         }
@@ -1536,6 +1551,101 @@ pub(crate) fn copy_edges(
         By::Link,
     )?;
     Ok(())
+}
+
+/// The place in a folder that `POST /items` asks for a conflicted copy: `versions/copy-asked-placement`.
+#[derive(Debug)]
+pub struct AskedPlacement {
+    pub folder: String,
+    pub path: String,
+    pub displacing: Vec<(String, i64)>,
+}
+
+/// Moves the placements `asked` lists at its path and answers the path the copy takes:
+/// `versions/copy-asked-placement-displaced` and `-live-kept`.
+pub(crate) fn make_room(writing: &Writing<'_, '_, '_>, asked: &AskedPlacement) -> Result<String> {
+    let writing = &Writing::of(writing.unit, writing.catalog, None);
+    let mut placed = Vec::new();
+    for edge in rows::arriving(writing.tx(), &asked.folder, FOLDER_EDGE)? {
+        if let Some(path) = placed_path(&edge)? {
+            placed.push((edge, path));
+        }
+    }
+    let mut taken: Vec<String> = placed.iter().map(|(_, path)| path.clone()).collect();
+    let free = |taken: &[String], path: &str| {
+        names::beside(path, |candidate| {
+            taken.iter().any(|held| names::same_path(held, candidate))
+        })
+    };
+    let mut there = Vec::new();
+    for (edge, path) in &placed {
+        if !names::same_path(path, &asked.path) {
+            continue;
+        }
+        let listed = asked
+            .displacing
+            .iter()
+            .any(|(id, version)| *id == edge.id && *version == edge.version);
+        if !listed || !writing.may_update(edge)? {
+            return Ok(free(&taken, &asked.path));
+        }
+        there.push((edge, path));
+    }
+    for (edge, path) in there {
+        let to = free(&taken, path);
+        taken.push(to.clone());
+        writing.update(Update {
+            id: edge.id.clone(),
+            version: Base::at(edge.version),
+            from_id: None,
+            to_id: None,
+            properties: Some(Map::from_iter([(FOLDER_PATH.to_string(), Value::from(to))])),
+        })?;
+    }
+    Ok(asked.path.clone())
+}
+
+/// `versions/copy-asked-placement-refused`: refused as `POST /edges` refuses it, so the whole copy is.
+pub(crate) fn place_copy(
+    writing: &Writing<'_, '_, '_>,
+    copy: &Item,
+    folder: &str,
+    path: String,
+) -> Result<()> {
+    let writing = &Writing::of(writing.unit, writing.catalog, None);
+    writing.create(
+        Create {
+            id: None,
+            from_id: copy.id.clone(),
+            to_id: folder.to_string(),
+            edge_type: FOLDER_EDGE.to_string(),
+            properties: Map::from_iter([(FOLDER_PATH.to_string(), Value::from(path))]),
+            from_version: None,
+        },
+        By::Caller,
+    )?;
+    Ok(())
+}
+
+/// The answer's `displaced` member: `versions/copy-asked-placement-answered`.
+pub(crate) fn displaced(writing: &Writing<'_, '_, '_>, asked: &AskedPlacement) -> Result<String> {
+    let mut shown = Vec::new();
+    for (id, _) in &asked.displacing {
+        let Some(edge) = rows::by_id(writing.tx(), id)? else {
+            continue;
+        };
+        if edge.edge_type == FOLDER_EDGE && edge.to_id == asked.folder && writing.may_read(&edge)? {
+            shown.push(edge.answered()?);
+        }
+    }
+    Ok(format!(",\"displaced\":[{}]", shown.join(",")))
+}
+
+fn placed_path(edge: &Edge) -> Result<Option<String>> {
+    Ok(items::parsed(&edge.properties)?
+        .get(FOLDER_PATH)
+        .and_then(Value::as_str)
+        .and_then(names::cleaned))
 }
 
 /// Only a refusal of one edge leaves the copy going; a failed store ends it.

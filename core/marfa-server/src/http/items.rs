@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::base::Base;
 use crate::app::blobs::Hash;
-use crate::app::edges::write::{Inline, ReadEdge, ReadEdges};
+use crate::app::edges::write::{AskedPlacement, Inline, ReadEdge, ReadEdges, folder_path_accepted};
 use crate::app::idempotency::{self, Claim, Entry, Kept, MAX_KEY_CHARACTERS};
 use crate::app::items::write::{self, Change, Done, Put, Settle, Update, ruled};
 use crate::app::items::{self, Detail, Door, Many};
@@ -499,6 +499,92 @@ fn copy_of(object: &mut Map<String, Value>) -> Result<Option<String>> {
     Ok(Some(original.to_string()))
 }
 
+const MAX_DISPLACING: usize = 100;
+
+// versions/copy-asked-placement-form and -alone.
+fn placement_of(object: &mut Map<String, Value>, copying: bool) -> Result<Option<AskedPlacement>> {
+    let Some(named) = object.shift_remove("placement") else {
+        return Ok(None);
+    };
+    if !copying {
+        return Err(invalid_field(
+            "placement",
+            "placement is where to place a conflicted copy, so it is sent only with conflicted_copy_of.",
+        ));
+    }
+    let Value::Object(named) = named else {
+        return Err(invalid_field(
+            "placement",
+            "placement is an object naming folder, path and, optionally, displacing.",
+        ));
+    };
+    if let Some(other) = named
+        .keys()
+        .find(|name| !["folder", "path", "displacing"].contains(&name.as_str()))
+    {
+        return Err(invalid_field(
+            &format!("placement.{other}"),
+            format!("placement names no {other}."),
+        ));
+    }
+    let Some(folder) = named.get("folder").and_then(Value::as_str) else {
+        return Err(invalid_field(
+            "placement.folder",
+            "placement.folder is the id of the folder to place the copy in.",
+        ));
+    };
+    validation::id("placement.folder", folder).map_err(ruled)?;
+    let Some(path) = named
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|path| folder_path_accepted(path))
+    else {
+        return Err(invalid_field(
+            "placement.path",
+            "placement.path is a path inside the folder, relative to its root, with \"/\" between names and no \"..\" name.",
+        ));
+    };
+    let listed = match named.get("displacing") {
+        None => &Vec::new(),
+        Some(Value::Array(listed)) if listed.len() <= MAX_DISPLACING => listed,
+        Some(_) => {
+            return Err(invalid_field(
+                "placement.displacing",
+                format!("placement.displacing is a list of at most {MAX_DISPLACING} placements."),
+            ));
+        }
+    };
+    let mut displacing = Vec::with_capacity(listed.len());
+    for (at, entry) in listed.iter().enumerate() {
+        let field = format!("placement.displacing[{at}]");
+        let refused = || {
+            invalid_field(
+                &field,
+                "Each placement displaced names only its edge_id and a version of 1 or more.",
+            )
+        };
+        let Some(entry) = entry.as_object().filter(|entry| entry.len() == 2) else {
+            return Err(refused());
+        };
+        let (Some(edge_id), Some(version)) = (
+            entry.get("edge_id").and_then(Value::as_str),
+            entry
+                .get("version")
+                .and_then(Value::as_i64)
+                .filter(|version| *version >= 1),
+        ) else {
+            return Err(refused());
+        };
+        validation::id(&format!("{field}.edge_id"), edge_id).map_err(ruled)?;
+        displacing.push((edge_id.to_string(), version));
+    }
+    Ok(Some(AskedPlacement {
+        folder: folder.to_string(),
+        path: path.to_string(),
+        displacing,
+    }))
+}
+
 /// `exact` checks the original number spelling before parsing loses it.
 pub(super) fn put_from(
     object: Map<String, Value>,
@@ -546,13 +632,19 @@ pub async fn create(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> 
         query::only(&uri, &[])?;
         let mut object = body.object(Bag::Properties)?;
         let original = copy_of(&mut object)?;
+        let placement = placement_of(&mut object, original.is_some())?;
         let put = Box::new(put_from(object, || {
             body.refuse_inexact_numbers(Bag::Properties)
         })?);
         let change = match original {
             Some(original) => {
                 let id = put.id.clone().ok_or_else(|| missing_field("id"))?;
-                Change::Copy { original, id, put }
+                Change::Copy {
+                    original,
+                    id,
+                    put,
+                    placement,
+                }
             }
             None => Change::Put(put),
         };
