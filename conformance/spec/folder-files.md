@@ -406,7 +406,7 @@ If the server answers a request to place a conflicted copy whose file a device k
 
 When a program saves a file after the device bound it to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST send the save as an edit of the copy.
 
-**Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the copy nor lost. It is judged against the tags and state the file held when it was bound, and its edge lines under `folder-files/unproven-copy-lines-kept`, so no tag or edge the copy took from the original is removed because the file lacks it.
+**Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the copy nor lost. Its tags are judged under `folder-files/unproven-copy-tags-kept` and its edge lines under `folder-files/unproven-copy-lines-kept`, so no tag or edge the copy took from the original is removed because the file lacks it.
 
 **Tests:** `device/folders-unproven.test.ts › sends a later save of a file bound to its copy as an edit of the copy`, `device/folders-unproven-restores.test.ts › sends each save of a buffer that never reloads as an edit of the copy, across the copy landing and the pull writing its id`, `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`.
 
@@ -425,6 +425,14 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 **Reason:** the copy takes the original's edges (`versions/copy-edges-own`) and can take others later, and a pull writes their lines into the file, but a buffer read before then never showed them. The device tells which lines the file showed under that version line only from the record the directory kept for the original when the copy was asked for, where it wrote them there itself (`folder-documents/behind-edges`); where it cannot tell, the buffer removes no edge. A save naming the original adds to that record, which the copy keeps until it is purged.
 
 **Tests:** `device/folders-unproven-moved.test.ts › keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› keeps the edges its copy took from the original when moved %s, on a later save of a buffer that never reloads`, `› keeps an edge another client gave the copy after the pull wrote its id, on a save of a buffer read before the copy was asked for`, `device/folders-unproven-restores.test.ts › keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer's save becomes a copy`, `› keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when an answered edit and a pull of only its version line came between and that buffer's save becomes a copy`, `› keeps the edge the copy-making save added, on a later save of an earlier buffer naming the original`, `device/folders-unproven-moved.test.ts › keeps an edge a save naming the original made on the copy, on a later save of an earlier buffer naming the original`.
+
+### `folder-files/unproven-copy-tags-kept`
+
+When a program saves a file bound to a conflicted copy under `folder-files/unproven-copy-bound` from a buffer whose ID line still names the original, a device MUST NOT remove a tag of the copy that the buffer did not show under its version line when the copy was asked for.
+
+**Reason:** the copy carries the `conflicted-copy` tag and can gain others, and a pull writes them into the file, but a buffer read before then never showed them, and the copy's version can reach the buffer's version line, so the line alone cannot tell. The device judges such a buffer only against what the copy kept of its original's tag record when the copy was asked for, which proves at most the buffer's version line (`folder-documents/old-buffer-tags`); where it does not prove it, the buffer removes no tag.
+
+**Tests:** `device/folders-unproven-moved.test.ts › keeps the copy's conflicted-copy tag on a later save of a buffer naming the original at the copy's version`.
 
 ### `folder-files/unproven-copy-lines-removed`
 

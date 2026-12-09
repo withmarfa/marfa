@@ -6,7 +6,11 @@ import { answers, edgeEvent, wireEdge } from "../../device/marfa-answers.js";
 import type { WireEdgeOptions } from "../../device/marfa-answers.js";
 import type { FolderDoor } from "../../device/folder-door.js";
 import { StreamFeed } from "../../device/scripted-server.js";
-import type { SseFrame } from "../../device/scripted-server.js";
+import type {
+  Answer,
+  RecordedRequest,
+  SseFrame,
+} from "../../device/scripted-server.js";
 import { asStoreBeforeItemRecord, folderHarness } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import {
@@ -42,11 +46,12 @@ const later: WireEdgeOptions = {
   edge_type: "about",
 };
 
-/** A note pulled into `Kept.md`, with `held` edges at the start, and a second shelf `Later` where `withLater`; the event stream is held open while `watching`. */
+/** A note pulled into `Kept.md`, with `held` edges at the start, and a second shelf `Later` where `withLater`; the event stream is held open while `watching`. `creating` answers a create in place of the door. */
 async function pulled(
   label: string,
   held: WireEdgeOptions[] = [],
   withLater = false,
+  creating?: (answer: Answer, request: RecordedRequest) => Answer,
 ) {
   const edges = new EdgeDoor();
   for (const edge of held) edges.hold(edge);
@@ -97,6 +102,7 @@ async function pulled(
     door: (opened) => {
       door = opened;
     },
+    ...(creating === undefined ? {} : { creating }),
   });
   expect((await made.folder.pull()).ok).toBe(true);
   const tell = (frame: SseFrame) => {
@@ -1285,4 +1291,94 @@ describe("an edge line a buffer never showed, while a folder watch runs", () => 
       await watch.stop();
     }
   }, 60_000);
+});
+
+describe("an edge line in a file whose item a create was answered with", () => {
+  /** `Kept.md` shows `about Shelf` from its first write and gains `about Later` under the same version line after `buffer` was read; then the create of a new file, `New.md`, which shows `about Shelf`, is answered with the note where `withTheNote`, whose record the folder already keeps. */
+  async function answered(label: string, withTheNote: boolean) {
+    let answering = false;
+    let opened: FolderDoor | undefined;
+    const pulledNote = await pulled(label, [about], true, (answer, request) => {
+      if (!answering) return answer;
+      // The door made the asked-for item before this answer replaces its own.
+      opened!.rows.delete(
+        String((JSON.parse(request.body) as { id?: string }).id),
+      );
+      return answers.created(opened!.wire(note));
+    });
+    const { made, elsewhere, door } = pulledNote;
+    opened = door();
+    const buffer = read(made, "Kept.md");
+    expect(buffer).toContain("[[Shelf]]");
+    elsewhere.addLater();
+    expect((await made.folder.push()).ok).toBe(true);
+    const pulledText = read(made, "Kept.md");
+    expect(pulledText, "the pull wrote the edge line").toContain("[[Later]]");
+    expect(pulledText, "under the buffer's version line").toMatch(
+      /^marfa_version: 1$/m,
+    );
+    answering = withTheNote;
+    const mark = made.server.requests.length;
+    put(made, "New.md", '---\ntitle: New\nabout: ["[[Shelf]]"]\n---\nNew\n');
+    expect((await made.folder.push()).ok).toBe(true);
+    answering = false;
+    const creates = made.server.requests
+      .slice(mark)
+      .filter(
+        (request) => request.method === "POST" && request.pathname === "/items",
+      );
+    expect(creates, "the new file's create was sent").toHaveLength(1);
+    return { ...pulledNote, buffer, pulledText };
+  }
+
+  function withoutShelf(text: string): string {
+    return text
+      .replace(/^ {2}- "\[\[Shelf\]\]"\n/m, "")
+      .replace(/"\[\[Shelf\]\]", /, "");
+  }
+
+  // The server never answers a folder's create with another item: this holds the device to its defence.
+  it("deletes no edge a buffer at the item's version line lacks, when a new file's create is answered with the item and that buffer is saved", async () => {
+    const { made, edges, buffer } = await answered(
+      "folder-edge-answered-joined",
+      true,
+    );
+    const saved = withoutShelf(buffer);
+    expect(saved).toMatch(/^marfa_version: 1$/m);
+    expect(saved).not.toContain("[[Shelf]]");
+    const mark = made.server.requests.length;
+    put(made, "New.md", withBody(saved, "Kept, mine"));
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    // The witness that the same buffer deletes the edge where the item's record keeps its proof is the next test.
+    expect(
+      edgeDeletes(made, mark),
+      "a buffer of the joined record's version line deleted an edge",
+    ).toEqual([]);
+    expect(heldEdges(edges)).toContain(`${note} about ${shelf}`);
+    expect(
+      pushed.ok &&
+        pushed.value.scan.flagged
+          .filter((file) => file.path === "New.md")
+          .map((file) => file.flag),
+      "the save went as if the file showed the item's lines",
+    ).toEqual(["unproven"]);
+  });
+
+  it("deletes the edge whose line a buffer takes out after the item's first write showed it, when a new file's create is answered with an item of its own", async () => {
+    const { made, pulledText } = await answered(
+      "folder-edge-answered-own",
+      false,
+    );
+    const taken = withoutShelf(pulledText);
+    expect(taken).not.toContain("[[Shelf]]");
+    expect(taken).toContain("[[Later]]");
+    const mark = made.server.requests.length;
+    put(made, "Kept.md", withBody(taken, "Kept, mine"));
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(edgeDeletes(made, mark).map((request) => request.target)).toEqual([
+      `/edges/${about.id}`,
+    ]);
+  });
 });

@@ -291,7 +291,7 @@ impl TagRecord {
         self.proof.at(line).map(|_| self.states.as_slice())
     }
 
-    // folder-files/unproven-copy-lines-kept: the tag lines a conflicted copy keeps of its original's record when it is asked for.
+    // folder-files/unproven-copy-tags-kept: the tag lines a conflicted copy keeps of its original's record when it is asked for.
     pub fn snapshot(&self, line: Option<i64>) -> TagRecord {
         let proof = self.proof.narrowed(line);
         TagRecord {
@@ -691,7 +691,7 @@ pub(super) fn snapshot_of(
         ))
 }
 
-// folder-files/unproven-copy-lines-kept: what a copy keeps of its original's tag record when it is asked for, set once.
+// folder-files/unproven-copy-tags-kept: what a copy keeps of its original's tag record when it is asked for, set once.
 pub(super) fn tags_snapshot_of(
     conn: &Connection,
     original: &str,

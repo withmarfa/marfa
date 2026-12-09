@@ -829,7 +829,7 @@ impl Folder {
         let names_original = bound
             .is_some_and(|bound| bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id);
         let record = shown::shown(&*self.core.conn()?, item_id)?.unwrap_or_default();
-        // folder-files/unproven-copy-lines-kept: a buffer naming a copy's original is judged against what the copy keeps of the original's record.
+        // folder-files/unproven-copy-tags-kept: a buffer naming a copy's original is judged against what the copy keeps of the original's record.
         let (tags, taken_from_copy) = match names_original {
             true => (
                 record.original_tags,
@@ -1943,5 +1943,46 @@ mod tests {
                 .is_some_and(|reason| reason.contains("occurred_at")),
             "the line was not named"
         );
+    }
+
+    fn tagged(tags: &[&str]) -> fields::Lines {
+        fields::Lines {
+            tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+            ..fields::Lines::default()
+        }
+    }
+
+    // folder-files/unproven-copy-lines-taken-out: a tag a pull took out of the copy's own file is refused at any line.
+    #[test]
+    fn a_buffer_naming_a_copys_original_adds_no_tag_a_pull_took_out_of_the_copys_file() {
+        let held = held_at("2026-10-06T00:00:00.000Z");
+        let current = Standing::Current(base(2, "f2"));
+        let record = shown::TagRecord::first(None, 2, fields::Own::of(&held));
+        let taken = BTreeSet::from(["kept".to_string()]);
+        let refused = own_changes(
+            &tagged(&["kept"]),
+            &current,
+            &held,
+            Some(&record),
+            Some(2),
+            &taken,
+        );
+        assert!(refused.changes.added.is_empty());
+        assert!(
+            refused
+                .flag
+                .is_some_and(|reason| reason.starts_with("tag kept not sent")),
+            "the tag was not named"
+        );
+        // The witness: with nothing taken out of the copy's file, the same buffer adds the tag.
+        let added = own_changes(
+            &tagged(&["kept"]),
+            &current,
+            &held,
+            Some(&record),
+            Some(2),
+            &BTreeSet::new(),
+        );
+        assert_eq!(added.changes.added, vec!["kept".to_string()]);
     }
 }

@@ -1063,4 +1063,43 @@ describe("a later save from a file bound to a conflicted copy", () => {
       expect(after.removals).toEqual([]);
     },
   );
+
+  it("keeps the copy's conflicted-copy tag on a later save of a buffer naming the original at the copy's version", async () => {
+    const made = await pendingCopy("copy-tag-kept");
+    made.stopFailing();
+    for (const directory of [made.first, made.first]) await pushed(directory);
+    expect(filesIn(made.first)["Note.md"]?.id).toBe(made.copy);
+    expect(made.rows.get(made.copy)?.tags).toContain("conflicted-copy");
+    // The editor never reloaded: its buffer still names the original at version 2.
+    saveAtomically(made.first, "Note.md", lined(2, "mine, more\n"));
+    await pushed(made.first);
+    expect(
+      made.rows.get(made.copy)?.version,
+      "the copy's version equals the buffer's line",
+    ).toBe(2);
+    saveAtomically(made.first, "Note.md", lined(2, "mine, again\n"));
+    await pushed(made.first);
+    expect(made.rows.get(made.copy)?.properties.body).toBe("mine, again\n");
+    expect(
+      settled(made).removals,
+      "a buffer that never showed the copy's tag removed it",
+    ).toEqual([]);
+    expect(made.rows.get(made.copy)?.tags).toContain("conflicted-copy");
+    // The witness: a save of the file a pull wrote for the copy, which shows the tag, takes it out.
+    await pushed(made.first);
+    const written = readFileSync(join(made.first.dir, "Note.md"), "utf8");
+    expect(written).toContain(`marfa_id: ${made.copy}`);
+    expect(written).toMatch(/^tags: .*conflicted-copy.*$/m);
+    saveAtomically(
+      made.first,
+      "Note.md",
+      written
+        .replace(/^tags: .*\n/m, "")
+        .replace("mine, again\n", "mine, last\n"),
+    );
+    await pushed(made.first);
+    expect(settled(made).removals).toEqual([
+      expect.stringContaining(`/items/${made.copy}/tags/conflicted-copy`),
+    ]);
+  });
 });
