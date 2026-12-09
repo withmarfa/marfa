@@ -1,7 +1,4 @@
--- The transfers table is made again as an ordinary table with its small columns first. In a
--- WITHOUT ROWID table the whole row is the key: a lookup that passes a row holding a large preview
--- or request read all of it, and a column kept after a large one needed a walk through its pages.
--- Here an index finds the row by id, and what a read of a transfer's state needs sits in front of the text.
+-- A rowid table with the text columns last, so finding a transfer or reading its state never reads through a large preview.
 CREATE TABLE transfers_next (
     id TEXT PRIMARY KEY NOT NULL,
     holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'chain')),

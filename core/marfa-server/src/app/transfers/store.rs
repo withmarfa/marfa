@@ -392,7 +392,6 @@ pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -
     Ok(true)
 }
 
-/// When the preview nobody has asked after longest was last asked after.
 pub fn idle_due(tx: &Transaction<'_>, before: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached(&format!(
@@ -402,6 +401,7 @@ pub fn idle_due(tx: &Transaction<'_>, before: &str) -> Result<bool> {
         .query_row([before], |row| row.get(0))?)
 }
 
+/// When the preview nobody has asked after longest was last asked after.
 pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx.query_row(
         &format!(

@@ -1003,7 +1003,7 @@ fn refused_access(answer: &Answer) -> bool {
     )
 }
 
-/// Drives the machine's writes to the end, saving what it has done before each write is sent and after it is answered.
+/// Drives the machine's writes to the end, saving what it has done before each write is sent.
 async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first: Step) -> Ran {
     let id = acting.held.id.as_str();
     let mut step = first;

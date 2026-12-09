@@ -12134,7 +12134,7 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @description When the transfer last changed or a read last kept its preview open, in UTC. A read within a minute of the one before does not move it.
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
@@ -12183,7 +12183,7 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @description When the transfer last changed or a read last kept its preview open, in UTC. A read within a minute of the one before does not move it.
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
@@ -12214,7 +12214,7 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @description When the transfer last changed or a read last kept its preview open, in UTC. A read within a minute of the one before does not move it.
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
