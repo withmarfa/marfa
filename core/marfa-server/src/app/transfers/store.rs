@@ -124,19 +124,11 @@ pub fn insert(
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
     let (kind, holder_id, scopes) = holder_columns(holder);
     tx.execute(
-        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, \
          blob_hash, file_bytes, created_at, touched_at) \
-         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?9, ?9)",
+         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?8)",
         params![
-            id,
-            kind,
-            holder_id,
-            scopes,
-            request,
-            job.confirm(),
-            blob_hash,
-            file_bytes,
-            at
+            id, kind, holder_id, scopes, request, blob_hash, file_bytes, at
         ],
     )?;
     if let Some(hash) = blob_hash {
@@ -630,8 +622,8 @@ mod tests {
 
     fn row(conn: &Connection, id: &str, phase: &str, request: &str) {
         conn.execute(
-            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
-             VALUES (?1, 'key', 'k', ?2, ?3, 0, 0, 't', 't')",
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, file_bytes, created_at, touched_at) \
+             VALUES (?1, 'key', 'k', ?2, ?3, 0, 't', 't')",
             params![id, phase, request],
         )
         .unwrap();
@@ -769,7 +761,12 @@ mod tests {
             [REQUEST],
         )
         .unwrap();
-        row(&conn, "b", "queued", REQUEST);
+        conn.execute(
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
+             VALUES ('b', 'key', 'k', 'queued', ?1, 0, 0, 't', 't')",
+            [REQUEST],
+        )
+        .unwrap();
         conn.execute_batch(
             "CREATE INDEX transfers_chain ON transfers (holder_id) WHERE holder_kind = 'chain';",
         )
@@ -777,7 +774,7 @@ mod tests {
         let before = |conn: &Connection| -> Vec<String> {
             conn.prepare(
                 "SELECT id || '|' || holder_kind || '|' || holder_id || '|' || COALESCE(holder_scopes, '-') || '|' \
-                 || phase || '|' || request || '|' || confirm || confirmed || cancel_asked || '|' \
+                 || phase || '|' || request || '|' || confirmed || cancel_asked || '|' \
                  || COALESCE(blob_hash, '-') || '|' || file_bytes || '|' || COALESCE(records, '-') || '|' || sent \
                  || '|' || COALESCE(preview, '-') || COALESCE(report, '-') || COALESCE(error, '-') || '|' \
                  || created_at || touched_at || COALESCE(finished_at, '-') FROM transfers ORDER BY id",
@@ -852,8 +849,8 @@ mod tests {
         // The witness: a chain row with its scopes is taken, and one without them is refused.
         let insert_raw = |id: &str, kind: &str, scopes: Option<&str>| {
             tx.execute(
-                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, file_bytes, created_at, touched_at) \
-                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 0, 't', 't')",
+                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, file_bytes, created_at, touched_at) \
+                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 't', 't')",
                 rusqlite::params![id, kind, scopes],
             )
         };

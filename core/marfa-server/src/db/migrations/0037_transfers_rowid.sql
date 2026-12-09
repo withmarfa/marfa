@@ -6,7 +6,6 @@ CREATE TABLE transfers_next (
     holder_scopes TEXT CHECK ((holder_kind = 'chain') = (holder_scopes IS NOT NULL)),
     phase TEXT NOT NULL
         CHECK (phase IN ('queued', 'reading', 'previewed', 'writing', 'completed', 'failed', 'canceled', 'expired')),
-    confirm INTEGER NOT NULL CHECK (confirm IN (0, 1)),
     confirmed INTEGER NOT NULL DEFAULT 0 CHECK (confirmed IN (0, 1)),
     cancel_asked INTEGER NOT NULL DEFAULT 0 CHECK (cancel_asked IN (0, 1)),
     blob_hash TEXT,
@@ -22,10 +21,10 @@ CREATE TABLE transfers_next (
     error TEXT CHECK (error IS NULL OR json_valid(error))
 ) STRICT;
 
-INSERT INTO transfers_next (id, holder_kind, holder_id, holder_scopes, phase, confirm, confirmed,
+INSERT INTO transfers_next (id, holder_kind, holder_id, holder_scopes, phase, confirmed,
     cancel_asked, blob_hash, file_bytes, records, sent, created_at, touched_at, finished_at,
     request, preview, report, error)
-SELECT id, holder_kind, holder_id, holder_scopes, phase, confirm, confirmed,
+SELECT id, holder_kind, holder_id, holder_scopes, phase, confirmed,
     cancel_asked, blob_hash, file_bytes, records, sent, created_at, touched_at, finished_at,
     request, preview, report, error
 FROM transfers;

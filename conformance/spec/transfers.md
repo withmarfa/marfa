@@ -1354,7 +1354,7 @@ If an import fails while it writes for a reason the server did not expect, then 
 
 ### `transfers/cancel-survives-restart`
 
-When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed and the rest as not attempted.
+When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed, any request that was in flight listed as unsettled, and the rest as not attempted.
 
 **Reason:** a caller whose cancel was answered or awaited was told the transfer would send no more.
 

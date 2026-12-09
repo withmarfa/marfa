@@ -10,6 +10,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import {
   bookType,
   clientOf,
+  countItems,
   HOLD,
   itemsOf,
   settled,
@@ -81,11 +82,14 @@ describe("a transfer the server stops on", () => {
     expect(failed.data.error?.code).toBeDefined();
     expect(failed.data.report?.saved).toBe(true);
     expect(failed.data.report?.complete).toBe(false);
-    const saved = await itemsOf(client, book, sourceOf(book, as));
+    const saved = await countItems(client, book, sourceOf(book, as));
     const report = failed.data.report!;
-    expect(
-      report.created + report.unsettled.length + report.not_attempted,
-    ).toBeGreaterThanOrEqual(saved.length);
+    expect(report.created + report.totals.unsettled).toBeGreaterThanOrEqual(
+      saved,
+    );
+    expect(report.not_attempted).toBeLessThanOrEqual(
+      MORE_THAN_TWO_PAGES - saved,
+    );
     expect(report.created).toBeGreaterThan(0);
     expect(report.unsettled.length).toBeGreaterThan(0);
 
@@ -182,10 +186,11 @@ describe("a transfer the server stops on", () => {
     expect(report.stopped).toEqual(expect.any(String));
     expect(report.created).toBeGreaterThan(0);
     expect(report.unsettled.length).toBeGreaterThan(0);
-    const saved = await itemsOf(client, book, sourceOf(book, as));
-    expect(
-      report.created + report.unsettled.length + report.not_attempted,
-    ).toBeGreaterThanOrEqual(saved.length);
+    const saved = await countItems(client, book, sourceOf(book, as));
+    expect(report.created + report.totals.unsettled).toBeGreaterThanOrEqual(
+      saved,
+    );
+    expect(report.not_attempted).toBeLessThanOrEqual(MORE_THAN_A_PAGE - saved);
   });
 
   it("ends a transfer canceled while it reads, and one canceled while it writes, as canceled when the server is killed before they end", async ({
