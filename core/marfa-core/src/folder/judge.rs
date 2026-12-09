@@ -664,7 +664,6 @@ impl Folder {
             queued |= self.place(&item.id, &file.key, &self.refused_placements()?)?;
         }
         let mut bases = Bases::fresh();
-        bases.placement_due = copy_of.is_some();
         bases.copy_of = copy_of;
         bases.executable = blob.as_ref().and(file.executable);
         bases.add_written(
