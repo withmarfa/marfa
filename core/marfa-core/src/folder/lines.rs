@@ -68,25 +68,27 @@ impl Shown {
             return None;
         }
         let why = match self.moved {
-            Some(_) => "changed elsewhere at this file's version",
+            Some(_) => CHANGED_AT_THIS_VERSION,
             None => self.why,
         };
         Some(format!(
-            "{}: {why}, so Marfa can't tell this change from one made in an older copy of the file. {}",
+            "{}: {why}, so Marfa can't tell your change from one made in an older copy of the file. {}",
             unsent.join(", "),
             again(self.passed)
         ))
     }
 }
 
-// folder-documents/behind-edges
+pub(super) const CHANGED_AT_THIS_VERSION: &str = "it changed at this file's version";
+
+// folder-documents/old-buffer-edges-flag-version
 pub(super) fn again(passed: Option<i64>) -> String {
     let when = match passed {
         Some(passed) => format!("at a version after {passed}"),
         None => "at a newer version".to_string(),
     };
     format!(
-        "Make the change again once Marfa writes the file {when}; changing the text moves the item to a new version."
+        "To send the change, change the text or wait until Marfa writes the file {when}, then make the change again."
     )
 }
 

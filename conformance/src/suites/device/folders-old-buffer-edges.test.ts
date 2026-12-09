@@ -398,7 +398,7 @@ describe("an edge line a buffer read before a pull never showed", () => {
           .map((file) => file.reason),
     ).toContainEqual(
       expect.stringMatching(
-        /about \[\[Shelf\]\] not removed: .*Make the change again once Marfa writes the file at a version after 1;/,
+        /about \[\[Shelf\]\] not removed: .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
       ),
     );
   });
@@ -645,7 +645,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     expect(read(made, "Kept.md")).toContain("[[Shelf]]");
     expect(flagged(pushed, "behind")).toContainEqual(
       expect.stringMatching(
-        /about \[\[Shelf\]\] not removed: .*Make the change again once Marfa writes the file at a version after 1;/,
+        /about \[\[Shelf\]\] not removed: .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
       ),
     );
   });
@@ -676,7 +676,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     ).toHaveLength(1);
     expect(flagged(pushed, "behind")).toContainEqual(
       expect.stringMatching(
-        /about \[\[Shelf\]\] not removed: .*Make the change again once Marfa writes the file at a version after 1; changing the text moves the item to a new version\./,
+        /about \[\[Shelf\]\] not removed: .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then make the change again\.$/,
       ),
     );
   });
@@ -721,10 +721,10 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     expect(flagged(pushed, "behind")).toEqual(
       expect.arrayContaining([
         expect.stringMatching(
-          /about \[\[Shelf\]\] not removed: .*Make the change again once Marfa writes the file at a version after 1;/,
+          /about \[\[Shelf\]\] not removed: .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
         ),
         expect.stringMatching(
-          /tag k9 not sent: .*Make the change again once Marfa writes the file at a version after 1;/,
+          /tag k9 not sent: .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
         ),
       ]),
     );
@@ -849,7 +849,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     ).toHaveLength(1);
     expect(flagged(pushed)).toContainEqual(
       expect.stringMatching(
-        /tag b not sent: .*Make the change again once Marfa writes the file at a version after 1;/,
+        /tag b not sent: .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
       ),
     );
   });
@@ -965,7 +965,7 @@ describe("an edge or tag line judging finds in an old buffer", () => {
     expect(heldEdges(edges).filter((edge) => edge.endsWith(shelf))).toEqual([]);
     expect(judgedFlags(second)).toContainEqual(
       expect.stringMatching(
-        /about \[\[Shelf\]\] not made: .*Make the change again once Marfa writes the file at a newer version;/,
+        /about \[\[Shelf\]\] not made: .*To send the change, change the text or wait until Marfa writes the file at a newer version, then/,
       ),
     );
   });
@@ -986,7 +986,7 @@ describe("an edge or tag line judging finds in an old buffer", () => {
     ).not.toContain("b");
     expect(judgedFlags(second)).toContainEqual(
       expect.stringMatching(
-        /tag b not made: .*Make the change again once Marfa writes the file at a version after \d+;/,
+        /tag b not made: .*To send the change, change the text or wait until Marfa writes the file at a version after \d+, then/,
       ),
     );
   });
@@ -1439,7 +1439,7 @@ describe("an edge line in a file whose item a create was answered with", () => {
     ).toHaveLength(1);
     expect(flagged(pushed, "behind")).toEqual([
       expect.stringMatching(
-        /about \[\[Shelf\]\] not removed: the folder may not hold every edge line written under its version line, .*Make the change again once Marfa writes the file at a version after 1;/,
+        /about \[\[Shelf\]\] not removed: the folder may not hold every edge line written under its version line, .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
       ),
     ]);
     const written = read(made, "Kept.md");
@@ -1465,7 +1465,7 @@ describe("an edge line in a file whose item a create was answered with", () => {
     ).toEqual([`${note} about ${laterShelf}`]);
     expect(flagged(pushed, "behind")).toEqual([
       expect.stringMatching(
-        /about \[\[Later\]\] not removed: changed elsewhere at this file's version, .*Make the change again once Marfa writes the file at a version after 1;/,
+        /about \[\[Later\]\] not removed: it changed at this file's version, .*To send the change, change the text or wait until Marfa writes the file at a version after 1, then/,
       ),
     ]);
   });

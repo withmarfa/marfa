@@ -7064,7 +7064,7 @@ describe("what frontmatter says", () => {
           .map((file) => file.reason),
     ).toContainEqual(
       expect.stringMatching(
-        /^tag x not sent: changed elsewhere at this file's version/,
+        /^tag x not sent: it changed at this file's version/,
       ),
     );
   });

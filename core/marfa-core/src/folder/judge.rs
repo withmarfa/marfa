@@ -1254,7 +1254,7 @@ fn unmade_flag(path: &str, unmade: &[String], recorded: Option<&shown::TagRecord
         path: path.to_string(),
         flag: "behind",
         reason: format!(
-            "{} not made: a pull took it out of the file, so Marfa can't tell this change from one made in an older copy of the file. {}",
+            "{} not made: a pull took it out of the file, so Marfa can't tell your change from one made in an older copy of the file. {}",
             unmade.join(", "),
             super::lines::again(recorded.map(shown::TagRecord::passed))
         ),

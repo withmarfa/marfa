@@ -329,7 +329,7 @@ fn own_changes(
         }
     }
     let why = match moved {
-        Some(_) => "changed elsewhere at this file's version",
+        Some(_) => super::lines::CHANGED_AT_THIS_VERSION,
         None => "the folder may not hold every own-field line written under its version line",
     };
     OwnRead {
@@ -341,7 +341,7 @@ fn own_changes(
             .map(|record| record.saved(agreed)),
         flag: (!unsent.is_empty()).then(|| {
             format!(
-                "{} not sent: {why}, so Marfa can't tell this change from one made in an older copy of the file. {}",
+                "{} not sent: {why}, so Marfa can't tell your change from one made in an older copy of the file. {}",
                 unsent.join(", "),
                 super::lines::again(passed)
             )
