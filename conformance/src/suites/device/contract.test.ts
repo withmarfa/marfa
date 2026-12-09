@@ -1052,6 +1052,7 @@ const invocations: Record<string, () => string[]> = {
     "--body",
     '{"import":{"content":"a\\n1\\n","format":"csv","type":"core.note","name":"n"}}',
   ],
+  "transfers list": () => [],
   "transfers show": () => [ID],
   "transfers confirm": () => [ID],
   "transfers cancel": () => [ID],
