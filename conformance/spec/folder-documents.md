@@ -594,9 +594,11 @@ When a device flags a file under `folder-documents/old-buffer-edges-flagged` or 
 
 ### `folder-documents/old-buffer-state`
 
-When an old buffer would reverse an archive or restore received from another device, a device MUST NOT send that state change.
+When a saved document carries the version line a pull last wrote the file's own-field lines under, and names a state that a pull or an earlier save moved the item away from under that line, a device MUST NOT send that state change.
 
-**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › does not re-archive from a buffer written before a restore elsewhere`, `device/folders-frontmatter.test.ts › does not re-archive from the buffer of an archive restored elsewhere`.
+**Reason:** an archive or a restore leaves the item's version as it was, so a buffer read before that pull or save carries the same version line and still names the state the item left. A person who undoes their own state change without changing the text saves the same lines as such a buffer, so their change waits for a newer version too.
+
+**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › does not re-archive from a buffer written before a restore elsewhere`, `device/folders-frontmatter.test.ts › does not re-archive from the buffer of an archive restored elsewhere`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
 ### `folder-documents/successive-saves`
 
@@ -744,9 +746,11 @@ When an item advances to another version after a tag change was flagged as indis
 
 ### `folder-documents/successive-state-saves`
 
-When several state changes are scanned from one file version before a drain, a device MUST queue them in save order.
+When saves of one document change its state more than once, a device MUST send the state changes it sends in save order.
 
-**Tests:** `device/folders-contract-a.test.ts › queues successive state changes from one version in save order`.
+**Reason:** the last state the person saves is the one the item keeps. A save that undoes a state change made at the same version line is not sent (`folder-documents/old-buffer-state`), so a later change follows a change of the text that moved the item to a new version.
+
+**Tests:** `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
 ### `folder-documents/preserve-moved-alias`
 
