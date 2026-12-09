@@ -5,6 +5,13 @@ import type { TransferExport } from "../../client/types.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
+  connectorKey,
+  installed,
+  local,
+  mint,
+  onTickets,
+} from "../../utils/connector-plugin.js";
+import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
@@ -734,5 +741,62 @@ describe("the file of an export", () => {
       expect(file.status, what).toBe(404);
       expect(file.error?.error.code, what).toBe("transfer_file_not_found");
     }
+  });
+  it("answers a connector key the file of an export of its own items once it no longer reads the type, and no file once the export holds another source's items", async ({
+    signal,
+  }) => {
+    const owner = (
+      await mint(
+        server,
+        label("owner"),
+        ["schema.write", "connectors.manage", "keys.manage"],
+        { "*": "write" },
+      )
+    ).client;
+    const plugin = await installed(owner);
+    const saved = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 0),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const reader = await connectorKey(server, plugin, {
+      type_permissions: {
+        [plugin.ticket]: "read",
+        [`${plugin.source}.*`]: "write",
+      },
+    });
+    const made = async (by: MarfaClient, title: string) => {
+      const created = await by.createItem({
+        type: plugin.ticket,
+        properties: { title, reporter: "someone" },
+      });
+      expect(created.status, JSON.stringify(created.error)).toBe(201);
+    };
+    await made(reader.client, "Mine");
+    const input: TransferExport = { type: plugin.ticket, format: "json" };
+    const own = await exported(reader.client, input, signal);
+    expect(own.transfer.phase).toBe("completed");
+    expect(titles(own.text!, "json")).toEqual(["Mine"]);
+
+    await made(owner, "Theirs");
+    const whole = await exported(reader.client, input, signal);
+    expect(whole.transfer.phase).toBe("completed");
+    expect(titles(whole.text!, "json").sort()).toEqual(["Mine", "Theirs"]);
+
+    const narrowed = await local(server).updateKey(reader.id, {
+      type_permissions: { [`${plugin.source}.*`]: "write" },
+    });
+    expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+
+    const served = await reader.client.getTransferFile(own.transfer.id);
+    expect(served.status, JSON.stringify(served.error)).toBe(200);
+    const shown = await reader.client.getExport(own.transfer.id);
+    expect(shown.status).toBe(200);
+    expect(shown.data.withheld).toBeFalsy();
+    expect(shown.data.report).toBeDefined();
+
+    const refused = await reader.client.getTransferFile(whole.transfer.id);
+    expect(refused.status).toBe(404);
+    expect(refused.error?.error.code).toBe("transfer_file_not_found");
   });
 });

@@ -465,7 +465,16 @@ fn shown_by(held: &store::Transfer) -> Vec<Shown> {
                     .chain(left_out)
                     .chain(held.types_read.iter().cloned())
                     .collect();
-                types.into_iter().map(Shown::Type).collect()
+                types
+                    .into_iter()
+                    .map(|type_id| {
+                        if held.beyond_own.contains(&type_id) {
+                            Shown::Type(type_id)
+                        } else {
+                            Shown::OwnItems(type_id)
+                        }
+                    })
+                    .collect()
             }
         },
     }
