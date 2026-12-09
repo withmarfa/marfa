@@ -243,6 +243,15 @@ pub(crate) fn same_time(a: &str, b: &str) -> bool {
     }
 }
 
+fn first_few(names: impl Iterator<Item = String>, count: usize) -> String {
+    const NAMED: usize = 5;
+    let mut shown: Vec<String> = names.take(NAMED).collect();
+    if count > NAMED {
+        shown.push(format!("and {} more", count - NAMED));
+    }
+    shown.join(", ")
+}
+
 fn padded(text: &str) -> String {
     format!(
         "\"{text}\" has spaces around it, so it would not find the record \"{}\" holds. Remove the spaces.",
@@ -879,18 +888,11 @@ impl Import {
         }
     }
 
-    /// The first few of the records at `at`, then how many more there are, so a message stays short however many records share a fault.
     fn places(&self, at: &[usize]) -> String {
-        const NAMED: usize = 5;
-        let mut places: Vec<String> = at
-            .iter()
-            .take(NAMED)
-            .map(|at| self.records[*at].position.to_string())
-            .collect();
-        if at.len() > NAMED {
-            places.push(format!("and {} more", at.len() - NAMED));
-        }
-        places.join(", ")
+        first_few(
+            at.iter().map(|at| self.records[*at].position.to_string()),
+            at.len(),
+        )
     }
 
     /// What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
@@ -1038,14 +1040,10 @@ impl Import {
                     header: None,
                     column: None,
                     message: format!(
-                        "The key \"{}\" matches {} rows or items ({}). Match on something unique.",
+                        "The key \"{}\" matches {} rows or items: {}. Match on something unique.",
                         record.key.as_deref().unwrap_or_default(),
                         several.len(),
-                        several
-                            .iter()
-                            .map(|held| held.id.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                        first_few(several.iter().map(|held| held.id.clone()), several.len())
                     )
                     .into(),
                 }]
