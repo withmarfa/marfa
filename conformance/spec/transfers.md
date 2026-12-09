@@ -1238,7 +1238,7 @@ If the key that starts a transfer, or the refresh chain of the app's access toke
 
 If the files of the open transfers would pass 128 MiB with a new start's file, then the server MUST answer the start with `409 transfer_limit_reached`.
 
-**Reason:** the server holds each open transfer's file and its preview in memory.
+**Reason:** the server keeps each open transfer's file until the transfer ends, so the cap bounds what open transfers hold at once.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › refuses a start that would take the files of open transfers past 128 MiB with 409 transfer_limit_reached`.
 
