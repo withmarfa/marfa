@@ -23,7 +23,6 @@ pub const SAME_AS_COPY: &str =
 fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
     let mut bases = moved.record.bases.clone();
     bases.placement_due = true;
-    bases.restored = false;
     for sent in bases.sent_writes() {
         bases.remove_sent(&sent);
     }
@@ -677,17 +676,9 @@ impl Folder {
             },
             Since::Nothing,
         );
-        let behind = match bases.copy_of.as_deref() {
-            Some(original) => match self.core.get(original)? {
-                Some(held) => self.behind_the_file(bound, &held)?,
-                None => false,
-            },
-            None => false,
-        };
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         if let Some(original) = bases.copy_of.clone() {
-            bases.restored = behind || Self::kept_by_restore(&tx, &original)?;
             self.withdraw_kept_moves(&tx, &original)?;
         }
         Self::withdraw_replaced(&tx, bound, carried)?;
@@ -868,12 +859,7 @@ impl Folder {
         let blob = bytes_item
             .then(|| file.source.as_deref().map(crate::blob::name_of))
             .flatten();
-        let behind = match held {
-            Some(held) => self.behind_the_file(bound, held)?,
-            None => false,
-        };
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
-            let restored = behind || Self::kept_by_restore(tx, &original)?;
             self.withdraw_kept_moves(tx, &original)?;
             Self::withdraw_replaced(tx, bound, carried)?;
             let (bases, content_hash) = match again {
@@ -882,7 +868,6 @@ impl Folder {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());
                     bases.placement_due = true;
-                    bases.restored = restored;
                     bases.edges_due = !bytes_item;
                     bases.add_sent(
                         Generation {
@@ -989,11 +974,6 @@ impl Folder {
         if bound.unproven() {
             return Ok(false);
         }
-        self.behind_the_file(bound, item)
-    }
-
-    // A restore: the server holds an earlier version of the item than the file was written or answered at, or other content at it.
-    fn behind_the_file(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
         let Some(known) = bound.bases.last_known() else {
             return Ok(false);
         };

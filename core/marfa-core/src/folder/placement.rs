@@ -326,20 +326,46 @@ impl Folder {
         Ok(())
     }
 
-    pub(super) fn kept_by_restore(tx: &rusqlite::Connection, item: &str) -> Result<bool> {
-        Ok(store::waiting_writes_for_item(tx, item)?
-            .iter()
-            .any(|write| write.blocked_reason() == Some(BlockedReason::ServerRestored)))
-    }
-
-    // folder-files/unproven-copy-path-unsent: the placement the server holds, beneath the writes this device has not had answered.
-    pub(super) fn served_at(&self, edge: &Edge, path: &str) -> Result<bool> {
-        let conn = self.core.conn()?;
-        if !store::untaken_create_for_edge(&conn, &edge.id)?.is_empty() {
-            return Ok(false);
+    // folder-files/unproven-copy-kept-move, for a restore found after the bind: before a pull ranks the original at a path.
+    pub(super) fn withdraw_kept_moves_of_copied_files(&self) -> Result<()> {
+        let kept: BTreeSet<String> = store::read_writes(
+            &*self.core.conn()?,
+            "WHERE kind IN (?1, ?2) AND to_id = ?3 AND verdict = ?4 AND reason = ?5",
+            [
+                WriteKind::CreateEdge.as_str(),
+                WriteKind::UpdateEdge.as_str(),
+                self.folder.as_str(),
+                Verdict::Blocked.as_str(),
+                BlockedReason::ServerRestored.as_str(),
+            ],
+        )?
+        .into_iter()
+        .filter_map(|write| write.item_id)
+        .collect();
+        if kept.is_empty() {
+            return Ok(());
         }
-        let server = store::beneath_edge(&conn, &edge.id)?;
-        Ok(path_of(server.as_ref().unwrap_or(edge)).is_some_and(|at| same_path(at, path)))
+        #[cfg(test)]
+        super::test_support::COPIES_READ.with(|read| read.set(read.get() + 1));
+        let copied: BTreeSet<String> = state::bound_to_copies(&*self.core.conn()?)?
+            .into_iter()
+            .filter_map(|bound| bound.bases.copy_of)
+            .filter(|original| kept.contains(original))
+            .collect();
+        for original in copied {
+            #[cfg(debug_assertions)]
+            if crate::fault::fails(|| "kept-moves-withdraw-stop") {
+                return Err(CoreError::Store("kept-moves-withdraw-stop".into()));
+            }
+            let mut conn = self.core.conn()?;
+            let tx = conn.transaction()?;
+            // The original's one file here is now its copy's; a file of its own makes these writes its own again.
+            if state::bound_to_item(&tx, &original)?.is_none() {
+                self.withdraw_kept_moves(&tx, &original)?;
+            }
+            tx.commit()?;
+        }
+        Ok(())
     }
 
     fn placement_unanswered(&self, conn: &rusqlite::Connection, copy: &str) -> Result<bool> {
@@ -1060,26 +1086,6 @@ mod tests {
                 let shown = if withdrawn { "Plan.md" } else { to };
                 assert_eq!(held_path(&folder).as_deref(), Some(shown), "{to}");
             }
-        }
-    }
-
-    #[test]
-    fn a_kept_move_whose_path_only_cleans_to_a_path_is_not_where_the_server_places_the_item() {
-        for to in [
-            "Second/Plan.md",
-            "./Second/Plan.md",
-            "Second/Plan.md/",
-            "Second//Plan.md",
-        ] {
-            let (_dir, folder) = moved_and_blocked(
-                "http://127.0.0.1:9".into(),
-                BlockedReason::ServerRestored,
-                to,
-            );
-            let shown = folder.placement("note").unwrap().unwrap();
-            assert!(!folder.served_at(&shown, "Second/Plan.md").unwrap(), "{to}");
-            assert!(folder.served_at(&shown, "./Plan.md").unwrap(), "{to}");
-            assert!(same_path(to, "second/plan.md"), "{to}");
         }
     }
 
