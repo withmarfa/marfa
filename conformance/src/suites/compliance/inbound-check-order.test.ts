@@ -136,7 +136,7 @@ describe("a receipt that meets two refusals", () => {
     expect(codeOf(declared)).toBe("request_too_large");
   });
 
-  it("answers a declared length over the limit 413 before the backlog's bytes and the retained capacity's 503", async () => {
+  it("answers a declared length over the limit 413 before the backlog's bytes and a full retained count", async () => {
     const on = { server: capacityServer };
     const declare = (path: string) =>
       answerToUnfinished(capacityServer.apiUrl, path, MAX_BYTES + 1);
@@ -161,21 +161,26 @@ describe("a receipt that meets two refusals", () => {
     expect(overBytes.status).toBe(413);
     expect(codeOf(overBytes)).toBe("request_too_large");
 
-    // Two deliveries, both handled, so nothing is unhandled and only the retained count is full.
+    // Two handled deliveries hold the retained count. A receipt is taken by
+    // removing the oldest of them, which leaves the count full again.
     const kept = await registration(on);
     const full = await kept.client.createInboundEndpoint(kept.id);
     expect(full.status).toBe(201);
+    const handled: string[] = [];
     for (let i = 0; i < RETAINED_DELIVERIES; i++) {
       const id = idOf(await send(capacityServer.apiUrl, full.data.path, ""));
+      handled.push(id);
       const marked = await kept.client.markInboundDeliveriesHandled(kept.id, {
         ids: [id],
         outcome: "processed",
       });
       expect(marked.status).toBe(200);
     }
-    const retained = await send(capacityServer.apiUrl, full.data.path, "");
-    expect(retained.status).toBe(503);
-    expect(codeOf(retained)).toBe("inbound_unavailable");
+    const taken = idOf(await send(capacityServer.apiUrl, full.data.path, ""));
+    const held = await kept.client.listInboundDeliveries(kept.id, {
+      state: "any",
+    });
+    expect(held.data.data.map((row) => row.id)).toEqual([handled[1], taken]);
     const overRetained = await declare(full.data.path);
     expect(overRetained.status).toBe(413);
     expect(codeOf(overRetained)).toBe("request_too_large");

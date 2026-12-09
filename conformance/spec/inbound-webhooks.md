@@ -1054,7 +1054,7 @@ If a request declares a `Content-Length` over the limit while its registration's
 
 **Reason:** of the bounds on what a registration holds, a declared length over the limit is told its 413 after the count of unhandled deliveries only; the other bounds are judged for a declared length within the limit, and again as the body is stored.
 
-**Tests:** `compliance/inbound-check-order.test.ts › answers a declared length over the limit 413 before the backlog's bytes and the retained capacity's 503`.
+**Tests:** `compliance/inbound-check-order.test.ts › answers a declared length over the limit 413 before the backlog's bytes and a full retained count`.
 
 ### `inbound-webhooks/order-length-before-timeout`
 
