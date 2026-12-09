@@ -394,9 +394,7 @@ describe("source-owned inbound continuity", () => {
     });
     expect(revocations.ok, JSON.stringify(revocations.error)).toBe(true);
     expect(revocations.data.data).toHaveLength(1);
-    const gap = idOf(
-      await send(server.apiUrl, endpoint.path, "unregistered"),
-    );
+    const gap = idOf(await send(server.apiUrl, endpoint.path, "unregistered"));
     const successor = await register(next.key);
     expect(successor.status).toBe(201);
     const inherited = (await listed(successor.id, successor.key)).data;
