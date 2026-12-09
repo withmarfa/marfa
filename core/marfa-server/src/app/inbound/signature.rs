@@ -8,19 +8,20 @@ use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use subtle::ConstantTimeEq;
 
-// Compared as text, so a digest with junk after it does not verify.
 pub fn verifies(
     signature: &InboundSignature,
     secret: &str,
     body: &[u8],
-    presented: Option<&str>,
+    headers: &[(String, String)],
 ) -> bool {
-    if secret.is_empty() {
-        return false;
-    }
-    let Some(presented) = presented else {
-        return false;
-    };
+    headers
+        .iter()
+        .filter(|(name, _)| *name == signature.header)
+        .any(|(_, presented)| verifies_one(signature, secret, body, presented))
+}
+
+// Compared as text, so a digest with junk after it does not verify.
+fn verifies_one(signature: &InboundSignature, secret: &str, body: &[u8], presented: &str) -> bool {
     if !presented.starts_with(&signature.prefix) {
         return false;
     }
@@ -57,13 +58,6 @@ where
     Some(mac.finalize().into_bytes().to_vec())
 }
 
-pub fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-}
-
 pub fn declines(
     inbound: &Inbound,
     headers: &[(String, String)],
@@ -95,4 +89,45 @@ pub fn declines(
 
 pub fn same_secret(left: &str, right: &str) -> bool {
     left.len() == right.len() && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signature() -> InboundSignature {
+        InboundSignature {
+            header: "x-signature".into(),
+            algorithm: HmacAlgorithm::Sha256,
+            encoding: HmacEncoding::Hex,
+            prefix: "sha256=".into(),
+            secret: "signing_secret".into(),
+        }
+    }
+
+    fn signed(body: &[u8]) -> String {
+        let mac = mac_bytes(HmacAlgorithm::Sha256, b"secret", body).unwrap();
+        format!("sha256={}", hex::encode(mac))
+    }
+
+    fn headers(values: &[&str]) -> Vec<(String, String)> {
+        values
+            .iter()
+            .map(|value| ("x-signature".to_string(), (*value).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_repeated_signature_header_verifies_when_any_value_does_in_either_order() {
+        let good = signed(b"body");
+        let check = |values: &[&str]| verifies(&signature(), "secret", b"body", &headers(values));
+        assert!(check(&["sha256=00", &good]));
+        assert!(check(&[&good, "sha256=00"]));
+        assert!(check(&[&good]));
+        assert!(!check(&["sha256=00", "sha256=11"]));
+        assert!(!check(&[]));
+        assert!(!check(&[&format!("{good}zz")]));
+        let other = vec![("x-other".to_string(), good.clone())];
+        assert!(!verifies(&signature(), "secret", b"body", &other));
+    }
 }

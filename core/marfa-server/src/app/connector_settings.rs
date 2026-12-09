@@ -103,14 +103,20 @@ pub(crate) fn string_of(plugin: &str, secret: &Secret) -> Result<String> {
     })
 }
 
-pub(crate) fn open_secret(
+pub(crate) enum SigningSecret {
+    Unset,
+    Opened(String),
+    Unreadable,
+}
+
+pub(crate) fn signing_secret(
     tx: &Transaction<'_>,
     plugin: &str,
     setting: &str,
     sealer: &Sealer,
-) -> Result<Option<Secret>> {
+) -> Result<SigningSecret> {
     let Some(record) = connector_hosts::record(tx, plugin)? else {
-        return Ok(None);
+        return Ok(SigningSecret::Unset);
     };
     let held = held_of(tx, &record)?;
     let Some(declared) = held
@@ -118,11 +124,20 @@ pub(crate) fn open_secret(
         .iter()
         .find(|item| item.name == setting && item.secret)
     else {
-        return Ok(None);
+        return Ok(SigningSecret::Unreadable);
     };
-    match held.now(declared, sealer)? {
-        Now::Opened(secret) if !secret.expose().is_empty() => Ok(Some(secret)),
-        _ => Ok(None),
+    Ok(signing_of(plugin, held.now(declared, sealer)?))
+}
+
+fn signing_of(plugin: &str, now: Now) -> SigningSecret {
+    match now {
+        Now::Unset => SigningSecret::Unset,
+        Now::Opened(secret) => match string_of(plugin, &secret) {
+            Ok(text) if text.is_empty() => SigningSecret::Unset,
+            Ok(text) => SigningSecret::Opened(text),
+            Err(_) => SigningSecret::Unreadable,
+        },
+        Now::Plain(_) | Now::Unreadable => SigningSecret::Unreadable,
     }
 }
 
@@ -633,4 +648,34 @@ fn unreadable_of(tx: &Transaction<'_>, record: &Record, sealer: &Sealer) -> Resu
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(raw: &str) -> SigningSecret {
+        signing_of("demo", Now::Opened(Secret::new(raw.to_string())))
+    }
+
+    #[test]
+    fn a_signing_secret_is_unset_opened_or_unreadable_and_never_quietly_empty() {
+        assert!(matches!(
+            signing_of("demo", Now::Unset),
+            SigningSecret::Unset
+        ));
+        assert!(matches!(opened("\"\""), SigningSecret::Unset));
+        assert!(matches!(opened("\"kept\""), SigningSecret::Opened(text) if text == "kept"));
+        for raw in ["not-a-json-string", "1", "null", "{", "[\"kept\"]"] {
+            assert!(matches!(opened(raw), SigningSecret::Unreadable), "{raw}");
+        }
+        assert!(matches!(
+            signing_of("demo", Now::Unreadable),
+            SigningSecret::Unreadable
+        ));
+        assert!(matches!(
+            signing_of("demo", Now::Plain(Value::String("kept".into()))),
+            SigningSecret::Unreadable
+        ));
+    }
 }

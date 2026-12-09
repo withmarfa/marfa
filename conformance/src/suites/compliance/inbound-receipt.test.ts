@@ -1,4 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
@@ -360,7 +362,7 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     ).toEqual(before);
   });
 
-  it("answers signature_invalid for a missing signature, a wrong signature, trailing junk and an empty secret, and stores nothing", async () => {
+  it("answers signature_invalid for a missing signature, a wrong signature and trailing junk, and stores nothing", async () => {
     await setEnabled(owner, connector.plugin, { issue: true }, targets);
     const before = (await rows(connector.client, connector.id)).map(
       (row) => row.id,
@@ -369,18 +371,43 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     expectInvalid(await post("wrong", "issues", "sha256=00"));
     const digest = createHmac("sha256", SECRET).update("junk").digest("hex");
     expectInvalid(await post("junk", "issues", `sha256=${digest}zz`));
-    const cleared = await owner.setConnectorSettings(connector.plugin, {
-      signing_secret: null,
-    });
-    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
-    expectInvalid(await post("empty", "issues", sign("empty", "")));
-    const restored = await owner.setConnectorSettings(connector.plugin, {
-      signing_secret: SECRET,
-    });
-    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(
       (await rows(connector.client, connector.id)).map((row) => row.id),
     ).toEqual(before);
+  });
+
+  it("stores a delivery whose signature header arrives twice when either value verifies, and refuses one when neither does", async () => {
+    await setEnabled(owner, connector.plugin, { issue: true }, targets);
+    const before = (await rows(connector.client, connector.id)).map(
+      (row) => row.id,
+    );
+    const badFirst = expectStored(
+      await post("bad-first", "issues", null, [
+        "X-Signature",
+        "sha256=00",
+        "X-Signature",
+        sign("bad-first"),
+      ]),
+    );
+    const goodFirst = expectStored(
+      await post("good-first", "issues", null, [
+        "X-Signature",
+        sign("good-first"),
+        "X-Signature",
+        "sha256=00",
+      ]),
+    );
+    expectInvalid(
+      await post("both-bad", "issues", null, [
+        "X-Signature",
+        "sha256=00",
+        "X-Signature",
+        sign("other body"),
+      ]),
+    );
+    expect(
+      (await rows(connector.client, connector.id)).map((row) => row.id),
+    ).toEqual([...before, badFirst, goodFirst]);
   });
 
   it("answers signature_invalid, not 202, for a wrong signature on an event that would have been declined", async () => {
@@ -442,6 +469,37 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     expect(ids.filter((id) => id === stored)).toHaveLength(1);
   });
 
+  it("decides store or decline on the mapping at the write, when it changes while the write waits", async ({
+    signal,
+  }) => {
+    // `hold:write` holds the receipt after the body is read and checked once, before the write reads the mapping again.
+    await setEnabled(owner, connector.plugin, { issue: false }, targets);
+    await server.setFault("hold:write=inbound.receive");
+    const turnedOn = post("write-on", "issues", sign("write-on"));
+    try {
+      await server.waitForHold("hold:write", signal);
+      await setEnabled(owner, connector.plugin, { issue: true }, targets);
+    } finally {
+      await server.clearFault("hold:write");
+    }
+    const stored = expectStored(await turnedOn);
+
+    await server.setFault("hold:write=inbound.receive");
+    const turnedOff = post("write-off", "issues", sign("write-off"));
+    try {
+      await server.waitForHold("hold:write", signal);
+      await setEnabled(owner, connector.plugin, { issue: false }, targets);
+    } finally {
+      await server.clearFault("hold:write");
+    }
+    expectDeclined(await turnedOff);
+    const ids = (await rows(connector.client, connector.id)).map(
+      (row) => row.id,
+    );
+    expect(ids.filter((id) => id === stored)).toHaveLength(1);
+    expect(ids.at(-1)).toBe(stored);
+  });
+
   it("stores the enabled kind's event and an event kept while any kind is on, and declines another kind's event", async () => {
     await setEnabled(
       owner,
@@ -475,6 +533,150 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     const listed = await rows(connector.client, connector.id);
     expect(listed).toHaveLength(before + 1);
     expect(listed.some((row) => row.id === id)).toBe(true);
+  });
+
+  it("stores an event that a kind that is on and a kind that is off both read, and declines it once both are off", async () => {
+    const part = randomUUID().replaceAll("-", "").slice(0, 8);
+    const kinds = { issue: `sh${part}.issue`, note: `sh${part}.note` };
+    const shared = await connectorOn(server, "shared", {
+      types: Object.values(kinds).map((id) => ({
+        id,
+        description: "An entry.",
+        fields: { note: { type: "string" } },
+      })),
+      connector: {
+        kinds: [
+          { name: "issue", type: kinds.issue, direction: "in" },
+          { name: "note", type: kinds.note, direction: "in" },
+        ],
+        settings: [
+          {
+            name: "signing_secret",
+            label: "Secret",
+            kind: "text",
+            secret: true,
+            required: false,
+          },
+        ],
+        inbound: declared({ issue: ["shared"], note: ["shared"] }),
+      },
+    });
+    const set = await owner.setConnectorSettings(shared.plugin, {
+      signing_secret: SECRET,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    const made = await shared.client.createInboundEndpoint(shared.id);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const deliver = (body: string) =>
+      send(server.apiUrl, made.data.path, body, [
+        "X-Event",
+        "shared",
+        "X-Signature",
+        sign(body),
+      ]);
+    await setEnabled(owner, shared.plugin, { issue: true, note: false }, kinds);
+    const first = expectStored(await deliver("issue-on"));
+    await setEnabled(owner, shared.plugin, { issue: false, note: true }, kinds);
+    const second = expectStored(await deliver("note-on"));
+    // The witness: the same event is declined once no kind that reads it is on.
+    await setEnabled(
+      owner,
+      shared.plugin,
+      { issue: false, note: false },
+      kinds,
+    );
+    expectDeclined(await deliver("both-off"));
+    expect((await rows(shared.client, shared.id)).map((row) => row.id)).toEqual(
+      [first, second],
+    );
+  });
+
+  it("stores every delivery and declines none while the signing secret is unset", async () => {
+    const part = randomUUID().replaceAll("-", "").slice(0, 8);
+    const issue = `un${part}.issue`;
+    const unset = await connectorOn(server, "unset", {
+      types: [
+        {
+          id: issue,
+          description: "An issue.",
+          fields: { note: { type: "string" } },
+        },
+      ],
+      connector: {
+        kinds: [{ name: "issue", type: issue, direction: "in" }],
+        settings: [
+          {
+            name: "signing_secret",
+            label: "Secret",
+            kind: "text",
+            secret: true,
+            required: false,
+          },
+        ],
+        inbound: declared({ issue: ["issues"] }),
+      },
+    });
+    await setEnabled(owner, unset.plugin, { issue: false }, { issue });
+    const made = await unset.client.createInboundEndpoint(unset.id);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const deliver = (body: string, signature: string) =>
+      send(server.apiUrl, made.data.path, body, [
+        "X-Event",
+        "issues",
+        "X-Signature",
+        signature,
+      ]);
+    const kept = [
+      expectStored(await deliver("never-set-wrong", "sha256=00")),
+      expectStored(await deliver("never-set-off", sign("never-set-off"))),
+    ];
+
+    // The witness: once the secret is stored, the same deliveries are refused and declined.
+    const stored = await owner.setConnectorSettings(unset.plugin, {
+      signing_secret: SECRET,
+    });
+    expect(stored.status, JSON.stringify(stored.error)).toBe(200);
+    expectInvalid(await deliver("set-wrong", "sha256=00"));
+    expectDeclined(await deliver("set-off", sign("set-off")));
+
+    const cleared = await owner.setConnectorSettings(unset.plugin, {
+      signing_secret: null,
+    });
+    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+    kept.push(
+      expectStored(await deliver("cleared-wrong", "sha256=00")),
+      expectStored(await deliver("cleared-off", sign("cleared-off"))),
+    );
+    expect((await rows(unset.client, unset.id)).map((row) => row.id)).toEqual(
+      kept,
+    );
+  });
+
+  it("stores a delivery whose write waits while the successor registers, and lists it once", async ({
+    signal,
+  }) => {
+    const current = await connectorOn(server, "rebind");
+    const made = await current.client.createInboundEndpoint(current.id);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    await server.setFault("hold:write=inbound.receive");
+    const held = send(server.apiUrl, made.data.path, "while-rebinding");
+    let next: Awaited<ReturnType<typeof current.remint>>;
+    let registered: string;
+    try {
+      await server.waitForHold("hold:write", signal);
+      next = await current.remint();
+      const answer = await next.client.registerConnector({
+        name: "Successor",
+      });
+      expect(answer.status, JSON.stringify(answer.error)).toBe(201);
+      registered = answer.data.id;
+    } finally {
+      await server.clearFault("hold:write");
+    }
+    const id = expectStored(await held);
+    expect((await rows(next.client, registered)).map((row) => row.id)).toEqual([
+      id,
+    ]);
   });
 
   it("stores a delivery and does not refuse a bad signature when the plugin declares no inbound object", async () => {
@@ -747,6 +949,45 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     );
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
   });
+
+  it("refuses an inbound declaration whose event or signature header is one the server drops, or whose two headers are one, naming each path and installing nothing", async () => {
+    const part = randomUUID().replaceAll("-", "").slice(0, 8);
+    const type = `hdr${part}.entry`;
+    const dropped = declared({ issue: ["issues"] });
+    dropped.event_header = "Tailscale-Event";
+    (dropped.signature as { header: string }).header = "tailscale-signature";
+    const droppedName = `hdr-dropped-${part}`;
+    const refused = await owner.installPlugin(
+      bundle(droppedName, `hdr-${part}`, type, dropped),
+    );
+    expect(refused.status).toBe(400);
+    expect(paths(refused.error)).toEqual([
+      "connector.inbound.event_header",
+      "connector.inbound.signature.header",
+    ]);
+    expect((await owner.getPlugin(droppedName)).status).toBe(404);
+
+    const same = declared({ issue: ["issues"] });
+    (same.signature as { header: string }).header = "x-event";
+    const sameName = `hdr-same-${part}`;
+    const twice = await owner.installPlugin(
+      bundle(sameName, `hdr-${part}-2`, `${type}b`, same),
+    );
+    expect(twice.status).toBe(400);
+    expect(paths(twice.error)).toEqual(["connector.inbound.signature.header"]);
+    expect((await owner.getPlugin(sameName)).status).toBe(404);
+
+    // The witness: the same bundle with two headers of its own that the server keeps is installed.
+    const taken = await owner.installPlugin(
+      bundle(
+        `hdr-ok-${part}`,
+        `hdr-${part}-3`,
+        `${type}c`,
+        declared({ issue: ["issues"] }),
+      ),
+    );
+    expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+  });
 });
 
 describe("a full backlog or retained limit", () => {
@@ -1005,6 +1246,185 @@ describe("two copies of the same off-kind event", () => {
       (await rows(connector.client, connector.id)).map((row) => row.id),
     ).toEqual([first, second]);
   });
+});
+
+describe("a declined delivery and the retained bytes", () => {
+  let server: FreshServer;
+
+  // A server of its own: the retained bytes are set so exactly one more stored delivery fits.
+  beforeAll(async () => {
+    server = await bootFreshServer("inbound-receipt-bytes", {
+      MARFA_RATE_LIMIT_ENABLED: "false",
+      MARFA_INBOUND_RETAINED_BYTES: "20000",
+    });
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await server?.stop();
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  it("counts no byte of a declined delivery toward the retained bytes", async () => {
+    const owner = local(server);
+    const part = randomUUID().replaceAll("-", "").slice(0, 8);
+    const issue = `by${part}.issue`;
+    const note = `by${part}.note`;
+    const connector = await connectorOn(server, "bytes", {
+      types: [issue, note].map((id) => ({
+        id,
+        description: "An entry.",
+        fields: { note: { type: "string" } },
+      })),
+      connector: {
+        kinds: [
+          { name: "issue", type: issue, direction: "in" },
+          { name: "note", type: note, direction: "in" },
+        ],
+        settings: [
+          {
+            name: "signing_secret",
+            label: "Secret",
+            kind: "text",
+            secret: true,
+            required: false,
+          },
+        ],
+        inbound: declared({ issue: ["issues"], note: ["notes"] }),
+      },
+    });
+    expect(
+      (
+        await owner.setConnectorSettings(connector.plugin, {
+          signing_secret: SECRET,
+        })
+      ).status,
+    ).toBe(200);
+    await setEnabled(
+      owner,
+      connector.plugin,
+      { issue: true, note: false },
+      { issue, note },
+    );
+    const made = await connector.client.createInboundEndpoint(connector.id);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    // Each body is 9000 bytes and its headers well under 1000, so two stored ones fit in 20000 and three do not.
+    const deliver = (event: string, fill: string) => {
+      const body = fill.repeat(9000);
+      return send(server.apiUrl, made.data.path, body, [
+        "X-Event",
+        event,
+        "X-Signature",
+        sign(body),
+      ]);
+    };
+    const first = expectStored(await deliver("issues", "a"));
+    expectDeclined(await deliver("notes", "b"));
+    const second = expectStored(await deliver("issues", "c"));
+    // The witness: a third delivery of the same size, stored, passes the bound the declined one would have.
+    const third = await deliver("issues", "d");
+    expect(third.status, third.body).toBe(503);
+    expect(codeOf(third)).toBe("inbound_unavailable");
+    expect(
+      (await rows(connector.client, connector.id)).map((row) => row.id),
+    ).toEqual([first, second]);
+  });
+});
+
+describe("a signing secret that does not read", () => {
+  it(
+    "stores every delivery and declines none when the signing secret does not read, and says so in the log",
+    async () => {
+      // A server of its own: losing the settings key leaves every secret on it unreadable.
+      const server = await bootFreshServer("inbound-secret-unread", {
+        MARFA_RATE_LIMIT_ENABLED: "false",
+      });
+      try {
+        const owner = () => local(server);
+        const part = randomUUID().replaceAll("-", "").slice(0, 8);
+        const issue = `ur${part}.issue`;
+        const connector = await connectorOn(server, "unread", {
+          types: [
+            {
+              id: issue,
+              description: "An issue.",
+              fields: { note: { type: "string" } },
+            },
+          ],
+          connector: {
+            kinds: [{ name: "issue", type: issue, direction: "in" }],
+            settings: [
+              {
+                name: "signing_secret",
+                label: "Secret",
+                kind: "text",
+                secret: true,
+                required: false,
+              },
+            ],
+            inbound: declared({ issue: ["issues"] }),
+          },
+        });
+        expect(
+          (
+            await owner().setConnectorSettings(connector.plugin, {
+              signing_secret: SECRET,
+            })
+          ).status,
+        ).toBe(200);
+        await setEnabled(
+          owner(),
+          connector.plugin,
+          { issue: false },
+          { issue },
+        );
+        const made = await connector.client.createInboundEndpoint(connector.id);
+        expect(made.status, JSON.stringify(made.error)).toBe(201);
+        const deliver = (body: string, signature: string) =>
+          send(server.apiUrl, made.data.path, body, [
+            "X-Event",
+            "issues",
+            "X-Signature",
+            signature,
+          ]);
+        // The witness: while the secret reads, the same deliveries are refused and declined.
+        expectInvalid(await deliver("reads-wrong", "sha256=00"));
+        expectDeclined(await deliver("reads-off", sign("reads-off")));
+
+        const key = join(dirname(server.sqlitePath), "marfa.settings.key");
+        await server.restart(() => rmSync(key));
+        const reader = new MarfaClient({
+          baseUrl: server.apiUrl,
+          apiKey: connector.key,
+        });
+        const kept = [
+          expectStored(await deliver("unread-wrong", "sha256=00")),
+          expectStored(await deliver("unread-off", sign("unread-off"))),
+        ];
+        expect((await rows(reader, connector.id)).map((row) => row.id)).toEqual(
+          kept,
+        );
+        const reported = (await server.output())
+          .split("\n")
+          .filter((line) => line.startsWith("{"))
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+          .filter(
+            (line) =>
+              typeof line.message === "string" &&
+              line.message.includes("signing secret does not read"),
+          );
+        expect(reported).toHaveLength(2);
+        for (const line of reported) {
+          expect(line).toMatchObject({
+            level: "error",
+            plugin: connector.plugin,
+            setting: "signing_secret",
+          });
+        }
+      } finally {
+        await server.stop();
+      }
+    },
+    2 * FRESH_SERVER_TIMEOUT_MS,
+  );
 });
 
 function keyRows(sqlitePath: string, id: string): number {

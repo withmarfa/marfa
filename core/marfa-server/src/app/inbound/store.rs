@@ -31,7 +31,6 @@ pub struct Delivery {
 
 pub struct Target {
     pub endpoint_id: String,
-    pub connector_id: String,
     pub source: String,
     pub duplicate_header: Option<String>,
 }
@@ -156,7 +155,7 @@ pub struct Bound {
 pub fn bound(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<Bound>> {
     Ok(tx
         .prepare_cached(
-            "SELECT e.id, e.source, e.duplicate_header, s.connector_id, \
+            "SELECT e.id, e.source, e.duplicate_header, \
              (k.id IS NULL OR k.revoked_at IS NOT NULL) AS revoked, k.expires_at \
              FROM inbound_endpoints e \
              JOIN inbound_sources s ON s.source = e.source \
@@ -168,7 +167,6 @@ pub fn bound(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<Bound>> {
             Ok(Bound {
                 target: Target {
                     endpoint_id: row.get("id")?,
-                    connector_id: row.get("connector_id")?,
                     source: row.get("source")?,
                     duplicate_header: row.get("duplicate_header")?,
                 },

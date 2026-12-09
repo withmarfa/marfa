@@ -16,14 +16,15 @@ use super::super::refusal::{Code, Refusal, Result};
 use super::signature;
 use super::store::{self, Bound};
 use crate::app::clock::Stamp;
-use crate::app::{connector_hosts, connector_settings, keys, mapping, plugins};
+use crate::app::connector_settings::{self, SigningSecret};
+use crate::app::{connector_hosts, keys, mapping, plugins};
 use crate::db::{Write, io_refusal};
 use crate::settings::Snapshot;
 use crate::settings::registry::{
     INBOUND_BACKLOG_BYTES, INBOUND_BACKLOG_DELIVERIES, INBOUND_MAX_BYTES, INBOUND_RETAINED_BYTES,
     INBOUND_RETAINED_DELIVERIES, RATE_LIMIT_ENABLED, RATE_LIMIT_INBOUND_REQUESTS,
 };
-use crate::settings::sealed::{Sealer, Secret};
+use crate::settings::sealed::Sealer;
 
 const RETRY_AFTER_SECONDS: i64 = 60;
 
@@ -123,7 +124,6 @@ fn not_found() -> Refusal {
 #[derive(Debug, Clone)]
 pub struct Place {
     token_hash: String,
-    connector_id: String,
     pub source: String,
 }
 
@@ -207,34 +207,55 @@ fn section_of(tx: &Transaction<'_>, source: &str) -> Result<Option<(String, Valu
         .map(|section| (plugin, section)))
 }
 
-fn declares_inbound(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    let Some((plugin, section)) = section_of(tx, source)? else {
-        return Ok(false);
-    };
-    let Some(section) = section.as_object() else {
-        return Ok(false);
-    };
-    match plugin_connector::inbound(section) {
-        None => Err(Refusal::unread(&format!(
-            "the inbound declaration of plugin {plugin} does not read"
-        ))),
-        Some(declared) => Ok(declared.is_some()),
+enum Check {
+    Open,
+    Unreadable { plugin: String, setting: String },
+    Signed(Gate),
+}
+
+impl Check {
+    fn gate(self) -> Option<Gate> {
+        match self {
+            Check::Signed(gate) => Some(gate),
+            Check::Open | Check::Unreadable { .. } => None,
+        }
     }
 }
 
-fn secret_text(plugin: &str, opened: Option<Secret>) -> Result<String> {
-    match opened {
-        None => Ok(String::new()),
-        Some(opened) => connector_settings::string_of(plugin, &opened),
-    }
+fn check_of(
+    plugin: String,
+    inbound: Inbound,
+    secret: SigningSecret,
+    enabled: impl FnOnce() -> Result<BTreeSet<String>>,
+) -> Result<Check> {
+    Ok(match secret {
+        SigningSecret::Unset => Check::Open,
+        SigningSecret::Unreadable => Check::Unreadable {
+            plugin,
+            setting: inbound.signature.secret,
+        },
+        SigningSecret::Opened(secret) => Check::Signed(Gate {
+            inbound,
+            secret,
+            enabled: enabled()?,
+        }),
+    })
 }
 
-fn gate(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Option<Gate>> {
+fn report_unreadable_secret(plugin: &str, setting: &str) {
+    tracing::error!(
+        plugin,
+        setting,
+        "A connector's signing secret does not read, so its deliveries are stored unchecked until it is set again"
+    );
+}
+
+fn check(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Check> {
     let Some((plugin, section)) = section_of(tx, source)? else {
-        return Ok(None);
+        return Ok(Check::Open);
     };
     let Some(object) = section.as_object().cloned() else {
-        return Ok(None);
+        return Ok(Check::Open);
     };
     let declared = plugin_connector::inbound(&object).ok_or_else(|| {
         Refusal::unread(&format!(
@@ -242,23 +263,19 @@ fn gate(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Option<Ga
         ))
     })?;
     let Some(inbound) = declared else {
-        return Ok(None);
+        return Ok(Check::Open);
     };
+    let secret =
+        connector_settings::signing_secret(tx, &plugin, &inbound.signature.secret, sealer)?;
     let mut bundle = serde_json::Map::new();
     bundle.insert("connector".to_string(), Value::Object(object));
-    let connector = connector::connector_of(&bundle).ok_or_else(|| {
-        Refusal::unread(&format!("the connector of plugin {plugin} does not read"))
-    })?;
-    let enabled = mapping::enabled_kinds(tx, &plugin, &connector)?;
-    let secret = secret_text(
-        &plugin,
-        connector_settings::open_secret(tx, &plugin, &inbound.signature.secret, sealer)?,
-    )?;
-    Ok(Some(Gate {
-        inbound,
-        secret,
-        enabled,
-    }))
+    let enabled = || {
+        let connector = connector::connector_of(&bundle).ok_or_else(|| {
+            Refusal::unread(&format!("the connector of plugin {plugin} does not read"))
+        })?;
+        mapping::enabled_kinds(tx, &plugin, &connector)
+    };
+    check_of(plugin.clone(), inbound, secret, enabled)
 }
 
 /// Oversized declarations reach the caller's 413 after only the backlog count check.
@@ -266,6 +283,7 @@ pub async fn admit(app: &Arc<App>, token: &str, arrival: Arrival) -> Result<Plac
     let token_hash = super::hash_token(token);
     let looked = token_hash.clone();
     let live = app.settings.live();
+    let sealer = app.settings.shared_sealer();
     let held = app.clone();
     app.db
         .read(move |tx| {
@@ -281,8 +299,9 @@ pub async fn admit(app: &Arc<App>, token: &str, arrival: Arrival) -> Result<Plac
                 .declared
                 .is_some_and(|declared| declared > live.get(INBOUND_MAX_BYTES));
             let tally = store::tally(tx, &target.source)?;
-            // A declared inbound check decides store or decline after the body is read, so capacity waits.
-            if declared_over || !declares_inbound(tx, &target.source)? {
+            // A signature check decides store or decline after the body is read, so capacity waits.
+            let checked = matches!(check(tx, &target.source, &sealer)?, Check::Signed(_));
+            if declared_over || !checked {
                 backlog_room(&tally, &live)?;
                 if !declared_over {
                     let size = arrival
@@ -293,7 +312,6 @@ pub async fn admit(app: &Arc<App>, token: &str, arrival: Arrival) -> Result<Plac
             }
             Ok(Place {
                 token_hash: looked,
-                connector_id: target.connector_id,
                 source: target.source,
             })
         })
@@ -347,12 +365,7 @@ fn verified(
     {
         return prechecked;
     }
-    signature::verifies(
-        &gate.inbound.signature,
-        &gate.secret,
-        body,
-        signature::header(headers, &gate.inbound.signature.header),
-    )
+    signature::verifies(&gate.inbound.signature, &gate.secret, body, headers)
 }
 
 pub async fn receive(
@@ -369,7 +382,7 @@ pub async fn receive(
     let sealer_for_read = sealer.clone();
     let early = app
         .db
-        .read(move |tx| gate(tx, &source, &sealer_for_read))
+        .read(move |tx| Ok(check(tx, &source, &sealer_for_read)?.gate()))
         .await?;
     let id = uuid::Uuid::now_v7().to_string();
     let stored_headers = serde_json::to_string(&sent.headers)
@@ -391,7 +404,7 @@ pub async fn receive(
                 &gate.inbound.signature,
                 &gate.secret,
                 &sent.body,
-                signature::header(&headers_for_mac, &gate.inbound.signature.header),
+                &headers_for_mac,
             )
         });
         let sha256 = hex::encode(Sha256::digest(&sent.body));
@@ -405,11 +418,19 @@ pub async fn receive(
             let _held = reservation;
             let at = clock.stamp();
             let bound = store::bound(tx, &place.token_hash)?.ok_or_else(not_found)?;
-            if bound.target.connector_id != place.connector_id || !open_to(tx, &bound, &at)? {
+            if bound.target.source != place.source || !open_to(tx, &bound, &at)? {
                 return Err(not_found());
             }
             let target = bound.target;
-            if let Some(gate) = gate(tx, &target.source, &sealer)? {
+            let gate = match check(tx, &target.source, &sealer)? {
+                Check::Open => None,
+                Check::Unreadable { plugin, setting } => {
+                    report_unreadable_secret(&plugin, &setting);
+                    None
+                }
+                Check::Signed(gate) => Some(gate),
+            };
+            if let Some(gate) = gate {
                 let ok = match (&early, prechecked) {
                     (Some(before), Some(checked)) => {
                         verified(&gate, before, checked, &body, &sent_headers)
@@ -418,7 +439,7 @@ pub async fn receive(
                         &gate.inbound.signature,
                         &gate.secret,
                         &body,
-                        signature::header(&sent_headers, &gate.inbound.signature.header),
+                        &sent_headers,
                     ),
                 };
                 if !ok {
@@ -497,31 +518,62 @@ mod tests {
         assert_eq!(flight.reservation("b").take(4, 8), Ok(()));
     }
 
-    #[test]
-    fn an_unreadable_signing_secret_is_refused_as_the_settings_read_refuses_it() {
-        use crate::settings::sealed::Secret;
+    fn declared() -> Inbound {
+        let section = serde_json::json!({
+            "kinds": [{ "name": "issue", "type": "demo.issue", "direction": "in" }],
+            "inbound": {
+                "event_header": "X-Event",
+                "events": { "issue": ["issues"] },
+                "when_any_kind": [],
+                "signature": {
+                    "header": "X-Signature",
+                    "algorithm": "sha256",
+                    "encoding": "hex",
+                    "prefix": "sha256=",
+                    "secret": "signing_secret"
+                }
+            }
+        });
+        plugin_connector::inbound(section.as_object().unwrap())
+            .unwrap()
+            .unwrap()
+    }
 
-        let plugin = "demo";
-        for raw in ["not-a-json-string", "1", "null", "{"] {
-            let secret = Secret::new(raw.to_string());
-            let gate = secret_text(plugin, Some(secret.clone())).unwrap_err();
-            let settings = connector_settings::string_of(plugin, &secret).unwrap_err();
-            assert!(gate.unread, "{raw}");
-            assert_eq!(
-                gate.fault.as_ref().map(|fault| fault.message.clone()),
-                settings.fault.as_ref().map(|fault| fault.message.clone()),
-            );
-            let message = &gate.fault.as_ref().unwrap().message;
-            assert!(message.contains(plugin), "{message}");
-            assert!(!message.contains(raw), "{message}");
+    #[test]
+    fn an_unreadable_signing_secret_checks_nothing_and_names_the_setting_to_report() {
+        let unread = || -> Result<BTreeSet<String>> {
+            Err(Refusal::unread(
+                "the mapping is read only for a secret that opened",
+            ))
+        };
+        match check_of("demo".into(), declared(), SigningSecret::Unreadable, unread).unwrap() {
+            Check::Unreadable { plugin, setting } => {
+                assert_eq!(
+                    (plugin.as_str(), setting.as_str()),
+                    ("demo", "signing_secret")
+                );
+            }
+            _ => panic!("an unreadable secret is reported"),
         }
-        assert_eq!(secret_text(plugin, None).unwrap(), "");
-        let opened = Secret::new("\"kept\"".into());
-        assert_eq!(secret_text(plugin, Some(opened.clone())).unwrap(), "kept");
-        assert_eq!(
-            connector_settings::string_of(plugin, &opened).unwrap(),
-            "kept"
-        );
+        assert!(matches!(
+            check_of("demo".into(), declared(), SigningSecret::Unset, unread).unwrap(),
+            Check::Open
+        ));
+        let on = || Ok(BTreeSet::from(["issue".to_string()]));
+        match check_of(
+            "demo".into(),
+            declared(),
+            SigningSecret::Opened("kept".into()),
+            on,
+        )
+        .unwrap()
+        {
+            Check::Signed(gate) => {
+                assert_eq!(gate.secret, "kept");
+                assert!(gate.enabled.contains("issue"));
+            }
+            _ => panic!("an opened secret checks"),
+        }
     }
 
     #[test]

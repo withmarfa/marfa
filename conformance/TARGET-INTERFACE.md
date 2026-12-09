@@ -111,6 +111,12 @@ stays because that thing is what it checks.
   does not read, as does every test that calls its `failsClosed` or
   `readsNothing`. Installing, saving a mapping and a restore each refuse one,
   and no fault stores one.
+- `compliance/inbound-receipt.test.ts`, "stores a delivery after the
+  registration's key is purged while a successor holds the source, and answers
+  404 with nothing stored when none does", counts a key's row in the database
+  file before and after `credential-cleanup`, to show the key was kept and
+  then removed. Every door answers a revoked key and a removed one alike, and
+  the `keys.purged` audit entry names no key.
 - `compliance/connector-older-registration.test.ts` inserts a row into the
   connector registrations table, with the key a plain mint made, as a server
   wrote it before a connector needed a key a connector host minted, and where a

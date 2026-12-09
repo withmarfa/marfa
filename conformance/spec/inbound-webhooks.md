@@ -1,6 +1,6 @@
 # Inbound webhooks
 
-An inbound endpoint is an address a sender such as GitHub posts to without a credential: the address is the credential. The server stores a delivery it accepts and answers at once. It holds no sender's secret of its own. Where the plugin that owns the endpoint's source declares an inbound check, the server verifies the delivery with the secret the owner stored for that connector, and refuses one that does not verify, before it stores the delivery or declines it. The connector reads each delivery the server stored, checks it, and marks it handled.
+An inbound endpoint is an address a sender such as GitHub posts to without a credential: the address is the credential. The server stores a delivery it accepts and answers at once. It holds no sender's secret of its own. Where the plugin that owns the endpoint's source declares an inbound check and the owner has stored its secret for that connector, the server verifies the delivery with that secret, and refuses one that does not verify, before it stores the delivery or declines it. The connector reads each delivery the server stored, checks it, and marks it handled.
 
 The webhooks the instance sends are outbound ones, `events.md`'s. The error envelope and the codes are `errors.md`'s, and the settings named here are `instance.md`'s.
 
@@ -216,7 +216,7 @@ When the server declines a delivery, the server MUST NOT store it.
 
 When the server declines a delivery, the server MUST leave that registration's backlog count, backlog bytes, retained count and retained bytes unchanged.
 
-**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`.
+**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› counts no byte of a declined delivery toward the retained bytes`.
 
 ### `inbound-webhooks/undeclared-event-stored`
 
@@ -234,17 +234,47 @@ When a verified delivery carries no header the plugin's inbound declaration name
 
 ### `inbound-webhooks/signature-invalid`
 
-If a plugin's connector declares an inbound signature check and a delivery to its endpoint does not verify, then the server MUST answer `400 signature_invalid`.
+If a plugin's connector declares an inbound signature check, the owner has stored a secret for it that the server reads, and no value of the delivery's signature header verifies against that secret, then the server MUST answer `400 signature_invalid`.
 
 **Reason:** `unauthorized` is a Marfa credential, and this check is the sender's signature.
 
-**Tests:** `compliance/inbound-receipt.test.ts › answers signature_invalid for a missing signature, a wrong signature, trailing junk and an empty secret, and stores nothing`.
+**Tests:** `compliance/inbound-receipt.test.ts › answers signature_invalid for a missing signature, a wrong signature and trailing junk, and stores nothing`, `› stores a delivery whose signature header arrives twice when either value verifies, and refuses one when neither does`.
+
+### `inbound-webhooks/signature-any-value`
+
+When a delivery carries its signature header more than once and any one of the values verifies against the secret, the server MUST NOT answer `400 signature_invalid`.
+
+**Reason:** a proxy or a sender can repeat a header, and refusing a delivery whose signature verifies would lose it.
+
+**Tests:** `compliance/inbound-receipt.test.ts › stores a delivery whose signature header arrives twice when either value verifies, and refuses one when neither does`.
+
+### `inbound-webhooks/secret-unset-stores`
+
+Where a plugin's connector declares an inbound signature check and the owner has stored no secret for it, the server MUST store a delivery posted to the connector's endpoint, whatever its signature and its event.
+
+**Reason:** without a secret the server cannot tell a sender's delivery from another, so it keeps every delivery as it does for a plugin that declares no check, and the connector checks each.
+
+**Tests:** `compliance/inbound-receipt.test.ts › stores every delivery and declines none while the signing secret is unset`.
+
+### `inbound-webhooks/secret-unreadable-stores`
+
+Where a plugin's connector declares an inbound signature check and the secret the owner stored for it does not read, the server MUST store a delivery posted to the connector's endpoint, whatever its signature and its event.
+
+**Reason:** a secret that does not read is a fault of the instance, not of the sender, and a sender does not retry a delivery that was refused, so refusing it would lose it.
+
+**Tests:** `compliance/inbound-receipt.test.ts › stores every delivery and declines none when the signing secret does not read, and says so in the log`.
+
+### `inbound-webhooks/secret-unreadable-logged`
+
+When the server stores a delivery because the signing secret of its connector does not read, the server MUST write a line at level `error` to its log that names the plugin and the setting.
+
+**Tests:** `compliance/inbound-receipt.test.ts › stores every delivery and declines none when the signing secret does not read, and says so in the log`.
 
 ### `inbound-webhooks/signature-not-stored`
 
 If the server answers `400 signature_invalid` for a delivery, then the server MUST NOT store that delivery.
 
-**Tests:** `compliance/inbound-receipt.test.ts › answers signature_invalid for a missing signature, a wrong signature, trailing junk and an empty secret, and stores nothing`, `› answers signature_invalid, not 202, for a wrong signature when the event header arrives twice, and stores nothing`.
+**Tests:** `compliance/inbound-receipt.test.ts › answers signature_invalid for a missing signature, a wrong signature and trailing junk, and stores nothing`, `› answers signature_invalid, not 202, for a wrong signature when the event header arrives twice, and stores nothing`.
 
 ### `inbound-webhooks/signature-before-decline`
 
@@ -296,13 +326,13 @@ When a kind that reads a stored delivery's event is turned off, the server MUST 
 
 When a kind that reads a delivery's event is turned on while the server holds that delivery before storing it, the server MUST store the delivery.
 
-**Tests:** `compliance/inbound-receipt.test.ts › stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`.
+**Tests:** `compliance/inbound-receipt.test.ts › stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`, `› decides store or decline on the mapping at the write, when it changes while the write waits`.
 
 ### `inbound-webhooks/kind-off-while-held`
 
 When every kind that reads a delivery's event is turned off while the server holds that delivery before storing it, the delivery carries its event header once, and the event is not one the declaration stores while any kind is on, the server MUST answer `202` with no `id`.
 
-**Tests:** `compliance/inbound-receipt.test.ts › stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`.
+**Tests:** `compliance/inbound-receipt.test.ts › stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`, `› decides store or decline on the mapping at the write, when it changes while the write waits`.
 
 ### `inbound-webhooks/enabled-kind-stores`
 
@@ -315,6 +345,12 @@ Where a plugin's inbound declaration names events for more than one kind and onl
 Where only one of a plugin's kinds is on, the server MUST answer `202` with no `id` to a verified delivery that carries its event header once of an event that only a kind that is off reads.
 
 **Tests:** `compliance/inbound-receipt.test.ts › stores the enabled kind's event and an event kept while any kind is on, and declines another kind's event`.
+
+### `inbound-webhooks/shared-event-stores`
+
+Where a plugin's inbound declaration names an event for a kind that is on and for a kind that is off, the server MUST store a verified delivery of that event.
+
+**Tests:** `compliance/inbound-receipt.test.ts › stores an event that a kind that is on and a kind that is off both read, and declines it once both are off`.
 
 ### `inbound-webhooks/any-kind-on-stores`
 
@@ -1222,7 +1258,7 @@ If a request declares a `Content-Length` over the limit and its registration alr
 
 If a request declares a `Content-Length` over the limit while its registration's unhandled bodies hold `inbound_backlog_bytes` bytes or the registration retains `inbound_retained_deliveries` deliveries or `inbound_retained_bytes` bytes, then the server MUST answer `413 request_too_large`.
 
-**Reason:** of the bounds on what a registration holds, a declared length over the limit is told its 413 after the count of unhandled deliveries only; the other bounds are judged for a declared length within the limit, and again as the body is stored.
+**Reason:** of the bounds on what a registration holds, a declared length over the limit is told its 413 after the count of unhandled deliveries only. For a declared length within the limit, the other bounds are judged before the body is read and again as it is stored; where the server checks the delivery's signature (`inbound-webhooks/signature-invalid`), they are judged only as it is stored, because only then does the server know whether it stores the delivery or declines it.
 
 **Tests:** `compliance/inbound-check-order.test.ts › answers a declared length over the limit 413 before the backlog's bytes and the retained capacity's 503`.
 
@@ -1278,17 +1314,31 @@ When the current registration for a source is removed, the server MUST remove th
 
 **Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
 
-### `inbound-webhooks/source-binding-rechecked`
+### `inbound-webhooks/rebind-arriving-stored`
 
-If the registration binding changes while an inbound body arrives, then the server MUST answer `404 not_found`.
+When another registration of an endpoint's source binds while a body is arriving at the endpoint's address, and a live unexpired key holds that source as its own when the server stores the delivery, the server MUST store the delivery.
 
-**Tests:** `compliance/inbound-source-continuity.test.ts › refuses an already arriving body after a takeover`.
+**Reason:** a connector host mints its connector a new key on every update, and the new key registers when the connector starts. A sender does not retry a delivery the address refused, so refusing one that arrived meanwhile would lose it.
 
-### `inbound-webhooks/source-binding-no-receipt`
+**Tests:** `compliance/inbound-source-continuity.test.ts › stores a body that arrives while the source is registered again, and refuses one only when no live key holds the source`, `compliance/inbound-receipt.test.ts › stores a delivery whose write waits while the successor registers, and lists it once`.
 
-If the registration binding changes while an inbound body arrives, then the server MUST NOT store a delivery for that request.
+### `inbound-webhooks/rebind-listed-once`
 
-**Tests:** `compliance/inbound-source-continuity.test.ts › refuses an already arriving body after a takeover`.
+When the server stores a delivery that arrived while another registration of its source bound, the server MUST list that delivery once to the registration that holds the source.
+
+**Tests:** `compliance/inbound-source-continuity.test.ts › stores a body that arrives while the source is registered again, and refuses one only when no live key holds the source`, `compliance/inbound-receipt.test.ts › stores a delivery whose write waits while the successor registers, and lists it once`.
+
+### `inbound-webhooks/arriving-unheld-not-found`
+
+If no live unexpired key holds an endpoint's source as its own when the server would store a body that arrived at the endpoint's address, then the server MUST answer `404 not_found`.
+
+**Tests:** `compliance/inbound-source-continuity.test.ts › stores a body that arrives while the source is registered again, and refuses one only when no live key holds the source`.
+
+### `inbound-webhooks/arriving-unheld-no-receipt`
+
+If no live unexpired key holds an endpoint's source as its own when the server would store a body that arrived at the endpoint's address, then the server MUST NOT store a delivery for that request.
+
+**Tests:** `compliance/inbound-source-continuity.test.ts › stores a body that arrives while the source is registered again, and refuses one only when no live key holds the source`.
 
 ### `inbound-webhooks/source-limits-preserved`
 
