@@ -44,7 +44,7 @@ Helpers start, follow and end the server's spreadsheet transfers. `uploadAndImpo
 
 Every start sends an `Idempotency-Key`, random or `StartOptions.idempotencyKey`. A start, a read, a confirm, a cancel or a download that fails with a network error or a `408`, `429`, `502`, `503` or `504` is sent again, a start also after `409 idempotency_key_in_flight`, for up to `retryForMs` (120000 by default) from its first failure. A `Retry-After` longer than the time left throws the refusal rather than sending early. A confirm whose answer was lost is sent again only while the transfer still reads `previewed`.
 
-A refusal throws `TransferRefusedError` with its `status` and `code`, and a request that got no answer, or was aborted, throws `TransferInterruptedError` with its `cause`. Both carry `transferId` once a transfer has started, as does `TransferEndedError`, which a transfer that ends in a phase you did not wait for throws with the transfer. A file over 64 MiB, or a download that stays short, throws `TransferRefusedError` with status `0`.
+A refusal throws `TransferRefusedError` with its `status` and `code`. A start that never receives its transfer throws that refusal, or the network error, with no id. After a transfer has started, a refusal carries `transferId`, and a request that got no answer, or was aborted, throws `TransferInterruptedError` with that id and its `cause`. `TransferEndedError` carries it too: a transfer that ends in a phase you did not wait for throws it with the transfer. A file over 64 MiB, or a download whose size stays different from `size_bytes`, throws `TransferRefusedError` with status `0`.
 
 ```ts
 const started = await uploadAndImport(marfa, file, {

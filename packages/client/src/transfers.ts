@@ -22,7 +22,7 @@ const RETRY_STATUSES: readonly number[] = [408, 429, 502, 503, 504];
 /**
  * The server, or this client, refused a request.
  *
- * `status` is `0` for a refusal made here before anything was sent, or for a download that stayed short. `transferId` is set on every refusal after a transfer started.
+ * `status` is `0` for a refusal made here before anything was sent, or for a download whose size is not `size_bytes`. `transferId` is set on every refusal after a transfer started.
  */
 export class TransferRefusedError extends Error {
   constructor(
@@ -159,7 +159,7 @@ function retryable(error: unknown, inFlight: boolean): number | undefined {
         error.code === "idempotency_key_in_flight");
     return again ? (error.retryAfter ?? 0) * 1000 : undefined;
   }
-  // The Fetch standard rejects a network error with a TypeError.
+  // Fetch rejects a network error with a TypeError: https://fetch.spec.whatwg.org/#dom-global-fetch
   return error instanceof TypeError ? 0 : undefined;
 }
 
@@ -354,7 +354,7 @@ export async function waitForTransfer(
 }
 
 /**
- * Writes what a previewed import showed. Returns the transfer, queued.
+ * Writes what a previewed import showed and returns the transfer.
  *
  * A confirm whose answer was lost is sent again only while a read shows the transfer still `previewed`, so the write is never asked for twice. When the read shows another phase, that transfer is returned. Failures are retried as {@link getTransfer} does, and every error carries `transferId`.
  */
