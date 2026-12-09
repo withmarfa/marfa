@@ -338,12 +338,11 @@ impl Folder {
         let copied: Vec<state::Bound> = state::bound_to_copies(&*self.core.conn()?)?
             .into_iter()
             .filter(|bound| {
-                !bound.bases.stood.is_empty()
-                    && bound
-                        .bases
-                        .copy_of
-                        .as_ref()
-                        .is_some_and(|original| kept.contains(original))
+                bound
+                    .bases
+                    .copy_of
+                    .as_ref()
+                    .is_some_and(|original| kept.contains(original))
             })
             .collect();
         for bound in copied {

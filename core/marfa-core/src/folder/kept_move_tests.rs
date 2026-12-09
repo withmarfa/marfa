@@ -205,6 +205,18 @@ fn a_kept_move_to_the_copys_path_is_withdrawn_though_the_original_has_a_file_her
 }
 
 #[test]
+fn a_copy_bound_with_no_path_record_counts_its_files_path() {
+    for (to, withdrawn) in [("Mine.md", true), ("Moved.md", false)] {
+        let (_dir, folder) = pulled();
+        bind_as_copy(&folder, "Mine.md", ORIGINAL, &[]);
+        state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
+        kept_move(&folder, to);
+        folder.pull().unwrap();
+        assert_eq!(kept(&folder, ORIGINAL).is_empty(), withdrawn, "{to}");
+    }
+}
+
+#[test]
 fn every_kept_move_of_a_chain_ending_at_the_copys_path_is_withdrawn() {
     for (chain, withdrawn) in [
         (&["Mine.md", "Mine (old).md", "Renamed.md"][..], true),
