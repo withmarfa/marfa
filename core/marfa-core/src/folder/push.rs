@@ -4,10 +4,10 @@ use super::bases::{Bases, Generation, Mapped};
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
-    Retitle, Scanned, Settings, Value, blank, bytes_of, bytes_type, carries_frontmatter, document,
-    Tags, executable, fields, identity, local_admission_refusal, local_properties_refusal,
-    local_refusal_reason, name_of, names, placement, pull, removal_holds, state, state_conflict,
-    shown, title_of,
+    Retitle, Scanned, Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter,
+    document, executable, fields, identity, local_admission_refusal, local_properties_refusal,
+    local_refusal_reason, name_of, names, placement, pull, removal_holds, shown, state,
+    state_conflict, title_of,
 };
 
 fn named_item(queued: crate::model::QueuedWrite, key: &str) -> Result<String> {
@@ -295,8 +295,7 @@ fn own_changes(
     }
     let tags = lines.tags.clone().unwrap_or_default();
     for tag in tags.iter().filter(|tag| !base.tags.contains(tag)) {
-        let taken_out = taken_from_copy.contains(tag)
-            || moved.map_or(dropped.contains(tag), |moved| moved.removed.contains(tag));
+        let taken_out = taken_from_copy.contains(tag) || !shown::makeable(moved, dropped, tag);
         if taken_out {
             unsent.push(format!("tag {tag}"));
         } else {
@@ -307,7 +306,7 @@ fn own_changes(
         }
     }
     for tag in base.tags.iter().filter(|tag| !tags.contains(tag)) {
-        if moved.is_none_or(|moved| moved.added.contains(tag)) {
+        if !shown::removable(moved, tag) {
             unsent.push(format!("tag {tag}"));
         } else {
             agreed.tags.retain(|held| held != tag);
@@ -827,8 +826,8 @@ impl Folder {
             return Ok(false);
         }
         let whole = matches!(standing, Standing::Current(_));
-        let names_original =
-            bound.is_some_and(|bound| bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id);
+        let names_original = bound
+            .is_some_and(|bound| bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id);
         let record = shown::shown(&*self.core.conn()?, item_id)?.unwrap_or_default();
         // folder-files/unproven-copy-lines-kept: a buffer naming a copy's original is judged against what the copy keeps of the original's record.
         let (tags, taken_from_copy) = match names_original {

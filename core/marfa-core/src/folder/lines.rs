@@ -55,17 +55,12 @@ impl Shown {
     }
 
     fn unshown(&self, line: &Line) -> bool {
-        self.moved
-            .as_ref()
-            .is_none_or(|moved| moved.added.contains(line))
+        !super::shown::removable(self.moved.as_ref(), line)
     }
 
     fn taken_out(&self, line: &Line) -> bool {
         self.taken_from_copy.contains(line)
-            || match &self.moved {
-                Some(moved) => moved.removed.contains(line),
-                None => self.dropped.contains(line),
-            }
+            || !super::shown::makeable(self.moved.as_ref(), &self.dropped, line)
     }
 
     pub(super) fn reason(&self, unsent: &[String]) -> Option<String> {

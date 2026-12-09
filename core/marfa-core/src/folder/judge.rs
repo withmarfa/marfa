@@ -1246,10 +1246,7 @@ fn records(bound: &state::Bound, held: &Item) -> bool {
 
 // folder-files/unproven-adds-taken-out
 fn tag_taken_out(recorded: Option<&shown::TagRecord>, line: Option<i64>, tag: &String) -> bool {
-    recorded.is_some_and(|recorded| match recorded.at(line) {
-        Some(moved) => moved.removed.contains(tag),
-        None => recorded.dropped().contains(tag),
-    })
+    recorded.is_some_and(|recorded| !recorded.makes(line, tag))
 }
 
 fn unmade_flag(path: &str, unmade: &[String], recorded: Option<&shown::TagRecord>) -> Flagged {

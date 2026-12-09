@@ -635,7 +635,13 @@ describe("a file whose base is unproven", () => {
         again.value.scan.flagged
           .filter((file) => file.flag === "behind")
           .map((file) => file.reason),
-    ).toContainEqual(expect.stringMatching(/^tag elsewhere not sent/));
+    ).toContainEqual(expect.stringMatching(/^tag elsewhere, state not sent/));
+    expect(
+      harness!.server.requests.some((request) =>
+        request.pathname.endsWith("/transition"),
+      ),
+      "a save of the judged buffer moved the item's state",
+    ).toBe(false);
     // The witness: once the folder writes the file at a later version, a tag the person takes out of it is removed.
     const later = readFileSync(path, "utf8");
     expect(later).toMatch(/^marfa_version: 4$/m);

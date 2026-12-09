@@ -60,6 +60,19 @@ impl<T> Default for Moved<T> {
 
 pub type MovedLines = Moved<Line>;
 
+// folder-documents/old-buffer-edges: a buffer whose version line `moved` stands for lacks `shown` by the person's choice.
+pub fn removable<T: Ord>(moved: Option<&Moved<T>>, shown: &T) -> bool {
+    moved.is_some_and(|moved| !moved.added.contains(shown))
+}
+
+// folder-documents/old-buffer-edges-removed, folder-documents/behind-edges-dropped: no pull took `shown` out of a file such a buffer was read from.
+pub fn makeable<T: Ord>(moved: Option<&Moved<T>>, dropped: &BTreeSet<T>, shown: &T) -> bool {
+    match moved {
+        Some(moved) => !moved.removed.contains(shown),
+        None => !dropped.contains(shown),
+    }
+}
+
 impl<T: Ord + Clone> Proof<T> {
     // folder-documents/behind-edges: `floor` is the highest line a binding with no record carried, `None` where no buffer can have been read from the file.
     fn next(
@@ -313,6 +326,10 @@ impl TagRecord {
         }
     }
 
+    pub fn makes(&self, line: Option<i64>, tag: &String) -> bool {
+        makeable(self.at(line), self.dropped(), tag)
+    }
+
     pub fn line(&self) -> i64 {
         self.proof.line
     }
@@ -452,7 +469,7 @@ fn fold_schema_21_tags(conn: &Connection) -> Result<(), CoreError> {
         let record = TagRecord {
             proof: Proof {
                 line: highest.line,
-                moved: proven.then(|| Moved {
+                moved: proven.then_some(Moved {
                     added: highest.moved.tags_added,
                     removed: highest.moved.tags_removed,
                 }),
@@ -777,6 +794,10 @@ impl Shown {
 }
 
 #[cfg(test)]
+#[path = "record_model_tests.rs"]
+mod model_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -928,7 +949,11 @@ mod tests {
             original: Some(edges.clone()),
             original_tags: Some(tags.clone()),
         };
-        for joined in [one.joined(&Shown::default()), Shown::default().joined(&one), one.joined(&one)] {
+        for joined in [
+            one.joined(&Shown::default()),
+            Shown::default().joined(&one),
+            one.joined(&one),
+        ] {
             assert_eq!(joined.edges.unwrap().at(Some(1)), None);
             assert_eq!(joined.tags.unwrap().at(Some(1)), None);
             assert_eq!(joined.original.unwrap().at(Some(1)), None);

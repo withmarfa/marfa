@@ -1088,7 +1088,10 @@ fn an_answered_id_keeps_no_proof_of_a_copys_original_that_one_record_held() {
     crate::store::adopt_answered_id(&conn, LOCAL, COPY).unwrap();
     let joined = shown::shown(&conn, COPY).unwrap().unwrap();
     assert_eq!(
-        joined.original.as_ref().and_then(|original| original.at(Some(1))),
+        joined
+            .original
+            .as_ref()
+            .and_then(|original| original.at(Some(1))),
         None,
         "the joined record kept a proof of the original's line"
     );
@@ -1127,7 +1130,10 @@ fn files_at_the_upgrade(dir: &std::path::Path, folder: &Folder, second: bool) ->
     tagged_elsewhere(folder, NOTE, &["b"]);
     folder.pull().unwrap();
     let tagged = read(dir, "n.md").unwrap();
-    assert!(tagged.contains("tags: [\"b\"]") && tagged.contains("marfa_version: 1"), "{tagged}");
+    assert!(
+        tagged.contains("tags: [\"b\"]") && tagged.contains("marfa_version: 1"),
+        "{tagged}"
+    );
     let mut owns = vec![("n.md", schema_21_own(folder, 1, &["b"], &["b"]))];
     if second {
         std::fs::write(dir.join("z.md"), &tagged).unwrap();
@@ -1179,7 +1185,8 @@ fn one_file_of_an_item_at_the_upgrade_proves_its_tag_line() {
 // folder-documents/old-buffer-edges-removed: at one version line a pull writes edge line X, takes it out, writes it back
 // and takes it out again. A person who puts X back saves bytes identical to a buffer read after the first write, so it is refused.
 #[test]
-fn a_line_put_back_at_the_version_line_a_pull_took_it_out_under_is_refused_as_an_old_buffer_would_be() {
+fn a_line_put_back_at_the_version_line_a_pull_took_it_out_under_is_refused_as_an_old_buffer_would_be()
+ {
     let (dir, folder) = setup();
     add_edge(&folder, EDGE2, SHELF2);
     folder.pull().unwrap();
@@ -1208,7 +1215,9 @@ fn a_line_put_back_at_the_version_line_a_pull_took_it_out_under_is_refused_as_an
     let flagged = folder.scan().unwrap().flagged;
     assert_eq!(creates_to(&folder, SHELF2), 0, "{flagged:?}");
     assert!(
-        flagged.iter().any(|file| file.flag == "behind" && file.reason.contains("not made")),
+        flagged
+            .iter()
+            .any(|file| file.flag == "behind" && file.reason.contains("not made")),
         "{flagged:?}"
     );
 }
