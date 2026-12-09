@@ -1,5 +1,3 @@
-//! Spreadsheet imports and exports the server runs: records are read and written through the server's own API, as the credential that asked.
-
 mod export;
 mod run;
 mod store;
@@ -30,12 +28,9 @@ use crate::db::Write;
 pub use run::start;
 pub use store::narrow_chain;
 
-/// How long a preview is held with nobody asking after it.
 pub const IDLE_MINUTES: i64 = 30;
-/// How many transfers may be open at once, queued ones included.
 pub const MOST_OPEN: i64 = 4;
 pub const MOST_OPEN_HELD: i64 = 2;
-/// The most bytes of files open transfers may hold between them.
 pub const MOST_FILE_BYTES: i64 = 128 * 1024 * 1024;
 const KEPT_DAYS: i64 = 7;
 const GC_BATCH: i64 = 500;
@@ -43,7 +38,7 @@ const MINUTE_MS: i64 = 60_000;
 const TOUCH_MINUTES: i64 = 1;
 const CANCEL_WAIT: Duration = Duration::from_secs(15);
 const MIB: i64 = 1024 * 1024;
-/// Each list of records in a preview or report is cut here; its counts are whole.
+// Each list of records in a preview or report is cut here; its counts are whole.
 pub const LISTED: usize = 1000;
 
 pub const STOPPED_BY_RESTART: &str = "The server stopped while this transfer was writing. What was saved before then stands. Records of the request that was being sent may or may not be saved, and are listed as unsettled.";
@@ -63,7 +58,6 @@ pub enum Place {
     NewTable { title: String },
 }
 
-/// What a transfer was asked to do, as the API took it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ask {
     pub file: File,
@@ -129,7 +123,7 @@ impl Job {
 
 pub type Replying<'a> = Pin<Box<dyn Future<Output = Answer> + Send + 'a>>;
 
-/// The server's own API, reached in process. A request goes through the layers an outside one does, as the caller it names.
+// The server's own API, reached in process. A request goes through the layers an outside one does, as the caller it names.
 pub trait Door: Send + Sync {
     fn send<'a>(&'a self, caller: Caller, request: &'a Request) -> Replying<'a>;
 }
@@ -144,7 +138,6 @@ fn holds(held: &HeldMachines, id: &str) -> bool {
     held.lock().is_ok_and(|held| held.contains_key(id))
 }
 
-/// The report of a transfer that ends before it sends anything, built of the machine held for it.
 fn unsent_report(held: &HeldMachines, id: &str, records: usize, message: &str) -> Value {
     let mut held = held.lock().ok();
     let machine = held
@@ -212,7 +205,6 @@ impl Transfers {
         self.stopping.load(Ordering::Acquire)
     }
 
-    /// Joins the API to the runner. The runner sends nothing until it is joined.
     pub fn attach(&self, door: Arc<dyn Door>) {
         if let Ok(mut held) = self.door.write() {
             *held = Some(door);
@@ -220,7 +212,7 @@ impl Transfers {
         self.wake();
     }
 
-    /// Lets go of the API, which holds the app, so the app can end.
+    // Lets go of the API, which holds the app, so the app can end.
     pub fn detach(&self) {
         if let Ok(mut held) = self.door.write() {
             *held = None;
@@ -270,12 +262,10 @@ impl Transfers {
         }
     }
 
-    /// Tells the expiry watcher a preview now waits, so it counts to that preview's end.
     fn watch_expiry(&self) {
         self.expiry.notify_one();
     }
 
-    /// A transfer still running when the server stops is left as its last saved step says.
     pub async fn settle(&self, budget: Duration) {
         let mut running = self.running.subscribe();
         let _ = tokio::time::timeout(budget, running.wait_for(|running| !*running)).await;
@@ -533,7 +523,7 @@ fn bytes_limit_reached() -> Refusal {
     Refusal::new(
         Code::TransferLimitReached,
         format!(
-            "Open transfers hold {} MiB of files in memory between them, which is the most, and this file would pass it. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after.",
+            "Open transfers hold {} MiB of files between them, which is the most, and this file would pass it. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after.",
             MOST_FILE_BYTES / MIB
         ),
     )
@@ -548,7 +538,6 @@ fn not_previewed(phase: &str) -> Refusal {
     .with_detail("phase", phase.to_string())
 }
 
-/// Frees the previews nobody asked after, which a clock judged now decides. Returns how many it freed.
 async fn expire_idle(app: &App) -> Result<usize> {
     let Some(before) = super::housekeeping::ago(app, IDLE_MINUTES, MINUTE_MS) else {
         return Ok(0);
@@ -726,10 +715,7 @@ async fn find(
         .read(move |tx| {
             let at = clock.stamp();
             let caller = caller.current(tx, &at)?;
-            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            if !caller.may_use_transfer(&held.holder, may_end_any) {
-                return Err(not_found());
-            }
+            let held = usable(tx, &caller, &id, may_end_any)?;
             let shown = seen(tx, &caller, &held, &at)?;
             Ok((held, shown))
         })
@@ -782,10 +768,7 @@ fn judge_file(
     at: &str,
 ) -> Result<(Result<Exported>, Option<ScopeSet>)> {
     let caller = caller.current(tx, at)?;
-    let held = store::by_id(tx, id)?.ok_or_else(not_found)?;
-    if !caller.may_use_transfer(&held.holder, false) {
-        return Err(not_found());
-    }
+    let held = usable(tx, &caller, id, false)?;
     let narrows = caller.narrows_transfer(&held.holder);
     let answer = if readable(tx, &caller, &held, at)? {
         exported(tx, &held)
@@ -821,15 +804,30 @@ fn exported(tx: &rusqlite::Transaction<'_>, held: &store::Transfer) -> Result<Ex
     })
 }
 
-fn narrow_to(
+fn usable(
     tx: &rusqlite::Transaction<'_>,
     caller: &Caller,
-    held: &store::Transfer,
-) -> Result<()> {
-    match caller.narrows_transfer(&held.holder) {
-        Some(scopes) => store::narrow_holder(tx, &held.id, &scopes),
-        None => Ok(()),
+    id: &str,
+    may_end_any: bool,
+) -> Result<store::Transfer> {
+    let held = store::by_id(tx, id)?.ok_or_else(not_found)?;
+    if !caller.may_use_transfer(&held.holder, may_end_any) {
+        return Err(not_found());
     }
+    Ok(held)
+}
+
+fn claim(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    id: &str,
+    may_end_any: bool,
+) -> Result<store::Transfer> {
+    let held = usable(tx, caller, id, may_end_any)?;
+    if let Some(scopes) = caller.narrows_transfer(&held.holder) {
+        store::narrow_holder(tx, id, &scopes)?;
+    }
+    Ok(held)
 }
 
 fn touch_due(held: &store::Transfer, not_after: Option<&str>) -> bool {
@@ -850,10 +848,7 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
         .read(move |tx| {
             let at = clock.stamp();
             let caller = viewer.current(tx, &at)?;
-            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
-            if !caller.may_use_transfer(&held.holder, false) {
-                return Err(not_found());
-            }
+            let held = usable(tx, &caller, &asked, false)?;
             let writes = caller.narrows_transfer(&held.holder).is_some()
                 || touch_due(&held, recent.as_deref());
             Ok((writes, seen(tx, &caller, &held, &at)?))
@@ -867,11 +862,7 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
         .write(Write::own(), move |tx| {
             let at = clock.stamp();
             let caller = caller.current(tx, &at)?;
-            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            if !caller.may_use_transfer(&held.holder, false) {
-                return Err(not_found());
-            }
-            narrow_to(tx, &caller, &held)?;
+            let held = claim(tx, &caller, &id, false)?;
             if held.phase == store::PREVIEWED {
                 store::touch(tx, &id, &at, not_after.as_deref())?;
             }
@@ -885,11 +876,7 @@ pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
     let confirmed = app
         .write(caller, "transfers.confirm", move |unit| {
             let tx = unit.tx();
-            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            if !unit.caller.may_use_transfer(&held.holder, false) {
-                return Err(not_found());
-            }
-            narrow_to(tx, &unit.caller, &held)?;
+            let held = claim(tx, &unit.caller, &id, false)?;
             if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
                 return Err(not_previewed(&held.phase));
             }
@@ -910,11 +897,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     let decided = app
         .write(caller, "transfers.cancel", move |unit| {
             let tx = unit.tx();
-            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
-            if !unit.caller.may_use_transfer(&held.holder, true) {
-                return Err(not_found());
-            }
-            narrow_to(tx, &unit.caller, &held)?;
+            let held = claim(tx, &unit.caller, &asked, true)?;
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
@@ -980,7 +963,6 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     }
 }
 
-/// Runs before the API serves anything.
 pub async fn recover(app: &App) -> Result<()> {
     let at = app.clock.stamp();
     let ended = app

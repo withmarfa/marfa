@@ -1,5 +1,3 @@
-//! The JSON a preview and a report are shown as, to a person's terminal and to the server's API.
-
 use serde_json::{Value, json};
 
 use crate::import::{Change, Counts, Outcome, Preview, Sample};
@@ -7,7 +5,6 @@ use crate::link::{LinkAction, LinkChange};
 use crate::run::{Mark, Report};
 use crate::target::ColumnHint;
 
-/// What the file's columns go to, which a preview does not hold itself.
 pub struct Plan {
     pub routing: Vec<(String, Option<String>)>,
     pub new_table: Option<(String, Vec<String>)>,
@@ -92,7 +89,6 @@ fn marks_json(marks: &[Mark], limit: usize) -> Value {
         .collect()
 }
 
-/// With a `limit`, `records` lists at most that many, in the file's order, and `records_listed` says whether it lists them all. The counts always cover every record.
 pub fn preview_json(preview: &Preview, plan: &Plan, limit: usize) -> Value {
     let records: Vec<Value> = preview
         .records
@@ -142,7 +138,6 @@ pub fn preview_json(preview: &Preview, plan: &Plan, limit: usize) -> Value {
     document
 }
 
-/// With a `limit`, each list of records the import did not write holds at most that many, and `totals` says how many each has. The undo data is always whole.
 pub fn report_json(report: &Report, saved: bool, limit: usize) -> Value {
     let refused: Vec<Value> = report
         .refused

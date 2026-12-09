@@ -1,5 +1,3 @@
-//! Links from each record's item to the item a column of the file names.
-
 use std::collections::{BTreeSet, HashMap};
 
 use marfa_rules::filter::{
@@ -9,7 +7,7 @@ use marfa_rules::filter::{
 use marfa_rules::number;
 use serde_json::Value;
 
-/// The property of an edge that names the import source that wrote it. A later import changes or removes only the edges that name its own.
+// The property of an edge that names the import source that wrote it. A later import changes or removes only the edges that name its own.
 pub(crate) const LINK_MARK: &str = "import_source";
 
 const MAX_FILTER_CONDITIONS: usize = 10;
@@ -18,34 +16,22 @@ const MAX_TITLE_NAMES: usize = 200;
 pub(crate) const MAX_TITLE_CHARS: usize = 1000;
 const MAX_LOOKUP_KEYS: usize = 500;
 
-/// How a cell names the item to link to.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LinkBy {
-    /// By the item's title, as `POST /items/titles` matches one.
     Title,
-    /// By a property of the target type. `definition` is the field's, or its elements' for a list.
     Field { name: String, definition: Value },
-    /// By the `source_id` the item has under this source.
     Source { source: String },
 }
 
-/// A column of the file that links each record's item to the item its cell names.
 #[derive(Debug, Clone)]
 pub struct Link {
-    /// The file's header of the column.
     pub(crate) header: String,
-    /// The edge type written, from the record's item to the item named.
     pub(crate) edge_type: String,
-    /// The type the item named is of, or beneath.
     pub(crate) type_id: String,
     pub(crate) by: LinkBy,
-    /// `type_id` and every type beneath it.
     pub(crate) within: BTreeSet<String>,
-    /// The types the edge type takes at its to end, out of `within`.
     pub(crate) admitted: BTreeSet<String>,
-    /// Whether an item holds at most one edge of the type, so a new link takes the old one's place.
     pub(crate) one_from: bool,
-    /// Whether an item takes at most one edge of the type from others.
     pub(crate) one_to: bool,
 }
 
@@ -56,19 +42,17 @@ pub(crate) enum Named {
     Name { text: String, value: Value },
 }
 
-/// What an import would do to one record's links of one column.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LinkAction {
-    /// A new edge to the item named.
-    Add { to: String },
-    /// The import's own edge is moved from `from` to `to`.
+    Add {
+        to: String,
+    },
     Move {
         edge: String,
         version: u64,
         from: String,
         to: String,
     },
-    /// The import's own edge to `from` is removed.
     Remove {
         edge: String,
         version: u64,
@@ -80,7 +64,6 @@ pub(crate) enum LinkAction {
 pub(crate) struct LinkChange {
     pub(crate) header: String,
     pub(crate) edge_type: String,
-    /// The name the link goes to; none for a removal.
     pub(crate) named: Option<String>,
     pub(crate) action: LinkAction,
 }

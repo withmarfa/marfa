@@ -975,7 +975,6 @@ fn a_key_in_every_record_is_refused_with_one_short_shared_message() {
     assert!(std::sync::Arc::ptr_eq(&first[0].message, &last[0].message));
 }
 
-/// Headers that differ only in letters a column name drops, so each cleans to `a`.
 fn alike(count: usize) -> Vec<String> {
     (0..count)
         .map(|mut n| {

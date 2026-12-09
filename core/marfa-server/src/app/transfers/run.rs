@@ -1,5 +1,3 @@
-//! The runner: reads a transfer's file, previews it and writes it, one transfer at a time.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,7 +42,7 @@ pub(super) const STOPPED_UNREAD: &str =
 pub(super) const STOPPED_UNWRITTEN: &str =
     "The server stopped before this transfer was written. Nothing was saved.";
 
-/// A transfer whose end could not be saved: the runner takes no new work until it is.
+// A transfer whose end could not be saved: the runner takes no new work until it is.
 pub(super) struct Unsaved {
     id: String,
     phase: &'static str,
@@ -53,7 +51,6 @@ pub(super) struct Unsaved {
     sent: Option<i64>,
 }
 
-/// How a transfer ended, as the transfer's `error` and the log say.
 pub(super) struct Failure {
     pub(super) code: String,
     pub(super) message: String,
@@ -76,7 +73,6 @@ fn revoked() -> Failure {
     Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES)
 }
 
-/// Why a read for a transfer did not answer: it failed, or a cancel or a stop came while it waited.
 pub(super) enum Halt {
     Failed(Failure),
     Cut(Cut),
@@ -106,7 +102,6 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
-/// Frees each preview when its time is up, and sleeps while there is none to wait for.
 async fn expire_when_due(app: &Arc<App>) {
     let mut moves = app.clock.moves();
     while !app.transfers.stopping() {
@@ -210,7 +205,6 @@ async fn run(app: &Arc<App>) {
     }
 }
 
-/// A write the writer could not take in time is tried again.
 pub(super) async fn patiently<T, F, W>(app: &App, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> W,
@@ -281,7 +275,6 @@ async fn run_one(app: &Arc<App>, id: &str) -> Ran {
     transfer(app, &held, machine).await
 }
 
-/// A stored request that does not read is failed and logged, so it never holds up the transfers behind it.
 async fn fail_unreadable(app: &Arc<App>, id: &str, refusal: &crate::app::refusal::Refusal) {
     let error = Failure::new(
         READ_FAILED,
@@ -349,7 +342,7 @@ async fn caller_of(app: &App, id: &str) -> std::result::Result<Option<Caller>, F
     Ok(Some(caller))
 }
 
-/// What a transfer sends goes out as the credential that started it, found again for each request.
+// What a transfer sends goes out as the credential that started it, found again for each request.
 pub(super) struct Acting<'a> {
     pub(super) app: &'a App,
     pub(super) door: &'a dyn super::Door,
@@ -398,7 +391,6 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
     write(app, &acting, machine, step).await
 }
 
-/// Holds the machine for a confirm, or hands it back when the start said `confirm`.
 async fn read_and_preview(
     app: &Arc<App>,
     acting: &Acting<'_>,
@@ -510,7 +502,6 @@ async fn read_and_preview(
     }
 }
 
-/// A cancel or a stop came while the preview was being read: nothing was saved.
 async fn end_reading(
     app: &Arc<App>,
     id: &str,
@@ -699,7 +690,6 @@ pub(super) async fn definition(
     read_json(acting, get(path, Vec::new())).await
 }
 
-/// The target, the options and the resolved links, read through the server's own API as the credential that started the transfer.
 async fn resolve(
     acting: &Acting<'_>,
     ask: &Ask,
@@ -846,7 +836,6 @@ async fn end_sent(
     }
 }
 
-/// Saves a transfer's end. False when it could not be saved.
 async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
     let saved = if app.faults.fail(FAIL_TRANSFER_END, None) {
         Err(crate::db::io_refusal())
@@ -938,7 +927,6 @@ async fn wait_out(app: &App, id: &str, seconds: u64) -> Option<Cut> {
     }
 }
 
-/// A cancel is read from the transfer's own row, which is where a cancel is recorded.
 pub(super) async fn cut(app: &App, id: &str) -> Option<Cut> {
     let asked = app
         .db
@@ -1002,7 +990,7 @@ fn refused_access(answer: &Answer) -> bool {
     )
 }
 
-/// Drives the machine's writes to the end, saving what it has done before each write is sent.
+// Drives the machine's writes to the end, saving what it has done before each write is sent.
 async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first: Step) -> Ran {
     let id = acting.held.id.as_str();
     let mut step = first;
@@ -1095,7 +1083,6 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
     }
 }
 
-/// The transfer ends with its next request unsent, and the report says why.
 async fn stopped_unsent(
     app: &Arc<App>,
     id: &str,
@@ -1149,7 +1136,6 @@ async fn stopped_by(
     }
 }
 
-/// A report for a transfer that ends before it sends anything: nothing was attempted, and what was held says why.
 pub(super) fn unsent_report(machine: Option<&mut Machine>, records: usize, message: &str) -> Value {
     let report = match machine {
         Some(machine) => machine.interrupt(message.into()),

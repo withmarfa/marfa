@@ -566,7 +566,6 @@ fn an_entry_with_an_unknown_outcome_is_asked_again_with_its_page_under_its_key()
     }
 }
 
-/// An item whose title an import is about to change, with a page count the import leaves alone.
 fn dune_with_pages(server: &mut Server) {
     shelved(server, "111", "Dune", &[], "active");
     for item in server.items.values_mut() {

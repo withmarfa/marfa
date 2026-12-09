@@ -1,9 +1,5 @@
-//! Every refusal of a file, a mapping or an import, as data with a plain message saying what to do.
-
 use crate::sheet::Position;
 
-/// Why a file, a choice or a run is refused whole. A refusal of one record is a
-/// [`crate::Reason`], not this.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Refusal {
     #[error(
@@ -95,7 +91,6 @@ impl Refusal {
 }
 
 impl Refusal {
-    /// A stable word for the kind of refusal, for a driver that reports it as data.
     pub fn code(&self) -> &'static str {
         match self {
             Refusal::FileTooLarge { .. } => "file_too_large",

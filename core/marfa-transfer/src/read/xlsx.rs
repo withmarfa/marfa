@@ -1,5 +1,3 @@
-//! `.xlsx` workbooks, opened only within a size budget checked on the zip itself, because `calamine` has none.
-
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
@@ -27,7 +25,6 @@ fn from_zip(error: ZipError, bytes: &[u8]) -> Refusal {
     }
 }
 
-/// Refuses a package past the part and size budgets, before a reader opens it.
 fn check_package(bytes: &[u8], limits: &Limits) -> Result<(), Refusal> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|error| from_zip(error, bytes))?;
     if zip.len() > limits.max_parts {

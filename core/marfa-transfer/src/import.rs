@@ -1,5 +1,3 @@
-//! An import as the file and the choices make it: each record's values, and what each would do to what Marfa holds.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
@@ -21,18 +19,13 @@ use crate::target::{
     propose, route, slots_of,
 };
 
-/// Why one cell, or one record, is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reason {
-    /// The file's header of the cell, where a cell is at fault.
     pub(crate) header: Option<String>,
-    /// The column or field the cell goes to.
     pub(crate) column: Option<String>,
-    /// Shared by every record one fault refuses, such as each record of a repeated key.
     pub(crate) message: Arc<str>,
 }
 
-/// A record's reasons, held once and shared by its preview, its plan and its report.
 pub(crate) type Reasons = Arc<[Reason]>;
 
 impl fmt::Display for Reason {
@@ -44,7 +37,6 @@ impl fmt::Display for Reason {
     }
 }
 
-/// A value an import would change: what Marfa holds now, and what the file says.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Change {
     pub(crate) field: String,
@@ -65,14 +57,11 @@ pub(crate) struct Previewed {
     pub(crate) position: Position,
     pub(crate) key: Option<String>,
     pub(crate) outcome: Outcome,
-    /// What would happen to the record's links.
     pub(crate) links: Vec<LinkChange>,
 }
 
-/// The most new records a preview carries the values of.
 pub(crate) const SAMPLES: usize = 5;
 
-/// A new record, with the values the file gives it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sample {
     pub(crate) position: Position,
@@ -83,7 +72,6 @@ pub(crate) struct Sample {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preview {
     pub(crate) records: Vec<Previewed>,
-    /// The first new records, up to `SAMPLES`, with their values.
     pub(crate) samples: Vec<Sample>,
 }
 
@@ -120,11 +108,8 @@ impl Preview {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Key {
-    /// The row or item id the file names.
     Id { header: usize },
-    /// A column of the table.
     Column { slot: usize, header: usize },
-    /// The `source_id` an item has under the source `import:<type>/<name>`.
     Source { header: usize },
 }
 
@@ -140,12 +125,9 @@ impl Key {
 pub(crate) struct Prepared {
     pub(crate) position: Position,
     pub(crate) key: Option<String>,
-    /// The id the file's id cell names, where it holds one.
     pub(crate) file_id: Option<String>,
     pub(crate) values: Map<String, Value>,
-    /// Tags the file sets; none where it says nothing.
     pub(crate) tags: Option<Vec<String>>,
-    /// The item's own time the file sets, in UTC; none where it says nothing.
     pub(crate) occurred_at: Option<String>,
     pub(crate) links: Vec<Named>,
     pub(crate) reasons: Reasons,
@@ -157,11 +139,8 @@ pub(crate) struct Held {
     pub(crate) values: Map<String, Value>,
     pub(crate) tags: Vec<String>,
     pub(crate) version: Option<u64>,
-    /// An item's identifier at its source.
     pub(crate) source_id: Option<String>,
-    /// An item's lifecycle state.
     pub(crate) state: Option<String>,
-    /// An item's own time, as Marfa answers it.
     pub(crate) occurred_at: Option<String>,
     pub(crate) edges: Vec<HeldEdge>,
 }
@@ -196,9 +175,7 @@ pub struct Import {
     pub(crate) name: String,
     pub(crate) clear: bool,
     pub(crate) records: Vec<Prepared>,
-    /// The columns of the table made for the file.
     pub(crate) new_columns: Option<Map<String, Value>>,
-    /// The new columns proposed as text whose values read as dates.
     pub(crate) hints: Vec<ColumnHint>,
     pub(crate) links: Vec<Link>,
     link_headers: Vec<usize>,
@@ -219,7 +196,6 @@ pub(crate) fn key_text(value: &Value) -> String {
     }
 }
 
-/// A word as a shell takes it whole: bare where it holds only plain characters, else in single quotes.
 fn shell_word(word: &str) -> String {
     let plain = !word.is_empty()
         && word
@@ -232,7 +208,6 @@ fn shell_word(word: &str) -> String {
     }
 }
 
-/// Whether two times name one instant, however each is written; a text that is no time is the same only as itself.
 pub(crate) fn same_time(a: &str, b: &str) -> bool {
     match (
         marfa_rules::time::epoch_ms(a),
@@ -320,7 +295,6 @@ impl Import {
         format!("import:{}/{}", self.type_id(), self.name)
     }
 
-    /// The columns that link, with the edge type each writes.
     pub fn linked(&self) -> Vec<(&str, &str)> {
         self.links
             .iter()
@@ -336,7 +310,6 @@ impl Import {
         }
     }
 
-    /// Reads every record against the target. A choice that cannot work, or a file with no match for a column, is refused whole; a record that cannot be written is refused alone, with its reasons.
     pub fn new(sheet: Sheet, target: Target, options: Options) -> Result<Import, Refusal> {
         let mut formats = options.formats.clone();
         formats.column_date_formats = formats
@@ -485,7 +458,6 @@ impl Import {
         self.records.len()
     }
 
-    /// For each of the file's headers, the column, field or id it goes to, or none where it is skipped.
     pub fn routing(&self) -> Vec<(&str, Option<&str>)> {
         self.headers
             .iter()
@@ -494,12 +466,10 @@ impl Import {
             .collect()
     }
 
-    /// The columns of the table that will be made, for a new table.
     pub fn new_columns(&self) -> Option<&Map<String, Value>> {
         self.new_columns.as_ref()
     }
 
-    /// The new table's columns proposed as text whose every value reads as a date, with the layouts that fit.
     pub fn column_hints(&self) -> &[ColumnHint] {
         &self.hints
     }
@@ -892,7 +862,7 @@ impl Import {
         )
     }
 
-    /// What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
+    // What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
     pub(crate) fn classify(
         &self,
         existing: &Existing,
@@ -1123,7 +1093,6 @@ impl Import {
         }
     }
 
-    /// Why an item found cannot be changed: only an active or archived item can.
     fn unwritable(&self, held: &Held) -> Option<String> {
         match held.state.as_deref() {
             None | Some("active" | "archived") => None,

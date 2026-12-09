@@ -1,5 +1,3 @@
-//! Where a file's columns go: the slots a target offers, and the choice of a slot for each header.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use marfa_rules::catalog::api_name;
@@ -11,43 +9,32 @@ use crate::error::Refusal;
 use crate::link::Link;
 use crate::sheet::{Cell, Sheet, is_blank};
 
-/// What an import writes to.
 #[derive(Debug, Clone)]
 pub enum Target {
-    /// The rows of a table an item holds, with the columns it declares.
     Rows {
         item: String,
         table: String,
         columns: Map<String, Value>,
     },
-    /// Items of a type, with the fields it declares. Tags from a file replace an item's tags, guarded by the tags the preview read. A time from a file replaces the item's own time.
     Items {
         type_id: String,
         fields: Map<String, Value>,
     },
-    /// A table made for the file, as a `core.table` item.
-    NewTable { title: String },
+    NewTable {
+        title: String,
+    },
 }
 
-/// What a person chose, beyond what the file and target settle themselves.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Names the import. Items are written under the source `import:<type>/<name>`, bound to the target's type.
     pub name: String,
-    /// Sends a header to the column, field or new column of this name.
     pub map: BTreeMap<String, String>,
-    /// Headers left out of the import.
     pub skip: Vec<String>,
-    /// The file's column that finds the row or item a record is for. Rows are matched on the table column the key goes to. Items are matched on the column's values as their `source_id` under `import:<type>/<name>`, and the column fills a field only when a mapping sends it to one. With neither a key nor a `match_id`, a column of Marfa ids that goes to `id` is matched on as ids; without one, rows are imported only into an empty table and items are refused.
     pub key: Option<String>,
-    /// The file's column of Marfa row or item ids (UUIDv7) to match on, instead of a key. It goes to the id.
     pub match_id: Option<String>,
-    /// For a new table, the kind of a column by its name, over the kind the values fit.
     pub kinds: BTreeMap<String, String>,
-    /// A blank cell clears the value it maps to. Without this a blank cell leaves the value as it is.
     pub clear: bool,
     pub formats: Formats,
-    /// The columns that link each item to the one their cells name. Items only.
     pub links: Vec<Link>,
 }
 
@@ -56,11 +43,9 @@ pub(crate) enum Role {
     Id,
     Value,
     Tags,
-    /// An item's own time, which is not one of its properties.
     OccurredAt,
 }
 
-/// A place a cell can go.
 #[derive(Debug, Clone)]
 pub(crate) struct Slot {
     pub(crate) name: String,
@@ -73,12 +58,10 @@ pub(crate) const ID: &str = "id";
 pub(crate) const TAGS: &str = "tags";
 pub(crate) const OCCURRED_AT: &str = "occurred_at";
 
-/// The kinds a new column may have: those a cell holds in one piece, and that need nothing more declared.
 pub(crate) const NEW_COLUMN_KINDS: [&str; 8] = [
     "string", "number", "integer", "boolean", "url", "email", "date", "datetime",
 ];
 
-/// A kind for a field a file can fill: not a thumbnail, which a file cannot hold.
 fn fillable(definition: &Value) -> bool {
     definition.get("type").and_then(Value::as_str) != Some("thumbnail")
 }
@@ -105,7 +88,6 @@ fn id_slot() -> Slot {
     }
 }
 
-/// A name read as a label: `due_at` as `Due At`.
 pub(crate) fn default_label(name: &str) -> String {
     name.split('_')
         .filter(|word| !word.is_empty())
@@ -132,7 +114,6 @@ fn fold(text: &str) -> String {
     out.trim_end_matches('_').to_string()
 }
 
-/// A column name made from a header: the grammar's lowercase letter first, then lowercase letters, digits and underscores, at most 64.
 pub(crate) fn fit_name(header: &str) -> String {
     let ascii: String = fold(header)
         .chars()
@@ -209,7 +190,6 @@ fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
         .join(", ")
 }
 
-/// Whether each column holds only Marfa ids, and at least one.
 pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
     (0..sheet.headers.len())
         .map(|index| {
@@ -228,7 +208,6 @@ pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
         .collect()
 }
 
-/// The header a name finds: exactly, then without surrounding space, then folded the way a header finds a column.
 pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refusal> {
     let folded = fold(name.trim());
     let tiers: [&dyn Fn(&String) -> bool; 3] = [
@@ -257,7 +236,6 @@ pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refus
     )))
 }
 
-/// The headers the import skips, once every header it skips or maps is found in the file.
 fn chosen_headers<'a>(
     headers: &[String],
     options: &'a Options,
@@ -274,7 +252,6 @@ fn chosen_headers<'a>(
     Ok(options.skip.iter().map(String::as_str).collect())
 }
 
-/// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header and a linking header, with no mapping, go nowhere, because the key is read as the item's source id and a link as an edge. The `match_id` header, with no mapping, goes only to `id`.
 pub(crate) fn route(
     headers: &[String],
     slots: &[Slot],
@@ -369,14 +346,10 @@ pub(crate) fn route(
     Ok(routes)
 }
 
-/// A column of a new table proposed as text whose every value reads as a date in the layouts named: one where only one fits, several where the file does not say which.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnHint {
-    /// The column's header in the file.
     pub(crate) header: String,
-    /// The name the column has in the new table.
     pub(crate) column: String,
-    /// The layouts every value fits, such as `DD/MM/YYYY`.
     pub(crate) layouts: Vec<String>,
 }
 

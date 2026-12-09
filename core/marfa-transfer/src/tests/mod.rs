@@ -57,7 +57,6 @@ pub fn rows_key() -> String {
     format!("{CELLAR}/wines")
 }
 
-/// What an import would do against a server, with nothing written.
 pub fn preview(import: Import, server: &mut Server) -> Preview {
     let mut machine = Machine::with_ids(import, false, Box::new(Counter(0)));
     drive(&mut machine, server)
@@ -65,13 +64,11 @@ pub fn preview(import: Import, server: &mut Server) -> Preview {
         .expect("a preview is made")
 }
 
-/// Runs an import against a server with the ids it mints counted from `from`.
 pub fn run(import: Import, server: &mut Server, from: u64) -> crate::Report {
     let mut machine = Machine::with_ids(import, true, Box::new(Counter(from)));
     drive(&mut machine, server)
 }
 
-/// Every place a record of the report is counted in.
 pub fn total(report: &crate::Report) -> usize {
     report.created
         + report.updated

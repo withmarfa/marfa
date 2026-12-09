@@ -1,5 +1,3 @@
-//! JSON (a list of objects) and JSON Lines, with a repeated key in an object refused.
-
 use std::collections::HashSet;
 use std::fmt;
 
@@ -11,7 +9,7 @@ use crate::error::Refusal;
 use crate::read::{Budget, Limits, MAX_HEADERS};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
 
-/// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
+// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
 struct Strict(Value);
 
 impl<'de> Deserialize<'de> for Strict {

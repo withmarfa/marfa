@@ -1,5 +1,3 @@
-//! The import as steps: it says what to send and takes what came back, and does no I/O of its own.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use marfa_rules::number;
@@ -16,15 +14,13 @@ use crate::link::{
 use crate::sheet::Position;
 use crate::target::Target;
 
-/// The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
+// The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
 pub(crate) const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
-/// The most entries and bytes an item page is sent in.
 pub(crate) const MAX_ITEM_PAGE: usize = 5000;
 pub(crate) const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_EDGE_PAGE: usize = 5000;
 const MAX_EDGE_PAGE_BYTES: usize = MAX_ROW_BATCH_BYTES;
 const MAX_TRIES: u8 = 4;
-/// The longest the import waits because Marfa asked it to, in seconds.
 const MAX_WAIT_SECS: u64 = 300;
 const MAX_SETTLES: u8 = 3;
 
@@ -36,21 +32,18 @@ pub enum Method {
     Delete,
 }
 
-/// A request for the driver to send, to the instance's API.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     pub method: Method,
     pub path: String,
     pub query: Vec<(String, String)>,
     pub body: Option<Value>,
-    /// The `Idempotency-Key` header, where the endpoint honors one.
     pub idempotency_key: Option<String>,
-    /// Seconds to wait before sending, after a refusal that asked for time.
+    // Seconds to wait before sending, after a refusal that asked for time.
     pub delay_secs: u64,
 }
 
 impl Request {
-    /// Whether the request only asks, though it may send its question in a body.
     pub fn reads(&self) -> bool {
         self.method == Method::Get
             || (self.method == Method::Post
@@ -98,16 +91,13 @@ impl Request {
     }
 }
 
-/// What came of a request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
     Reply {
         status: u16,
         body: Value,
-        /// Seconds the `Retry-After` header named.
         retry_after: Option<u64>,
     },
-    /// The request got no answer: a dropped connection, a timeout. It may or may not have been done.
     Lost,
 }
 
@@ -128,12 +118,10 @@ pub enum Step {
     Done(Box<Report>),
 }
 
-/// Where ids and idempotency keys come from. Each is a lowercase UUIDv7.
 pub(crate) trait IdSource: Send {
     fn next_id(&mut self) -> String;
 }
 
-/// UUIDv7 from the system clock.
 pub(crate) struct Uuids;
 
 impl IdSource for Uuids {
@@ -142,7 +130,6 @@ impl IdSource for Uuids {
     }
 }
 
-/// A record the import did not write, with why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
     pub(crate) position: Position,
@@ -156,37 +143,27 @@ pub struct Rejected {
     pub(crate) reasons: Reasons,
 }
 
-/// An item an import changed, with its version before and after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ItemVersions {
     pub(crate) id: String,
-    /// The version the import read and wrote over.
     pub(crate) before: Option<u64>,
-    /// The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
+    // The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
     pub(crate) after: Option<u64>,
 }
 
-/// What undoing an import needs, kept from the answers Marfa gave.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Undo {
-    /// The batch each answered write of rows made, in the order sent.
     pub(crate) row_batches: Vec<String>,
-    /// The ids of the items the import created.
     pub(crate) created_items: Vec<String>,
-    /// The items the import changed.
     pub(crate) changed_items: Vec<ItemVersions>,
-    /// The ids of the edges the import added.
     pub(crate) added_links: Vec<String>,
-    /// The edges the import moved to another item.
     pub(crate) moved_links: Vec<MovedLink>,
-    /// The edges the import removed.
     pub(crate) removed_links: Vec<RemovedLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MovedLink {
     pub(crate) edge: String,
-    /// The item it linked to before.
     pub(crate) from: String,
     pub(crate) to: String,
 }
@@ -194,35 +171,25 @@ pub(crate) struct MovedLink {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemovedLink {
     pub(crate) edge_type: String,
-    /// The item the edge started from.
     pub(crate) item: String,
     pub(crate) to: String,
 }
 
-/// What an import did, true at any point it stopped: every record is in exactly one place.
+// What an import did, true at any point it stopped: every record is in exactly one place.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
     pub(crate) created: usize,
     pub(crate) updated: usize,
-    /// Records that already held what the file says.
     pub(crate) unchanged: usize,
-    /// Records the file holds that cannot be written, with the reasons.
     pub(crate) refused: Vec<Rejected>,
-    /// Records whose row or item changed after the preview, so they were left as they are.
     pub(crate) changed_since_preview: Vec<Mark>,
-    /// Records Marfa refused when they were sent.
     pub(crate) failed: Vec<Mark>,
-    /// Records sent whose outcome is not known, because no answer came and Marfa could not be read to find out.
     pub(crate) unsettled: Vec<Mark>,
-    /// Links not written, or not known to be, of records counted as saved.
     pub(crate) links_not_written: Vec<Mark>,
-    /// Records never sent, because the import stopped or only previewed.
     pub(crate) not_attempted: usize,
-    /// Why the import stopped before the end.
     pub stopped: Option<String>,
-    /// The id of the table made for the file.
     pub(crate) table: Option<String>,
-    /// The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
+    // The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
     pub(crate) table_maybe: Option<String>,
     pub preview: Option<Preview>,
     pub(crate) undo: Undo,
@@ -237,7 +204,6 @@ impl Report {
         }
     }
 
-    /// Whether every record was written or already held.
     pub(crate) fn complete(&self) -> bool {
         self.stopped.is_none()
             && self.refused.is_empty()
@@ -256,7 +222,6 @@ enum Fate {
     Updated,
     Unchanged,
     Refused(Reasons),
-    /// Changed after the preview, with what to tell about it.
     Changed(&'static str),
     Failed(String),
     Unsettled(&'static str),
@@ -272,7 +237,7 @@ const IN_FLIGHT: &str = "The request that carried it had no answer yet when the 
 #[derive(Debug, Clone)]
 struct Dispatch {
     id: String,
-    /// The written size of the operation, which is built again whenever a request carries it.
+    // The written size of the operation, which is built again whenever a request carries it.
     size: usize,
 }
 
@@ -634,13 +599,10 @@ fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
 
 enum ReadFor {
     Plan,
-    /// The items the file's id cells name, read after the items the key finds.
     Named(Existing),
     Asked(Existing),
-    /// Which rows of a refused batch changed since they were read.
     Recheck(Batch),
     Removals,
-    /// The versions of the items the import changed.
     Versions,
 }
 
@@ -670,7 +632,7 @@ struct LinkOp {
 
 enum Pending {
     Idle,
-    /// `maybe` is true once an earlier send with this key may still be saved.
+    // `maybe` is true once an earlier send with this key may still be saved.
     Make {
         id: String,
         key: String,
@@ -686,7 +648,7 @@ enum Pending {
         reader: Box<Reader>,
         then: ReadFor,
     },
-    /// `maybe` is true once an earlier send with this key may still be saved.
+    // `maybe` is true once an earlier send with this key may still be saved.
     Write {
         batch: Batch,
         tries: u8,
@@ -782,15 +744,10 @@ fn says_nothing_of_the_first(status: u16, code: &str) -> bool {
 
 enum Verdict {
     Ok(Value),
-    /// Nothing was done; send it again after this many seconds.
     Again(u64),
-    /// Nothing was done, and Marfa asked for a wait longer than the import's most.
     Later(u64),
-    /// An earlier send with the same key is still running, so it may yet be saved; send it again after this many seconds.
     InFlight(u64),
-    /// As `InFlight`, with a wait longer than the import's most.
     InFlightLater(u64),
-    /// It may or may not have been done.
     Unknown,
     Refused {
         status: u16,
@@ -870,7 +827,6 @@ pub struct Machine {
     import: Import,
     apply: bool,
     ids: Box<dyn IdSource>,
-    /// Whether the table was made for this file, so its rows are all new.
     fresh: bool,
     classes: Vec<Class>,
     fates: Vec<Fate>,
@@ -891,7 +847,6 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// An import to preview (`apply` false, nothing written) or to run.
     pub fn new(import: Import, apply: bool) -> Machine {
         Machine::with_ids(import, apply, Box::new(Uuids))
     }
@@ -941,7 +896,6 @@ impl Machine {
         self.begin_read()
     }
 
-    /// After a preview has finished, saves what it showed, on the state it read: a record that changed since is left as it is and reported. Does nothing when the import already saves or has not previewed.
     pub fn confirm(&mut self) -> Step {
         if self.apply || self.preview.is_none() || self.stopped.is_some() {
             return self.finish();
@@ -1149,7 +1103,6 @@ impl Machine {
         }
     }
 
-    /// Ends the import with a table that may or may not have been made, and says so in the report.
     fn stop_unsure(&mut self, id: String, message: String) -> Step {
         self.maybe_table = Some(id.clone());
         self.stop(format!(
@@ -1327,7 +1280,6 @@ impl Machine {
         }
     }
 
-    /// The ids the file names that the read did not show, for items matched on a key: an item outside the import's source is only found by its id.
     fn unseen_ids(&self, existing: &Existing) -> Vec<String> {
         if !matches!(self.import.target, Target::Items { .. })
             || matches!(self.import.key, Some(Key::Id { .. }) | None)
@@ -1894,7 +1846,6 @@ impl Machine {
         self.next_link()
     }
 
-    /// Nothing more is sent: the items changed are read once more for the versions they now hold.
     fn drained(&mut self) -> Step {
         if matches!(self.import.target, Target::Items { .. }) {
             let ids: Vec<String> = self
@@ -1985,7 +1936,6 @@ impl Machine {
         }
     }
 
-    /// A batch was refused because a row changed: the table is read once, every row it would patch is checked, and the rest go again in one batch.
     fn begin_recheck(&mut self, batch: Batch) -> Step {
         if batch.settles >= MAX_SETTLES {
             for index in &batch.indices {
@@ -2166,7 +2116,6 @@ impl Machine {
         Step::Done(Box::new(self.report()))
     }
 
-    /// Ends the import early. The items it changed are still read for the versions they hold.
     fn stop(&mut self, message: String) -> Step {
         self.halt(message);
         self.drained()
@@ -2177,12 +2126,10 @@ impl Machine {
         self.queue.clear();
     }
 
-    /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.
     pub(crate) fn report(&self) -> Report {
         self.report_with(self.preview.clone())
     }
 
-    /// As `report`, without the preview, for a driver that saves it at every step and holds the preview elsewhere.
     pub fn progress(&self) -> Report {
         self.report_with(None)
     }
