@@ -77,7 +77,6 @@ impl Sink {
             .map_err(|error| CliError::Invalid(format!("cannot write the export: {error}")))
     }
 
-    /// Empties the file, so a fetch from the start leaves nothing of an earlier one.
     fn reset(&mut self) -> Result<(), CliError> {
         let file = self.file();
         file.set_len(0)
@@ -103,7 +102,7 @@ impl Sink {
     }
 }
 
-/// One fetch from the start: answers the content type of a whole file, or `None` once a Ctrl-C stopped it, at once even while the server is silent. A file that stops early is a dropped connection, which another fetch may mend; one that is too long is not.
+// A file that ends short is a network error, which `download` fetches again; one too long is not.
 fn fetch(
     remote: &Remote,
     id: &str,

@@ -118,7 +118,6 @@ pub fn run(command: TransfersCommand, remote: &Remote, out: &Printer) -> Result<
     out.value(&remote.json(&request)?)
 }
 
-/// Fetches an export's file whole or not at all. The transfer is read first, for the `size_bytes` the file must come to.
 fn file(
     id: &str,
     output: Option<&std::path::Path>,

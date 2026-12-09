@@ -3464,7 +3464,7 @@ If the path `--output` names cannot be written, then the CLI MUST exit with an e
 
 ### `cli/transfer-file-whole`
 
-When the CLI fetches the file of an export, the CLI MUST write the file only once it holds exactly the export's `size_bytes`, fetching it again from the start while the connection drops, the server answers a status that may pass, or the file ends short, until the retry budget ends.
+When the CLI fetches the file of an export, the CLI MUST write the file only once it holds exactly the export's `size_bytes`, fetching it again from the start while the connection drops, the server answers `408`, `429`, `502`, `503` or `504`, or the file ends short, until the retry budget ends.
 
 **Reason:** a file that is cut short and kept would pass for the whole export.
 

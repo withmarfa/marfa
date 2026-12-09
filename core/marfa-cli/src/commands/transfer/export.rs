@@ -183,7 +183,7 @@ fn stopped() -> Result<Option<Value>, CliError> {
     Ok(None)
 }
 
-/// Runs the export on the server and answers its report once the file is where it was asked for, or `None` after a Ctrl-C. Where the file goes is opened first, so a path that cannot be written is refused before anything is sent.
+/// Runs the export on the server and answers its report once the file is where it was asked for, or `None` after a Ctrl-C.
 fn exported(
     remote: &Remote,
     export: Map<String, Value>,

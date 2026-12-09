@@ -376,7 +376,7 @@ pub fn file_not_written(id: &str) {
     );
 }
 
-/// Cancels a transfer the command leaves, and names it when the cancel fails. A preview left open holds an open slot, of 4 per instance and 2 per holder, until it expires after 30 minutes.
+/// Cancels a transfer the command leaves, and names it when the cancel fails.
 pub fn cancel_or_name(remote: &Remote, id: &str, kind: &str) -> Result<(), CliError> {
     cancel(remote, id).inspect_err(|_| goes_on(kind, id))
 }
