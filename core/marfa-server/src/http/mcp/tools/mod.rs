@@ -181,7 +181,6 @@ fn works_on_items(name: &str) -> bool {
             | bulk::NAME
             | moving::NAME
             | transfers::IMPORT_NAME
-            | transfers::TRANSFER_NAME
             | transfers::EXPORT_NAME
     )
 }
@@ -194,6 +193,7 @@ fn offered(caller: &Caller, home: Home, name: &str) -> bool {
         return false;
     }
     match name {
+        transfers::TRANSFER_NAME => caller.reaches_a_type() || caller.may_do(AdminTask::Maintain),
         overview::NAME | find::NAME | get::NAME | rows::READ_NAME => true,
         create::NAME
         | update::NAME
@@ -202,7 +202,7 @@ fn offered(caller: &Caller, home: Home, name: &str) -> bool {
         | bulk::NAME
         | moving::NAME
         | transfers::IMPORT_NAME => caller.writes_a_type(),
-        transfers::TRANSFER_NAME | transfers::EXPORT_NAME => caller.reaches_a_type(),
+        transfers::EXPORT_NAME => caller.reaches_a_type(),
         types::NAME => caller.may_save_types(),
         views::NAME => caller.writes_views(),
         docs::NAME | sources::LIST_NAME | sources::NAME_NAME => true,

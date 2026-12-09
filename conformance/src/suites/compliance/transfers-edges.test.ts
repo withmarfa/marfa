@@ -579,6 +579,48 @@ describe("the door of a transfer", () => {
     expect(nowhere.status).toBe(400);
   });
 
+  it("answers 400 to a start that sends content with an encoding, and starts a transfer when the encoding is left out", async () => {
+    const before = (await client.listTransfers()).data.data.length;
+    const both = await client.createTransfer({
+      ...items(name("encoded")),
+      content: BOOKS,
+      format: "csv",
+      encoding: "windows-1252",
+    });
+    expect(both.status).toBe(400);
+    expect(both.error).toMatchObject({ error: { code: "validation_error" } });
+    expect(both.error?.error.message).toContain("content");
+    expect(both.error?.error.message).toContain("encoding");
+    const open = await client.listTransfers();
+    expect(open.data.data).toHaveLength(before);
+    // The witness: the same start with no encoding starts a transfer.
+    const made = await start(client, {
+      ...items(name("unencoded")),
+      content: BOOKS,
+      format: "csv",
+    });
+    await client.cancelTransfer(made.id);
+  });
+
+  it("answers 400 to an import whose format Marfa does not read, and starts a transfer when it names one", async () => {
+    const before = (await client.listTransfers()).data.data.length;
+    const pdf = await client.createTransfer({
+      ...items(name("pdf")),
+      content: BOOKS,
+      format: "pdf",
+    });
+    expect(pdf.status).toBe(400);
+    expect(pdf.error).toMatchObject({ error: { code: "validation_error" } });
+    const open = await client.listTransfers();
+    expect(open.data.data).toHaveLength(before);
+    const made = await start(client, {
+      ...items(name("csv")),
+      content: BOOKS,
+      format: "csv",
+    });
+    await client.cancelTransfer(made.id);
+  });
+
   it("reads inline content with no file stored and holds none", async ({
     signal,
   }) => {
