@@ -1553,7 +1553,7 @@ pub(crate) fn copy_edges(
     Ok(())
 }
 
-/// The place in a folder that `POST /items` asks for a conflicted copy: `versions/copy-asked-placement`.
+// versions/copy-asked-placement
 #[derive(Debug)]
 pub struct AskedPlacement {
     pub folder: String,
@@ -1561,8 +1561,7 @@ pub struct AskedPlacement {
     pub displacing: Vec<(String, i64)>,
 }
 
-/// Moves the placements `asked` lists at its path and answers the path the copy takes:
-/// `versions/copy-asked-placement-displaced` and `-live-kept`.
+// versions/copy-asked-placement-displaced and -live-kept: answers the path the copy takes.
 pub(crate) fn make_room(writing: &Writing<'_, '_, '_>, asked: &AskedPlacement) -> Result<String> {
     let writing = &Writing::of(writing.unit, writing.catalog, None);
     let mut placed = Vec::new();
@@ -1605,7 +1604,7 @@ pub(crate) fn make_room(writing: &Writing<'_, '_, '_>, asked: &AskedPlacement) -
     Ok(asked.path.clone())
 }
 
-/// `versions/copy-asked-placement-refused`: refused as `POST /edges` refuses it, so the whole copy is.
+// versions/copy-asked-placement-refused: a refusal here refuses the whole copy.
 pub(crate) fn place_copy(
     writing: &Writing<'_, '_, '_>,
     copy: &Item,
@@ -1627,7 +1626,7 @@ pub(crate) fn place_copy(
     Ok(())
 }
 
-/// The answer's `displaced` member: `versions/copy-asked-placement-answered`.
+// versions/copy-asked-placement-answered
 pub(crate) fn displaced(writing: &Writing<'_, '_, '_>, asked: &AskedPlacement) -> Result<String> {
     let mut shown = Vec::new();
     for (id, _) in &asked.displacing {
