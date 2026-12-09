@@ -44,7 +44,6 @@ pub struct Tally {
     pub retained_bytes: i64,
 }
 
-/// What a receipt must free from the handled deliveries of its source to fit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Need {
     pub count: i64,
@@ -283,7 +282,6 @@ pub fn tally(tx: &Transaction<'_>, source: &str) -> Result<Tally> {
 const OLDEST_HANDLED: &str = "SELECT seq, charge FROM inbound_deliveries \
      WHERE source = ?1 AND handled_at IS NOT NULL ORDER BY handled_at, seq";
 
-/// The fewest oldest rows whose count and charge together cover `need`.
 fn covering(
     rows: impl Iterator<Item = rusqlite::Result<(i64, i64)>>,
     need: Need,
@@ -302,7 +300,6 @@ fn covering(
     Ok(seqs)
 }
 
-/// Removes the oldest handled deliveries of the source, by handling time, until `need` is met.
 pub fn evict_handled(tx: &Transaction<'_>, source: &str, need: Need) -> Result<()> {
     if need == Need::default() {
         return Ok(());

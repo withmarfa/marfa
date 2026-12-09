@@ -142,7 +142,6 @@ fn excess(held: i64, more: i64, limit: u64) -> i64 {
         .max(0)
 }
 
-/// Refuses a receipt that would not fit with every handled delivery removed, and says what it must remove to fit.
 fn room_for(tally: &store::Tally, size: i64, charge: i64, live: &Snapshot) -> Result<store::Need> {
     if over(tally.pending_bytes, size, live.get(INBOUND_BACKLOG_BYTES)) {
         return Err(unavailable("The connector's backlog of bytes is full."));
