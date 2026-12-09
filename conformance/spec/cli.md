@@ -3568,7 +3568,7 @@ Where `--json` is given, when a caller runs `marfa transfers start`, `show`, `li
 
 ### `cli/transfers-table-answer`
 
-Where `--json` is not given, when a caller runs `marfa transfers start`, `show`, `confirm` or `cancel`, the CLI MUST print the transfer as a table of keys and values, one line for each key, with a key inside another written as the outer key and the inner one joined by a dot.
+Where `--json` is not given, when a caller runs `marfa transfers start`, `show`, `confirm` or `cancel`, the CLI MUST print the transfer as a table of keys and values, one line for each key, with a key inside another written as the outer key and the inner one joined by a dot, and an entry of a list of objects written with its place in square brackets after the list's key.
 
 **Tests:** `cli/transfers.test.ts › prints a transfer as a table of keys and values, and as the API answered it under --json`.
 
