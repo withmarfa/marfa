@@ -1337,6 +1337,7 @@ interface Holding {
   server: FreshServer;
   owner: () => MarfaClient;
   connector: RegisteredConnector;
+  issue: string;
   reader: () => MarfaClient;
   deliver: (
     body: string,
@@ -1393,6 +1394,7 @@ async function holding(name: string, signal: AbortSignal): Promise<Holding> {
     server,
     owner,
     connector,
+    issue,
     reader: () =>
       new MarfaClient({ baseUrl: server.apiUrl, apiKey: connector.key }),
     deliver: (body, signature, event = "issues", repeat) =>
@@ -1445,7 +1447,7 @@ async function heldLines(
 
 describe("a signing secret that does not read", () => {
   it(
-    "holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest",
+    "holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest",
     async () => {
       const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
       const at = await holding("inbound-secret-held", signal);
@@ -1468,23 +1470,18 @@ describe("a signing secret that does not read", () => {
         await at.loseKey();
         const later = "a-secret-set-again";
         const good = expectStored(
-          await at.deliver(
-            "held-good",
-            sign("held-good", later),
-            "issues",
-            "r1",
-          ),
+          await at.deliver("held-good", sign("held-good", later), "push", "r1"),
         );
         const again = expectStored(
           await at.deliver(
             "held-again",
             sign("held-again", later),
-            "issues",
+            "push",
             "r1",
           ),
         );
         const forged = expectStored(
-          await at.deliver("held-forged", "sha256=00", "issues", "f1"),
+          await at.deliver("held-forged", "sha256=00", "push", "f1"),
         );
         const reader = at.reader();
         expect(await defaultList(reader, connector.id)).toEqual([before]);
@@ -1613,7 +1610,9 @@ describe("a signing secret that does not read", () => {
       const { server, connector } = at;
       try {
         await at.loseKey();
-        const held = expectStored(await at.deliver("held-wrong", "sha256=00"));
+        const held = expectStored(
+          await at.deliver("held-wrong", "sha256=00", "push"),
+        );
         const reader = at.reader();
         // The witness: the delivery is held, not offered, before the secret is cleared.
         expect(await pending(reader, connector.id)).toEqual([]);
@@ -1645,7 +1644,163 @@ describe("a signing secret that does not read", () => {
     },
     4 * FRESH_SERVER_TIMEOUT_MS,
   );
+
+  it(
+    "declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on",
+    async () => {
+      const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
+      const at = await holding("inbound-secret-declined", signal);
+      const { server, connector } = at;
+      try {
+        await at.loseKey();
+        const reader = at.reader();
+        // The witness: in the same state, a delivery no decline covers is held, so the answer below is a decline and not a store that lost its id.
+        const undeclared = expectStored(
+          await at.deliver("held-push", "sha256=00", "push"),
+        );
+        expect(
+          byId(await rows(reader, connector.id), undeclared).signature,
+        ).toBe("held");
+        expectDeclined(
+          await at.deliver("off-issue", sign("off-issue"), "issues"),
+        );
+        expectDeclined(
+          await at.deliver("off-issue-forged", "sha256=00", "issues"),
+        );
+        expect((await rows(reader, connector.id)).map((row) => row.id)).toEqual(
+          [undeclared],
+        );
+
+        await setEnabled(
+          at.owner(),
+          connector.plugin,
+          { issue: true },
+          { issue: at.issue },
+        );
+        const on = expectStored(
+          await at.deliver("on-issue", "sha256=00", "issues"),
+        );
+        const listed = await rows(reader, connector.id);
+        expect(listed.map((row) => row.id)).toEqual([undeclared, on]);
+        expect(byId(listed, on)).toMatchObject({
+          signature: "held",
+          handled_at: null,
+        });
+        expect(await pending(reader, connector.id)).toEqual([]);
+      } finally {
+        await server.stop();
+      }
+    },
+    4 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others",
+    async () => {
+      const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
+      const at = await holding("inbound-secret-damaged", signal);
+      const { server, connector } = at;
+      try {
+        await at.loseKey();
+        const later = "a-secret-set-again";
+        const held = async (body: string) =>
+          expectStored(await at.deliver(body, sign(body, later), "push"));
+        const first = await held("first");
+        const bodiless = await held("bodiless");
+        const unread = await held("unread-headers");
+        const last = await held("last");
+        await server.restart(() => {
+          const db = new DatabaseSync(server.sqlitePath);
+          try {
+            db.prepare(
+              `UPDATE inbound_deliveries SET headers = '{"not":"pairs"}' WHERE id = ?`,
+            ).run(unread);
+            db.prepare(
+              "DELETE FROM inbound_bodies WHERE delivery_seq = (SELECT seq FROM inbound_deliveries WHERE id = ?)",
+            ).run(bodiless);
+          } finally {
+            db.close();
+          }
+        });
+        await quiet(server, ["inbound-delivery-cleanup"], signal);
+        const reader = at.reader();
+        expect(await pending(reader, connector.id)).toEqual([]);
+
+        const set = await at.owner().setConnectorSettings(connector.plugin, {
+          signing_secret: later,
+        });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+        // The release is seen first, so the run read below is the one the setting started.
+        await pollUntil(
+          "the held deliveries that read and verify to be offered",
+          async () =>
+            (await pending(reader, connector.id)).length === 2
+              ? true
+              : undefined,
+          signal,
+        );
+        const finished = await pollUntil(
+          "the clean-up run to finish",
+          async () => {
+            const row = (await jobs(server))["inbound-delivery-cleanup"];
+            return row?.running_since === null && row.last_outcome !== null
+              ? row
+              : undefined;
+          },
+          signal,
+        );
+        expect(finished.last_outcome, finished.last_error ?? "").toBe(
+          "succeeded",
+        );
+        expect(finished.last_result).toEqual({
+          deleted: 0,
+          remaining: false,
+          released: 2,
+          rejected: 2,
+        });
+        expect(await pending(reader, connector.id)).toEqual([first, last]);
+        for (const id of [bodiless, unread]) {
+          expect(heldState(server.sqlitePath, id)).toEqual({
+            signature: "failed",
+            outcome: "rejected",
+            handled: 1,
+          });
+        }
+        const named = (await server.output())
+          .split("\n")
+          .filter((line) => line.startsWith("{"))
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+          .filter((line) => line.level === "warn" && "delivery" in line)
+          .map((line) => line.delivery);
+        expect(named.sort()).toEqual([bodiless, unread].sort());
+      } finally {
+        await server.stop();
+      }
+    },
+    4 * FRESH_SERVER_TIMEOUT_MS,
+  );
 });
+
+function heldState(
+  sqlitePath: string,
+  id: string,
+): { signature: unknown; outcome: unknown; handled: number } {
+  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  try {
+    const row = db
+      .prepare(
+        "SELECT signature, outcome, handled_at IS NOT NULL AS handled FROM inbound_deliveries WHERE id = ?",
+      )
+      .get(id) as {
+      signature: unknown;
+      outcome: unknown;
+      handled: number | bigint;
+    };
+    return { ...row, handled: Number(row.handled) };
+  } finally {
+    db.close();
+  }
+}
 
 function keyRows(sqlitePath: string, id: string): number {
   const db = new DatabaseSync(sqlitePath, { readOnly: true });

@@ -210,7 +210,7 @@ When a verified delivery carries its event header once, that one value is one th
 
 When the server declines a delivery, the server MUST NOT store it.
 
-**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`.
+**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`, `› declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on`.
 
 ### `inbound-webhooks/declined-not-counted`
 
@@ -258,17 +258,25 @@ Where a plugin's connector declares an inbound signature check and the owner has
 
 ### `inbound-webhooks/secret-unreadable-held`
 
-Where a plugin's connector declares an inbound signature check and the secret the owner stored for it does not read, the server MUST store a delivery posted to the connector's endpoint with `signature` `held`, whatever its signature and its event.
+Where a plugin's connector declares an inbound signature check and the secret the owner stored for it does not read, the server MUST store a delivery posted to the connector's endpoint that `inbound-webhooks/held-declined` does not decline with `signature` `held`, whatever its signature.
 
 **Reason:** a secret that does not read is a fault of the instance, not of the sender. A sender does not retry a delivery that was refused, so refusing it would lose it, and offering it to the connector would trust a body nobody checked.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`, `compliance/inbound-receipt.test.ts › declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on`.
+
+### `inbound-webhooks/held-declined`
+
+While a plugin's connector declares an inbound signature check and the secret the owner stored for it does not read, when a delivery carries its event header once, that one value is one the plugin's inbound declaration names for kinds that are all off, and the event is not one the declaration stores while any kind is on, the server MUST answer `202` with no `id`.
+
+**Reason:** a decline depends only on the request's own headers, so it loses nothing a verified delivery would keep. Holding such deliveries would spend the connector's backlog and retained limits, and a full limit refuses deliveries a kind that is on reads.
+
+**Tests:** `compliance/inbound-receipt.test.ts › declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on`.
 
 ### `inbound-webhooks/secret-unreadable-logged`
 
 When the server holds a delivery because the signing secret of its connector does not read, the server MUST write a line at level `error` to its log that names the plugin and the setting.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-not-pending`
 
@@ -276,7 +284,7 @@ While a delivery's `signature` is `held`, the server MUST leave it out of the an
 
 **Reason:** the connector reads the pending deliveries as the ones to act on.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-listed`
 
@@ -284,13 +292,13 @@ While a delivery's `signature` is `held`, the server MUST list it for `GET /conn
 
 **Reason:** a held delivery is unhandled, so it counts toward the backlog and the retained limits and ages by the retention of unhandled deliveries like any other.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-body-refused`
 
 If the connector's own key sends `GET /connectors/{id}/deliveries/{delivery_id}/body` naming a delivery whose `signature` is `held`, then the server MUST answer `409 conflict`.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-mark-refused`
 
@@ -298,7 +306,7 @@ If `POST /connectors/{id}/deliveries/handled` names a delivery whose `signature`
 
 **Reason:** a held delivery is the server's to check, not the connector's to settle.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-attention`
 
@@ -306,13 +314,13 @@ While a plugin's connector declares an inbound signature check and the secret st
 
 **Reason:** the condition is one, so the owner is told once, not once per delivery.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-attention-clears`
 
 When the signing secret of a plugin's connector reads again, the server MUST leave the entry of `inbound-webhooks/held-attention` out of `GET /attention`.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-released`
 
@@ -320,7 +328,7 @@ When a run of `inbound-delivery-cleanup` finds a held delivery whose connector's
 
 **Reason:** the server checks a held delivery as it would have at receipt, and offers it to the connector. It makes no decline decision for it: the connector reads it like any other stored delivery.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-rejected`
 
@@ -328,7 +336,29 @@ When a run of `inbound-delivery-cleanup` finds a held delivery whose connector's
 
 **Reason:** the server would have refused it at receipt, and it stays where it can be seen until the retention of handled deliveries removes it.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+
+### `inbound-webhooks/held-damaged-rejected`
+
+If a run of `inbound-delivery-cleanup` finds a held delivery whose connector's signing secret reads and whose stored headers or body do not read, then the server MUST give the delivery `signature` `failed`, `outcome` `rejected` and a `handled_at`.
+
+**Reason:** the server cannot check a delivery it cannot read, and rejecting it keeps the delivery listed where the owner can see it.
+
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others`.
+
+### `inbound-webhooks/held-damaged-contained`
+
+When a run of `inbound-delivery-cleanup` finds a held delivery whose stored headers or body do not read, the server MUST check the other held deliveries in that run and end the run with the outcome `succeeded`.
+
+**Reason:** one damaged row is contained, so it never keeps the connector from the deliveries that verify.
+
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others`.
+
+### `inbound-webhooks/held-damaged-logged`
+
+When the server rejects a held delivery because its stored headers or body do not read, the server MUST write a line at level `warn` to its log that names the delivery's id.
+
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others`.
 
 ### `inbound-webhooks/held-released-unset`
 
@@ -344,7 +374,7 @@ When the owner changes a setting of a plugin's connector while the instance hold
 
 **Reason:** setting the secret again is what lets the server check the held deliveries, so they reach the connector without waiting for the next scheduled run.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`, `compliance/inbound-receipt.test.ts › offers every held delivery unchecked once the owner clears the signing secret`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`, `compliance/inbound-receipt.test.ts › offers every held delivery unchecked once the owner clears the signing secret`.
 
 ### `inbound-webhooks/signature-not-stored`
 
@@ -894,7 +924,7 @@ A delivery is read from the list, its body from an operation of its own, and mar
 
 When the connector's own key sends `GET /connectors/{id}/deliveries`, the server MUST list the registration's deliveries, each with its `id`, `endpoint_id`, `received_at`, `method`, `query`, `headers`, `size`, `sha256`, `duplicate_of`, `handled_at`, `outcome` and `signature` and without its body.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › stores the body byte for byte, the headers as they arrived and the query as sent`, `› lists oldest first by cursor, narrowed by state and endpoint`, `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-webhooks.test.ts › stores the body byte for byte, the headers as they arrived and the query as sent`, `› lists oldest first by cursor, narrowed by state and endpoint`, `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/deliveries-oldest-first`
 
@@ -906,7 +936,7 @@ When the server lists deliveries, the server MUST list the delivery received ear
 
 When `GET /connectors/{id}/deliveries` names no `state`, the server MUST list only the unhandled deliveries whose `signature` is not `held`.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › lists oldest first by cursor, narrowed by state and endpoint`, `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-webhooks.test.ts › lists oldest first by cursor, narrowed by state and endpoint`, `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/deliveries-state-handled`
 
@@ -1078,7 +1108,7 @@ A sender may send one delivery more than once. An endpoint made with a `duplicat
 
 When a delivery carries a value in its endpoint's duplicate header that an earlier delivery the endpoint still retains carried, the server MUST give its `duplicate_of` as the `id` and `outcome` of the earliest retained delivery on the same endpoint that carried the value and whose `signature` is `null`.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › marks a repeat of the duplicate header with the first delivery and how it was handled`, `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-webhooks.test.ts › marks a repeat of the duplicate header with the first delivery and how it was handled`, `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/held-not-original`
 
@@ -1086,7 +1116,7 @@ The server MUST NOT give a delivery whose `signature` is `held` or `failed` as t
 
 **Reason:** nobody has checked a held delivery, and a failed one did not verify, so either could be a forgery that carries a real delivery's value to make it look like a repeat.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/duplicate-outcome`
 
@@ -1200,7 +1230,7 @@ Where the retention of handled deliveries or of unhandled ones is 0, when the `i
 
 When a run of `inbound-delivery-cleanup` finishes, the server MUST answer the run's `result` with `deleted`, the number of deliveries it removed, `remaining`, whether deliveries past their retention are left, `released`, the number of held deliveries it offered to their connector, and `rejected`, the number of held deliveries it marked rejected.
 
-**Tests:** `compliance/inbound-retention.test.ts › removes handled deliveries seven days after they were handled and pending ones thirty days after they arrived, and keeps the rest`, `› removes at most 500 deliveries in a pass, the oldest first, and says that work remains`, `compliance/inbound-receipt.test.ts › holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
+**Tests:** `compliance/inbound-retention.test.ts › removes handled deliveries seven days after they were handled and pending ones thirty days after they arrived, and keeps the rest`, `› removes at most 500 deliveries in a pass, the oldest first, and says that work remains`, `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`.
 
 ### `inbound-webhooks/cleanup-batch`
 
