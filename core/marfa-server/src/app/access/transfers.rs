@@ -1,9 +1,10 @@
+use marfa_rules::schema::OWN_TABLE_TYPE;
 use rusqlite::Transaction;
 
 use super::{Caller, Permission, standing_holder, unauthorized};
-use crate::app::oauth;
 use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::Result;
+use crate::app::{items, oauth};
 
 /// Whoever started a transfer, found again at every request the transfer sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +71,48 @@ impl Caller {
             _ => None,
         }
     }
+
+    /// The holder of a transfer this caller holds, as it stands now and within the narrowest scopes either has. None once it has ended.
+    pub fn transfer_reader(
+        &self,
+        tx: &Transaction<'_>,
+        holder: &Holder,
+        at: &str,
+    ) -> Result<Option<Caller>> {
+        let judged = match (holder, self.narrows_transfer(holder)) {
+            (Holder::Chain { id, .. }, Some(scopes)) => Holder::Chain {
+                id: id.clone(),
+                scopes,
+            },
+            (holder, _) => holder.clone(),
+        };
+        standing_transfer_holder(tx, &judged, at)
+    }
+
+    /// Whether this caller may read every record a transfer's preview, report or file shows.
+    pub fn may_read_shown(&self, tx: &Transaction<'_>, shown: &[Shown]) -> Result<bool> {
+        for held in shown {
+            let readable = match held {
+                Shown::Type(type_id) => self.may_read_type(type_id),
+                Shown::Item(id) => items::type_and_source_of(tx, id)?
+                    .is_some_and(|(type_id, source)| self.may_read_item(&type_id, &source)),
+                Shown::OwnTable => self.may_read_item(OWN_TABLE_TYPE, self.own_source()),
+            };
+            if !readable {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// What a transfer's preview, report or file holds records of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Type(String),
+    Item(String),
+    /// A table made for the file, under the holder's own source.
+    OwnTable,
 }
 
 /// None once the credential has ended: a key revoked or expired, a chain that can present no

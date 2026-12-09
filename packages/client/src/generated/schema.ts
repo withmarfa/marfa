@@ -12149,12 +12149,15 @@ export interface components {
              */
             expires_at?: string;
             progress: components["schemas"]["TransferProgress"] & unknown;
+            /** @description What the import would write. Present once Marfa has read the file, unless `withheld` is `true`. An export has none. */
             preview?: components["schemas"]["TransferPreview"] & unknown;
-            /** @description What the transfer did. Present once the transfer has ended after it began. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
+            /** @description What the transfer did. Present once the transfer has ended after it began, unless `withheld` is `true`. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
             report?: components["schemas"]["TransferReport"] | components["schemas"]["TransferExportReport"];
+            /** @description `true` if Marfa leaves out the preview and the report because the credential that holds the transfer may no longer read what they show. Absent otherwise. */
+            withheld?: boolean;
             error?: components["schemas"]["TransferError"] & unknown;
         };
-        /** @description A transfer summary names an open transfer and where it is, without its preview, report or file. */
+        /** @description A transfer summary names a transfer and where it is, without its preview, report or file. */
         TransferSummary: {
             /**
              * @description Unique identifier for the transfer.
@@ -12184,6 +12187,46 @@ export interface components {
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
+        };
+        /** @description A transfer status names a transfer, where it is and how far it got, without its target, preview, report, error message or file. */
+        TransferStatus: {
+            /**
+             * @description Unique identifier for the transfer.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            id: string;
+            /**
+             * @description `import` if the transfer reads a file and writes records, `export` if it reads records and writes a file.
+             * @enum {string}
+             */
+            kind: "import" | "export";
+            phase: components["schemas"]["TransferPhase"] & unknown;
+            /**
+             * @description `key` if an API key started the transfer, `app` if an app's access token did.
+             * @enum {string}
+             */
+            holder: "key" | "app";
+            /** @description `true` if you started the transfer, or for an app, a token you were refreshed from or refreshed to did. Only `instance.maintain` lists transfers that are not yours. */
+            yours: boolean;
+            /**
+             * @description When the transfer was created, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            created_at: string;
+            /**
+             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            updated_at: string;
+            progress: components["schemas"]["TransferProgress"] & unknown;
+            /** @description Why the transfer failed, as a code only. Present only when `phase` is `failed`. */
+            error?: {
+                /**
+                 * @description A machine-readable code for why the transfer failed, such as `file_too_large`, `credential_revoked` or `server_stopped`.
+                 * @example credential_revoked
+                 */
+                code: string;
+            };
         };
         /** @description The open transfers you can see. Always one page. */
         TransferSummaryPage: {
@@ -18833,7 +18876,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it. */
+            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended, while the credential that holds it may still read what they show. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -19411,7 +19454,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands, and the report says what was not attempted. */
+            /** @description Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands. A credential with `instance.maintain` that did not start the transfer gets only its status. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -19522,7 +19565,7 @@ export interface operations {
                      *       }
                      *     }
                      */
-                    "application/json": components["schemas"]["Transfer"];
+                    "application/json": components["schemas"]["Transfer"] | components["schemas"]["TransferStatus"];
                 };
             };
             /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */

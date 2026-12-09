@@ -193,6 +193,23 @@ pub struct Summary {
     pub touched_at: String,
 }
 
+impl Summary {
+    pub fn of(held: &Transfer) -> Summary {
+        Summary {
+            id: held.id.clone(),
+            kind: match held.job {
+                Job::Import(_) => "import",
+                Job::Export(_) => "export",
+            }
+            .to_string(),
+            phase: held.phase.clone(),
+            holder: held.holder.clone(),
+            created_at: held.created_at.clone(),
+            touched_at: held.touched_at.clone(),
+        }
+    }
+}
+
 pub fn open_summaries(tx: &Transaction<'_>) -> Result<Vec<Summary>> {
     let mut statement = tx.prepare_cached(&format!(
         "SELECT id, json_extract(request, '$.kind'), phase, holder_kind, holder_id, \

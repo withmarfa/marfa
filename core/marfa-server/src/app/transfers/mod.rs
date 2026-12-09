@@ -19,7 +19,7 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use super::App;
-use super::access::{Caller, Holder, standing_transfer_holder};
+use super::access::{Caller, Holder, Shown};
 use super::clock::Stamp;
 use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
@@ -328,7 +328,7 @@ fn place_json(place: &Place) -> Value {
     }
 }
 
-fn answer(transfer: &store::Transfer) -> Value {
+fn progress(transfer: &store::Transfer) -> Value {
     let report = transfer.report.as_ref();
     let counts = |field: &str| report.map_or(0, |held| number(held, &format!("/{field}")));
     let listed = |field: &str| {
@@ -345,6 +345,31 @@ fn answer(transfer: &store::Transfer) -> Value {
         (None, Some(preview)) => number(preview, "/counts/refused"),
         _ => 0,
     };
+    json!({
+        "records": transfer.records,
+        "sent": transfer.sent,
+        "created": counts("created"),
+        "updated": counts("updated"),
+        "unchanged": counts("unchanged"),
+        "refused": refused,
+        "failed": listed("failed"),
+    })
+}
+
+/// What a maintainer that did not start a transfer sees of it: its summary, progress and error code.
+fn status(caller: &Caller, held: &store::Transfer) -> Value {
+    let mut out = summary(caller, &store::Summary::of(held));
+    if let Value::Object(fields) = &mut out {
+        fields.insert("progress".into(), progress(held));
+        if let Some(code) = held.error.as_ref().and_then(|error| error.get("code")) {
+            fields.insert("error".into(), json!({ "code": code }));
+        }
+    }
+    out
+}
+
+/// A transfer's whole answer, or with its preview and report left out when they are `withheld`.
+fn answer(transfer: &store::Transfer, withheld: bool) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(transfer.id));
     out.insert("phase".into(), json!(transfer.phase));
@@ -370,30 +395,98 @@ fn answer(transfer: &store::Transfer) -> Value {
     {
         out.insert("expires_at".into(), json!(at.text()));
     }
-    out.insert(
-        "progress".into(),
-        json!({
-            "records": transfer.records,
-            "sent": transfer.sent,
-            "created": counts("created"),
-            "updated": counts("updated"),
-            "unchanged": counts("unchanged"),
-            "refused": refused,
-            "failed": listed("failed"),
-        }),
-    );
-    if let Some(preview) = &transfer.preview {
-        out.insert("preview".into(), preview.clone());
-    }
-    if !transfer.is_open()
-        && let Some(report) = &transfer.report
-    {
-        out.insert("report".into(), report.clone());
+    out.insert("progress".into(), progress(transfer));
+    if withheld {
+        out.insert("withheld".into(), json!(true));
+    } else {
+        if let Some(preview) = &transfer.preview {
+            out.insert("preview".into(), preview.clone());
+        }
+        if !transfer.is_open()
+            && let Some(report) = &transfer.report
+        {
+            out.insert("report".into(), report.clone());
+        }
     }
     if let Some(error) = &transfer.error {
         out.insert("error".into(), error.clone());
     }
     Value::Object(out)
+}
+
+fn summary(caller: &Caller, held: &store::Summary) -> Value {
+    json!({
+        "id": held.id,
+        "kind": held.kind,
+        "phase": held.phase,
+        "holder": match held.holder {
+            Holder::Key(_) => "key",
+            Holder::Chain { .. } => "app",
+        },
+        "yours": caller.may_use_transfer(&held.holder, false),
+        "created_at": held.created_at,
+        "updated_at": held.touched_at,
+    })
+}
+
+/// What a transfer's preview, report or file holds records of.
+fn shown_by(held: &store::Transfer) -> Vec<Shown> {
+    let reported = |field: &str| {
+        held.report
+            .as_ref()
+            .and_then(|report| report.get(field))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    match &held.job {
+        Job::Import(ask) => match &ask.target {
+            Place::Items { type_id, .. } => vec![Shown::Type(type_id.clone())],
+            Place::Rows { item, .. } => vec![Shown::Item(item.clone())],
+            Place::NewTable { .. } => std::iter::once(Shown::OwnTable)
+                .chain(reported("table").map(Shown::Item))
+                .collect(),
+        },
+        Job::Export(pull) => match &pull.selection {
+            Selection::Rows { item, .. } => vec![Shown::Item(item.clone())],
+            Selection::Items { type_id, .. } | Selection::View { type_id, .. } => {
+                let mut types: Vec<Shown> = type_id
+                    .iter()
+                    .cloned()
+                    .chain(reported("type"))
+                    .map(Shown::Type)
+                    .collect();
+                types.dedup();
+                types
+            }
+        },
+    }
+}
+
+/// Whether the transfer's holder, as it stands now with `caller`, may still read what the transfer shows.
+fn readable(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    held: &store::Transfer,
+    at: &str,
+) -> Result<bool> {
+    match caller.transfer_reader(tx, &held.holder, at)? {
+        Some(reader) => reader.may_read_shown(tx, &shown_by(held)),
+        None => Ok(false),
+    }
+}
+
+/// The transfer as `caller` sees it now: its status to a maintainer that does not hold it, and to its holder without its records once it may no longer read them.
+fn seen(
+    tx: &rusqlite::Transaction<'_>,
+    caller: &Caller,
+    held: &store::Transfer,
+    at: &str,
+) -> Result<Value> {
+    if !caller.may_use_transfer(&held.holder, false) {
+        return Ok(status(caller, held));
+    }
+    let withheld = !readable(tx, caller, held, at)?;
+    Ok(answer(held, withheld))
 }
 
 fn limit_reached() -> Refusal {
@@ -515,7 +608,7 @@ pub async fn queue(
                 Some(json!({ "transfer_id": id, "confirm": job.confirm() })),
             )?;
             let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            let body = answer(&made).to_string();
+            let body = seen(tx, &unit.caller, &made, &unit.at)?.to_string();
             if let Some(claim) = &claim {
                 idempotency::complete(unit, claim, 202, body.as_bytes())?;
             }
@@ -584,44 +677,32 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
             let data: Vec<Value> = store::open_summaries(tx)?
                 .into_iter()
                 .filter(|held| caller.may_use_transfer(&held.holder, true))
-                .map(|held| {
-                    json!({
-                        "id": held.id,
-                        "kind": held.kind,
-                        "phase": held.phase,
-                        "holder": match held.holder {
-                            Holder::Key(_) => "key",
-                            Holder::Chain { .. } => "app",
-                        },
-                        "yours": caller.may_use_transfer(&held.holder, false),
-                        "created_at": held.created_at,
-                        "updated_at": held.touched_at,
-                    })
-                })
+                .map(|held| summary(&caller, &held))
                 .collect();
             Ok(json!({ "data": data }))
         })
         .await
 }
 
-/// Reads a transfer the caller started, or is told it is none.
+/// Reads a transfer the caller started, or one it may cancel when `may_end_any`, as the caller sees it now.
 async fn find(
     app: &App,
     caller: &Caller,
     id: String,
     may_end_any: bool,
-) -> Result<(store::Transfer, Option<ScopeSet>)> {
+) -> Result<(store::Transfer, Value)> {
     let caller = caller.clone();
     let clock = app.clock.clone();
     app.db
         .read(move |tx| {
-            let caller = caller.current(tx, &clock.stamp())?;
+            let at = clock.stamp();
+            let caller = caller.current(tx, &at)?;
             let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             if !caller.may_use_transfer(&held.holder, may_end_any) {
                 return Err(not_found());
             }
-            let narrows = caller.narrows_transfer(&held.holder);
-            Ok((held, narrows))
+            let shown = seen(tx, &caller, &held, &at)?;
+            Ok((held, shown))
         })
         .await
 }
@@ -677,25 +758,15 @@ fn judge_file(
         return Err(not_found());
     }
     let narrows = caller.narrows_transfer(&held.holder);
-    let judged = match (&held.holder, &narrows) {
-        (Holder::Chain { id, .. }, Some(scopes)) => Holder::Chain {
-            id: id.clone(),
-            scopes: scopes.clone(),
-        },
-        (holder, _) => holder.clone(),
-    };
-    let answer = match standing_transfer_holder(tx, &judged, at)? {
-        Some(reader) => exported(tx, &reader, &held),
-        None => Err(file_not_found()),
+    let answer = if readable(tx, &caller, &held, at)? {
+        exported(tx, &held)
+    } else {
+        Err(file_not_found())
     };
     Ok((answer, narrows))
 }
 
-fn exported(
-    tx: &rusqlite::Transaction<'_>,
-    reader: &Caller,
-    held: &store::Transfer,
-) -> Result<Exported> {
+fn exported(tx: &rusqlite::Transaction<'_>, held: &store::Transfer) -> Result<Exported> {
     let Job::Export(pull) = &held.job else {
         return Err(file_not_found());
     };
@@ -710,19 +781,6 @@ fn exported(
         .ok_or_else(file_not_found)?
         .to_string();
     let mime = export::mime_for(&pull.format).ok_or_else(file_not_found)?;
-    let readable = match &pull.selection {
-        Selection::Rows { item, .. } => super::items::type_and_source_of(tx, item)?
-            .is_some_and(|(type_id, source)| reader.may_read_item(&type_id, &source)),
-        _ => held
-            .report
-            .as_ref()
-            .and_then(|report| report.get("type"))
-            .and_then(Value::as_str)
-            .is_some_and(|type_id| reader.may_read_type(type_id)),
-    };
-    if !readable {
-        return Err(file_not_found());
-    }
     let found = match &held.blob_hash {
         Some(hash) => Some(App::found_in(tx, None, &super::blobs::Hash::parse(hash)?)?),
         None => None,
@@ -750,7 +808,7 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
     // A chain token's read narrows the transfer, so the check and the save commit together.
     if caller.chain_id().is_some() {
         let (caller, clock) = (caller.clone(), app.clock.clone());
-        let held = app
+        return app
             .db
             .write(Write::own(), move |tx| {
                 let at = clock.stamp();
@@ -763,19 +821,18 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
                 if held.phase == store::PREVIEWED {
                     store::touch(tx, &id, &at)?;
                 }
-                Ok(held)
+                seen(tx, &caller, &held, &at)
             })
-            .await?;
-        return Ok(answer(&held));
+            .await;
     }
-    let (held, _) = find(app, caller, id.clone(), false).await?;
+    let (held, shown) = find(app, caller, id.clone(), false).await?;
     if held.phase == store::PREVIEWED {
         let at = app.clock.stamp();
         app.db
             .write(Write::own(), move |tx| store::touch(tx, &id, &at))
             .await?;
     }
-    Ok(answer(&held))
+    Ok(shown)
 }
 
 pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
@@ -792,11 +849,12 @@ pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
                 return Err(not_previewed(&held.phase));
             }
             unit.audit("transfer", &id, Some(json!({ "transfer_id": id })))?;
-            store::by_id(tx, &id)?.ok_or_else(not_found)
+            let confirmed = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            seen(tx, &unit.caller, &confirmed, &unit.at)
         })
         .await?;
     app.transfers.wake();
-    Ok(answer(&confirmed))
+    Ok(confirmed)
 }
 
 pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
@@ -835,10 +893,12 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
                 }
                 _ => {}
             }
-            store::by_id(tx, &asked)?.ok_or_else(not_found)
+            let decided = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
+            let shown = seen(tx, &unit.caller, &decided, &unit.at)?;
+            Ok((decided, shown))
         })
         .await;
-    let decided = match decided {
+    let (decided, shown) = match decided {
         Ok(decided) => decided,
         Err(refusal) => {
             // The held machine was told to stop before the save failed, so it can no longer write.
@@ -850,17 +910,17 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     };
     if !decided.is_open() {
         app.transfers.take_held(&id);
-        return Ok(answer(&decided));
+        return Ok(shown);
     }
     if !matches!(decided.phase.as_str(), store::READING | store::WRITING) {
-        return Ok(answer(&decided));
+        return Ok(shown);
     }
     let until = tokio::time::Instant::now() + CANCEL_WAIT;
     loop {
         tokio::time::sleep(CANCEL_POLL).await;
-        let (now, _) = find(app, caller, id.clone(), true).await?;
+        let (now, shown) = find(app, caller, id.clone(), true).await?;
         if !now.is_open() || tokio::time::Instant::now() >= until {
-            return Ok(answer(&now));
+            return Ok(shown);
         }
     }
 }

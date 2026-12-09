@@ -19467,7 +19467,8 @@
               {
                 "description": "What the import would write. Present once Marfa has read the file. An export has none."
               }
-            ]
+            ],
+            "description": "What the import would write. Present once Marfa has read the file, unless `withheld` is `true`. An export has none."
           },
           "report": {
             "anyOf": [
@@ -19478,7 +19479,11 @@
                 "$ref": "#/components/schemas/TransferExportReport"
               }
             ],
-            "description": "What the transfer did. Present once the transfer has ended after it began. An import's is a `TransferReport` and an export's is a `TransferExportReport`."
+            "description": "What the transfer did. Present once the transfer has ended after it began, unless `withheld` is `true`. An import's is a `TransferReport` and an export's is a `TransferExportReport`."
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "`true` if Marfa leaves out the preview and the report because the credential that holds the transfer may no longer read what they show. Absent otherwise."
           },
           "error": {
             "allOf": [
@@ -19561,7 +19566,94 @@
           "updated_at"
         ],
         "additionalProperties": false,
-        "description": "A transfer summary names an open transfer and where it is, without its preview, report or file."
+        "description": "A transfer summary names a transfer and where it is, without its preview, report or file."
+      },
+      "TransferStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the transfer.",
+            "example": "01a10123-8ec2-756e-a756-a708a7aea702"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "import",
+              "export"
+            ],
+            "description": "`import` if the transfer reads a file and writes records, `export` if it reads records and writes a file."
+          },
+          "phase": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferPhase"
+              },
+              {
+                "description": "Where the transfer is."
+              }
+            ]
+          },
+          "holder": {
+            "type": "string",
+            "enum": [
+              "key",
+              "app"
+            ],
+            "description": "`key` if an API key started the transfer, `app` if an app's access token did."
+          },
+          "yours": {
+            "type": "boolean",
+            "description": "`true` if you started the transfer, or for an app, a token you were refreshed from or refreshed to did. Only `instance.maintain` lists transfers that are not yours."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the transfer was created, in UTC.",
+            "example": "2026-10-03T09:30:00.000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the transfer last changed or was last read while it held a preview, in UTC.",
+            "example": "2026-10-03T09:30:00.000Z"
+          },
+          "progress": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferProgress"
+              },
+              {
+                "description": "How far the transfer has got."
+              }
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "A machine-readable code for why the transfer failed, such as `file_too_large`, `credential_revoked` or `server_stopped`.",
+                "example": "credential_revoked"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false,
+            "description": "Why the transfer failed, as a code only. Present only when `phase` is `failed`."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "phase",
+          "holder",
+          "yours",
+          "created_at",
+          "updated_at",
+          "progress"
+        ],
+        "additionalProperties": false,
+        "description": "A transfer status names a transfer, where it is and how far it got, without its target, preview, report, error message or file."
       },
       "TransferSummaryPage": {
         "type": "object",
@@ -31447,7 +31539,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it.",
+            "description": "Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended, while the credential that holds it may still read what they show. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -32368,11 +32460,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands, and the report says what was not attempted.",
+            "description": "Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands. A credential with `instance.maintain` that did not start the transfer gets only its status.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Transfer"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Transfer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransferStatus"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "01a10123-8ec2-756e-a756-a708a7aea702",
