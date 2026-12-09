@@ -132,7 +132,7 @@ fn webhook_doors(app: Arc<App>) -> Routes {
 
 fn transfer_doors() -> Routes {
     Doors::new()
-        .route("/transfers", post(transfers::start))
+        .route("/transfers", post(transfers::start).get(transfers::open))
         .route("/transfers/{id}", get(transfers::read))
         .route("/transfers/{id}/file", get(transfers::file))
         .route("/transfers/{id}/confirm", post(transfers::confirm))

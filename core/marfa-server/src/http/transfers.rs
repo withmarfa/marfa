@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
 use axum::response::Response;
+use marfa_transfer::read::Format;
 use marfa_transfer::{Answer, Method as Verb, Request as Asked};
 use serde_json::{Map, Value};
 use tower::ServiceExt;
@@ -137,6 +138,20 @@ pub(crate) fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
             ));
         }
     };
+    let encoding = text_of(&sent, "encoding")?;
+    if encoding.is_some() && matches!(file, File::Content { .. }) {
+        return Err(invalid_field(
+            "encoding",
+            "Send encoding only with a blob. The text of content is UTF-8, so content and encoding cannot be sent together.",
+        ));
+    }
+    let format = required(&sent, "format")?;
+    if Format::from_name(&format).is_none() {
+        return Err(invalid_field(
+            "format",
+            "format is csv, tsv, json, jsonl or xlsx.",
+        ));
+    }
     let blanks = text_of(&sent, "blanks")?;
     if blanks
         .as_deref()
@@ -161,9 +176,9 @@ pub(crate) fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     }
     Ok(Ask {
         file,
-        format: required(&sent, "format")?,
+        format,
         sheet: text_of(&sent, "sheet")?,
-        encoding: text_of(&sent, "encoding")?,
+        encoding,
         target,
         map: names(&sent, "map")?,
         skip: list(&sent, "skip")?,
@@ -258,6 +273,14 @@ pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> R
         Ok(Done { status, body })
     })
     .await
+}
+
+pub async fn open(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Reply {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &transfers::list(&app, &caller).await?,
+    ))
 }
 
 pub async fn read(

@@ -1,5 +1,3 @@
-//! Turns a cell into the JSON value a column or field takes, strictly: a value that would change in the conversion is refused, never guessed.
-
 use std::collections::HashMap;
 
 use marfa_rules::number;
@@ -10,20 +8,15 @@ use serde_json::{Number, Value};
 use crate::error::Refusal;
 use crate::sheet::{Cell, DateSystem, Serial};
 
-/// The most a whole number may hold and stay exact, as Marfa serves it back.
+// The most a whole number may hold and stay exact, as Marfa serves it back.
 const EXACT: i128 = 9_007_199_254_740_991;
 
-/// A workbook keeps 15 significant digits of a number, so a whole number from one is trusted only below this.
+// A workbook keeps 15 significant digits of a number, so a whole number from one is trusted only below this.
 const WORKBOOK_DIGITS: f64 = 1e15;
 
-/// How the dates in a file are written. Without a format only `YYYY-MM-DD` and RFC 3339 are read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Formats {
-    /// The layout of dates in text, such as `DD/MM/YYYY`. It names the year as `YYYY`, the month as `MM` or `M`, the day as `DD` or `D`, and may name `HH`, `H`, `mm` and `ss`; any other character stands for itself.
-    pub date_format: Option<String>,
-    /// The layout of one column's dates, by the column's header, over `date_format`.
     pub column_date_formats: std::collections::BTreeMap<String, String>,
-    /// The IANA name of the zone that times written without an offset are in, such as `Europe/London`.
     pub time_zone: Option<String>,
 }
 
@@ -202,22 +195,15 @@ impl Local {
     }
 }
 
-/// How cells become values: the date layout and the zone, read once.
 #[derive(Debug, Clone)]
-pub struct Convert {
-    layout: Option<Layout>,
+pub(crate) struct Convert {
     columns: HashMap<String, Layout>,
     zone: Option<Zone>,
     zone_name: String,
 }
 
 impl Convert {
-    pub fn new(formats: &Formats) -> Result<Convert, Refusal> {
-        let layout = formats
-            .date_format
-            .as_deref()
-            .map(Layout::parse)
-            .transpose()?;
+    pub(crate) fn new(formats: &Formats) -> Result<Convert, Refusal> {
         let columns = formats
             .column_date_formats
             .iter()
@@ -231,28 +217,23 @@ impl Convert {
             None => None,
         };
         Ok(Convert {
-            layout,
             columns,
             zone,
             zone_name: zone_name.to_string(),
         })
     }
 
-    /// The value of a cell that is not blank, for a column or field of this definition. The message says what is wrong and what to do.
-    pub fn value(&self, cell: &Cell, definition: &Value) -> Result<Value, String> {
+    pub(crate) fn value(&self, cell: &Cell, definition: &Value) -> Result<Value, String> {
         self.value_in(cell, definition, None)
     }
 
-    /// As `value`, for a cell under this header of the file, which may have a date layout of its own.
-    pub fn value_in(
+    pub(crate) fn value_in(
         &self,
         cell: &Cell,
         definition: &Value,
         header: Option<&str>,
     ) -> Result<Value, String> {
-        let layout = header
-            .and_then(|header| self.columns.get(header))
-            .or(self.layout.as_ref());
+        let layout = header.and_then(|header| self.columns.get(header));
         let kind = definition
             .get("type")
             .and_then(Value::as_str)
@@ -269,8 +250,8 @@ impl Convert {
         }
     }
 
-    /// The common layouts in which every cell is text that reads as a date, none where the cells are not all text or no common layout fits them all. Padded layouts (`DD/MM/YYYY`) are tried first, and the ones that do not pad (`D/M/YYYY`) only where no padded one fits.
-    pub fn date_layouts(&self, cells: &[&Cell]) -> Vec<&'static str> {
+    // The common layouts in which every cell is text that reads as a date, none where the cells are not all text or no common layout fits them all. Padded layouts (`DD/MM/YYYY`) are tried first, and the ones that do not pad (`D/M/YYYY`) only where no padded one fits.
+    pub(crate) fn date_layouts(&self, cells: &[&Cell]) -> Vec<&'static str> {
         const PADDED: [&str; 6] = [
             "DD/MM/YYYY",
             "MM/DD/YYYY",
@@ -308,8 +289,7 @@ impl Convert {
         }
     }
 
-    /// Whether a column of `kind` holds every cell exactly.
-    pub fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
+    pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
         let definition = serde_json::json!({ "type": kind });
         cells
             .iter()
@@ -355,11 +335,8 @@ impl Convert {
         }
     }
 
-    /// The instant of a cell that is not blank, for an item's own time: read as a `datetime` is, and written as the server answers one, in UTC. A date alone is its midnight in the named zone, and a time with no seconds has none.
-    pub fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
-        let layout = header
-            .and_then(|header| self.columns.get(header))
-            .or(self.layout.as_ref());
+    pub(crate) fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
+        let layout = header.and_then(|header| self.columns.get(header));
         if let (Cell::Text(source), None) = (cell, layout) {
             let source = source.trim();
             if marfa_rules::validation::of_kind("date", &Value::String(source.into())) {
@@ -418,7 +395,6 @@ impl Convert {
         }
     }
 
-    /// The instant a reading of the wall clock names in the zone, refused when a clock change skips or repeats it.
     fn instant(&self, wall: i64, shown: &str) -> Result<Value, String> {
         let zone = self.zone.as_ref().ok_or("The time has no time zone.")?;
         let zone_name = &self.zone_name;
@@ -502,7 +478,6 @@ fn day_text(days: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// The latest serial of a workbook: 31 December 9999.
 const LAST_SERIAL: f64 = 2_958_465.999_99;
 
 fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
@@ -553,8 +528,7 @@ fn not_a(cell: &Cell, wanted: &str) -> String {
     format!("holds {held}, and the column holds {wanted}.")
 }
 
-/// Why a cell cannot be read, whatever the column: an error or an unsaved formula.
-pub fn unusable(cell: &Cell) -> Option<String> {
+pub(crate) fn unusable(cell: &Cell) -> Option<String> {
     match cell {
         Cell::Error(error) => Some(format!("holds {error}. Fix the cell, or clear it.")),
         Cell::UnsavedFormula(formula) => Some(format!(
@@ -578,7 +552,6 @@ pub(crate) fn text(cell: &Cell) -> Result<Value, String> {
     }
 }
 
-/// A whole number held as a float, as every workbook number is, keeps only its first 15 digits.
 fn digits_trusted(value: f64) -> Result<(), String> {
     if value.abs() >= WORKBOOK_DIGITS {
         return Err(format!(
@@ -731,13 +704,21 @@ fn nested(cell: &Cell, wanted: &str, shape: fn(&Value) -> bool) -> Result<Value,
 mod tests {
     use super::*;
 
+    const DATES: &str = "dates";
+
     fn convert(format: Option<&str>, zone: Option<&str>) -> Convert {
         Convert::new(&Formats {
-            date_format: format.map(Into::into),
+            column_date_formats: format
+                .map(|format| (DATES.to_string(), format.to_string()))
+                .into_iter()
+                .collect(),
             time_zone: zone.map(Into::into),
-            ..Formats::default()
         })
         .expect("a valid format")
+    }
+
+    fn in_dates(convert: &Convert, cell: &Cell, definition: &Value) -> Result<Value, String> {
+        convert.value_in(cell, definition, Some(DATES))
     }
 
     fn text(source: &str) -> Cell {
@@ -747,11 +728,19 @@ mod tests {
     #[test]
     fn day_first_dates_need_a_format() {
         let date = serde_json::json!({ "type": "date" });
-        let refused = convert(None, None).value(&text("03/04/2026"), &date);
+        let refused = in_dates(&convert(None, None), &text("03/04/2026"), &date);
         assert!(refused.is_err_and(|why| why.contains("name its date format")));
-        let read = convert(Some("DD/MM/YYYY"), None).value(&text("03/04/2026"), &date);
+        let read = in_dates(
+            &convert(Some("DD/MM/YYYY"), None),
+            &text("03/04/2026"),
+            &date,
+        );
         assert_eq!(read, Ok(Value::String("2026-04-03".into())));
-        let read = convert(Some("MM/DD/YYYY"), None).value(&text("03/04/2026"), &date);
+        let read = in_dates(
+            &convert(Some("MM/DD/YYYY"), None),
+            &text("03/04/2026"),
+            &date,
+        );
         assert_eq!(read, Ok(Value::String("2026-03-04".into())));
     }
 
@@ -781,12 +770,15 @@ mod tests {
     fn local_times_use_the_named_zone() {
         let kind = serde_json::json!({ "type": "datetime" });
         let london = convert(Some("DD/MM/YYYY HH:mm"), Some("Europe/London"));
-        let read = london.value(&text("03/07/2026 09:30"), &kind);
+        let read = in_dates(&london, &text("03/07/2026 09:30"), &kind);
         assert_eq!(read, Ok(Value::String("2026-07-03T08:30:00.000Z".into())));
         assert!(
-            convert(Some("DD/MM/YYYY HH:mm"), None)
-                .value(&text("03/07/2026 09:30"), &kind)
-                .is_err_and(|why| why.contains("time zone"))
+            in_dates(
+                &convert(Some("DD/MM/YYYY HH:mm"), None),
+                &text("03/07/2026 09:30"),
+                &kind
+            )
+            .is_err_and(|why| why.contains("time zone"))
         );
     }
 
@@ -821,7 +813,7 @@ mod tests {
         for format in ["YY-MM-DD", "DD/MM", "YYYY-MM-DD YYYY"] {
             assert!(
                 Convert::new(&Formats {
-                    date_format: Some(format.into()),
+                    column_date_formats: [(DATES.to_string(), format.to_string())].into(),
                     ..Formats::default()
                 })
                 .is_err(),
@@ -893,7 +885,7 @@ mod tests {
         ] {
             let definition = serde_json::json!({ "type": kind });
             for cell in &cells {
-                let _ = convert.value(cell, &definition);
+                let _ = in_dates(&convert, cell, &definition);
             }
         }
     }
@@ -980,12 +972,12 @@ mod tests {
     fn a_local_time_a_clock_change_skips_or_repeats_is_refused() {
         let kind = serde_json::json!({ "type": "datetime" });
         let london = convert(Some("DD/MM/YYYY HH:mm"), Some("Europe/London"));
-        let skipped = london.value(&text("29/03/2026 01:30"), &kind);
+        let skipped = in_dates(&london, &text("29/03/2026 01:30"), &kind);
         assert!(skipped.is_err_and(|why| why.contains("skips") && why.contains("Europe/London")));
-        let repeated = london.value(&text("25/10/2026 01:30"), &kind);
+        let repeated = in_dates(&london, &text("25/10/2026 01:30"), &kind);
         assert!(repeated.is_err_and(|why| why.contains("twice")));
         assert_eq!(
-            london.value(&text("25/10/2026 02:30"), &kind),
+            in_dates(&london, &text("25/10/2026 02:30"), &kind),
             Ok(Value::String("2026-10-25T02:30:00.000Z".into()))
         );
         let iso = convert(None, Some("Europe/London"));

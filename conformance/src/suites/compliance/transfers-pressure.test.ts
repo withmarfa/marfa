@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { Transfer } from "../../client/types.js";
+import type { Transfer, TransferStatus } from "../../client/types.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -188,13 +188,15 @@ describe("a transfer waiting out a long 429", () => {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       expect((await own.getExport(made.data.id)).status).toBe(429);
       const asked = Date.now();
-      const canceled = await maintainer.cancelExport(made.data.id);
+      const canceled = await maintainer.cancelExport<TransferStatus>(
+        made.data.id,
+      );
       expect(canceled.status, JSON.stringify(canceled.error)).toBe(200);
       expect(canceled.data.phase).toBe("canceled");
       expect(Date.now() - asked, "the cancel ended the wait").toBeLessThan(
         10_000,
       );
-      expect(canceled.data.report?.stopped).toContain("Canceled");
+      expect(canceled.data.progress.records, "no page was read").toBeNull();
     } finally {
       await slow.stop();
     }

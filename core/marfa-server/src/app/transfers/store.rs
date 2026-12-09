@@ -16,6 +16,8 @@ pub const FAILED: &str = "failed";
 pub const CANCELED: &str = "canceled";
 pub const EXPIRED: &str = "expired";
 
+const TYPES_READ: &str = "types_read";
+
 const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 
 #[derive(Clone, Debug)]
@@ -34,11 +36,18 @@ pub struct Transfer {
     pub created_at: String,
     pub touched_at: String,
     pub finished_at: Option<String>,
+    pub types_read: Vec<String>,
 }
 
 impl Transfer {
     pub fn is_open(&self) -> bool {
         matches!(self.phase.as_str(), QUEUED | READING | PREVIEWED | WRITING)
+    }
+
+    pub fn record_count(&self) -> usize {
+        self.records
+            .and_then(|records| usize::try_from(records).ok())
+            .unwrap_or(0)
     }
 }
 
@@ -72,11 +81,19 @@ fn holder_of(kind: &str, id: String, scopes: Option<String>) -> rusqlite::Result
 }
 
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
-    let request: String = row.get(1)?;
+    let mut request: Value =
+        serde_json::from_str(&row.get::<_, String>(1)?).map_err(|error| unreadable(1, error))?;
+    let types_read = request
+        .as_object_mut()
+        .and_then(|fields| fields.remove(TYPES_READ))
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| unreadable(1, error))?
+        .unwrap_or_default();
     let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
-        job: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
+        job: serde_json::from_value(request).map_err(|error| unreadable(1, error))?,
         holder,
         phase: row.get(4)?,
         confirmed: row.get(5)?,
@@ -89,6 +106,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         touched_at: row.get(12)?,
         finished_at: row.get(13)?,
         blob_hash: row.get(15)?,
+        types_read,
     })
 }
 
@@ -112,24 +130,26 @@ pub fn insert(
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
     let (kind, holder_id, scopes) = holder_columns(holder);
     tx.execute(
-        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, \
          blob_hash, file_bytes, created_at, touched_at) \
-         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?9, ?9)",
+         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?8)",
         params![
-            id,
-            kind,
-            holder_id,
-            scopes,
-            request,
-            job.confirm(),
-            blob_hash,
-            file_bytes,
-            at
+            id, kind, holder_id, scopes, request, blob_hash, file_bytes, at
         ],
     )?;
     if let Some(hash) = blob_hash {
         crate::app::blobs::references::hold_for_transfer(tx, hash)?;
     }
+    Ok(())
+}
+
+pub fn note_types_read(tx: &Transaction<'_>, id: &str, types: &[String]) -> Result<()> {
+    let types = serde_json::to_string(types)
+        .map_err(|_| Refusal::internal("a transfer's types did not print"))?;
+    tx.execute(
+        &format!("UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2)) WHERE id = ?1"),
+        params![id, types],
+    )?;
     Ok(())
 }
 
@@ -162,7 +182,6 @@ pub fn narrow_holder(tx: &Transaction<'_>, id: &str, scopes: &ScopeSet) -> Resul
     Ok(())
 }
 
-/// Narrows every transfer the chain holds to `scopes`, so a later token never widens one.
 pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> Result<()> {
     let held: Vec<String> = tx
         .prepare("SELECT id FROM transfers WHERE holder_kind = 'chain' AND holder_id = ?1")?
@@ -174,7 +193,6 @@ pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> 
     Ok(())
 }
 
-/// How many transfers hold memory or wait for it: the cap on them is on this.
 pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         &format!("SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN}"),
@@ -183,7 +201,64 @@ pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     )?)
 }
 
-/// The files open transfers hold in memory, which the cap on them is on.
+pub struct Summary {
+    pub id: String,
+    pub kind: String,
+    pub phase: String,
+    pub holder: Holder,
+    pub created_at: String,
+    pub touched_at: String,
+}
+
+impl Summary {
+    pub fn of(held: &Transfer) -> Summary {
+        Summary {
+            id: held.id.clone(),
+            kind: match held.job {
+                Job::Import(_) => "import",
+                Job::Export(_) => "export",
+            }
+            .to_string(),
+            phase: held.phase.clone(),
+            holder: held.holder.clone(),
+            created_at: held.created_at.clone(),
+            touched_at: held.touched_at.clone(),
+        }
+    }
+}
+
+pub fn open_summaries(tx: &Transaction<'_>) -> Result<Vec<Summary>> {
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT id, json_extract(request, '$.kind'), phase, holder_kind, holder_id, \
+         holder_scopes, created_at, touched_at FROM transfers WHERE phase IN {OPEN} \
+         ORDER BY created_at, id"
+    ))?;
+    let found = statement
+        .query_map([], |row| {
+            Ok(Summary {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                phase: row.get(2)?,
+                holder: holder_of(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?,
+                created_at: row.get(6)?,
+                touched_at: row.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(found)
+}
+
+pub fn open_count_held(tx: &Transaction<'_>, holder: &Holder) -> Result<i64> {
+    let (kind, id, _) = holder_columns(holder);
+    Ok(tx.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN} AND holder_kind = ?1 AND holder_id = ?2"
+        ),
+        params![kind, id],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn open_bytes(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         &format!("SELECT COALESCE(SUM(file_bytes), 0) FROM transfers WHERE phase IN {OPEN}"),
@@ -192,7 +267,6 @@ pub fn open_bytes(tx: &Transaction<'_>) -> Result<i64> {
     )?)
 }
 
-/// The oldest transfer waiting for the worker, whether to read its file or to write what was confirmed.
 pub fn next_queued(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -203,7 +277,6 @@ pub fn next_queued(tx: &Transaction<'_>) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Takes a queued transfer: false when it was canceled or ended since.
 pub fn take(tx: &Transaction<'_>, id: &str, phase: &str, at: &str) -> Result<bool> {
     let taken = tx.execute(
         "UPDATE transfers SET phase = ?2, touched_at = ?3 WHERE id = ?1 AND phase = 'queued'",
@@ -212,7 +285,6 @@ pub fn take(tx: &Transaction<'_>, id: &str, phase: &str, at: &str) -> Result<boo
     Ok(taken > 0)
 }
 
-/// Asks for a previewed transfer to be written; false when it is no longer previewed.
 pub fn confirm(tx: &Transaction<'_>, id: &str, at: &str) -> Result<bool> {
     let changed = tx.execute(
         "UPDATE transfers SET phase = 'queued', confirmed = 1, touched_at = ?2 \
@@ -222,15 +294,17 @@ pub fn confirm(tx: &Transaction<'_>, id: &str, at: &str) -> Result<bool> {
     Ok(changed > 0)
 }
 
-pub fn touch(tx: &Transaction<'_>, id: &str, at: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE transfers SET touched_at = ?2 WHERE id = ?1 AND phase = 'previewed'",
-        params![id, at],
-    )?;
-    Ok(())
+pub fn touch(tx: &Transaction<'_>, id: &str, at: &str, not_after: Option<&str>) -> Result<bool> {
+    let touched = tx
+        .prepare_cached(&format!(
+            "UPDATE transfers SET touched_at = ?2 WHERE id = ?1 AND phase = 'previewed' \
+             AND (?3 IS NULL OR touched_at < ?3 OR NOT {})",
+            readable("touched_at")
+        ))?
+        .execute(params![id, at, not_after])?;
+    Ok(touched > 0)
 }
 
-/// The file is read: what it holds, and the preview built of it. False when a cancel was asked while it was read, or the transfer ended.
 pub fn previewed(
     tx: &Transaction<'_>,
     id: &str,
@@ -272,7 +346,6 @@ pub fn end_export(
     Ok(ended > 0)
 }
 
-/// Records a cancel of a transfer that is reading or writing, for its runner to end. False when it is in neither.
 pub fn ask_cancel(tx: &Transaction<'_>, id: &str) -> Result<bool> {
     let asked = tx.execute(
         "UPDATE transfers SET cancel_asked = 1 WHERE id = ?1 AND phase IN ('reading', 'writing')",
@@ -292,7 +365,6 @@ pub fn cancel_asked(tx: &Transaction<'_>, id: &str) -> Result<bool> {
         .unwrap_or(false))
 }
 
-/// Ends a transfer whose stored request does not read, which no runner could act on. False when the row reads.
 pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -> Result<bool> {
     let request: Option<String> = tx
         .query_row("SELECT request FROM transfers WHERE id = ?1", [id], |row| {
@@ -309,7 +381,15 @@ pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -
     Ok(true)
 }
 
-/// When the preview nobody has asked after longest was last asked after.
+pub fn idle_due(tx: &Transaction<'_>, before: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM transfers WHERE phase = 'previewed' AND {} AND touched_at < ?1)",
+            readable("touched_at")
+        ))?
+        .query_row([before], |row| row.get(0))?)
+}
+
 pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx.query_row(
         &format!(
@@ -321,16 +401,7 @@ pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     )?)
 }
 
-/// What the import has done so far, saved after a write is answered.
-pub fn progress(tx: &Transaction<'_>, id: &str, sent: i64, report: &Value, at: &str) -> Result<()> {
-    tx.prepare_cached(
-        "UPDATE transfers SET sent = ?2, report = ?3, touched_at = ?4 WHERE id = ?1",
-    )?
-    .execute(params![id, sent, report.to_string(), at])?;
-    Ok(())
-}
-
-/// Marks a write as in flight, saving what the import has done so far. False when a cancel was recorded, so the write must not be sent.
+// Marks a write as in flight, saving what the import has done so far. False when a cancel was recorded, so the write must not be sent.
 pub fn mark_in_flight(
     tx: &Transaction<'_>,
     id: &str,
@@ -355,7 +426,6 @@ pub fn unsent(tx: &Transaction<'_>, id: &str, sent: i64) -> Result<()> {
     Ok(())
 }
 
-/// Ends a transfer, frees its file for the usual clean-up and drops the text it carried.
 pub fn end(
     tx: &Transaction<'_>,
     id: &str,
@@ -380,13 +450,60 @@ pub fn end(
     Ok(())
 }
 
+pub fn stopped_report(saved: Option<Value>, records: usize, reason: &str) -> Value {
+    let mut report = saved.unwrap_or_else(|| super::run::unsent_report(None, records, reason));
+    if let Some(map) = report.as_object_mut()
+        && map.get("stopped").is_none_or(Value::is_null)
+    {
+        map.insert("stopped".into(), Value::String(reason.into()));
+        map.insert("complete".into(), Value::Bool(false));
+    }
+    report
+}
+
+pub fn end_lost(
+    tx: &Transaction<'_>,
+    id: &str,
+    at: &str,
+    error: &Value,
+    reason: &str,
+) -> Result<()> {
+    let stored: Option<(Option<String>, i64)> = tx
+        .query_row(
+            "SELECT report, COALESCE(records, 0) FROM transfers WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((stored, records)) = stored else {
+        return Ok(());
+    };
+    let saved = stored
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|_| Refusal::internal("a transfer's report did not read"))?;
+    end(
+        tx,
+        id,
+        FAILED,
+        at,
+        Some(&stopped_report(
+            saved,
+            usize::try_from(records).unwrap_or(0),
+            reason,
+        )),
+        Some(error),
+    )
+}
+
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
-        "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0) \
+        "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0), \
+                COALESCE(records, 0) \
          FROM transfers \
          WHERE phase IN ('writing', 'previewed', 'reading') OR (phase = 'queued' AND confirmed = 1)",
     )?;
-    let rows: Vec<(String, String, Option<String>, bool, bool)> = statement
+    let rows: Vec<(String, String, Option<String>, bool, bool, i64)> = statement
         .query_map([], |row| {
             Ok((
                 row.get(0)?,
@@ -394,12 +511,14 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
     let mut ended = Vec::new();
-    for (id, phase, report, canceled, export) in rows {
+    for (id, phase, report, canceled, export, records) in rows {
+        let records = usize::try_from(records).unwrap_or(0);
         match (phase.as_str(), canceled) {
             (READING, true) if export => {
                 let report = super::export::unwritten_report(super::export::CANCELED_TEXT);
@@ -414,12 +533,16 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
             }
             (READING, true) => {
-                let report = super::run::unsent_report(None, super::run::CANCELED_UNREAD);
+                let report = super::run::unsent_report(None, 0, super::run::CANCELED_UNREAD);
                 end(tx, &id, CANCELED, at, Some(&report), None)?;
             }
             (READING, false) => {
-                tx.execute("UPDATE transfers SET phase = 'queued' WHERE id = ?1", [&id])?;
-                continue;
+                let report = super::run::unsent_report(None, 0, super::run::STOPPED_UNREAD);
+                let error = serde_json::json!({
+                    "code": "server_stopped",
+                    "message": super::run::STOPPED_UNREAD
+                });
+                end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
             }
             (WRITING, canceled) => {
                 let reason = if canceled {
@@ -427,21 +550,26 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 } else {
                     stopped
                 };
-                let mut report: Value = report
-                    .and_then(|text| serde_json::from_str(&text).ok())
-                    .unwrap_or_else(|| super::run::unsent_report(None, reason));
-                if let Some(map) = report.as_object_mut()
-                    && map.get("stopped").is_none_or(Value::is_null)
-                {
-                    map.insert("stopped".into(), Value::String(reason.into()));
-                    map.insert("complete".into(), Value::Bool(false));
-                }
+                let report = stopped_report(
+                    report.and_then(|text| serde_json::from_str(&text).ok()),
+                    records,
+                    reason,
+                );
                 if canceled {
                     end(tx, &id, CANCELED, at, Some(&report), None)?;
                 } else {
                     let error = serde_json::json!({"code": "server_stopped", "message": stopped});
                     end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
                 }
+            }
+            (QUEUED, _) => {
+                let report =
+                    super::run::unsent_report(None, records, super::run::STOPPED_UNWRITTEN);
+                let error = serde_json::json!({
+                    "code": "server_stopped",
+                    "message": super::run::STOPPED_UNWRITTEN
+                });
+                end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
             }
             _ => end(tx, &id, EXPIRED, at, None, None)?,
         }
@@ -450,7 +578,6 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
     Ok(ended)
 }
 
-/// Previews nobody touched since `before` are expired, which frees what they hold.
 pub fn expire_idle(tx: &Transaction<'_>, before: &str, at: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(&format!(
         "SELECT id FROM transfers WHERE phase = 'previewed' AND {} AND touched_at < ?1",
@@ -493,13 +620,15 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../../db/migrations/0035_transfers.sql"))
             .unwrap();
+        conn.execute_batch(include_str!("../../db/migrations/0037_transfers_rowid.sql"))
+            .unwrap();
         conn
     }
 
     fn row(conn: &Connection, id: &str, phase: &str, request: &str) {
         conn.execute(
-            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
-             VALUES (?1, 'key', 'k', ?2, ?3, 0, 0, 't', 't')",
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, file_bytes, created_at, touched_at) \
+             VALUES (?1, 'key', 'k', ?2, ?3, 0, 't', 't')",
             params![id, phase, request],
         )
         .unwrap();
@@ -558,6 +687,144 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_is_due_to_expire_only_when_it_was_last_used_before_the_cutoff() {
+        let conn = database();
+        let stamped = |id: &str, phase: &str, at: &str| {
+            row(&conn, id, phase, REQUEST);
+            conn.execute(
+                "UPDATE transfers SET touched_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .unwrap();
+        };
+        let due = |before: &str| {
+            let tx = conn.unchecked_transaction().unwrap();
+            idle_due(&tx, before).unwrap()
+        };
+        assert!(!due("2026-01-01T00:30:00.000Z"));
+        stamped("fresh", PREVIEWED, "2026-01-01T00:40:00.000Z");
+        stamped("queued", QUEUED, "2026-01-01T00:00:00.000Z");
+        stamped("garbled", PREVIEWED, "yesterday");
+        assert!(!due("2026-01-01T00:30:00.000Z"));
+        stamped("stale", PREVIEWED, "2026-01-01T00:10:00.000Z");
+        assert!(due("2026-01-01T00:30:00.000Z"));
+    }
+
+    #[test]
+    fn a_read_is_counted_as_use_at_most_once_in_the_stretch_it_is_given() {
+        let conn = database();
+        row(&conn, "p", PREVIEWED, REQUEST);
+        row(&conn, "q", QUEUED, REQUEST);
+        let at = |id: &str| -> String {
+            conn.query_row(
+                "SELECT touched_at FROM transfers WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let stamp = |id: &str, to: &str| {
+            conn.execute(
+                "UPDATE transfers SET touched_at = ?2 WHERE id = ?1",
+                params![id, to],
+            )
+            .unwrap();
+        };
+        let tx = conn.unchecked_transaction().unwrap();
+        stamp("p", "2026-01-01T00:10:00.000Z");
+        let cutoff = Some("2026-01-01T00:09:00.000Z");
+        assert!(!touch(&tx, "p", "2026-01-01T00:10:30.000Z", cutoff).unwrap());
+        assert_eq!(at("p"), "2026-01-01T00:10:00.000Z");
+        let cutoff = Some("2026-01-01T00:10:01.000Z");
+        assert!(touch(&tx, "p", "2026-01-01T00:11:00.000Z", cutoff).unwrap());
+        assert_eq!(at("p"), "2026-01-01T00:11:00.000Z");
+        assert!(touch(&tx, "p", "2026-01-01T00:11:01.000Z", None).unwrap());
+        stamp("p", "garbled");
+        assert!(
+            touch(
+                &tx,
+                "p",
+                "2026-01-01T00:12:00.000Z",
+                Some("2026-01-01T00:00:00.000Z")
+            )
+            .unwrap()
+        );
+        assert!(!touch(&tx, "q", "2026-01-01T00:12:00.000Z", None).unwrap());
+    }
+
+    #[test]
+    fn the_table_made_again_keeps_each_transfer_and_the_indexes_on_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../db/migrations/0035_transfers.sql"))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+             confirmed, cancel_asked, blob_hash, file_bytes, records, sent, preview, report, error, \
+             created_at, touched_at, finished_at) \
+             VALUES ('a', 'chain', 'c', 'core.note:write', 'previewed', ?1, 1, 1, 1, 'sha256:h', 7, 3, 2, \
+             '{\"p\":1}', '{\"r\":2}', '{\"e\":3}', 'c0', 't0', 'f0')",
+            [REQUEST],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
+             VALUES ('b', 'key', 'k', 'queued', ?1, 0, 0, 't', 't')",
+            [REQUEST],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "CREATE INDEX transfers_chain ON transfers (holder_id) WHERE holder_kind = 'chain';",
+        )
+        .unwrap();
+        let before = |conn: &Connection| -> Vec<String> {
+            conn.prepare(
+                "SELECT id || '|' || holder_kind || '|' || holder_id || '|' || COALESCE(holder_scopes, '-') || '|' \
+                 || phase || '|' || request || '|' || confirmed || cancel_asked || '|' \
+                 || COALESCE(blob_hash, '-') || '|' || file_bytes || '|' || COALESCE(records, '-') || '|' || sent \
+                 || '|' || COALESCE(preview, '-') || COALESCE(report, '-') || COALESCE(error, '-') || '|' \
+                 || created_at || touched_at || COALESCE(finished_at, '-') FROM transfers ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let held = before(&conn);
+        assert_eq!(held.len(), 2);
+
+        conn.execute_batch(include_str!("../../db/migrations/0037_transfers_rowid.sql"))
+            .unwrap();
+
+        assert_eq!(before(&conn), held);
+        let made: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE name = 'transfers'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!made.contains("WITHOUT ROWID"));
+        let mut indexes: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'transfers' AND sql IS NOT NULL")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        indexes.sort();
+        assert_eq!(
+            indexes,
+            [
+                "transfers_blob",
+                "transfers_chain",
+                "transfers_finished",
+                "transfers_open"
+            ]
+        );
+    }
+
+    #[test]
     fn a_transfer_is_held_by_a_key_or_a_refresh_chain_whose_scopes_only_narrow() {
         let mut conn = database();
         let tx = conn.transaction().unwrap();
@@ -587,8 +854,8 @@ mod tests {
         // The witness: a chain row with its scopes is taken, and one without them is refused.
         let insert_raw = |id: &str, kind: &str, scopes: Option<&str>| {
             tx.execute(
-                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, file_bytes, created_at, touched_at) \
-                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 0, 't', 't')",
+                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, file_bytes, created_at, touched_at) \
+                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 't', 't')",
                 rusqlite::params![id, kind, scopes],
             )
         };
@@ -633,13 +900,20 @@ mod tests {
 
         let mut ended = recover(&tx, "later", "stopped").unwrap();
         ended.sort();
-        assert_eq!(ended, ["read-canceled", "write-canceled", "write-plain"]);
+        assert_eq!(
+            ended,
+            [
+                "read-canceled",
+                "read-plain",
+                "write-canceled",
+                "write-plain"
+            ]
+        );
 
         let (phase, report, error) = phase_of(&tx, "read-canceled");
         assert_eq!(phase, CANCELED);
         assert!(report.unwrap().contains("Nothing was saved"));
         assert!(error.is_none());
-        assert_eq!(phase_of(&tx, "read-plain").0, QUEUED);
         let (phase, report, error) = phase_of(&tx, "write-canceled");
         assert_eq!(phase, CANCELED);
         assert!(report.unwrap().contains("\"created\":3"));
@@ -647,6 +921,118 @@ mod tests {
         let (phase, _, error) = phase_of(&tx, "write-plain");
         assert_eq!(phase, FAILED);
         assert!(error.unwrap().contains("server_stopped"));
+    }
+
+    #[test]
+    fn an_import_read_when_the_server_stopped_is_failed_and_not_read_again() {
+        let mut conn = database();
+        row(&conn, "reading", "reading", REQUEST);
+        let tx = conn.transaction().unwrap();
+
+        assert_eq!(recover(&tx, "later", "stopped").unwrap(), ["reading"]);
+
+        let (phase, report, error) = phase_of(&tx, "reading");
+        assert_eq!(phase, FAILED);
+        assert!(error.unwrap().contains("server_stopped"));
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["saved"], false);
+        assert_eq!(report["complete"], false);
+        assert!(report["stopped"].as_str().unwrap().contains("previewed"));
+        assert_eq!(next_queued(&tx).unwrap(), None);
+    }
+
+    #[test]
+    fn a_confirmed_import_still_queued_is_failed_with_nothing_saved_and_an_unread_one_stays_queued()
+    {
+        let mut conn = database();
+        row(&conn, "confirmed", "queued", REQUEST);
+        row(&conn, "unread", "queued", REQUEST);
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "UPDATE transfers SET confirmed = 1, records = 30 WHERE id = 'confirmed'",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(recover(&tx, "later", "stopped").unwrap(), ["confirmed"]);
+
+        let (phase, report, error) = phase_of(&tx, "confirmed");
+        assert_eq!(phase, FAILED);
+        assert!(error.unwrap().contains("server_stopped"));
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["saved"], false);
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["not_attempted"], 30);
+        assert!(report["stopped"].as_str().unwrap().contains("written"));
+        assert_eq!(phase_of(&tx, "unread").0, QUEUED);
+        assert_eq!(next_queued(&tx).unwrap().as_deref(), Some("unread"));
+    }
+
+    #[test]
+    fn a_report_saved_before_the_last_write_is_marked_stopped_with_that_write_unsettled() {
+        let saved = serde_json::json!({
+            "created": 5000,
+            "complete": false,
+            "stopped": null,
+            "unsettled": [{"row": 5001}]
+        });
+        let report = stopped_report(Some(saved.clone()), 9, "why");
+        assert_eq!(report["stopped"], "why");
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["created"], 5000);
+        assert_eq!(report["unsettled"], saved["unsettled"]);
+
+        let said = serde_json::json!({"stopped": "already", "complete": false});
+        assert_eq!(stopped_report(Some(said.clone()), 9, "why"), said);
+
+        let none = stopped_report(None, 9, "why");
+        assert_eq!(none["stopped"], "why");
+        assert_eq!(none["saved"], false);
+        assert_eq!(none["not_attempted"], 9);
+    }
+
+    #[test]
+    fn a_lost_write_ends_on_its_saved_report_and_stays_open_when_that_report_does_not_read() {
+        let mut conn = database();
+        row(&conn, "saved", "writing", REQUEST);
+        row(&conn, "damaged", "writing", REQUEST);
+        row(&conn, "blank", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "UPDATE transfers SET report = ?2 WHERE id = ?1",
+            params![
+                "saved",
+                r#"{"created":5000,"complete":false,"stopped":null,"unsettled":[{"row":5001}]}"#
+            ],
+        )
+        .unwrap();
+        tx.execute(
+            "UPDATE transfers SET report = '1e999' WHERE id = 'damaged'",
+            [],
+        )
+        .unwrap();
+        let error = serde_json::json!({"code": "transfer_stopped", "message": "why"});
+
+        end_lost(&tx, "saved", "later", &error, "why").unwrap();
+        let (phase, report, stored) = phase_of(&tx, "saved");
+        assert_eq!(phase, FAILED);
+        assert!(stored.unwrap().contains("transfer_stopped"));
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["created"], 5000);
+        assert_eq!(report["stopped"], "why");
+        assert_eq!(report["unsettled"][0]["row"], 5001);
+
+        assert!(end_lost(&tx, "damaged", "later", &error, "why").is_err());
+        let (phase, report, stored) = phase_of(&tx, "damaged");
+        assert_eq!(phase, WRITING);
+        assert_eq!(report.as_deref(), Some("1e999"));
+        assert!(stored.is_none());
+
+        end_lost(&tx, "blank", "later", &error, "why").unwrap();
+        let (phase, report, _) = phase_of(&tx, "blank");
+        assert_eq!(phase, FAILED);
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["saved"], false);
     }
 
     const EXPORT: &str = r#"{"kind":"export","format":"csv","selection":{"kind":"items","type_id":"t","filter":null},"guard_formulas":false}"#;
@@ -700,5 +1086,18 @@ mod tests {
             )
             .unwrap();
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn the_types_an_export_read_are_kept_with_its_request_and_read_back() {
+        let mut conn = database();
+        row(&conn, "e", "reading", EXPORT);
+        let tx = conn.transaction().unwrap();
+        assert!(by_id(&tx, "e").unwrap().unwrap().types_read.is_empty());
+
+        note_types_read(&tx, "e", &["user.a".into(), "user.b".into()]).unwrap();
+        let held = by_id(&tx, "e").unwrap().unwrap();
+        assert_eq!(held.types_read, ["user.a", "user.b"]);
+        assert!(matches!(held.job, Job::Export(_)));
     }
 }

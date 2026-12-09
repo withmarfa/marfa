@@ -7,9 +7,11 @@ mod workbook;
 
 use serde_json::{Map, Value, json};
 
+use crate::import::Preview;
 use crate::read::{Format, ReadOptions, read};
+use crate::sheet::Sheet;
 use crate::stand_in as server;
-use crate::{Import, Machine, Options, Preview, Refusal, Sheet, Target};
+use crate::{Import, Machine, Options, Refusal, Target};
 use server::{Counter, Server, drive};
 
 pub const CELLAR: &str = "01900000-0000-7000-8000-00000000c0de";
@@ -55,7 +57,6 @@ pub fn rows_key() -> String {
     format!("{CELLAR}/wines")
 }
 
-/// What an import would do against a server, with nothing written.
 pub fn preview(import: Import, server: &mut Server) -> Preview {
     let mut machine = Machine::with_ids(import, false, Box::new(Counter(0)));
     drive(&mut machine, server)
@@ -63,8 +64,18 @@ pub fn preview(import: Import, server: &mut Server) -> Preview {
         .expect("a preview is made")
 }
 
-/// Runs an import against a server with the ids it mints counted from `from`.
 pub fn run(import: Import, server: &mut Server, from: u64) -> crate::Report {
     let mut machine = Machine::with_ids(import, true, Box::new(Counter(from)));
     drive(&mut machine, server)
+}
+
+pub fn total(report: &crate::Report) -> usize {
+    report.created
+        + report.updated
+        + report.unchanged
+        + report.refused.len()
+        + report.changed_since_preview.len()
+        + report.failed.len()
+        + report.unsettled.len()
+        + report.not_attempted
 }

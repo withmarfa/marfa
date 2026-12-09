@@ -1,5 +1,3 @@
-//! The runner: reads a transfer's file, previews it and writes it, one transfer at a time.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,8 +17,8 @@ use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
-    FAIL_TRANSFER_END, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
-    HOLD_TRANSFER_PROGRESS,
+    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, Faults,
+    HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED, HOLD_TRANSFER_PROGRESS, Point,
 };
 use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::{Code, Result};
@@ -28,7 +26,6 @@ use crate::db::Write;
 
 const BUSY_PAUSE: Duration = Duration::from_millis(50);
 const RETRY: Duration = Duration::from_millis(250);
-const SLICE: Duration = Duration::from_millis(100);
 const MOST_RATE_WAITS: u32 = 5;
 const LONGEST_RATE_WAIT_SECS: u64 = 60;
 pub(super) const READ_FAILED: &str = "transfer_failed";
@@ -39,8 +36,13 @@ const UNSAVED_RETRY: Duration = Duration::from_secs(30);
 pub(super) const CANCELED_TEXT: &str =
     "Canceled. What was saved before then stands, and the rest was not sent.";
 pub(super) const CANCELED_UNREAD: &str = "Canceled before it was confirmed. Nothing was saved.";
+const WRITE_LOST: &str = "The import could not continue while it was writing, so the records of its last write may or may not be saved.";
+pub(super) const STOPPED_UNREAD: &str =
+    "The server stopped before this transfer was previewed. Nothing was saved.";
+pub(super) const STOPPED_UNWRITTEN: &str =
+    "The server stopped before this transfer was written. Nothing was saved.";
 
-/// A transfer whose end could not be saved: the runner takes no new work until it is.
+// A transfer whose end could not be saved: the runner takes no new work until it is.
 pub(super) struct Unsaved {
     id: String,
     phase: &'static str,
@@ -49,7 +51,6 @@ pub(super) struct Unsaved {
     sent: Option<i64>,
 }
 
-/// How a transfer ended, as the transfer's `error` and the log say.
 pub(super) struct Failure {
     pub(super) code: String,
     pub(super) message: String,
@@ -72,7 +73,6 @@ fn revoked() -> Failure {
     Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES)
 }
 
-/// Why a read for a transfer did not answer: it failed, or a cancel or a stop came while it waited.
 pub(super) enum Halt {
     Failed(Failure),
     Cut(Cut),
@@ -102,7 +102,6 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
-/// Frees each preview when its time is up, and sleeps while there is none to wait for.
 async fn expire_when_due(app: &Arc<App>) {
     let mut moves = app.clock.moves();
     while !app.transfers.stopping() {
@@ -171,10 +170,12 @@ async fn run(app: &Arc<App>) {
                 () = &mut woken => {}
                 () = tokio::time::sleep(UNSAVED_RETRY) => {}
             }
-            if let Some(unsaved) = app.transfers.take_unsaved()
-                && !save_end(app, &unsaved).await
-            {
-                app.transfers.keep_unsaved(unsaved);
+            if let Some(unsaved) = app.transfers.take_unsaved() {
+                if save_end(app, &unsaved).await {
+                    app.transfers.announce();
+                } else {
+                    app.transfers.keep_unsaved(unsaved);
+                }
             }
             continue;
         }
@@ -196,13 +197,14 @@ async fn run(app: &Arc<App>) {
                 continue;
             }
         };
-        if let Ran::Stopped = run_one(app, &id).await {
+        let ran = run_one(app, &id).await;
+        app.transfers.announce();
+        if let Ran::Stopped = ran {
             return;
         }
     }
 }
 
-/// A write the writer could not take in time is tried again.
 pub(super) async fn patiently<T, F, W>(app: &App, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> W,
@@ -273,7 +275,6 @@ async fn run_one(app: &Arc<App>, id: &str) -> Ran {
     transfer(app, &held, machine).await
 }
 
-/// A stored request that does not read is failed and logged, so it never holds up the transfers behind it.
 async fn fail_unreadable(app: &Arc<App>, id: &str, refusal: &crate::app::refusal::Refusal) {
     let error = Failure::new(
         READ_FAILED,
@@ -341,7 +342,7 @@ async fn caller_of(app: &App, id: &str) -> std::result::Result<Option<Caller>, F
     Ok(Some(caller))
 }
 
-/// What a transfer sends goes out as the credential that started it, found again for each request.
+// What a transfer sends goes out as the credential that started it, found again for each request.
 pub(super) struct Acting<'a> {
     pub(super) app: &'a App,
     pub(super) door: &'a dyn super::Door,
@@ -390,7 +391,6 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
     write(app, &acting, machine, step).await
 }
 
-/// Holds the machine for a confirm, or hands it back when the start said `confirm`.
 async fn read_and_preview(
     app: &Arc<App>,
     acting: &Acting<'_>,
@@ -449,7 +449,9 @@ async fn read_and_preview(
                     return end_reading(app, id, Some(machine), cut).await;
                 }
                 let answer = acting.send(&request).await?;
-                let (next, stepped) = feed(machine, answer).await?;
+                let (next, stepped) = feed(machine, answer, None)
+                    .await
+                    .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))?;
                 machine = next;
                 step = stepped;
             }
@@ -459,7 +461,7 @@ async fn read_and_preview(
         return Err(Failure::new(READ_FAILED, stopped.clone()));
     }
     let preview = report.preview.clone().unwrap_or_default();
-    let shown = preview_json(&preview, &plan, Some(LISTED));
+    let shown = preview_json(&preview, &plan, LISTED);
     let records = i64::try_from(records).unwrap_or(i64::MAX);
     let phase = if ask.confirm {
         store::WRITING
@@ -500,7 +502,6 @@ async fn read_and_preview(
     }
 }
 
-/// A cancel or a stop came while the preview was being read: nothing was saved.
 async fn end_reading(
     app: &Arc<App>,
     id: &str,
@@ -511,9 +512,9 @@ async fn end_reading(
     let text = if canceled {
         CANCELED_UNREAD
     } else {
-        "The server stopped before this transfer was previewed. Nothing was saved."
+        STOPPED_UNREAD
     };
-    let value = unsent_report(machine.as_mut(), text);
+    let value = unsent_report(machine.as_mut(), 0, text);
     let phase = if canceled {
         store::CANCELED
     } else {
@@ -594,14 +595,20 @@ fn plan_of(import: &Import, title: Option<&str>) -> Plan {
     }
 }
 
-async fn feed(machine: Machine, answer: Answer) -> std::result::Result<(Machine, Step), Failure> {
+async fn feed(
+    machine: Machine,
+    answer: Answer,
+    panic_at: Option<(Arc<Faults>, &'static Point)>,
+) -> std::result::Result<(Machine, Step), tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
+        if let Some((faults, point)) = panic_at {
+            faults.panic_at(point);
+        }
         let mut machine = machine;
         let step = machine.feed(answer);
         (machine, step)
     })
     .await
-    .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))
 }
 
 pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
@@ -683,7 +690,6 @@ pub(super) async fn definition(
     read_json(acting, get(path, Vec::new())).await
 }
 
-/// The target, the options and the resolved links, read through the server's own API as the credential that started the transfer.
 async fn resolve(
     acting: &Acting<'_>,
     ask: &Ask,
@@ -771,7 +777,6 @@ async fn resolve(
             .collect(),
         clear: ask.clear,
         formats: Formats {
-            date_format: None,
             column_date_formats: ask
                 .date_formats
                 .iter()
@@ -784,22 +789,18 @@ async fn resolve(
     Ok((target, options, links))
 }
 
-/// Saves what a transfer has done. With `before_write`, false when a cancel was recorded, in which case nothing was saved and the write must not go out.
-async fn save(app: &App, id: &str, sent: i64, report: &Value, before_write: bool) -> Result<bool> {
-    if before_write && app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
+// False when a cancel was recorded: nothing was saved and the write must not go out.
+async fn save(app: &App, id: &str, sent: i64, report: &Value) -> Result<bool> {
+    if app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
         return Err(crate::db::io_refusal());
     }
     let (id, report, at) = (id.to_string(), report.clone(), app.clock.stamp());
     patiently(app, || {
         let (id, report, at, faults) = (id.clone(), report.clone(), at.clone(), app.faults.clone());
         app.db.write(Write::own(), move |tx| {
-            if before_write {
-                let marked = store::mark_in_flight(tx, &id, sent, &report, &at)?;
-                faults.hold_writing(HOLD_TRANSFER_PROGRESS);
-                Ok(marked)
-            } else {
-                store::progress(tx, &id, sent, &report, &at).map(|()| true)
-            }
+            let marked = store::mark_in_flight(tx, &id, sent, &report, &at)?;
+            faults.hold_writing(HOLD_TRANSFER_PROGRESS);
+            Ok(marked)
         })
     })
     .await
@@ -835,7 +836,6 @@ async fn end_sent(
     }
 }
 
-/// Saves a transfer's end. False when it could not be saved.
 async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
     let saved = if app.faults.fail(FAIL_TRANSFER_END, None) {
         Err(crate::db::io_refusal())
@@ -877,10 +877,28 @@ pub(super) async fn finish_failed(
     machine: Option<Machine>,
 ) {
     let report = machine.map(|mut machine| {
-        let report = machine.interrupt_unsent(failure.message.clone());
-        report_json(&report, true, Some(LISTED))
+        let report = machine.interrupt(failure.message.clone());
+        report_json(&report, true, LISTED)
     });
     end(app, id, store::FAILED, report, Some(failure.json())).await;
+}
+
+async fn finish_lost_machine(app: &App, id: &str) {
+    let failure = Failure::new("transfer_stopped", WRITE_LOST);
+    let ended = patiently(app, || {
+        let (id, error, at) = (id.to_string(), failure.json(), app.clock.stamp());
+        app.db.write(Write::own(), move |tx| {
+            store::end_lost(tx, &id, &at, &error, WRITE_LOST)
+        })
+    })
+    .await;
+    if let Err(refusal) = ended {
+        tracing::error!(
+            code = refusal.code.wire(),
+            transfer = id,
+            "A transfer's end could not be saved after its machine was lost, so the next start ends it"
+        );
+    }
 }
 
 fn is_write(request: &Request) -> bool {
@@ -894,16 +912,21 @@ pub(super) enum Cut {
 
 async fn wait_out(app: &App, id: &str, seconds: u64) -> Option<Cut> {
     let until = tokio::time::Instant::now() + Duration::from_secs(seconds);
-    while tokio::time::Instant::now() < until {
+    let mut changes = app.transfers.changes();
+    loop {
+        changes.borrow_and_update();
         if let Some(cut) = cut(app, id).await {
             return Some(cut);
         }
-        tokio::time::sleep(SLICE).await;
+        if !matches!(
+            tokio::time::timeout_at(until, changes.changed()).await,
+            Ok(Ok(()))
+        ) {
+            return None;
+        }
     }
-    None
 }
 
-/// A cancel is read from the transfer's own row, which is where a cancel is recorded.
 pub(super) async fn cut(app: &App, id: &str) -> Option<Cut> {
     let asked = app
         .db
@@ -967,7 +990,7 @@ fn refused_access(answer: &Answer) -> bool {
     )
 }
 
-/// Drives the machine's writes to the end, saving what it has done before each write is sent and after it is answered.
+// Drives the machine's writes to the end, saving what it has done before each write is sent.
 async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first: Step) -> Ran {
     let id = acting.held.id.as_str();
     let mut step = first;
@@ -975,7 +998,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
     loop {
         let request = match step {
             Step::Done(report) => {
-                let value = report_json(&report, true, Some(LISTED));
+                let value = report_json(&report, true, LISTED);
                 let (phase, error) = match &report.stopped {
                     Some(stopped) => (
                         store::FAILED,
@@ -1002,8 +1025,8 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         let writing = is_write(&request);
         let caller = if writing {
             sent += 1;
-            let marked = report_json(&machine.progress(), true, Some(LISTED));
-            match save(app, id, sent, &marked, true).await {
+            let marked = report_json(&machine.progress(), true, LISTED);
+            match save(app, id, sent, &marked).await {
                 Ok(true) => {}
                 Ok(false) => return stopped_by(app, id, machine, Cut::Canceled, None).await,
                 Err(refusal) => {
@@ -1029,10 +1052,11 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         };
         let answer = acting.door.send(caller, &request).await;
         let refused = refused_access(&answer);
-        let (next, stepped) = match feed(machine, answer).await {
+        let panic_at = writing.then(|| (app.faults.clone(), FAIL_TRANSFER_FEED));
+        let (next, stepped) = match feed(machine, answer, panic_at).await {
             Ok(fed) => fed,
-            Err(failure) => {
-                finish_failed(app, id, &failure, None).await;
+            Err(_) => {
+                finish_lost_machine(app, id).await;
                 return Ran::Done;
             }
         };
@@ -1042,33 +1066,23 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
             let failure = revoked();
             let report = match step {
                 Step::Done(report) => *report,
-                Step::Send(_) => machine.interrupt_unsent(failure.message.clone()),
+                Step::Send(_) => machine.interrupt(failure.message.clone()),
             };
-            let value = report_json(&report, true, Some(LISTED));
+            let value = report_json(&report, true, LISTED);
             end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
             return Ran::Done;
         }
         if refused && let Step::Send(_) = &step {
             let message = "The credential that started this transfer was refused, so nothing further was sent.";
-            let report = machine.interrupt_unsent(message.into());
-            let value = report_json(&report, true, Some(LISTED));
+            let report = machine.interrupt(message.into());
+            let value = report_json(&report, true, LISTED);
             let failure = Failure::new("credential_refused", message);
             end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
             return Ran::Done;
         }
-        if writing && let Step::Send(_) = &step {
-            let marked = report_json(&machine.progress(), true, Some(LISTED));
-            if let Err(refusal) = save(app, id, sent, &marked, false).await {
-                tracing::warn!(
-                    code = refusal.code.wire(),
-                    "A transfer's progress could not be saved after a write, and the next save carries it"
-                );
-            }
-        }
     }
 }
 
-/// The transfer ends with its next request unsent, and the report says why.
 async fn stopped_unsent(
     app: &Arc<App>,
     id: &str,
@@ -1076,8 +1090,8 @@ async fn stopped_unsent(
     failure: &Failure,
     sent: Option<i64>,
 ) -> Ran {
-    let report = machine.interrupt_unsent(failure.message.clone());
-    let value = report_json(&report, true, Some(LISTED));
+    let report = machine.interrupt(failure.message.clone());
+    let value = report_json(&report, true, LISTED);
     end_sent(
         app,
         id,
@@ -1099,14 +1113,14 @@ async fn stopped_by(
 ) -> Ran {
     match cut {
         Cut::Canceled => {
-            let report = machine.interrupt_unsent(CANCELED_TEXT.into());
-            let value = report_json(&report, true, Some(LISTED));
+            let report = machine.interrupt(CANCELED_TEXT.into());
+            let value = report_json(&report, true, LISTED);
             end_sent(app, id, store::CANCELED, Some(value), None, sent).await;
             Ran::Done
         }
         Cut::Stopping => {
-            let report = machine.interrupt_unsent(SERVER_STOPPED.into());
-            let value = report_json(&report, true, Some(LISTED));
+            let report = machine.interrupt(SERVER_STOPPED.into());
+            let value = report_json(&report, true, LISTED);
             let failure = Failure::new("server_stopped", SERVER_STOPPED);
             end_sent(
                 app,
@@ -1122,14 +1136,10 @@ async fn stopped_by(
     }
 }
 
-/// A report for a transfer that ends before it sends anything: nothing was attempted, and what was held says why.
-pub(super) fn unsent_report(machine: Option<&mut Machine>, message: &str) -> Value {
+pub(super) fn unsent_report(machine: Option<&mut Machine>, records: usize, message: &str) -> Value {
     let report = match machine {
-        Some(machine) => machine.interrupt_unsent(message.into()),
-        None => marfa_transfer::Report {
-            stopped: Some(message.into()),
-            ..marfa_transfer::Report::default()
-        },
+        Some(machine) => machine.interrupt(message.into()),
+        None => marfa_transfer::Report::unsent(message, records),
     };
-    report_json(&report, false, Some(LISTED))
+    report_json(&report, false, LISTED)
 }

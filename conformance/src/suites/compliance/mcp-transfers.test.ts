@@ -10,6 +10,7 @@ import {
   callTool,
   connectMcp,
   toolError,
+  toolNames,
   toolResult,
   type McpConnection,
 } from "../../utils/mcp.js";
@@ -102,6 +103,46 @@ describe("marfa_import", () => {
       }),
     );
     expect(refused.code).toBe("validation_error");
+  });
+
+  it("refuses a call that sends content with an encoding, and starts no transfer", async () => {
+    const open = async (): Promise<number> =>
+      (
+        toolResult(await callTool(schema, "marfa_transfer", { action: "list" }))
+          .data as unknown[]
+      ).length;
+    const before = await open();
+    const refused = toolError(
+      await callTool(schema, "marfa_import", {
+        ...importOf(name("encoded")),
+        encoding: "windows-1252",
+      }),
+    );
+    expect(refused.code).toBe("validation_error");
+    expect(refused.message).toContain("content");
+    expect(refused.message).toContain("encoding");
+    expect(await open()).toBe(before);
+    // The witness: the same call with no encoding starts a transfer.
+    await previewed(name("unencoded"));
+    expect(await open()).toBe(before + 1);
+  });
+
+  it("answers a tool error that carries the transfer for an import that fails", async () => {
+    const failed = toolError(
+      await callTool(schema, "marfa_import", {
+        ...importOf(name("repeated")),
+        content: "ID,ID\n1,2\n",
+      }),
+    );
+    expect(failed.code).toBe("transfer_failed");
+    const transfer = failed.transfer as { id: string; phase: string };
+    expect(transfer.phase).toBe("failed");
+    expect(failed.transfer_id).toBe(transfer.id);
+    const read = toolError(
+      await callTool(schema, "marfa_transfer", { id: transfer.id }),
+    );
+    expect(read.code).toBe("transfer_failed");
+    expect(read.transfer_id).toBe(transfer.id);
   });
 });
 
@@ -217,6 +258,113 @@ describe("marfa_transfer", () => {
       await owner.revokeKey(minted.data.id);
     }
   });
+
+  it("lists the transfers still open, and no longer a canceled one", async () => {
+    const kept = await previewed(name("listed-kept"));
+    const dropped = await previewed(name("listed-dropped"));
+    const idsOf = async (): Promise<string[]> =>
+      (
+        toolResult(await callTool(schema, "marfa_transfer", { action: "list" }))
+          .data as { id: string }[]
+      ).map((entry) => entry.id);
+    expect(await idsOf()).toEqual(
+      expect.arrayContaining([kept.id as string, dropped.id as string]),
+    );
+    await callTool(schema, "marfa_transfer", {
+      id: dropped.id,
+      action: "cancel",
+    });
+    const left = await idsOf();
+    expect(left).toContain(kept.id);
+    expect(left).not.toContain(dropped.id);
+  });
+
+  it("says what a canceled transfer saved, and that a transfer that had ended was not stopped", async () => {
+    const canceled = toolResult(
+      await callTool(schema, "marfa_transfer", {
+        id: (await previewed(name("says"))).id,
+        action: "cancel",
+      }),
+    );
+    expect((canceled.transfer as { phase: string }).phase).toBe("canceled");
+    expect(canceled.next).toContain("Nothing was saved");
+    const again = toolResult(
+      await callTool(schema, "marfa_transfer", {
+        id: (canceled.transfer as { id: string }).id,
+        action: "cancel",
+      }),
+    );
+    expect(again.next).toContain("is canceled");
+    const written = await previewed(name("says-written"));
+    toolResult(
+      await callTool(schema, "marfa_transfer", {
+        id: written.id,
+        action: "confirm",
+      }),
+    );
+    const ended = toolResult(
+      await callTool(schema, "marfa_transfer", {
+        id: written.id,
+        action: "cancel",
+      }),
+    );
+    expect((ended.transfer as { phase: string }).phase).toBe("completed");
+    expect(ended.next).toContain("already completed");
+  });
+
+  it("lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none", async () => {
+    const transfer = await previewed(name("maintained"));
+    const operator = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: server.managementKey,
+    });
+    const minted = await operator.createKey({
+      label: "mcp-transfers-maintainer",
+      source: "mcp-transfers-maintainer",
+      permissions: ["instance.maintain"],
+      type_permissions: {},
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    const maintainer = await connectMcp(
+      server.apiUrl,
+      minted.data.key,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      expect(await toolNames(maintainer)).toContain("marfa_transfer");
+      const listed = toolResult(
+        await callTool(maintainer, "marfa_transfer", { action: "list" }),
+      ).data as { id: string; yours: boolean }[];
+      expect(listed.find((entry) => entry.id === transfer.id)?.yours).toBe(
+        false,
+      );
+      for (const action of ["read", "confirm"]) {
+        const refused = toolError(
+          await callTool(maintainer, "marfa_transfer", {
+            id: transfer.id,
+            action,
+          }),
+        );
+        expect(refused.code, action).toBe("transfer_not_found");
+      }
+      const answer = toolResult(
+        await callTool(maintainer, "marfa_transfer", {
+          id: transfer.id,
+          action: "cancel",
+        }),
+      );
+      const canceled = answer.transfer as Record<string, unknown>;
+      expect(answer.next).toContain("cannot say what the transfer saved");
+      expect(canceled.phase).toBe("canceled");
+      expect(canceled.yours).toBe(false);
+      expect(canceled).not.toHaveProperty("preview");
+      expect(canceled).not.toHaveProperty("report");
+    } finally {
+      await maintainer.close();
+      await operator.revokeKey(minted.data.id);
+    }
+  });
 });
 
 // The most a file may hold and still come back in the answer.
@@ -264,6 +412,46 @@ describe("marfa_transfer reading an export", () => {
     expect(file.content).toContain("Dune");
     expect(answer.next).toContain("file.content");
   });
+
+  it("answers the refusal of the file and the transfer withheld to a credential that lost read on the type after the export completed", async () => {
+    const minted = await owner.createKey({
+      label: "mcp-transfers-narrowed",
+      source: "mcp-transfers-narrowed",
+      permissions: [],
+      type_permissions: { [book]: "read", "core.bookmark": "read" },
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    const own = await connectMcp(
+      server.apiUrl,
+      minted.data.key,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      const made = toolResult(
+        await callTool(own, "marfa_export", { format: "csv", type: book }),
+      ).transfer as { id: string; phase: string };
+      expect(made.phase).toBe("completed");
+      // The witness: while the key reads the type, the file comes back.
+      const before = toolResult(
+        await callTool(own, "marfa_transfer", { id: made.id }),
+      );
+      expect((before.file as { content?: string }).content).toContain("Dune");
+      const narrowed = await owner.updateKey(minted.data.id, {
+        type_permissions: { "core.bookmark": "read" },
+      });
+      expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+      const refused = toolError(
+        await callTool(own, "marfa_transfer", { id: made.id }),
+      );
+      expect(refused.code).toBe("transfer_file_not_found");
+      expect(refused.transfer_id).toBe(made.id);
+      expect(refused.transfer).toMatchObject({ id: made.id, withheld: true });
+    } finally {
+      await own.close();
+      await owner.revokeKey(minted.data.id);
+    }
+  });
 });
 
 describe("marfa_export", () => {
@@ -279,6 +467,15 @@ describe("marfa_export", () => {
     expect(file.content).toContain("Emma");
     expect((answer.transfer as { phase: string }).phase).toBe("completed");
     expect(answer.next).toContain("file.content");
+  });
+
+  it("answers the number of records an export wrote", async ({ signal }) => {
+    const type = await filled("mcp-count", 3, 5, signal);
+    const answer = toolResult(
+      await callTool(schema, "marfa_export", { format: "csv", type }),
+    );
+    const report = (answer.transfer as { report: { records: number } }).report;
+    expect(report.records).toBe(3);
   });
 
   it("answers a file just under 20,000 bytes inline", async ({ signal }) => {

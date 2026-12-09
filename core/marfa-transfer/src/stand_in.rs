@@ -1,5 +1,3 @@
-//! A small stand-in for the parts of Marfa's API an import calls, with faults on chosen requests.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use marfa_rules::filter::{FilterExpression, FilterField, FilterNode, FilterValue};
@@ -8,7 +6,7 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
 use crate::link::{LINK_MARK, holds};
-use crate::{Answer, IdSource, Machine, Method, Report, Request, Step};
+use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step};
 
 #[derive(Clone)]
 pub struct Row {
@@ -36,9 +34,7 @@ pub struct Item {
     pub tags: Vec<String>,
     pub version: u64,
     pub state: String,
-    /// The item's own time, in UTC.
     pub occurred_at: String,
-    /// The properties and own time each version held, which a stale write is merged against.
     history: BTreeMap<u64, (Map<String, Value>, String)>,
 }
 
@@ -74,7 +70,6 @@ impl Item {
         self
     }
 
-    /// Another writer changes the own time: the item moves to its next version.
     pub fn retime(&mut self, at: &str) {
         self.occurred_at = at.into();
         self.version += 1;
@@ -82,7 +77,6 @@ impl Item {
             .insert(self.version, (self.properties.clone(), at.into()));
     }
 
-    /// Another writer changes one property: the item moves to its next version.
     pub fn edit(&mut self, field: &str, value: Value) {
         self.properties.insert(field.into(), value);
         self.version += 1;
@@ -93,7 +87,6 @@ impl Item {
     }
 }
 
-/// The own time of an item that names none.
 pub const CREATED: &str = "2026-10-03T09:30:00.000Z";
 
 fn stored_time(entry: &Value) -> Option<String> {
@@ -102,22 +95,15 @@ fn stored_time(entry: &Value) -> Option<String> {
 }
 
 pub enum Fault {
-    /// The write is done and the answer is lost.
     LoseAfter,
-    /// The answer is lost and nothing was done.
     LoseBefore,
-    /// The answer is lost, and the write is done only after the next request is handled, as a request that was held up on its way lands late.
+    // The answer is lost, and the write is done only after the next request is handled, as a request that was held up on its way lands late.
     LandLate,
     Status(u16, &'static str),
-    /// The request is not handled, and the answer asks to wait this many seconds.
     Wait(u16, u64),
-    /// The request is not handled, because an earlier send with its key is still running, and the answer asks to wait this many seconds.
     InFlight(u64),
-    /// Someone else changes the server just before this request is handled.
     Meddle(fn(&mut Server)),
-    /// A bulk page is written, and each entry it wrote is reported errored with an unknown outcome.
     UnknownWritten,
-    /// A bulk page is not written, and each entry is reported errored with an unknown outcome.
     UnknownNotWritten,
 }
 
@@ -126,17 +112,13 @@ pub struct Server {
     pub rows: BTreeMap<String, Vec<Row>>,
     pub items: BTreeMap<String, Item>,
     pub edges: BTreeMap<String, Edge>,
-    /// Edge types an item holds one of, from its own end.
     pub one_from: BTreeSet<String>,
     pub requests: Vec<Request>,
     pub faults: HashMap<usize, Fault>,
-    /// The most a page of a list holds.
     pub page: usize,
-    /// Every bulk page is answered with an unknown outcome and not written.
     pub always_unknown: bool,
     unknown: Option<bool>,
     replays: HashMap<String, Value>,
-    /// Requests whose answer was lost and which land after the next one.
     late: Vec<Request>,
     batches: u64,
 }
@@ -197,7 +179,6 @@ fn edge_json(edge: &Edge) -> Value {
     })
 }
 
-/// A filter of `eq` conditions on properties, joined by `OR`.
 fn selects(filter: &FilterExpression, item: &Item) -> bool {
     filter.conditions.iter().any(|node| {
         let FilterNode::Condition(condition) = node else {
@@ -238,7 +219,6 @@ impl Server {
         }
     }
 
-    /// The requests that write.
     pub fn posts(&self) -> Vec<&Request> {
         self.requests
             .iter()
@@ -264,7 +244,6 @@ impl Server {
         );
     }
 
-    /// Each edge as its from item, type and to item.
     pub fn links(&self) -> Vec<(&str, &str, &str)> {
         let mut links: Vec<(&str, &str, &str)> = self
             .edges
@@ -657,7 +636,7 @@ impl Server {
         Answer::reply(200, json!({ "edge": edge_json(edge) }))
     }
 
-    /// With an `Idempotency-Key`, a page is kept as written; one whose commit failed keeps nothing.
+    // With an `Idempotency-Key`, a page is kept as written; one whose commit failed keeps nothing.
     fn bulk(&mut self, body: &Value, key: Option<&str>) -> Answer {
         assert_eq!(
             body["atomic"],

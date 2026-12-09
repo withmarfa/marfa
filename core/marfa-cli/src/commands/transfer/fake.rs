@@ -27,18 +27,40 @@ pub struct Script {
     /// The read of the transfer, counted from 1, whose connection is closed with no answer.
     pub drop_read: Option<usize>,
     pub file: Vec<u8>,
-    /// The file's answer promises more bytes than it sends.
-    pub cut_file: bool,
+    /// The first this many requests for the file are answered with a promise of more bytes than they send, then the connection is closed.
+    pub cut_file: usize,
+    /// After the cut requests, the next this many are answered whole by their length but hold half the bytes.
+    pub short_file: usize,
+    /// Each request for the file is answered `404`.
+    pub refuse_file: bool,
     /// The file's answer sends half its bytes, then raises the command's stop and stays silent with the connection open. Only for a test run in a process of its own.
     pub stall_file: bool,
     /// The read of the transfer, counted from 1, answered `503` with a `Retry-After` of an hour.
     pub limit_read: Option<usize>,
     /// The read of the transfer, counted from 1, that raises the command's stop as Ctrl-C does. Only for a test run in a process of its own.
     pub stop_at_read: Option<usize>,
+    /// The first this many starts are made, and their answers dropped.
+    pub cut_start: usize,
+    /// After those, the next this many starts are answered `409 idempotency_key_in_flight` and make nothing.
+    pub in_flight: usize,
+    /// The starts after the dropped and held ones are answered `500` and make nothing.
+    pub break_start: bool,
+    /// Each start is answered `429` with a `Retry-After` of an hour and makes nothing.
+    pub limit_start: bool,
+    /// Reads of the transfer that answer `queued` before it reads.
+    pub queued: usize,
+    /// The confirm is made and its answer dropped.
+    pub cut_confirm: bool,
+    /// Each read of the transfer after the confirm is answered `503`.
+    pub fail_reads_after_confirm: bool,
     /// Each cancel is answered `500`.
     pub refuse_cancel: bool,
+    /// Each cancel is dropped with no answer.
+    pub cut_cancel: bool,
     /// Each confirm is refused `400`.
     pub refuse_confirm: bool,
+    /// Answers the transfer without its preview and report, as to a holder that may no longer read them.
+    pub withheld: bool,
 }
 
 impl Default for Script {
@@ -53,12 +75,23 @@ impl Default for Script {
             fail_reading: false,
             drop_read: None,
             file: Vec::new(),
-            cut_file: false,
+            cut_file: 0,
+            short_file: 0,
+            refuse_file: false,
             stall_file: false,
             limit_read: None,
             stop_at_read: None,
+            cut_start: 0,
+            in_flight: 0,
+            break_start: false,
+            limit_start: false,
+            queued: 0,
+            cut_confirm: false,
+            fail_reads_after_confirm: false,
             refuse_cancel: false,
+            cut_cancel: false,
             refuse_confirm: false,
+            withheld: false,
         }
     }
 }
@@ -77,6 +110,11 @@ struct State {
     since: usize,
     canceled_while: Option<&'static str>,
     started: Option<Value>,
+    start_requests: usize,
+    keys: Vec<String>,
+    queued_left: usize,
+    confirmed: bool,
+    file_requests: usize,
 }
 
 pub struct Fake {
@@ -265,12 +303,20 @@ impl State {
                 None => transfer["report"] = self.script.report.clone(),
             }
         }
+        if self.script.withheld
+            && let Some(fields) = transfer.as_object_mut()
+        {
+            fields.remove("preview");
+            fields.remove("report");
+            fields.insert("withheld".into(), json!(true));
+        }
         transfer
     }
 
     fn read(&mut self) {
         self.since += 1;
         match self.phase {
+            "queued" if self.queued_left > 0 => self.queued_left -= 1,
             "queued" | "reading" if self.since > self.script.reading => {
                 self.since = 0;
                 self.phase = if self.script.fail_reading {
@@ -292,6 +338,7 @@ impl Fake {
     pub fn start(script: Script) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let queued_left = script.queued;
         let state = Arc::new(Mutex::new(State {
             script,
             kind: "import",
@@ -300,6 +347,11 @@ impl Fake {
             since: 0,
             canceled_while: None,
             started: None,
+            start_requests: 0,
+            keys: Vec::new(),
+            queued_left,
+            confirmed: false,
+            file_requests: 0,
         }));
         let asked: Arc<Mutex<Vec<Received>>> = Arc::default();
         let answered: Arc<Mutex<Vec<Answered>>> = Arc::default();
@@ -344,8 +396,25 @@ impl Fake {
         std::mem::take(&mut *self.answered.lock().unwrap())
     }
 
+    /// A fake whose transfer is an export that has already completed, as `transfers file` finds one.
+    pub fn finished_export(script: Script) -> Fake {
+        let fake = Fake::start(script);
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.kind = "export";
+            state.phase = "completed";
+            state.started = Some(json!({ "format": "csv" }));
+        }
+        fake
+    }
+
     pub fn phase(&self) -> &'static str {
         self.state.lock().unwrap().phase
+    }
+
+    /// How many transfers the starts made: one for each `Idempotency-Key` that was answered or dropped.
+    pub fn made(&self) -> usize {
+        self.state.lock().unwrap().keys.len()
     }
 
     pub fn said(&self, method: &str, ending: &str) -> usize {
@@ -367,14 +436,49 @@ impl State {
                 json!({ "hash": HASH, "mime_type": "text/csv", "size_bytes": request.body.len() }),
             )),
             ("POST", "/transfers") => {
-                let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
-                if let Some(import) = body.get("import") {
-                    self.started = Some(import.clone());
-                } else {
-                    self.kind = "export";
-                    self.started = body.get("export").cloned();
+                self.start_requests += 1;
+                let asked = self.start_requests;
+                let cut = self.script.cut_start;
+                if asked > cut && asked <= cut + self.script.in_flight {
+                    return Some((
+                        409,
+                        refusal("idempotency_key_in_flight", "The key is held."),
+                    ));
+                }
+                if self.script.limit_start {
+                    let text = refusal("rate_limited", "Slow down.").to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 429 Slow\r\nContent-Type: application/json\r\nRetry-After: 3600\r\n{}: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                        marfa_core::http::CONTRACT_HEADER,
+                        marfa_core::contract::CONTRACT_VERSION,
+                        text.len(),
+                    );
+                    return None;
+                }
+                if self.script.break_start && asked > cut + self.script.in_flight {
+                    return Some((500, refusal("internal", "Broken.")));
+                }
+                let key = request.header("idempotency-key").unwrap_or_default();
+                if !self.keys.iter().any(|made| made.as_str() == key) {
+                    self.keys.push(key.to_string());
+                    let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+                    if let Some(import) = body.get("import") {
+                        self.started = Some(import.clone());
+                    } else {
+                        self.kind = "export";
+                        self.started = body.get("export").cloned();
+                    }
+                }
+                if asked <= cut {
+                    return None;
                 }
                 Some((202, self.transfer()))
+            }
+            ("GET", held)
+                if held == transfer && self.confirmed && self.script.fail_reads_after_confirm =>
+            {
+                Some((503, refusal("unavailable", "Busy.")))
             }
             ("GET", held) if held == transfer => {
                 self.reads += 1;
@@ -409,7 +513,14 @@ impl State {
                 }
                 self.phase = "writing";
                 self.since = 0;
+                self.confirmed = true;
+                if self.script.cut_confirm {
+                    return None;
+                }
                 Some((202, self.transfer()))
+            }
+            ("POST", held) if held == format!("{transfer}/cancel") && self.script.cut_cancel => {
+                None
             }
             ("POST", held) if held == format!("{transfer}/cancel") && self.script.refuse_cancel => {
                 Some((500, refusal("internal", "Broken.")))
@@ -422,9 +533,17 @@ impl State {
                 Some((200, self.transfer()))
             }
             ("GET", held) if held == format!("{transfer}/file") => {
+                self.file_requests += 1;
+                if self.script.refuse_file {
+                    return Some((404, refusal("not_found", "The file is no longer kept.")));
+                }
                 let file = &self.script.file;
-                if self.script.cut_file {
+                let cut = self.script.cut_file;
+                if self.file_requests <= cut {
                     send(stream, 200, "text/csv", &file[..file.len() / 2], file.len());
+                } else if self.file_requests <= cut + self.script.short_file {
+                    let half = &file[..file.len() / 2];
+                    send(stream, 200, "text/csv", half, half.len());
                 } else if self.script.stall_file {
                     let mut held = stream.try_clone().unwrap();
                     let half = file[..file.len() / 2].to_vec();

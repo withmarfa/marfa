@@ -26,6 +26,26 @@ export function clientOf(server: FreshServer): MarfaClient {
   return new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
 }
 
+/** A client of a new key that writes every type, so each holds open transfers of its own. */
+export async function writerOf(
+  server: FreshServer,
+  client: MarfaClient,
+  label: string,
+  access: "write" | "read" = "write",
+): Promise<{ id: string; client: MarfaClient }> {
+  const made = await client.createKey({
+    label,
+    source: label,
+    permissions: [],
+    type_permissions: { "*": access },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  return {
+    id: made.data.id,
+    client: new MarfaClient({ baseUrl: server.apiUrl, apiKey: made.data.key }),
+  };
+}
+
 /** Registers a type of books with the three fields the transfer fixtures write and returns its id. */
 export async function bookType(
   client: MarfaClient,
@@ -83,6 +103,23 @@ export async function itemsOf(
   const found = await client.listItems({ type, source, limit: 200 });
   expect(found.status).toBe(200);
   return found.data.data as never;
+}
+
+/** How many items a source holds, counted over every page. */
+export async function countItems(
+  client: MarfaClient,
+  type: string,
+  source: string,
+): Promise<number> {
+  let count = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await client.listItems({ type, source, limit: 200, cursor });
+    expect(page.status).toBe(200);
+    count += page.data.data.length;
+    cursor = page.data.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return count;
 }
 
 export const sourceOf = (type: string, name: string): string =>

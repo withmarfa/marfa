@@ -1,6 +1,6 @@
 [package]
 name = "marfa-transfer"
-description = "Reads and writes files of table rows and items, and plans an import as steps a driver runs."
+description = "Reads and writes files of table rows and items for the server's transfers."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,10 +8,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
-
-[features]
-# A stand-in for the API an import calls, for tests of a driver.
-testing = []
 
 [dependencies]
 marfa-rules.workspace = true

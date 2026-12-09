@@ -1,9 +1,5 @@
-//! Every refusal of a file, a mapping or an import, as data with a plain message saying what to do.
-
 use crate::sheet::Position;
 
-/// Why a file, a choice or a run is refused whole. A refusal of one record is a
-/// [`crate::Reason`], not this.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Refusal {
     #[error(
@@ -30,6 +26,10 @@ pub enum Refusal {
     InvalidText { encoding: String, at: String },
     #[error("{0}")]
     Malformed(String),
+    #[error(
+        "The file has more than {limit} columns, and an import takes at most that many. Delete the columns you do not need, or split the file."
+    )]
+    TooManyColumns { limit: usize },
     #[error(
         "Column {column} has an empty header. Name every column in the first row, or delete the empty column."
     )]
@@ -91,7 +91,6 @@ impl Refusal {
 }
 
 impl Refusal {
-    /// A stable word for the kind of refusal, for a driver that reports it as data.
     pub fn code(&self) -> &'static str {
         match self {
             Refusal::FileTooLarge { .. } => "file_too_large",
@@ -101,6 +100,7 @@ impl Refusal {
             Refusal::EncodingMismatch { .. } => "encoding_mismatch",
             Refusal::InvalidText { .. } => "invalid_text",
             Refusal::Malformed(_) => "malformed_file",
+            Refusal::TooManyColumns { .. } => "too_many_columns",
             Refusal::EmptyHeader { .. } => "empty_header",
             Refusal::RepeatedHeader { .. } => "repeated_header",
             Refusal::NotRecords(_) => "not_records",

@@ -1,5 +1,3 @@
-//! Workbooks made for the tests, from cells.
-
 use std::io::{Cursor, Write};
 
 use zip::write::SimpleFileOptions;
@@ -10,18 +8,24 @@ pub enum X {
     Blank,
     T(&'static str),
     N(f64),
-    /// A number the sheet's date style shows as a date.
     D(f64),
     B(bool),
     E(&'static str),
-    /// A formula and the result the file saved, if any.
     F(&'static str, Option<f64>),
-    /// A cell that names a shared string by its place in the list.
     S(usize),
+    Unaddressed(&'static str),
 }
 
-fn address(row: usize, column: usize) -> String {
-    format!("{}{}", (b'A' + column as u8) as char, row + 1)
+fn address(row: usize, mut column: usize) -> String {
+    let mut letters = Vec::new();
+    loop {
+        letters.insert(0, b'A' + (column % 26) as u8);
+        if column < 26 {
+            break;
+        }
+        column = column / 26 - 1;
+    }
+    format!("{}{}", String::from_utf8(letters).unwrap(), row + 1)
 }
 
 fn sheet_xml(rows: &[Vec<X>]) -> String {
@@ -42,6 +46,7 @@ fn sheet_xml(rows: &[Vec<X>]) -> String {
                 X::F(f, Some(v)) => format!(r#"<c r="{at}"><f>{f}</f><v>{v}</v></c>"#),
                 X::F(f, None) => format!(r#"<c r="{at}"><f>{f}</f></c>"#),
                 X::S(index) => format!(r#"<c r="{at}" t="s"><v>{index}</v></c>"#),
+                X::Unaddressed(text) => format!(r#"<c t="inlineStr"><is><t>{text}</t></is></c>"#),
             };
         }
         out += "</row>";
@@ -53,7 +58,6 @@ pub fn workbook(sheets: &[(&str, Vec<Vec<X>>)], date1904: bool) -> Vec<u8> {
     workbook_sharing(sheets, date1904, &[])
 }
 
-/// A workbook whose cells may name strings held once in the shared list.
 pub fn workbook_sharing(
     sheets: &[(&str, Vec<Vec<X>>)],
     date1904: bool,
@@ -128,7 +132,7 @@ pub fn workbook_sharing(
     zip.finish().expect("the zip finishes").into_inner()
 }
 
-/// A zip of one part of zeros, which is small to store and large to open.
+// A zip of one part of zeros, which is small to store and large to open.
 pub fn zeros(inflated: usize, parts: usize) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

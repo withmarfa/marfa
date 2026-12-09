@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 
 use super::server::{Fault, Item, Row, Server};
 use super::*;
-use crate::{MAX_ROW_BATCH_BYTES, Method, Report};
+use crate::run::MAX_ROW_BATCH_BYTES;
+use crate::{Method, Report};
 
 fn id(n: u64) -> String {
     format!("01900000-0000-7000-8000-{n:012x}")
@@ -37,7 +38,7 @@ fn ops(request: &crate::Request) -> &Vec<Value> {
 
 fn accounted(report: &Report, records: usize) {
     assert_eq!(
-        report.total(),
+        total(report),
         records,
         "every record is in exactly one place: {report:?}"
     );
@@ -565,7 +566,6 @@ fn an_entry_with_an_unknown_outcome_is_asked_again_with_its_page_under_its_key()
     }
 }
 
-/// An item whose title an import is about to change, with a page count the import leaves alone.
 fn dune_with_pages(server: &mut Server) {
     shelved(server, "111", "Dune", &[], "active");
     for item in server.items.values_mut() {
@@ -948,7 +948,10 @@ fn a_file_id_that_is_not_the_matched_rows_id_refuses_the_record() {
     let positions: Vec<_> = report.refused.iter().map(|one| one.position).collect();
     assert_eq!(
         positions,
-        [crate::Position::Line(3), crate::Position::Line(5)]
+        [
+            crate::sheet::Position::Line(3),
+            crate::sheet::Position::Line(5)
+        ]
     );
     assert_eq!(price_of(&server, "Fino"), json!(2), "left alone");
     assert_eq!(server.rows[&rows_key()].len(), 3, "no row for Cava");
@@ -1061,7 +1064,7 @@ fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
         };
         if request.method == Method::Post {
             if writes == 1 {
-                break machine.interrupt_unsent("Stopped.".into());
+                break machine.interrupt("Stopped.".into());
             }
             writes += 1;
         }
@@ -1075,47 +1078,6 @@ fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
     assert!(report.unsettled.is_empty());
     assert_eq!(report.stopped.as_deref(), Some("Stopped."));
     accounted(&report, 1500);
-}
-
-fn in_flight(id: u64) -> Machine {
-    let mut machine = Machine::with_ids(
-        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
-        true,
-        Box::new(Counter(id)),
-    );
-    let mut server = Server::new();
-    let mut step = machine.start();
-    loop {
-        let crate::Step::Send(request) = step else {
-            panic!("the import ended before its write");
-        };
-        if request.method == Method::Post {
-            return machine;
-        }
-        step = machine.feed(server.handle(&request));
-    }
-}
-
-#[test]
-fn an_interrupt_with_a_write_sent_leaves_its_records_unsettled() {
-    let mut sent = in_flight(0);
-    let report = sent.interrupt("Cut off.".into());
-    assert_eq!(
-        (report.unsettled.len(), report.not_attempted),
-        (1, 0),
-        "{report:?}"
-    );
-    accounted(&report, 1);
-
-    // The control: the same write, held unsent, was never sent.
-    let mut held = in_flight(0);
-    let report = held.interrupt_unsent("Cut off.".into());
-    assert_eq!(
-        (report.unsettled.len(), report.not_attempted),
-        (0, 1),
-        "{report:?}"
-    );
-    accounted(&report, 1);
 }
 
 #[test]
@@ -1133,7 +1095,7 @@ fn a_write_whose_key_was_in_flight_stays_unsettled_when_the_resend_is_held_unsen
             panic!("the import ended before the resend");
         };
         if request.method == Method::Post && request.delay_secs > 0 {
-            break machine.interrupt_unsent("Cut off.".into());
+            break machine.interrupt("Cut off.".into());
         }
         step = machine.feed(server.handle(&request));
     };
@@ -1145,11 +1107,9 @@ fn a_write_whose_key_was_in_flight_stays_unsettled_when_the_resend_is_held_unsen
 }
 
 #[test]
-fn an_interrupt_with_the_table_made_keeps_the_new_tables_id_in_the_report() {
+fn an_interrupt_with_the_table_maybe_made_keeps_its_id_in_the_report_and_every_later_one() {
     let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
-    let crate::Step::Done(_) = machine.start() else {
-        panic!("a preview sends nothing");
-    };
+    let _ = machine.start();
     let crate::Step::Send(make) = machine.confirm() else {
         panic!("the table is made first");
     };
@@ -1157,11 +1117,19 @@ fn an_interrupt_with_the_table_made_keeps_the_new_tables_id_in_the_report() {
         .as_str()
         .unwrap()
         .to_string();
+    let crate::Step::Send(_) = machine.feed(crate::Answer::Lost) else {
+        panic!("a lost answer is checked for");
+    };
     let report = machine.interrupt("Cut off.".into());
     assert!(report.table.is_none());
+    assert_eq!(report.table_maybe.as_deref(), Some(table.as_str()));
     let stopped = report.stopped.as_deref().unwrap();
     assert!(stopped.contains(&table), "{stopped}");
     assert!(stopped.contains("may or may not exist"), "{stopped}");
+    assert_eq!(
+        machine.report().table_maybe.as_deref(),
+        Some(table.as_str())
+    );
 }
 
 #[test]
@@ -1171,48 +1139,9 @@ fn an_interrupt_before_the_table_is_sent_names_no_table() {
     let crate::Step::Send(_) = machine.confirm() else {
         panic!("the table is made first");
     };
-    let report = machine.interrupt_unsent("Cut off.".into());
+    let report = machine.interrupt("Cut off.".into());
     assert_eq!(report.stopped.as_deref(), Some("Cut off."));
-}
-
-#[test]
-fn a_second_start_returns_the_step_already_pending_and_makes_nothing_new() {
-    let mut server = Server::new();
-    let mut machine = Machine::with_ids(
-        new_table_import("Name,Price\nRioja,12\n"),
-        true,
-        Box::new(Counter(0)),
-    );
-    let first = machine.start();
-    let again = machine.start();
-    assert_eq!(first, again);
-    let mut step = again;
-    let report = loop {
-        match step {
-            crate::Step::Done(report) => break *report,
-            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
-        }
-    };
-    let tables = server
-        .posts()
-        .iter()
-        .filter(|request| request.path == "/items")
-        .count();
-    assert_eq!((tables, report.created), (1, 1), "{report:?}");
-    match machine.start() {
-        crate::Step::Done(second) => assert_eq!(*second, report),
-        crate::Step::Send(request) => panic!("a finished import sent {request:?}"),
-    }
-}
-
-#[test]
-fn a_second_start_of_a_read_returns_the_same_read() {
-    let mut machine = Machine::with_ids(
-        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
-        true,
-        Box::new(Counter(0)),
-    );
-    assert_eq!(machine.start(), machine.start());
+    assert_eq!(report.table_maybe, None);
 }
 
 fn first_entries(server: &Server) -> Vec<Value> {
@@ -1787,53 +1716,6 @@ fn a_table_make_resent_after_a_404_is_still_maybe_made_and_keeps_its_key_and_id(
 }
 
 #[test]
-fn an_interrupt_with_the_table_made_keeps_the_table_as_maybe_made_in_every_later_report() {
-    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
-    let _ = machine.start();
-    let crate::Step::Send(make) = machine.confirm() else {
-        panic!("the table is made first");
-    };
-    let table = make.body.as_ref().unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let report = machine.interrupt("Cut off.".into());
-    assert_eq!(report.table_maybe.as_deref(), Some(table.as_str()));
-    assert_eq!(
-        machine.report().table_maybe.as_deref(),
-        Some(table.as_str())
-    );
-    match machine.start() {
-        crate::Step::Done(again) => assert_eq!(again.table_maybe.as_deref(), Some(table.as_str())),
-        crate::Step::Send(request) => panic!("an interrupted import sent {request:?}"),
-    }
-    let mut unsent = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
-    let _ = unsent.start();
-    let _ = unsent.confirm();
-    assert_eq!(unsent.interrupt_unsent("Cut off.".into()).table_maybe, None);
-}
-
-#[test]
-fn the_report_after_an_interrupt_keeps_the_write_in_flight_unsettled() {
-    let mut sent = in_flight(0);
-    let at_once = sent.interrupt("Cut off.".into());
-    assert_eq!((at_once.unsettled.len(), at_once.not_attempted), (1, 0));
-    let later = sent.report();
-    assert_eq!(
-        (later.unsettled.len(), later.not_attempted),
-        (1, 0),
-        "{later:?}"
-    );
-    match sent.start() {
-        crate::Step::Done(again) => {
-            assert_eq!((again.unsettled.len(), again.not_attempted), (1, 0));
-        }
-        crate::Step::Send(request) => panic!("an interrupted import sent {request:?}"),
-    }
-    accounted(&later, 1);
-}
-
-#[test]
 fn a_refusal_marfa_does_not_keep_after_a_key_was_in_flight_leaves_the_rows_unsettled() {
     let mut server = Server::new();
     server.faults.insert(2, Fault::InFlight(1));
@@ -2158,4 +2040,46 @@ fn a_property_set_after_the_preview_to_the_files_value_is_still_a_change_since_t
     assert_eq!(dune.properties["title"], json!("Dune Messiah"));
     assert_eq!(dune.version, 2);
     assert!(!report.complete(), "{report:?}");
+}
+
+#[test]
+fn a_key_that_matches_many_stored_rows_is_refused_with_a_short_message() {
+    const KEYS: u64 = 20;
+    const MATCHED: u64 = 100;
+    let mut server = Server::new();
+    let stored: Vec<(u64, Value)> = (0..KEYS * MATCHED)
+        .map(|n| (n + 1, json!({ "name": format!("k{}", n % KEYS) })))
+        .collect();
+    seed(&mut server, &stored);
+    let mut text = String::from("Name,Vintage\n");
+    for key in 0..KEYS {
+        text.push_str(&format!("k{key},2019\n"));
+    }
+    let preview = preview(plan(&text, cellar(), keyed("name")).unwrap(), &mut server);
+    assert_eq!(preview.counts().refused, KEYS as usize);
+    for record in &preview.records {
+        let crate::import::Outcome::Refused(reasons) = &record.outcome else {
+            panic!("{:?}", record.outcome);
+        };
+        let message = reasons[0].message.as_ref();
+        assert!(message.len() < 300, "{message}");
+        assert!(
+            message.ends_with(&format!(
+                ", and {} more. Match on something unique.",
+                MATCHED - 5
+            )),
+            "{message}"
+        );
+    }
+    let crate::import::Outcome::Refused(first) = &preview.records[0].outcome else {
+        unreachable!()
+    };
+    assert!(
+        first[0].message.starts_with(&format!(
+            "The key \"k0\" matches {MATCHED} rows or items: {}, ",
+            id(1)
+        )),
+        "{}",
+        first[0].message
+    );
 }

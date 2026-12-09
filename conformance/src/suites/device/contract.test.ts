@@ -1052,6 +1052,7 @@ const invocations: Record<string, () => string[]> = {
     "--body",
     '{"import":{"content":"a\\n1\\n","format":"csv","type":"core.note","name":"n"}}',
   ],
+  "transfers list": () => [],
   "transfers show": () => [ID],
   "transfers confirm": () => [ID],
   "transfers cancel": () => [ID],
@@ -1444,6 +1445,7 @@ const DESCRIBES = "status";
  * - `config set` finds no setting in a listing of `{}`.
  * - `apps vendors data delete` reads no count in `{}`, so it stops unprinted.
  * - `items link` finds no `web_url` in `{}`, so it says the server gives no links and prints nothing.
+ * - `transfers file` reads the transfer first, and `{}` is no completed export with a `size_bytes`, so it fetches no file.
  */
 const SILENT_HERE = [
   "events",
@@ -1452,6 +1454,7 @@ const SILENT_HERE = [
   "config set",
   "apps vendors data delete",
   "items link",
+  "transfers file",
 ];
 
 describe("every command holds the server to the contract", () => {

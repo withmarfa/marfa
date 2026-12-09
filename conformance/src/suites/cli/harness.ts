@@ -125,6 +125,8 @@ export class Cli {
       stdinPath?: string;
       undecodable?: { name: string; text: string };
       cwd?: string;
+      /** Called with all the standard error so far each time more arrives. */
+      onStderr?: (stderr: string) => void;
     } = {},
   ): Promise<Outcome> {
     // A Node environment holds only text, so a value ending in a byte that is not UTF-8
@@ -173,6 +175,7 @@ export class Cli {
       });
       child.stderr!.on("data", (chunk: Buffer) => {
         stderr += chunk.toString();
+        options.onStderr?.(stderr);
       });
       child.on("error", reject);
       child.on("close", (code) => {

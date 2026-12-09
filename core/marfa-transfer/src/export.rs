@@ -1,5 +1,3 @@
-//! Files of a table's rows or of items, written in the forms an import reads back as the same data.
-
 use marfa_rules::number;
 use serde_json::{Map, Value};
 
@@ -7,13 +5,10 @@ use crate::error::Refusal;
 use crate::read::Format;
 use crate::target::{ID, OCCURRED_AT, TAGS};
 
-/// Writes rows or items one at a time, so a large export is never held whole.
 pub struct Exporter {
     format: Format,
-    /// The columns or fields, in the order they are written after the id.
     names: Vec<String>,
     items: bool,
-    bom: bool,
     started: bool,
     guard: bool,
     written: u64,
@@ -21,13 +16,10 @@ pub struct Exporter {
     guarded: u64,
 }
 
-/// What an export wrote, and the cells a spreadsheet would read as formulas.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Written {
     pub records: u64,
-    /// Text values that start with `=`, `+`, `-`, `@`, a tab or a carriage return, which a spreadsheet may run as a formula when it opens the file.
     pub formula_cells: u64,
-    /// The cells the formula guard changed, by putting `'` in front of them.
     pub guarded: u64,
 }
 
@@ -40,12 +32,10 @@ fn thumbnail(definition: &Value) -> bool {
 }
 
 impl Exporter {
-    /// For the rows of a table with these columns. Each row is written with its id first.
     pub fn rows(format: Format, columns: &Map<String, Value>) -> Result<Exporter, Refusal> {
         Exporter::new(format, columns, false)
     }
 
-    /// For items of a type with these fields, each written with its id first, then its tags and its own time.
     pub fn items(format: Format, fields: &Map<String, Value>) -> Result<Exporter, Refusal> {
         Exporter::new(format, fields, true)
     }
@@ -83,7 +73,6 @@ impl Exporter {
             format,
             names,
             items,
-            bom: false,
             started: false,
             guard: false,
             written: 0,
@@ -92,7 +81,6 @@ impl Exporter {
         })
     }
 
-    /// Puts `'` in front of each text cell a spreadsheet may run as a formula, in CSV and TSV only. An import reads the guarded text as it stands.
     pub fn with_formula_guard(mut self) -> Result<Exporter, Refusal> {
         if self.delimiter().is_none() {
             return Err(Refusal::Export(
@@ -103,24 +91,12 @@ impl Exporter {
         Ok(self)
     }
 
-    /// What has been written so far.
     pub fn written(&self) -> Written {
         Written {
             records: self.written,
             formula_cells: self.formula_cells,
             guarded: self.guarded,
         }
-    }
-
-    /// Starts a delimited file with a UTF-8 byte order mark, which Excel needs to read accents. An import reads past it.
-    pub fn with_byte_order_mark(mut self) -> Result<Exporter, Refusal> {
-        if self.delimiter().is_none() {
-            return Err(Refusal::Export(
-                "A byte order mark is for CSV and TSV files, which a spreadsheet opens. JSON is written as it is.".into(),
-            ));
-        }
-        self.bom = true;
-        Ok(self)
     }
 
     fn headers(&self) -> Vec<&str> {
@@ -158,7 +134,7 @@ impl Exporter {
             .map_err(|error| Refusal::Export(error.to_string()))
     }
 
-    /// What starts the file: the header row of a delimited file, or the opening of a JSON list. Call it once before the first record.
+    // What starts the file: the header row of a delimited file, or the opening of a JSON list. Call it once before the first record.
     pub fn start(&mut self) -> Result<Vec<u8>, Refusal> {
         self.started = true;
         match self.format {
@@ -166,23 +142,15 @@ impl Exporter {
             Format::JsonLines => Ok(Vec::new()),
             _ => {
                 let cells: Vec<String> = self.headers().into_iter().map(str::to_string).collect();
-                let mut bytes = if self.bom {
-                    vec![0xEF, 0xBB, 0xBF]
-                } else {
-                    Vec::new()
-                };
-                bytes.extend(self.line(&cells)?);
-                Ok(bytes)
+                self.line(&cells)
             }
         }
     }
 
-    /// A row of a table.
     pub fn row(&mut self, id: &str, values: &Map<String, Value>) -> Result<Vec<u8>, Refusal> {
         self.record(id, values, None)
     }
 
-    /// An item, with its properties, its tags and its own time as Marfa answers it.
     pub fn item(
         &mut self,
         id: &str,
@@ -257,7 +225,6 @@ impl Exporter {
         })
     }
 
-    /// What ends the file.
     pub fn finish(&mut self) -> Vec<u8> {
         match self.format {
             Format::Json if self.written == 0 => b"]\n".to_vec(),

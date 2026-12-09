@@ -1,7 +1,5 @@
-//! CSV and TSV, read strictly: an unterminated quote or text after a closing quote is refused, not guessed.
-
 use crate::error::Refusal;
-use crate::read::{Budget, Limits};
+use crate::read::{Budget, Limits, MAX_HEADERS};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers, is_blank};
 
 struct Rows<'a> {
@@ -12,7 +10,7 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    fn next_record(&mut self) -> Result<Option<(u64, Vec<String>)>, Refusal> {
+    fn next_record(&mut self, most: usize) -> Result<Option<(u64, Vec<String>)>, Refusal> {
         // Blank lines carry nothing.
         while let Some(&c) = self.chars.peek() {
             match c {
@@ -41,6 +39,9 @@ impl Rows<'_> {
             self.budget.text(field.len())?;
             fields.push(field);
             match end {
+                End::Delimiter if fields.len() == most => {
+                    return Err(Refusal::TooManyColumns { limit: most });
+                }
                 End::Delimiter => {}
                 End::Line | End::File => return Ok(Some((start, fields))),
             }
@@ -136,10 +137,10 @@ pub(super) fn read(text: &str, delimiter: u8, limits: &Limits) -> Result<Sheet, 
         line: 1,
         budget: Budget::new(limits),
     };
-    let (_, headers) = rows.next_record()?.ok_or(Refusal::NoHeader)?;
+    let (_, headers) = rows.next_record(MAX_HEADERS)?.ok_or(Refusal::NoHeader)?;
     check_headers(&headers)?;
     let mut records = Vec::new();
-    while let Some((line, mut fields)) = rows.next_record()? {
+    while let Some((line, mut fields)) = rows.next_record(usize::MAX)? {
         rows.budget
             .cells(headers.len().saturating_sub(fields.len()))?;
         let overflow = fields

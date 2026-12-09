@@ -503,7 +503,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List open transfers
+         * @description Returns the transfers you started that have not ended, each as a summary without its preview, report or file.
+         */
+        get: operations["listTransfers"];
         put?: never;
         /**
          * Create a transfer
@@ -545,7 +549,7 @@ export interface paths {
         };
         /**
          * Get an export's file
-         * @description Returns the file a completed export wrote, as a download, to the key that started it or any token of the app's refresh chain that did, while the transfer is kept and may still read what the file holds. Any other transfer has no file.
+         * @description Returns the file a completed export wrote, as a download, to the key that started it or any token of the app's refresh chain that did. Marfa keeps the file 7 days after the export ends.
          */
         get: operations["getTransferFile"];
         put?: never;
@@ -587,7 +591,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a transfer
-         * @description Stops a transfer from sending anything more. The key or the app token that started it, a token refreshed from that token, or a credential with `instance.maintain` can cancel it.
+         * @description Stops a transfer from sending anything more. The key that started it, any access token of the app's refresh chain that started it, or a credential with `instance.maintain` can cancel it.
          */
         post: operations["cancelTransfer"];
         delete?: never;
@@ -6425,14 +6429,14 @@ export interface components {
             };
         };
         /** @description An error response. */
-        BlobNotFoundOrTransferNotFoundRefusal: {
+        BlobNotFoundOrItemNotFoundOrTransferNotFoundRefusal: {
             /** @description What went wrong. */
             error: {
                 /**
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "blob_not_found" | "transfer_not_found";
+                code: "blob_not_found" | "item_not_found" | "transfer_not_found";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -11713,6 +11717,23 @@ export interface components {
             };
         };
         /** @description An error response. */
+        TransferHolderLimitReachedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "transfer_holder_limit_reached";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
         TransferNotPreviewedRefusal: {
             /** @description What went wrong. */
             error: {
@@ -12085,10 +12106,10 @@ export interface components {
              */
             code: string;
             /**
-             * @description Why the transfer failed, for a person to read.
+             * @description Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.
              * @example The workbook has several sheets. Name one.
              */
-            message: string;
+            message?: string;
         };
         /** @description A spreadsheet import or export Marfa runs. An import has a preview, progress and a report; an export has progress and a report, and its file is read with `GET /transfers/{id}/file`. */
         Transfer: {
@@ -12113,7 +12134,7 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description When the transfer last changed or was last read while it held a preview, in UTC.
+             * @description When the transfer last changed or a read last kept its preview open, in UTC. A read within a minute of the one before does not move it.
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
@@ -12128,10 +12149,89 @@ export interface components {
              */
             expires_at?: string;
             progress: components["schemas"]["TransferProgress"] & unknown;
+            /** @description What the import would write. Present once Marfa has read the file, unless `withheld` is `true`. An export has none. */
             preview?: components["schemas"]["TransferPreview"] & unknown;
-            /** @description What the transfer did. Present once the transfer has ended after it began. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
+            /** @description What the transfer did. Present once the transfer has ended after it began, unless `withheld` is `true`. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
             report?: components["schemas"]["TransferReport"] | components["schemas"]["TransferExportReport"];
+            /** @description `true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show: the type or item the transfer names, or a type of an item an export read. Absent otherwise. */
+            withheld?: boolean;
             error?: components["schemas"]["TransferError"] & unknown;
+        };
+        /** @description A transfer summary names a transfer and where it is, without its preview, report or file. */
+        TransferSummary: {
+            /**
+             * @description Unique identifier for the transfer.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            id: string;
+            /**
+             * @description `import` if the transfer reads a file and writes records, `export` if it reads records and writes a file.
+             * @enum {string}
+             */
+            kind: "import" | "export";
+            phase: components["schemas"]["TransferPhase"] & unknown;
+            /**
+             * @description `key` if an API key started the transfer, `app` if an app's access token did.
+             * @enum {string}
+             */
+            holder: "key" | "app";
+            /** @description `true` if you started the transfer, or for an app, any access token of your refresh chain did. Only `instance.maintain` lists transfers that are not yours. */
+            yours: boolean;
+            /**
+             * @description When the transfer was created, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            created_at: string;
+            /**
+             * @description When the transfer last changed or a read last kept its preview open, in UTC. A read within a minute of the one before does not move it.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            updated_at: string;
+        };
+        /** @description A transfer status names a transfer, where it is and how far it got, without its target, preview, report, error message or file. */
+        TransferStatus: {
+            /**
+             * @description Unique identifier for the transfer.
+             * @example 01a10123-8ec2-756e-a756-a708a7aea702
+             */
+            id: string;
+            /**
+             * @description `import` if the transfer reads a file and writes records, `export` if it reads records and writes a file.
+             * @enum {string}
+             */
+            kind: "import" | "export";
+            phase: components["schemas"]["TransferPhase"] & unknown;
+            /**
+             * @description `key` if an API key started the transfer, `app` if an app's access token did.
+             * @enum {string}
+             */
+            holder: "key" | "app";
+            /** @description `true` if you started the transfer, or for an app, any access token of your refresh chain did. Only `instance.maintain` lists transfers that are not yours. */
+            yours: boolean;
+            /**
+             * @description When the transfer was created, in UTC.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            created_at: string;
+            /**
+             * @description When the transfer last changed or a read last kept its preview open, in UTC. A read within a minute of the one before does not move it.
+             * @example 2026-10-03T09:30:00.000Z
+             */
+            updated_at: string;
+            progress: components["schemas"]["TransferProgress"] & unknown;
+            /** @description Why the transfer failed, as a code only. Present only when `phase` is `failed`. */
+            error?: {
+                /**
+                 * @description A machine-readable code for why the transfer failed, such as `file_too_large`, `credential_revoked` or `server_stopped`.
+                 * @example credential_revoked
+                 */
+                code: string;
+            };
+        };
+        /** @description The open transfers you can see. Always one page. */
+        TransferSummaryPage: {
+            /** @description The open transfers, oldest first. */
+            data: components["schemas"]["TransferSummary"][];
         };
         /** @description The file to import, where its records go, and how to read them. */
         TransferImport: {
@@ -12141,7 +12241,7 @@ export interface components {
              */
             blob?: string;
             /**
-             * @description The file's text, for a file in a text format that fits in the request body. Send this or `blob`, not both.
+             * @description The file's text, for a file in a text format that fits in the request body. Marfa reads it as UTF-8. Send this or `blob`, not both.
              * @example Name,Amount
              *     Acme,100
              */
@@ -12157,7 +12257,7 @@ export interface components {
              */
             sheet?: string;
             /**
-             * @description The text encoding of a text file, such as `windows-1252`. Defaults to UTF-8, or to what a byte order mark says.
+             * @description The text encoding of a file sent as a `blob`, such as `windows-1252`. Defaults to UTF-8, or to what a byte order mark says. Sending it with `content` is refused.
              * @example windows-1252
              */
             encoding?: string;
@@ -12278,7 +12378,7 @@ export interface components {
              * @example acme.deal
              */
             type?: string;
-            /** @description A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type`, not with `view`. */
+            /** @description A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type` or alone, when every item it matches is of one type, and not with `view`. */
             filter?: string;
             /** @description The ID of a saved view. Its items are written in the view's order, and they must all be of one type unless `type` names it. */
             view?: string;
@@ -18344,6 +18444,129 @@ export interface operations {
             };
         };
     };
+    listTransfers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the open transfers you started, oldest first: every transfer that has not completed, failed, been canceled or expired. With `instance.maintain`, returns every open transfer. Use `GET /transfers/{id}` for one's preview or report. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                     *           "kind": "import",
+                     *           "phase": "previewed",
+                     *           "holder": "key",
+                     *           "yours": true,
+                     *           "created_at": "2026-10-03T09:30:00.000Z",
+                     *           "updated_at": "2026-10-03T09:30:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["TransferSummaryPage"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
     createTransfer: {
         parameters: {
             query?: never;
@@ -18454,7 +18677,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: the body is malformed, has an undeclared field, names both `import` and `export` or neither, names no target or more than one, names both `blob` and `content`, names a format an export can't write, or sets `guard_formulas` with a format that is not `csv` or `tsv`.
+             * @description - `validation_error`: the body is malformed, has an undeclared field, names `import` and `export` or neither, names no or several targets, names `blob` and `content` or `content` and `encoding`, names an unknown or unwritable format, or sets `guard_formulas` with a format other than `csv` or `tsv`.
              *     - `missing_required_field`: `import` or `export`, `format` or a field a target needs is missing.
              */
             400: {
@@ -18483,7 +18706,8 @@ export interface operations {
             };
             /**
              * @description - `forbidden`: your credential can't read files.
-             *     - `type_not_permitted`: the caller is the owner's browser session or the local control socket, which hold no write on any type, so the transfer would only fail. Start it with an API key or an app's access token.
+             *     - `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or you can't read the type the export names.
+             *     The owner's browser session and the local control socket are answered `401 unauthorized`. Start with an API key or an app's access token.
              */
             403: {
                 headers: {
@@ -18498,7 +18722,8 @@ export interface operations {
             };
             /**
              * @description - `blob_not_found`: no file you uploaded or can read has this hash.
-             *     - `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.
+             *     - `item_not_found`: the item or view the transfer names doesn't exist, or you can't read it.
+             *     - `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with an access token of another refresh chain. Nothing is started. Send the start with a new key.
              */
             404: {
                 headers: {
@@ -18509,7 +18734,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BlobNotFoundOrTransferNotFoundRefusal"];
+                    "application/json": components["schemas"]["BlobNotFoundOrItemNotFoundOrTransferNotFoundRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
@@ -18525,7 +18750,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `transfer_limit_reached`: 4 transfers are already open, or the files of the open transfers and this one would pass 128 MiB. Confirm or cancel one, or wait for a preview to expire.
+             * @description - `transfer_holder_limit_reached`: your key or app has 2 transfers open.
+             *     - `transfer_limit_reached`: 4 transfers are open, or their files and this one would pass 128 MiB. For either, confirm or cancel a transfer, or wait for a preview to expire.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
              */
             409: {
@@ -18537,7 +18763,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TransferLimitReachedRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                    "application/json": components["schemas"]["TransferHolderLimitReachedRefusal"] | components["schemas"]["TransferLimitReachedRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -18649,7 +18875,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it. */
+            /** @description Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended, while the credential that holds it may still read what they show. Only the key that started it, or any access token of the app's refresh chain that started it, can read it. Marfa keeps a finished transfer for 7 days. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18787,7 +19013,7 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours. */
+            /** @description `transfer_not_found`: no transfer you started has this ID, or Marfa removed it 7 days after it ended. For an app, a transfer started by any access token of your refresh chain counts as yours. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18918,7 +19144,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours.
+             * @description - `transfer_not_found`: no transfer you started has this ID, or Marfa removed it 7 days after it ended. For an app, a transfer started by any access token of your refresh chain counts as yours.
              *     - `transfer_file_not_found`: the transfer is not a completed export, so it has no file, or it may no longer read what the file holds.
              */
             404: {
@@ -19112,7 +19338,7 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description `transfer_not_found`: no transfer you started has this ID. For an app, a transfer started by a token you were refreshed from, or refreshed to, counts as yours. */
+            /** @description `transfer_not_found`: no transfer you started has this ID, or Marfa removed it 7 days after it ended. For an app, a transfer started by any access token of your refresh chain counts as yours. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -19227,7 +19453,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands, and the report says what was not attempted. */
+            /** @description Returns the transfer. Marfa waits up to 15 seconds for a reading or writing transfer to stop, then returns the phase it finds, which can still be `reading` or `writing`: read it again. What was saved stands. An ended transfer is returned unchanged, and an import that finishes its last write first ends `completed`. A credential with `instance.maintain` that did not start it gets only its status. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -19338,7 +19564,7 @@ export interface operations {
                      *       }
                      *     }
                      */
-                    "application/json": components["schemas"]["Transfer"];
+                    "application/json": components["schemas"]["Transfer"] | components["schemas"]["TransferStatus"];
                 };
             };
             /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */

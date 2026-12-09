@@ -1,8 +1,9 @@
 use serde_json::json;
 
 use super::workbook::{X, workbook, workbook_sharing, zeros};
+use crate::Refusal;
 use crate::read::{Format, Limits, ReadOptions, read};
-use crate::{Cell, DateSystem, Position, Refusal, Sheet};
+use crate::sheet::{Cell, DateSystem, Position, Sheet};
 
 fn open(bytes: &[u8], format: Format) -> Result<Sheet, Refusal> {
     read(bytes, format, &ReadOptions::default())
@@ -23,7 +24,7 @@ fn quoted_commas_and_line_breaks_stay_in_the_cell() {
     assert_eq!(sheet.records[0].cells[0], text("Rioja, Reserva"));
     assert_eq!(sheet.records[0].cells[1], text("two\nlines \"quoted\""));
     assert_eq!(sheet.records[1].position, Position::Line(4));
-    assert!(crate::is_blank(&sheet.records[1].cells[1]));
+    assert!(crate::sheet::is_blank(&sheet.records[1].cells[1]));
 }
 
 #[test]
@@ -90,7 +91,7 @@ fn bad_headers_are_refused_whole() {
 fn uneven_rows_are_padded_or_flagged() {
     let sheet = open(b"a,b\n1\n1,2,3\n", Format::Csv).unwrap();
     assert_eq!(sheet.records[0].cells[0], text("1"));
-    assert!(crate::is_blank(&sheet.records[0].cells[1]));
+    assert!(crate::sheet::is_blank(&sheet.records[0].cells[1]));
     assert_eq!(sheet.records[0].overflow, 0);
     assert_eq!(sheet.records[1].overflow, 1);
 }
@@ -138,6 +139,36 @@ fn json_keeps_nested_values_and_first_seen_order() {
     ));
     assert!(open(br#"[{"a":1,"a":2}]"#, Format::Json).is_err());
     assert!(open(br#"[[1,2]]"#, Format::Json).is_err());
+}
+
+#[test]
+fn a_json_list_is_refused_for_the_first_fault_that_a_whole_read_finds() {
+    let named = |bytes: &[u8]| match open(bytes, Format::Json) {
+        Err(Refusal::NotRecords(message)) => message,
+        other => panic!("expected a refusal naming the records, got {other:?}"),
+    };
+    assert_eq!(named(b"[]"), "The list is empty.");
+    assert_eq!(
+        named(br#"[{"a":1},2,{"a":3},"x"]"#),
+        "The record 2 is not an object."
+    );
+
+    for bytes in [
+        &br#"[{"a":1},2,{"a":"#[..],
+        br#"[{"a":1},2,{"a":3,"a":4}]"#,
+        br#"[{"a":1}] trailing"#,
+        br#"[{"a":1}"#,
+    ] {
+        assert!(
+            matches!(open(bytes, Format::Json), Err(Refusal::Malformed(_))),
+            "{}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+    assert!(matches!(
+        open(br#"  {"a":1,"a":2}"#, Format::Json),
+        Err(Refusal::Malformed(_))
+    ));
 }
 
 #[test]
@@ -357,4 +388,53 @@ fn a_dense_workbook_and_the_same_csv_reach_the_cell_limit_at_the_same_size() {
         assert_eq!(book.is_ok(), fits, "workbook at {cells}");
         assert_eq!(text.is_ok(), fits, "csv at {cells}");
     }
+}
+
+#[test]
+fn a_file_with_more_columns_than_a_sheet_holds_is_refused_in_every_format() {
+    use crate::read::MAX_HEADERS;
+    let names: Vec<String> = (0..30_000).map(|n| format!("c{n}")).collect();
+    let refused = |format: Format, bytes: &[u8]| {
+        let started = std::time::Instant::now();
+        let got = read(bytes, format, &ReadOptions::default());
+        assert!(
+            matches!(got, Err(Refusal::TooManyColumns { limit: MAX_HEADERS })),
+            "{format:?}: {:?}",
+            got.map(|sheet| sheet.headers.len())
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    };
+    refused(Format::Csv, format!("{}\n", names.join(",")).as_bytes());
+    refused(Format::Tsv, format!("{}\n", names.join("\t")).as_bytes());
+    let objects: Vec<String> = names
+        .iter()
+        .map(|name| format!("{{\"{name}\":1}}"))
+        .collect();
+    refused(Format::Json, format!("[{}]", objects.join(",")).as_bytes());
+    refused(Format::JsonLines, objects.join("\n").as_bytes());
+    let mut row = vec![X::Blank; MAX_HEADERS];
+    row.push(X::T("past XFD"));
+    refused(Format::Xlsx, &workbook(&[("Wide", vec![row])], false));
+    let rows = vec![
+        vec![X::T("name")],
+        vec![X::Unaddressed("c"); MAX_HEADERS + 1],
+    ];
+    refused(Format::Xlsx, &workbook(&[("Wide", rows)], false));
+
+    let fit = &names[..MAX_HEADERS];
+    let csv = read(
+        format!("{}\n", fit.join(",")).as_bytes(),
+        Format::Csv,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(csv.headers.len(), MAX_HEADERS);
+    let row = (0..MAX_HEADERS).map(X::S).collect();
+    let wide = read(
+        &workbook_sharing(&[("Wide", vec![row])], false, fit),
+        Format::Xlsx,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(wide.headers.len(), MAX_HEADERS);
 }

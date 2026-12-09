@@ -1,12 +1,10 @@
-//! What an import needs of the instance beyond its file: the table's columns, and the links a column makes. Each takes what the API answered, so a driver of any kind reads it its own way.
-
 use std::collections::{BTreeSet, HashMap};
 
 use marfa_rules::catalog::{Lineage, lineage_of};
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value, json};
 
-use crate::{Link, LinkBy};
+use crate::link::{Link, LinkBy};
 
 const SHAPE: &str =
     "a link takes HEADER=EDGE_TYPE:TARGET, where TARGET is a type, TYPE/FIELD or import:TYPE/NAME";
@@ -22,7 +20,6 @@ enum Named {
     Source(String),
 }
 
-/// A link as it was asked for, before the registry says whether it is possible.
 #[derive(Debug, PartialEq, Eq)]
 pub struct LinkSpec {
     header: String,
@@ -32,13 +29,11 @@ pub struct LinkSpec {
 }
 
 impl LinkSpec {
-    /// The type whose `fields` `resolve_links` reads, which is only a link matched on a field.
     pub fn field_target(&self) -> Option<&str> {
         matches!(self.by, Named::Field(_)).then_some(self.type_id.as_str())
     }
 }
 
-/// Reads each `HEADER=EDGE_TYPE:TARGET`, before anything is asked of the instance.
 pub fn link_specs(values: &[String]) -> Result<Vec<LinkSpec>, String> {
     values.iter().map(|value| link_spec(value)).collect()
 }
@@ -85,7 +80,6 @@ fn listed(value: &Value, field: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The types and edge types an instance registers, as `GET /types` and `GET /edge-types` list them.
 pub struct Registry {
     types: HashMap<String, Map<String, Value>>,
     edge_types: Vec<Value>,
@@ -133,7 +127,6 @@ impl Registry {
     }
 }
 
-/// The definition of the field a cell names an item by, from the fields of its type.
 fn matched_definition(
     type_id: &str,
     field: &str,
@@ -162,10 +155,8 @@ fn matched_definition(
     Ok(definition)
 }
 
-/// Reads the `fields` of a type, or says why it cannot.
-pub type FieldsOf<'a> = dyn FnMut(&str) -> Result<Map<String, Value>, String> + 'a;
+pub(crate) type FieldsOf<'a> = dyn FnMut(&str) -> Result<Map<String, Value>, String> + 'a;
 
-/// Checks each link against the registry and gives the import what it needs of each. `fields_of` reads the `fields` of a type, as `GET /types/{id}` answers.
 pub fn resolve_links(
     specs: &[LinkSpec],
     from_type: &str,
@@ -269,7 +260,6 @@ pub fn resolve_links(
         .collect()
 }
 
-/// The type an item answers with, from `GET /items/{id}`.
 pub fn item_type(answer: &Value) -> Result<String, String> {
     answer
         .get("item")
@@ -280,7 +270,6 @@ pub fn item_type(answer: &Value) -> Result<String, String> {
         .ok_or_else(|| "the instance's answer for the item names no type".to_string())
 }
 
-/// The columns of a table of an item, from `GET /items/{id}` and the `GET /types/{id}` of its type.
 pub fn table_columns(
     item: &Value,
     definition: &Value,
@@ -322,7 +311,6 @@ pub fn table_columns(
     })
 }
 
-/// The `fields` of a type, from `GET /types/{id}`.
 pub fn type_fields(definition: &Value) -> Map<String, Value> {
     definition
         .get("fields")

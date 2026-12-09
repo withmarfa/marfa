@@ -32,6 +32,22 @@ If a start names no file, more than one file, or no target, then the server MUST
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 400 to a start that names no file, two files or no target`.
 
+### `transfers/start-content-encoding`
+
+If a start names both `content` and `encoding`, then the server MUST answer `400 validation_error` naming both fields and start no transfer.
+
+**Reason:** the text of `content` is always UTF-8, so an `encoding` sent with it would be ignored, and an agent that sent one would believe the file was read in it. `encoding` applies to a blob (`transfers/encoding-named`).
+
+**Tests:** `compliance/transfers-edges.test.ts › answers 400 to a start that sends content with an encoding, and starts a transfer when the encoding is left out`.
+
+### `transfers/start-format`
+
+If a start names an import `format` other than `csv`, `tsv`, `json`, `jsonl` or `xlsx`, then the server MUST answer `400 validation_error` and start no transfer.
+
+**Reason:** a format the server does not read would otherwise start a transfer that ends `failed` after the caller has waited for it, as an export's format is refused at the start (`transfers/export-invalid`).
+
+**Tests:** `compliance/transfers-edges.test.ts › answers 400 to an import whose format Marfa does not read, and starts a transfer when it names one`.
+
 ### `transfers/start-replay`
 
 When a start repeats an `Idempotency-Key` with the same body, the server MUST answer with the transfer the first start made and start no second.
@@ -55,6 +71,54 @@ If a start names a blob that the caller neither uploaded nor may read through an
 **Tests:** `compliance/transfers-edges.test.ts › starts at once with a file the starting key uploaded and no item holds, and answers 404 blob_not_found to a key that neither uploaded it nor may read it`.
 
 ## Reading the file
+
+### `transfers/start-write-refused`
+
+If a credential starts an import of items of a type, of rows into an item's table, or of rows into a new table, and the credential may not write there, then the server MUST answer `403 type_not_permitted` and start no transfer.
+
+**Reason:** a transfer that may write nothing would hold a file and an open transfer until it fails.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses a start a read-only key may not write, for items, rows and a new table, and starts nothing`.
+
+### `transfers/start-write-replay`
+
+When a start is sent again under the same `Idempotency-Key` after its credential lost write to the import's target, the server MUST answer it as it answers a new start by that credential, and not with the first answer.
+
+**Reason:** the first answer names a transfer the credential may no longer start.
+
+**Tests:** `compliance/transfers-limits.test.ts › answers a start sent again after its key lost write as it answers a new start`.
+
+### `transfers/start-read-refused`
+
+If a credential starts an export whose `type` names a type the credential may not read, then the server MUST answer `403 type_not_permitted` and start no transfer.
+
+**Reason:** an export that may read nothing it names would hold an open transfer until it fails.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`.
+
+### `transfers/start-rows-unreadable`
+
+If a credential starts an export of the rows of an item's table, and the item does not exist or the credential may not read it, then the server MUST answer `404 item_not_found` and start no transfer.
+
+**Reason:** an item the credential may not read is answered as one that does not exist, so the answer does not tell it the item is there.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`.
+
+### `transfers/start-view-unreadable`
+
+If a credential starts an export of a saved view, and the ID it names is not a view or is a view the credential may not read, then the server MUST answer `404 item_not_found` and start no transfer.
+
+**Reason:** an export of a view reads the view's items through the view, and a view the credential may not read is answered as one that does not exist, as `transfers/start-rows-unreadable` answers an item.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a view the key may not read, or that does not exist, with 404 item_not_found and starts nothing`.
+
+### `transfers/start-read-replay`
+
+When an export's start is sent again under the same `Idempotency-Key` after its credential lost read of the type, the item or the view the export names, the server MUST answer it as it answers a new start by that credential, and not with the first answer.
+
+**Reason:** the first answer names a transfer the credential may no longer start.
+
+**Tests:** `compliance/transfers-limits.test.ts › answers an export's start sent again after its key lost read as it answers a new start`.
 
 ### `transfers/encodings`
 
@@ -102,7 +166,7 @@ When an import names the format `csv`, `tsv`, `json`, `jsonl` or `xlsx`, the ser
 
 ### `transfers/encoding-named`
 
-When an import names an `encoding`, the server MUST read the file's text in that encoding.
+When an import that names a blob also names an `encoding`, the server MUST read the file's text in that encoding.
 
 **Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
 
@@ -125,6 +189,14 @@ The server MUST NOT read a UTF-8 byte order mark at the start of a file as part 
 If a file's header row leaves a column unnamed or names two columns alike, then the server MUST end the transfer as `failed` and save no record.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a header row that leaves a column unnamed or names one twice, and saves nothing`.
+
+### `transfers/columns-limit`
+
+If a file has more than 16384 columns, then the server MUST end the transfer as `failed` with the error code `too_many_columns` and save no record.
+
+**Reason:** 16384 is the most columns a spreadsheet holds, and the server reads each header before it reads a record.
+
+**Tests:** `compliance/transfers-limits.test.ts › fails a file of more than 16384 columns with too_many_columns and saves nothing`.
 
 ### `transfers/workbook-values`
 
@@ -242,6 +314,14 @@ If two records of the file hold the same key, then the server MUST list each of 
 
 **Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
 
+### `transfers/key-repeats-named`
+
+When records of a file hold the same key, the server MUST say in each such record's reason how many records hold the key and name at most five of their positions.
+
+**Reason:** a reason stays short however many records share a key.
+
+**Tests:** `compliance/transfers-limits.test.ts › names how many records repeat a key and at most five of their places`.
+
 ### `transfers/key-and-ids`
 
 If an import names both a `match_key` and a `match_id`, then the server MUST end the transfer as `failed` with the error code `invalid_choice` and save no record.
@@ -343,6 +423,22 @@ If an item changed after the preview, then the server MUST leave it as it is and
 When a cell of the file is blank and the import does not set `blanks` to `clear`, the server MUST keep the value the item holds.
 
 **Tests:** `compliance/transfers.test.ts › keeps a value a blank cell holds unless the import clears blanks`, `cli/transfer-files.test.ts › leaves a value a blank cell would clear as it is, unless --blanks clear says to clear it`.
+
+### `transfers/short-row-blank`
+
+When a record of a delimited file has fewer cells than the header row has columns, the server MUST read each cell it leaves out as blank.
+
+**Reason:** programs that write a delimited file often drop the empty cells at the end of a row, and a blank cell already has a meaning (`transfers/blanks`).
+
+**Tests:** `compliance/transfers.test.ts › reads the cells a short row leaves out as blank, and refuses a row with more cells than the header names`.
+
+### `transfers/long-row-refused`
+
+If a record of a delimited file has more cells than the header row has columns, then the server MUST list the record as refused and save the others.
+
+**Reason:** a value with no column to go to would be lost without saying so.
+
+**Tests:** `compliance/transfers.test.ts › reads the cells a short row leaves out as blank, and refuses a row with more cells than the header names`.
 
 ### `transfers/refused-record`
 
@@ -734,7 +830,7 @@ When the caller cancels a transfer while the server reads its file, the server M
 
 Only the credentials the item API accepts, an API key or an app's access token, may hold a transfer. The owner's browser session and the local control socket cannot: the API refuses their item and row writes, so a transfer they started would fail.
 
-A key holds the transfers it starts. An app's access token holds a transfer for its refresh chain: the token that started it and every token a refresh issued from that token or from a later one. A refresh chain ends when it can present no unexpired access token and can refresh no further, which happens when its grant is withdrawn, its refresh token is revoked, a replay of its refresh token ends it, or its grant is narrowed below its scopes.
+A key holds the transfers it starts. An app's access token holds a transfer for its refresh chain: every access token of the chain holds it, whether it was issued before or after the token that started the transfer. A refresh chain ends when it can present no unexpired access token and can refresh no further, which happens when its grant is withdrawn, its refresh token is revoked, a replay of its refresh token ends it, or its grant is narrowed below its scopes.
 
 ### `transfers/starter-only`
 
@@ -765,6 +861,38 @@ If the owner's browser session or the local control socket starts a transfer, th
 Where a credential holds `instance.maintain`, the server MUST let it cancel a transfer another credential started.
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
+
+### `transfers/maintainer-cancel-status`
+
+When a credential holding `instance.maintain` cancels a transfer that neither it nor another access token of its refresh chain started, the server MUST answer with only the transfer's `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed, whether or not the transfer had ended.
+
+**Reason:** a maintainer stops a transfer without seeing the records of a file another credential could read, as the list shows it (`transfers/list-summary`). An error's message can quote the file, so only its code is shown. The counts and the code are how a maintainer learns why a transfer it stopped, or found ended, ended.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers a maintainer's cancel of a transfer it did not start with its status only, also once it has ended`.
+
+### `transfers/records-withheld`
+
+If the key that started a transfer, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type the transfer writes or exports, or the item whose table it writes or exports, then the server MUST answer the transfer to that credential without its `preview` and `report`, with only the `code` of its `error`, and with `withheld` set to `true`.
+
+**Reason:** a preview and a report show records Marfa holds, so they are shown only while the holder may still read them, as the file is (`transfers/file-readable`). An error's message can quote the file or a record, so only its code is shown, as to a maintainer (`transfers/maintainer-cancel-status`). The transfer's phase and progress stay readable, so its holder can still follow and cancel it.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again`, `compliance/transfers-credential.test.ts › answers a token refreshed without the type no preview, nor after to a wider token of its chain`, `compliance/transfers-edges.test.ts › answers a withheld transfer's error with its code only, and with its message once the key reads the type again`.
+
+### `transfers/records-unnamed`
+
+If an export names no type, and the credential that holds it may not read a type of an item the export has read, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
+
+**Reason:** an export that names no type shows, in its error or report, the types of the items it read and how many of each. They are shown only while the holder may read each of them. An export that has read no item shows none, so it is answered whole.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers a typeless export's error naming its types to a key that reads them, and withheld once the key is narrowed below one`.
+
+### `transfers/records-left-out`
+
+If an export's report counts items it left out of a type, and the credential that holds the export may not read that type, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
+
+**Reason:** the report names each type it left out and how many of its items, which shows records Marfa holds.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers an export of a view of one type withheld once its key may not read a type the view also lists`.
 
 ### `transfers/chain-scopes`
 
@@ -901,6 +1029,14 @@ When an export selects items by type or filter, the server MUST leave out items 
 When an export leaves out items in the bin, the server MUST count them in the report as `in_bin`.
 
 **Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
+
+### `transfers/export-bin-of-type`
+
+When an export selects items by a filter and names no type, the server MUST count in `in_bin` only items in the bin of the type the file holds.
+
+**Reason:** the file holds one type, so an item of another type in the bin was never one the export could write.
+
+**Tests:** `compliance/transfers-export.test.ts › counts in the bin only items of the type an export by filter writes`.
 
 ### `transfers/export-view-bin`
 
@@ -1042,6 +1178,8 @@ When an export's file is not held by an item, the server MUST answer it through 
 
 While the transfer of a completed export is kept, the server MUST keep the file of the export.
 
+**Reason:** a transfer is kept for 7 days after it ends, so an agent that lost the answer of an export reads the file within that time, with `GET /transfers/{id}/file`.
+
 **Tests:** `compliance/transfers-export-lifecycle.test.ts › keeps the file while its transfer is kept and releases it when the transfer is removed`.
 
 ### `transfers/file-released`
@@ -1106,11 +1244,19 @@ If four transfers are open, then the server MUST answer a fifth start with `409 
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › runs one transfer at a time and leaves the rest queued, and refuses a fifth open transfer with 409 transfer_limit_reached`.
 
+### `transfers/holder-limit`
+
+If the key that starts a transfer, or the refresh chain of the app's access token that starts it, already holds two open transfers, then the server MUST answer the start with `409 transfer_holder_limit_reached` and start no transfer.
+
+**Reason:** the open transfers an instance allows are shared among every key and app.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses a third open transfer of one key with 409 transfer_holder_limit_reached and admits another key's`, `compliance/transfers-credential.test.ts › counts the transfers of one refresh chain together, whichever of its tokens started them`.
+
 ### `transfers/files-limit`
 
 If the files of the open transfers would pass 128 MiB with a new start's file, then the server MUST answer the start with `409 transfer_limit_reached`.
 
-**Reason:** the server holds each open transfer's file and its preview in memory.
+**Reason:** the server keeps each open transfer's file until the transfer ends, so the cap bounds what open transfers hold at once.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › refuses a start that would take the files of open transfers past 128 MiB with 409 transfer_limit_reached`.
 
@@ -1122,9 +1268,45 @@ When a preview has been neither read nor confirmed for 30 minutes, the server MU
 
 ### `transfers/read-keeps-open`
 
-When a caller reads a previewed transfer, the server MUST count the read as use, so that the preview stays open for another 30 minutes.
+When a caller reads a previewed transfer, the server MUST count the read as use, so that the preview stays open for at least 29 minutes after that read.
+
+**Reason:** a read is counted as use at most once a minute, so that polling a preview writes nothing most of the time. A read inside that minute leaves the preview's end where the earlier read put it.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › keeps a preview open while it is read`.
+
+## Listing open transfers
+
+`GET /transfers` lists the transfers that are open: every transfer not `completed`, `failed`, `canceled` or `expired`.
+
+### `transfers/list-own`
+
+When a credential lists transfers, the server MUST list each open transfer that the credential, or an access token of its refresh chain, started, and no other.
+
+**Reason:** a transfer holds the records of a file the starter could read, and nothing says another credential may see it (`transfers/starter-only`).
+
+**Tests:** `compliance/transfers-limits.test.ts › lists the open transfers a key started and no other key's, and none that has ended`.
+
+### `transfers/list-maintainer`
+
+Where a credential holds `instance.maintain`, the server MUST list every open transfer.
+
+**Reason:** a maintainer cancels any transfer (`transfers/maintainer-cancels`), so it needs to find the ones that hold the limits.
+
+**Tests:** `compliance/transfers-limits.test.ts › lists every open transfer to a key that maintains the instance, as summaries only`.
+
+### `transfers/list-summary`
+
+When the server lists a transfer, the server MUST NOT include its target, file, preview or report.
+
+**Reason:** a maintainer may see that a transfer is open without seeing the records of a file another credential could read.
+
+**Tests:** `compliance/transfers-limits.test.ts › lists every open transfer to a key that maintains the instance, as summaries only`.
+
+### `transfers/list-open`
+
+The server MUST NOT list a transfer that is `completed`, `failed`, `canceled` or `expired`.
+
+**Tests:** `compliance/transfers-limits.test.ts › lists the open transfers a key started and no other key's, and none that has ended`.
 
 ## When the server cannot save
 
@@ -1158,9 +1340,39 @@ When the server is killed while a transfer writes, the server MUST on its next s
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › is failed with its in-flight records unsettled when the server is killed while it writes, and a previewed one is expired`.
 
+### `transfers/killed-queued`
+
+When the server stops while a confirmed import is queued, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved and counts every record of the import as not attempted.
+
+**Reason:** a confirmed import that never ran is not an `expired` preview, which `transfers/preview-expires` reserves for a preview nobody confirmed.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › is failed with server_stopped and nothing saved when the server is killed while it is confirmed and queued`.
+
+### `transfers/killed-reading`
+
+When the server is killed while an import reads its file, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved.
+
+**Reason:** an import ended `failed` is not read again, and a file that ran the server out of memory would otherwise do it again at every start.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › is failed with server_stopped and not read again when the server is killed while it reads, and an import not yet read goes on`.
+
+### `transfers/queued-unread-restart`
+
+When the server stops while an import that was not yet read is queued, the server MUST on its next start read that import.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › is failed with server_stopped and not read again when the server is killed while it reads, and an import not yet read goes on`.
+
+### `transfers/failed-writing`
+
+If an import fails while it writes for a reason the server did not expect, then the server MUST end it as `failed` with the error code `transfer_stopped` and a report that sets `stopped`, sets `complete` to `false` and lists the records of the last write as unsettled.
+
+**Reason:** the last write was sent and its answer was lost, so its records may or may not be saved.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › ends a transfer failed with its last write unsettled when the server fails while it writes`.
+
 ### `transfers/cancel-survives-restart`
 
-When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed and the rest as not attempted.
+When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed, any request that was in flight listed as unsettled, and the rest as not attempted.
 
 **Reason:** a caller whose cancel was answered or awaited was told the transfer would send no more.
 

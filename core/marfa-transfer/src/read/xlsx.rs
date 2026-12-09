@@ -1,5 +1,3 @@
-//! `.xlsx` workbooks, opened only within a size budget checked on the zip itself, because `calamine` has none.
-
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
@@ -8,11 +6,8 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::error::Refusal;
-use crate::read::{Budget, Limits, ReadOptions};
+use crate::read::{Budget, Limits, MAX_HEADERS, ReadOptions};
 use crate::sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, check_headers, is_blank};
-
-/// Excel's last column, XFD.
-const MAX_COLUMNS: u32 = 16_384;
 
 fn from_zip(error: ZipError, bytes: &[u8]) -> Refusal {
     match error {
@@ -30,7 +25,6 @@ fn from_zip(error: ZipError, bytes: &[u8]) -> Refusal {
     }
 }
 
-/// Refuses a package past the part and size budgets, before a reader opens it.
 fn check_package(bytes: &[u8], limits: &Limits) -> Result<(), Refusal> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|error| from_zip(error, bytes))?;
     if zip.len() > limits.max_parts {
@@ -79,15 +73,6 @@ fn worksheets(book: &Xlsx<Cursor<&[u8]>>) -> Vec<String> {
         .filter(|sheet| sheet.typ == SheetType::WorkSheet)
         .map(|sheet| sheet.name.clone())
         .collect()
-}
-
-/// The names of a workbook's sheets, so a caller can ask which one to import.
-pub fn sheet_names(bytes: &[u8], limits: &Limits) -> Result<Vec<String>, Refusal> {
-    limits.check_size(bytes.len() as u64)?;
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        open(bytes, limits).map(|book| worksheets(&book))
-    }))
-    .unwrap_or(Err(Refusal::ReaderFault))
 }
 
 fn cell_of(value: &DataRef<'_>, system: DateSystem) -> Cell {
@@ -149,18 +134,17 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
     let mut budget = Budget::new(limits);
     let mut held = 0_usize;
     {
-        let malformed = |error: XlsxError| {
-            Refusal::Malformed(format!(
+        let malformed = |error: XlsxError| match error {
+            XlsxError::ColumnNumberOverflow => Refusal::TooManyColumns { limit: MAX_HEADERS },
+            error => Refusal::Malformed(format!(
                 "The sheet \"{name}\" could not be read ({error}). Save the workbook again, or as CSV."
-            ))
+            )),
         };
         let mut reader = book.worksheet_cells_reader(&name).map_err(malformed)?;
         while let Some(found) = reader.next_cell_with_formula().map_err(malformed)? {
             let (row, column) = found.pos;
-            if column >= MAX_COLUMNS {
-                return Err(Refusal::Malformed(format!(
-                    "The sheet \"{name}\" has a cell past column XFD."
-                )));
+            if column as usize >= MAX_HEADERS {
+                return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
             }
             let cell = match (&found.formula, cell_of(&found.value, system)) {
                 (Some(formula), Cell::Empty) => Cell::UnsavedFormula(formula.clone()),
@@ -205,19 +189,19 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
     // A held cell is already counted, so only the padding that makes every row as wide as the header is added.
     budget.cells(rows.len().saturating_mul(width).saturating_sub(held))?;
     let records = rows
-        .iter()
+        .into_iter()
         .skip(1)
         .map(|(row, cells)| {
             let mut record = vec![Cell::Empty; width];
             let mut overflow = 0;
             for (column, cell) in cells {
                 match record.get_mut((column - origin) as usize) {
-                    Some(slot) => *slot = cell.clone(),
+                    Some(slot) => *slot = cell,
                     None => overflow += 1,
                 }
             }
             Record {
-                position: Position::Row(u64::from(*row) + 1),
+                position: Position::Row(u64::from(row) + 1),
                 cells: record,
                 overflow,
             }

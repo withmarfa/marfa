@@ -1475,6 +1475,454 @@ async fn unoffered(instance: &Instance, path: &str, token: &str, name: &str, arg
 }
 
 #[tokio::test]
+async fn a_preview_withheld_from_its_credential_is_to_be_canceled_not_confirmed() {
+    let instance = Instance::start(&[]).await;
+    instance
+        .app
+        .transfers
+        .attach(marfa_server::http::transfer_door(instance.app.clone()));
+    marfa_server::app::transfers::start(&instance.app);
+    let (token, id) = instance
+        .key_with_id(json!({
+            "type_permissions": { "core.note": "write", "core.bookmark": "read" },
+        }))
+        .await;
+    let started = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_import",
+            json!({
+                "content": "body\nhello\n",
+                "match_key": "body",
+                "format": "csv",
+                "type": "core.note",
+                "name": "withheld",
+            }),
+        )
+        .await;
+    let transfer = &started.payload()["transfer"];
+    assert_eq!(transfer["phase"], "previewed", "{transfer}");
+    // The witness: while the key may read the type, the agent is told to confirm.
+    assert!(
+        started.payload()["next"]
+            .as_str()
+            .unwrap()
+            .contains("action confirm")
+    );
+    let transfer_id = transfer["id"].as_str().unwrap().to_string();
+    let narrowed = instance
+        .local(
+            Method::PATCH,
+            &format!("/keys/{id}"),
+            Some(json!({ "type_permissions": { "core.bookmark": "read" } })),
+        )
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
+    let read = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": transfer_id }),
+        )
+        .await;
+    let answer = read.payload();
+    assert_eq!(answer["transfer"]["withheld"], true, "{answer}");
+    assert!(answer["transfer"].get("preview").is_none());
+    let next = answer["next"].as_str().unwrap();
+    assert!(next.contains("action cancel"), "{next}");
+    assert!(!next.contains("action confirm"), "{next}");
+}
+
+async fn with_runner() -> Instance {
+    let instance = Instance::start(&[]).await;
+    instance
+        .app
+        .transfers
+        .attach(marfa_server::http::transfer_door(instance.app.clone()));
+    marfa_server::app::transfers::start(&instance.app);
+    instance
+}
+
+fn notes_import(name: &str, content: &str) -> Value {
+    json!({
+        "content": content,
+        "match_key": "body",
+        "format": "csv",
+        "type": "core.note",
+        "name": name,
+    })
+}
+
+#[tokio::test]
+async fn an_export_answers_the_count_of_records_it_wrote() {
+    let instance = with_runner().await;
+    let token = instance.writer().await;
+    instance.note(&token, "one").await.payload();
+    instance.note(&token, "two").await.payload();
+    let exported = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_export",
+            json!({ "format": "json", "type": "core.note" }),
+        )
+        .await;
+    let answer = exported.payload();
+    assert_eq!(answer["transfer"]["phase"], "completed", "{answer}");
+    assert_eq!(answer["transfer"]["report"]["records"], 2, "{answer}");
+    assert!(answer["file"]["content"].is_string(), "{answer}");
+}
+
+#[tokio::test]
+async fn a_file_refused_to_a_holder_who_lost_read_is_its_own_error_with_the_transfer_withheld() {
+    let instance = with_runner().await;
+    let (token, id) = instance
+        .key_with_id(json!({
+            "type_permissions": { "core.note": "write", "core.bookmark": "read" },
+        }))
+        .await;
+    instance.note(&token, "one").await.payload();
+    let exported = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_export",
+            json!({ "format": "json", "type": "core.note" }),
+        )
+        .await;
+    let answer = exported.payload();
+    assert_eq!(answer["transfer"]["phase"], "completed", "{answer}");
+    let transfer_id = answer["transfer"]["id"].as_str().unwrap().to_string();
+    // The witness: while the key may read the type, the file comes back whole.
+    let before = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": transfer_id }),
+        )
+        .await;
+    assert!(
+        before.payload()["file"]["content"].is_string(),
+        "{}",
+        before.value
+    );
+    let narrowed = instance
+        .local(
+            Method::PATCH,
+            &format!("/keys/{id}"),
+            Some(json!({ "type_permissions": { "core.bookmark": "read" } })),
+        )
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
+    let read = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": transfer_id }),
+        )
+        .await;
+    assert!(read.failed, "{}", read.value);
+    assert_eq!(read.code(), "transfer_file_not_found", "{}", read.value);
+    let error = &read.value["error"];
+    assert_eq!(error["transfer_id"], transfer_id, "{error}");
+    assert_eq!(error["transfer"]["withheld"], true, "{error}");
+    assert!(error["transfer"].get("report").is_none(), "{error}");
+    assert!(error.get("hint").is_none(), "{error}");
+}
+
+#[tokio::test]
+async fn an_import_that_fails_is_an_error_that_still_carries_the_transfer() {
+    let instance = with_runner().await;
+    let token = instance.writer().await;
+    let failed = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_import",
+            notes_import("repeated", "body,body\nx,y\n"),
+        )
+        .await;
+    assert!(failed.failed, "{}", failed.value);
+    assert_eq!(failed.code(), "transfer_failed", "{}", failed.value);
+    let id = failed.value["error"]["transfer_id"].as_str().unwrap();
+    assert_eq!(failed.value["error"]["transfer"]["id"], id);
+    assert_eq!(failed.value["error"]["transfer"]["phase"], "failed");
+    assert!(
+        failed.value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(id)
+    );
+    let read = instance
+        .tool_at(SCHEMA, &token, "marfa_transfer", json!({ "id": id }))
+        .await;
+    assert_eq!(read.code(), "transfer_failed", "{}", read.value);
+    let canceled = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": id, "action": "cancel" }),
+        )
+        .await;
+    let next = canceled.payload()["next"].as_str().unwrap();
+    assert!(next.contains("already failed"), "{next}");
+}
+
+#[tokio::test]
+async fn a_cancel_says_what_the_transfer_saved_and_a_list_shows_what_is_open() {
+    let instance = with_runner().await;
+    let token = instance.writer().await;
+    let none = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "action": "list" }),
+        )
+        .await;
+    assert_eq!(none.payload()["data"], json!([]));
+    let mut ids = Vec::new();
+    for name in ["first", "second"] {
+        let started = instance
+            .tool_at(
+                SCHEMA,
+                &token,
+                "marfa_import",
+                notes_import(name, "body\nhello\n"),
+            )
+            .await;
+        ids.push(
+            started.payload()["transfer"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    let listed = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "action": "list" }),
+        )
+        .await;
+    let data = listed.payload()["data"].as_array().unwrap();
+    assert_eq!(data.len(), 2, "{data:?}");
+    assert!(data.iter().all(|entry| entry["phase"] == "previewed"));
+    let canceled = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": ids[0], "action": "cancel" }),
+        )
+        .await;
+    let answer = canceled.payload();
+    assert_eq!(answer["transfer"]["phase"], "canceled", "{answer}");
+    assert!(
+        answer["next"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing was saved"),
+        "{answer}"
+    );
+    let again = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": ids[0], "action": "cancel" }),
+        )
+        .await;
+    assert!(
+        again.payload()["next"]
+            .as_str()
+            .unwrap()
+            .contains("is canceled")
+    );
+    let left = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "action": "list" }),
+        )
+        .await;
+    let data = left.payload()["data"].as_array().unwrap();
+    assert_eq!(data.len(), 1, "{data:?}");
+    assert_eq!(data[0]["id"], ids[1].as_str());
+    let with_id = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "action": "list", "id": ids[1] }),
+        )
+        .await;
+    assert_eq!(with_id.code(), "validation_error");
+    let nameless = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "action": "cancel" }),
+        )
+        .await;
+    assert_eq!(nameless.code(), "validation_error");
+}
+
+#[tokio::test]
+async fn a_maintainer_that_reaches_no_type_may_list_and_cancel_but_not_read_or_confirm() {
+    let instance = with_runner().await;
+    let token = instance.writer().await;
+    let maintainer = instance
+        .key(json!({ "type_permissions": {}, "permissions": ["instance.maintain"] }))
+        .await;
+    let offered = instance.names_at(SCHEMA, &maintainer).await;
+    assert!(
+        offered.contains(&"marfa_transfer".to_string()),
+        "{offered:?}"
+    );
+    assert!(
+        !offered.contains(&"marfa_import".to_string()),
+        "{offered:?}"
+    );
+    assert!(
+        !offered.contains(&"marfa_export".to_string()),
+        "{offered:?}"
+    );
+    let bystander = instance
+        .key(json!({ "type_permissions": {}, "permissions": ["audit.read"] }))
+        .await;
+    assert!(
+        !instance
+            .names_at(SCHEMA, &bystander)
+            .await
+            .contains(&"marfa_transfer".to_string())
+    );
+    let started = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_import",
+            notes_import("maintained", "body\nhello\n"),
+        )
+        .await;
+    let id = started.payload()["transfer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let listed = instance
+        .tool_at(
+            SCHEMA,
+            &maintainer,
+            "marfa_transfer",
+            json!({ "action": "list" }),
+        )
+        .await;
+    let data = listed.payload()["data"].as_array().unwrap();
+    assert_eq!(data.len(), 1, "{data:?}");
+    assert_eq!(data[0]["yours"], false);
+    for action in ["read", "confirm"] {
+        let refused = instance
+            .tool_at(
+                SCHEMA,
+                &maintainer,
+                "marfa_transfer",
+                json!({ "id": id, "action": action }),
+            )
+            .await;
+        assert_eq!(refused.code(), "transfer_not_found", "{action}");
+        let hint = refused.value["error"]["hint"].as_str().unwrap();
+        assert!(hint.contains("may cancel any"), "{hint}");
+    }
+    let canceled = instance
+        .tool_at(
+            SCHEMA,
+            &maintainer,
+            "marfa_transfer",
+            json!({ "id": id, "action": "cancel" }),
+        )
+        .await;
+    let answer = canceled.payload();
+    assert_eq!(answer["transfer"]["phase"], "canceled", "{answer}");
+    assert!(
+        answer["next"]
+            .as_str()
+            .unwrap()
+            .contains("cannot say what the transfer saved"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn an_import_that_sends_content_with_an_encoding_or_names_a_format_it_cannot_read_starts_nothing()
+ {
+    let instance = with_runner().await;
+    let token = instance.writer().await;
+    let mut both = notes_import("both", "body\nhello\n");
+    both["encoding"] = "windows-1252".into();
+    let refused = instance
+        .tool_at(SCHEMA, &token, "marfa_import", both.clone())
+        .await;
+    assert_eq!(refused.code(), "validation_error", "{}", refused.value);
+    let message = refused.value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("content") && message.contains("encoding"),
+        "{message}"
+    );
+    let over_http = instance
+        .call(
+            &token,
+            Method::POST,
+            "/transfers",
+            Some(json!({ "import": both })),
+        )
+        .await;
+    assert_eq!(
+        over_http.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        over_http.body
+    );
+    assert_eq!(over_http.code(), "validation_error");
+    // The witness: the same call with no encoding starts a transfer.
+    let fine = instance
+        .call(
+            &token,
+            Method::POST,
+            "/transfers",
+            Some(json!({ "import": notes_import("fine", "body\nhello\n") })),
+        )
+        .await;
+    assert_eq!(fine.status, StatusCode::ACCEPTED, "{}", fine.body);
+    let mut pdf = notes_import("pdf", "body\nhello\n");
+    pdf["format"] = "pdf".into();
+    let unread = instance
+        .call(
+            &token,
+            Method::POST,
+            "/transfers",
+            Some(json!({ "import": pdf })),
+        )
+        .await;
+    assert_eq!(unread.status, StatusCode::BAD_REQUEST, "{}", unread.body);
+    assert_eq!(unread.code(), "validation_error");
+    let listed = instance.call(&token, Method::GET, "/transfers", None).await;
+    assert_eq!(
+        listed.body["data"].as_array().unwrap().len(),
+        1,
+        "{}",
+        listed.body
+    );
+}
+
+#[tokio::test]
 async fn the_overview_is_offered_to_a_credential_that_reaches_a_type_and_tells_what_it_may_do() {
     let instance = Instance::start(&[]).await;
     let reader = instance

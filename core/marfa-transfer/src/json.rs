@@ -1,12 +1,10 @@
-//! The JSON a preview and a report are shown as, to a person's terminal and to the server's API.
-
 use serde_json::{Value, json};
 
-use crate::{
-    Change, ColumnHint, Counts, LinkAction, LinkChange, Mark, Outcome, Preview, Report, Sample,
-};
+use crate::import::{Change, Counts, Outcome, Preview, Sample};
+use crate::link::{LinkAction, LinkChange};
+use crate::run::{Mark, Report};
+use crate::target::ColumnHint;
 
-/// What the file's columns go to, which a preview does not hold itself.
 pub struct Plan {
     pub routing: Vec<(String, Option<String>)>,
     pub new_table: Option<(String, Vec<String>)>,
@@ -68,7 +66,7 @@ fn changes_json(changes: &[Change]) -> Value {
         .collect()
 }
 
-pub fn counts_json(counts: Counts) -> Value {
+fn counts_json(counts: Counts) -> Value {
     json!({
         "new": counts.new,
         "changed": counts.changed,
@@ -77,10 +75,10 @@ pub fn counts_json(counts: Counts) -> Value {
     })
 }
 
-fn marks_json(marks: &[Mark], limit: Option<usize>) -> Value {
+fn marks_json(marks: &[Mark], limit: usize) -> Value {
     marks
         .iter()
-        .take(limit.unwrap_or(usize::MAX))
+        .take(limit)
         .map(|mark| {
             json!({
                 "position": mark.position.to_string(),
@@ -91,12 +89,11 @@ fn marks_json(marks: &[Mark], limit: Option<usize>) -> Value {
         .collect()
 }
 
-/// With a `limit`, `records` lists at most that many, in the file's order, and `records_listed` says whether it lists them all. The counts always cover every record.
-pub fn preview_json(preview: &Preview, plan: &Plan, limit: Option<usize>) -> Value {
+pub fn preview_json(preview: &Preview, plan: &Plan, limit: usize) -> Value {
     let records: Vec<Value> = preview
         .records
         .iter()
-        .take(limit.unwrap_or(usize::MAX))
+        .take(limit)
         .map(|record| {
             let mut entry = json!({
                 "position": record.position.to_string(),
@@ -128,10 +125,8 @@ pub fn preview_json(preview: &Preview, plan: &Plan, limit: Option<usize>) -> Val
         "samples": preview.samples.iter().map(sample_json).collect::<Vec<_>>(),
         "records": records,
     });
-    if limit.is_some() {
-        document["records_total"] = json!(preview.records.len());
-        document["records_listed"] = json!(preview.records.len() <= limit.unwrap_or(usize::MAX));
-    }
+    document["records_total"] = json!(preview.records.len());
+    document["records_listed"] = json!(preview.records.len() <= limit);
     if !plan.links.is_empty() {
         let counts = preview.link_counts();
         document["link_counts"] = json!({
@@ -143,12 +138,11 @@ pub fn preview_json(preview: &Preview, plan: &Plan, limit: Option<usize>) -> Val
     document
 }
 
-/// With a `limit`, each list of records the import did not write holds at most that many, and `totals` says how many each has. The undo data is always whole.
-pub fn report_json(report: &Report, saved: bool, limit: Option<usize>) -> Value {
+pub fn report_json(report: &Report, saved: bool, limit: usize) -> Value {
     let refused: Vec<Value> = report
         .refused
         .iter()
-        .take(limit.unwrap_or(usize::MAX))
+        .take(limit)
         .map(|rejected| {
             json!({
                 "position": rejected.position.to_string(),
@@ -192,14 +186,12 @@ pub fn report_json(report: &Report, saved: bool, limit: Option<usize>) -> Value 
             })).collect::<Vec<_>>(),
         },
     });
-    if limit.is_some() {
-        document["totals"] = json!({
-            "refused": report.refused.len(),
-            "changed_since_preview": report.changed_since_preview.len(),
-            "failed": report.failed.len(),
-            "unsettled": report.unsettled.len(),
-            "links_not_written": report.links_not_written.len(),
-        });
-    }
+    document["totals"] = json!({
+        "refused": report.refused.len(),
+        "changed_since_preview": report.changed_since_preview.len(),
+        "failed": report.failed.len(),
+        "unsettled": report.unsettled.len(),
+        "links_not_written": report.links_not_written.len(),
+    });
     document
 }
