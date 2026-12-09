@@ -86,7 +86,7 @@ When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mc
 
 **Reason:** a tool the credential can never use costs the agent's context and invites calls that fail. A credential that holds `instance.maintain` may list and cancel the transfers of other credentials (`mcp/transfer-maintainer-cancels`) whatever its type map reaches.
 
-**Tests:** `compliance/mcp.test.ts › lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`, `› lists only the read tools and the schema tools every credential gets at /mcp/schema to a credential that only reads`, `› lists each schema tool at /mcp/schema to a credential that holds only the one thing it needs`.
+**Tests:** `compliance/mcp.test.ts › lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`, `› lists only the read tools and the schema tools every credential gets at /mcp/schema to a credential that only reads`, `› lists each schema tool at /mcp/schema to a credential that holds only the one thing it needs`, `compliance/mcp-transfers.test.ts › lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
 
 ### `mcp/tools-for-admin`
 

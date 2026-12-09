@@ -109,7 +109,7 @@ pub fn transfer_definition() -> Definition {
     Definition {
         name: TRANSFER_NAME,
         title: "List, read, confirm or cancel a transfer",
-        description: "Use to list your open transfers, to read an import or export by its transfer ID, to confirm a previewed import so it writes what the preview showed, or to cancel a transfer. Confirm only after the person has seen the preview and agreed. A transfer that ended failed or expired is answered as an error that still carries the transfer and its ID. A credential that holds instance.maintain may also cancel and list transfers it did not start, and reads and confirms only its own.",
+        description: "Use to list your open transfers, to read an import or export by its transfer ID, to confirm a previewed import so it writes what the preview showed, or to cancel a transfer. Confirm only after the person has seen the preview and agreed. A transfer that ended as failed or expired is answered as an error that still carries the transfer and its ID. A credential that holds instance.maintain may also list and cancel transfers it did not start. It reads and confirms only its own.",
         input: json!({
             "type": "object",
             "properties": {
@@ -184,7 +184,6 @@ fn started(phase: &str) -> bool {
     phase == "previewed" || ended(phase)
 }
 
-/// A stop for an error after a transfer exists, which names the transfer so a caller that lost the answer can find it.
 fn lost(refusal: Refusal, id: &str) -> Stop {
     Stop::refused(refusal)
         .wrote(true)
@@ -215,7 +214,6 @@ fn refused(refusal: Refusal, caller: &Caller, id: &str) -> Stop {
     }
 }
 
-/// Waits for the runner to announce a change, up to the ceiling, and answers the state it finds.
 async fn wait_for(
     app: &Arc<App>,
     caller: &Caller,
@@ -306,7 +304,6 @@ fn import_next(transfer: &Value) -> String {
     }
 }
 
-/// A transfer that failed or expired is an error that still carries the transfer.
 fn settle(transfer: Value, next: String) -> Outcome {
     let code = match phase_of(&transfer) {
         "failed" => "transfer_failed",
