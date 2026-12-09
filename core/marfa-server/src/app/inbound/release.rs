@@ -27,7 +27,9 @@ pub async fn held_secrets(app: &Arc<App>) -> Result<Vec<HeldSecret>> {
             let mut found = Vec::new();
             for source in store::sources(tx)? {
                 match check(tx, &source, &sealer) {
-                    Ok(Check::Unreadable { plugin, setting }) => {
+                    Ok(Check::Unreadable {
+                        plugin, setting, ..
+                    }) => {
                         let held = store::held_count(tx, &source)?;
                         match found.iter_mut().find(|known: &&mut HeldSecret| {
                             known.plugin == plugin && known.setting == setting
@@ -71,10 +73,11 @@ fn chosen(rows: Vec<HeldRow>) -> Vec<HeldRow> {
     taken
 }
 
+// A held row whose headers or body does not read under a gate is damaged: it is rejected, not checked.
 struct Page {
     source: String,
     gate: Option<Gate>,
-    rows: Vec<(HeldRow, Vec<u8>)>,
+    rows: Vec<(HeldRow, Option<Vec<u8>>)>,
 }
 
 fn next_page(tx: &Transaction<'_>, sealer: &Sealer) -> Result<Option<Page>> {
@@ -94,9 +97,8 @@ fn next_page(tx: &Transaction<'_>, sealer: &Sealer) -> Result<Option<Page>> {
         let mut rows = Vec::new();
         for row in chosen(store::held_page(tx, &source, BATCH)?) {
             let body = match gate {
-                Some(_) => store::body_at(tx, row.seq)?
-                    .ok_or_else(|| Refusal::internal("a held delivery has no body"))?,
-                None => Vec::new(),
+                Some(_) => store::body_at(tx, row.seq)?,
+                None => None,
             };
             rows.push((row, body));
         }
@@ -110,6 +112,24 @@ fn still_checks(now: Check, gate: Option<&Gate>) -> bool {
         (Check::Signed(now), Some(gate)) => now.same_check(gate),
         (Check::Open, None) => true,
         _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Verified,
+    Forged,
+    Damaged,
+}
+
+fn verdict(gate: Option<&Gate>, row: &HeldRow, body: Option<&[u8]>) -> Verdict {
+    let Some(gate) = gate else {
+        return Verdict::Verified;
+    };
+    match (row.headers.as_deref(), body) {
+        (Some(headers), Some(body)) if gate.verifies(body, headers) => Verdict::Verified,
+        (Some(_), Some(_)) => Verdict::Forged,
+        _ => Verdict::Damaged,
     }
 }
 
@@ -129,13 +149,11 @@ pub async fn release_held(app: &Arc<App>) -> Result<Released> {
         };
         let Page { source, gate, rows } = page;
         let checking = gate.clone();
-        let verdicts: Vec<(i64, bool)> = tokio::task::spawn_blocking(move || {
+        let verdicts: Vec<(HeldRow, Verdict)> = tokio::task::spawn_blocking(move || {
             rows.into_iter()
                 .map(|(row, body)| {
-                    let verified = checking
-                        .as_ref()
-                        .is_none_or(|gate| gate.verifies(&body, &row.headers));
-                    (row.seq, verified)
+                    let verdict = verdict(checking.as_ref(), &row, body.as_deref());
+                    (row, verdict)
                 })
                 .collect()
         })
@@ -149,28 +167,47 @@ pub async fn release_held(app: &Arc<App>) -> Result<Released> {
                     return Ok(None);
                 }
                 let at = clock.stamp();
-                let mut done = Released::default();
-                for (seq, verified) in verdicts {
-                    if verified {
-                        done.released += u64::from(store::release(tx, seq)?);
-                    } else {
-                        done.rejected += u64::from(store::refuse_held(tx, seq, &at)?);
+                let mut released = 0;
+                let (mut forged, mut damaged) = (0, Vec::new());
+                for (row, verdict) in verdicts {
+                    match verdict {
+                        Verdict::Verified => {
+                            released += u64::from(store::release(tx, row.seq)?);
+                        }
+                        Verdict::Forged => {
+                            forged += u64::from(store::refuse_held(tx, row.seq, &at)?);
+                        }
+                        Verdict::Damaged => {
+                            if store::refuse_held(tx, row.seq, &at)? {
+                                damaged.push(row.id);
+                            }
+                        }
                     }
                 }
-                Ok(Some(done))
+                Ok(Some((released, forged, damaged)))
             })
             .await?;
-        let Some(done) = done.filter(|done| done.released + done.rejected > 0) else {
+        let Some((released, forged, damaged)) = done else {
             return Ok(total);
         };
-        if done.rejected > 0 {
+        let rejected = forged + u64::try_from(damaged.len()).unwrap_or(u64::MAX);
+        if released + rejected == 0 {
+            return Ok(total);
+        }
+        for delivery in &damaged {
             tracing::warn!(
-                rejected = done.rejected,
+                delivery = %delivery,
+                "A held delivery's stored headers or body do not read, so it was marked rejected"
+            );
+        }
+        if forged > 0 {
+            tracing::warn!(
+                rejected = forged,
                 "Held deliveries did not verify against the connector's signing secret and were marked rejected"
             );
         }
-        total.released += done.released;
-        total.rejected += done.rejected;
+        total.released += released;
+        total.rejected += rejected;
     }
 }
 
@@ -184,7 +221,8 @@ mod tests {
             .zip(1..)
             .map(|(charge, seq)| HeldRow {
                 seq,
-                headers: Vec::new(),
+                id: seq.to_string(),
+                headers: Some(Vec::new()),
                 charge: *charge,
             })
             .collect()

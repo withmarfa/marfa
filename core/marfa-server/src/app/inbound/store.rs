@@ -431,7 +431,8 @@ pub fn mark(tx: &Transaction<'_>, id: &str, at: &str, outcome: &str) -> Result<(
 
 pub struct HeldRow {
     pub seq: i64,
-    pub headers: Vec<(String, String)>,
+    pub id: String,
+    pub headers: Option<Vec<(String, String)>>,
     pub charge: i64,
 }
 
@@ -453,15 +454,15 @@ pub fn held_count(tx: &Transaction<'_>, source: &str) -> Result<i64> {
 
 pub fn held_page(tx: &Transaction<'_>, source: &str, limit: i64) -> Result<Vec<HeldRow>> {
     let mut statement = tx.prepare_cached(
-        "SELECT seq, headers, charge FROM inbound_deliveries \
+        "SELECT seq, id, headers, charge FROM inbound_deliveries \
          WHERE source = ?1 AND signature = 'held' ORDER BY seq LIMIT ?2",
     )?;
     let rows = statement.query_map(params![source, limit], |row| {
-        let headers: String = row.get("headers")?;
+        let headers: Option<String> = row.get("headers").ok();
         Ok(HeldRow {
             seq: row.get("seq")?,
-            headers: serde_json::from_str(&headers)
-                .map_err(|_| unread(row, "headers", "a list of pairs"))?,
+            id: row.get("id")?,
+            headers: headers.and_then(|headers| serde_json::from_str(&headers).ok()),
             charge: row.get("charge")?,
         })
     })?;
