@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 use super::{Definition, item_id, text};
 use crate::app::App;
-use crate::app::access::Caller;
+use crate::app::access::{AdminTask, Caller};
 use crate::app::refusal::Refusal;
 use crate::app::transfers::{self, Job};
 use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list, json_length};
@@ -18,7 +18,6 @@ pub const TRANSFER_NAME: &str = "marfa_transfer";
 pub const EXPORT_NAME: &str = "marfa_export";
 
 const WAIT: Duration = Duration::from_secs(15);
-const POLL: Duration = Duration::from_millis(250);
 const LISTS: [&str; 10] = [
     "columns",
     "column_hints",
@@ -53,6 +52,7 @@ fn output() -> Value {
         "type": "object",
         "properties": {
             "transfer": { "type": "object" },
+            "data": { "type": "array", "items": { "type": "object" } },
             "file": { "type": "object" },
             "next": { "type": "string" },
         },
@@ -67,12 +67,12 @@ pub fn import_definition() -> Definition {
         input: json!({
             "type": "object",
             "properties": {
-                "content": string("The file's text, for csv, tsv, json or jsonl that fits in the call. Send this or blob, not both."),
+                "content": string("The file's text, for csv, tsv, json or jsonl, read as UTF-8. The whole call must fit the server's request limit, 1 MiB unless the owner changed it: send a larger file as a blob. Send this or blob, not both."),
                 "blob": string("The hash of an uploaded file, as POST /blobs returns it, such as sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08. Needed for a workbook. Send this or content."),
                 "format": { "type": "string", "enum": ["csv", "tsv", "json", "jsonl", "xlsx"],
                     "description": "The file's format." },
                 "sheet": string("The sheet of a workbook to read. A workbook with several sheets needs it."),
-                "encoding": string("The text encoding of a text file, such as windows-1252. UTF-8 when left out."),
+                "encoding": string("The text encoding of a text file sent as a blob, such as windows-1252. UTF-8 when left out. It applies to a blob only: a call that sends content and encoding is refused."),
                 "type": string("The ID of the type the items have. Name type and name to import items."),
                 "name": string("The import's name, which keeps its items apart from other imports. Needed with type."),
                 "item": string("The ID of the item that holds a table. Name item and table to import into a table."),
@@ -108,16 +108,15 @@ pub fn import_definition() -> Definition {
 pub fn transfer_definition() -> Definition {
     Definition {
         name: TRANSFER_NAME,
-        title: "Read, confirm or cancel a transfer",
-        description: "Use to read an import or export by its transfer ID, to confirm a previewed import so it writes what the preview showed, or to cancel a transfer. Confirm only after the person has seen the preview and agreed.",
+        title: "List, read, confirm or cancel a transfer",
+        description: "Use to list your open transfers, to read an import or export by its transfer ID, to confirm a previewed import so it writes what the preview showed, or to cancel a transfer. Confirm only after the person has seen the preview and agreed. A transfer that ended failed or expired is answered as an error that still carries the transfer and its ID. A credential that holds instance.maintain may also cancel and list transfers it did not start, and reads and confirms only its own.",
         input: json!({
             "type": "object",
             "properties": {
-                "id": string("The transfer's ID."),
-                "action": { "type": "string", "enum": ["read", "confirm", "cancel"],
-                    "description": "read when left out. confirm writes a previewed import and can overwrite what exists. cancel stops the transfer; what it saved stands." },
+                "id": string("The transfer's ID. Needed for read, confirm and cancel; list takes none."),
+                "action": { "type": "string", "enum": ["list", "read", "confirm", "cancel"],
+                    "description": "read when left out. list answers the transfers still open: queued, reading, previewed or writing. confirm writes a previewed import and can overwrite what exists. cancel stops the transfer; what it saved stands." },
             },
-            "required": ["id"],
             "additionalProperties": false,
         }),
         output: output(),
@@ -142,7 +141,7 @@ pub fn export_definition() -> Definition {
                 "format": { "type": "string", "enum": ["csv", "tsv", "json", "jsonl"],
                     "description": "The file's format." },
                 "type": string("The ID of the type whose items to write. Alone or with filter it selects items; with view it names the view's type."),
-                "filter": string("A filter expression, as marfa_find takes. Only the items it matches are written. Send it with type."),
+                "filter": string("A filter expression, as marfa_find takes. Only the items it matches are written. Send it with type, or alone when every item it matches is of one type; a filter that reaches several types ends the export as failed."),
                 "view": string("The ID of a saved view, whose items are written in its order."),
                 "item": string("The ID of an item that holds a table. Send it with table."),
                 "table": string("The name of the table whose rows to write."),
@@ -170,10 +169,53 @@ fn phase_of(transfer: &Value) -> &str {
         .unwrap_or_default()
 }
 
+fn id_of(transfer: &Value) -> &str {
+    transfer
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 fn ended(phase: &str) -> bool {
     matches!(phase, "completed" | "failed" | "canceled" | "expired")
 }
 
+fn started(phase: &str) -> bool {
+    phase == "previewed" || ended(phase)
+}
+
+/// A stop for an error after a transfer exists, which names the transfer so a caller that lost the answer can find it.
+fn lost(refusal: Refusal, id: &str) -> Stop {
+    Stop::refused(refusal)
+        .wrote(true)
+        .with("transfer_id", id)
+        .with(
+            "hint",
+            format!(
+                "Transfer {id} was started and may still be running. Call marfa_transfer with id {id} to see it, or with action list to see your open transfers."
+            ),
+        )
+}
+
+fn not_found_hint(caller: &Caller) -> &'static str {
+    if caller.may_do(AdminTask::Maintain) {
+        "This credential reads and confirms only the transfers it started, and may cancel any. Call marfa_transfer with action list to see which open transfers are its own."
+    } else {
+        "No transfer of this credential has this ID, or Marfa has removed it. Call marfa_transfer with action list to see your open transfers."
+    }
+}
+
+fn refused(refusal: Refusal, caller: &Caller, id: &str) -> Stop {
+    let missing = refusal.code.wire() == "transfer_not_found";
+    let stop = Stop::refused(refusal).with("transfer_id", id);
+    if missing {
+        stop.with("hint", not_found_hint(caller))
+    } else {
+        stop
+    }
+}
+
+/// Waits for the runner to announce a change, up to the ceiling, and answers the state it finds.
 async fn wait_for(
     app: &Arc<App>,
     caller: &Caller,
@@ -181,27 +223,28 @@ async fn wait_for(
     done: fn(&str) -> bool,
 ) -> Result<Value, Refusal> {
     let until = Instant::now() + WAIT;
+    let mut changes = app.transfers.changes();
     loop {
+        changes.borrow_and_update();
         let transfer = transfers::read(app, caller, id.to_string()).await?;
-        if done(phase_of(&transfer)) || Instant::now() >= until {
+        if done(phase_of(&transfer)) || app.transfers.stopping() {
             return Ok(transfer);
         }
-        tokio::time::sleep(POLL).await;
+        if !matches!(timeout_at(until, changes.changed()).await, Ok(Ok(()))) {
+            return Ok(transfer);
+        }
     }
-}
-
-fn started(phase: &str) -> bool {
-    phase == "previewed" || ended(phase)
 }
 
 fn cap_lists(held: &mut Map<String, Value>, names: &[&str], room: usize) {
     for name in names {
-        if let Some(Value::Array(entries)) = held.remove(*name) {
-            let (kept, left_out) = fit_list(entries, room);
-            held.insert((*name).into(), Value::Array(kept));
-            if left_out > 0 {
-                held.insert(format!("{name}_left_out"), left_out.into());
-            }
+        let Some(Value::Array(entries)) = held.get_mut(*name) else {
+            continue;
+        };
+        let (kept, left_out) = fit_list(std::mem::take(entries), room);
+        *entries = kept;
+        if left_out > 0 {
+            held.insert(format!("{name}_left_out"), left_out.into());
         }
     }
 }
@@ -221,22 +264,27 @@ fn trimmed(mut transfer: Value) -> Value {
 }
 
 fn failed_next(transfer: &Value) -> String {
+    let id = id_of(transfer);
+    if phase_of(transfer) == "expired" {
+        return format!(
+            "Transfer {id} expired: nobody read its preview for 30 minutes, so Marfa dropped it. Nothing was saved."
+        );
+    }
     let error = transfer
         .pointer("/error/message")
         .and_then(Value::as_str)
         .unwrap_or("it stopped");
+    format!("Transfer {id} failed: {}.", error.trim_end_matches('.'))
+}
+
+fn completed_next(id: &str) -> String {
     format!(
-        "The transfer ended {}: {}.",
-        phase_of(transfer),
-        error.trim_end_matches('.')
+        "The import ended. The report says what was created, updated, left unchanged or refused, and undo says how to take it back. A long undo is cut short here, with a count of what was left out: read the whole of it with GET /transfers/{id}, or marfa transfers show {id}."
     )
 }
 
 fn import_next(transfer: &Value) -> String {
-    let id = transfer
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let id = id_of(transfer);
     let withheld = transfer.get("withheld").and_then(Value::as_bool) == Some(true);
     match phase_of(transfer) {
         "previewed" if withheld => format!(
@@ -246,8 +294,11 @@ fn import_next(transfer: &Value) -> String {
             "Nothing has been saved. Show the person the preview and ask before you confirm: call marfa_transfer with id {id} and action confirm to write it, or action cancel to drop it. To preview again with other options, cancel this one first: an instance holds only a few open transfers. A preview that nobody reads for 30 minutes expires."
         ),
         "queued" | "reading" => format!(
-            "Marfa is still reading the file. Call marfa_transfer with id {id} to see the preview."
+            "Marfa is still reading the file. Call marfa_transfer with id {id} to see the preview. If you lose this ID, call marfa_transfer with action list before you start again."
         ),
+        "canceled" => {
+            format!("Transfer {id} was canceled before it was previewed. Nothing was saved.")
+        }
         _ => format!(
             "{} Nothing was saved from the preview.",
             failed_next(transfer)
@@ -255,78 +306,140 @@ fn import_next(transfer: &Value) -> String {
     }
 }
 
-fn answer(transfer: Value, next: String) -> Value {
-    json!({ "transfer": trimmed(transfer), "next": next })
+/// A transfer that failed or expired is an error that still carries the transfer.
+fn settle(transfer: Value, next: String) -> Outcome {
+    let code = match phase_of(&transfer) {
+        "failed" => "transfer_failed",
+        "expired" => "transfer_expired",
+        _ => return Ok(json!({ "transfer": trimmed(transfer), "next": next })),
+    };
+    Err(Stop::coded(code, next)
+        .with("transfer_id", id_of(&transfer))
+        .with("transfer", trimmed(transfer)))
+}
+
+fn cancel_next(transfer: &Value) -> String {
+    let id = id_of(transfer);
+    let not_yours = transfer.get("yours").and_then(Value::as_bool) == Some(false);
+    let saved = transfer.pointer("/report/saved").and_then(Value::as_bool) == Some(true);
+    let kind = transfer.get("kind").and_then(Value::as_str);
+    match (phase_of(transfer), kind) {
+        ("canceled", _) if not_yours => format!(
+            "Transfer {id} is canceled. This credential did not start it and cannot read its report, so it cannot say what the transfer saved before it stopped."
+        ),
+        ("canceled", Some("export")) => {
+            format!("Export {id} is canceled. No file was kept.")
+        }
+        ("canceled", _) if saved => format!(
+            "Import {id} is canceled. What it saved before then stands, and the report says what was not attempted."
+        ),
+        ("canceled", _) => format!("Import {id} is canceled. Nothing was saved."),
+        ("completed", _) => format!("Transfer {id} had already completed, so nothing was stopped."),
+        ("failed", _) => format!(
+            "Transfer {id} had already failed, so nothing was stopped. {}",
+            failed_next(transfer)
+        ),
+        ("expired", _) => {
+            format!("Transfer {id} had already expired, so nothing was stopped. Nothing was saved.")
+        }
+        (phase @ ("reading" | "writing"), _) => format!(
+            "Transfer {id} is {phase} and is stopping. What it has saved so far stands. Call marfa_transfer with id {id} to see where it ended."
+        ),
+        (phase, _) => format!(
+            "Transfer {id} is {phase}. Call marfa_transfer with id {id} to see where it is."
+        ),
+    }
+}
+
+async fn started_id(app: &Arc<App>, caller: &Caller, job: Job) -> Result<String, Stop> {
+    let (_, body) = transfers::queue(app, caller, job, None).await?;
+    let started_as: Value = serde_json::from_str(&body)
+        .map_err(|_| Stop::refused(Refusal::internal("a transfer answer did not read")))?;
+    Ok(id_of(&started_as).to_string())
 }
 
 pub async fn import(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
     let mut ask = ask_of(&arguments)?;
     ask.confirm = false;
-    let (_, body) = transfers::queue(app, caller, Job::Import(Box::new(ask)), None).await?;
-    let started_as: Value = serde_json::from_str(&body)
-        .map_err(|_| Stop::refused(Refusal::internal("a transfer answer did not read")))?;
-    let id = started_as
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let id = started_id(app, caller, Job::Import(Box::new(ask))).await?;
     let transfer = wait_for(app, caller, &id, started)
         .await
-        .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
+        .map_err(|refusal| lost(refusal, &id))?;
     let next = import_next(&transfer);
-    Ok(answer(transfer, next))
+    settle(transfer, next)
+}
+
+async fn open(app: &Arc<App>, caller: &Caller) -> Outcome {
+    let listed = transfers::list(app, caller).await?;
+    let data = listed.get("data").cloned().unwrap_or_else(|| json!([]));
+    let next = if data.as_array().is_some_and(Vec::is_empty) {
+        "No transfer is open. A transfer that has ended is not listed: read it with its ID, while Marfa keeps it."
+    } else {
+        "Each entry is an open transfer: read it, confirm a previewed import or cancel one with its id. A transfer that has ended is not listed. yours says whether this credential started it: it reads and confirms only its own."
+    };
+    Ok(json!({ "data": data, "next": next }))
 }
 
 pub async fn transfer(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
+    let action = text(&arguments, "action").unwrap_or_else(|| "read".into());
+    if action == "list" {
+        if arguments.contains_key("id") {
+            return Err(Stop::invalid(
+                "action list takes no id: it lists every transfer of yours that is still open.",
+            ));
+        }
+        return open(app, caller).await;
+    }
     let Some(id) = text(&arguments, "id") else {
-        return Err(Stop::invalid("Name the transfer's id."));
+        return Err(Stop::invalid(
+            "Name the transfer's id, or call with action list to see your open transfers.",
+        ));
     };
     item_id(&id)?;
-    match text(&arguments, "action").as_deref().unwrap_or("read") {
+    match action.as_str() {
         "confirm" => {
-            transfers::confirm(app, caller, id.clone()).await?;
+            transfers::confirm(app, caller, id.clone())
+                .await
+                .map_err(|refusal| refused(refusal, caller, &id))?;
             let transfer = wait_for(app, caller, &id, ended)
                 .await
-                .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
+                .map_err(|refusal| lost(refusal, &id))?;
             let next = match phase_of(&transfer) {
-                "completed" => format!(
-                    "The import ended. The report says what was created, updated, left unchanged or refused, and undo says how to take it back. A long undo is cut short here, with a count of what was left out: read the whole of it with GET /transfers/{id}, or marfa transfers show {id}."
-                ),
+                "completed" => completed_next(&id),
                 phase if ended(phase) => failed_next(&transfer),
                 _ => format!(
                     "It is still writing. Call marfa_transfer with id {id} to see how it is going."
                 ),
             };
-            Ok(answer(transfer, next))
+            settle(transfer, next)
         }
         "cancel" => {
-            let transfer = transfers::cancel(app, caller, id).await?;
-            let next = "The transfer is stopped. What it saved before then stands, and the report says what was not attempted.".to_string();
-            Ok(answer(transfer, next))
+            let transfer = transfers::cancel(app, caller, id.clone())
+                .await
+                .map_err(|refusal| refused(refusal, caller, &id))?;
+            let next = cancel_next(&transfer);
+            Ok(json!({ "transfer": trimmed(transfer), "next": next }))
         }
         _ => {
-            let transfer = transfers::read(app, caller, id.clone()).await?;
+            let transfer = transfers::read(app, caller, id.clone())
+                .await
+                .map_err(|refusal| refused(refusal, caller, &id))?;
             let next = match (
                 transfer.get("kind").and_then(Value::as_str),
                 phase_of(&transfer),
             ) {
                 (Some("import"), "previewed") => import_next(&transfer),
+                (Some("import"), "completed") => completed_next(&id),
                 (Some("export"), "completed") => {
                     return file_answer(app, caller, transfer, &id).await;
                 }
-                (_, phase) if ended(phase) => {
-                    if phase == "failed" {
-                        failed_next(&transfer)
-                    } else {
-                        format!("The transfer is {phase}.")
-                    }
+                (_, "failed" | "expired") => failed_next(&transfer),
+                (_, "canceled") => format!("Transfer {id} was canceled."),
+                (_, phase) => {
+                    format!("It is {phase}. Call again to see how it is going.")
                 }
-                _ => format!(
-                    "It is {}. Call again to see how it is going.",
-                    phase_of(&transfer)
-                ),
             };
-            Ok(answer(transfer, next))
+            settle(transfer, next)
         }
     }
 }
@@ -341,7 +454,7 @@ enum Held {
 async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Held), Stop> {
     let exported = transfers::file(app, caller, id.to_string())
         .await
-        .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
+        .map_err(|refusal| lost(refusal, id))?;
     let size = exported
         .found
         .as_ref()
@@ -360,7 +473,7 @@ async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Hel
         let mut stream = app
             .bytes_of(found, 0, size)
             .await
-            .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
+            .map_err(|refusal| lost(refusal, id))?;
         while let Some(chunk) = stream.next().await {
             let Ok(chunk) = chunk else {
                 return Ok((file, Held::Unread));
@@ -400,28 +513,120 @@ async fn file_answer(app: &Arc<App>, caller: &Caller, transfer: Value, id: &str)
 
 pub async fn export(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
     let pull = pull_of(&arguments)?;
-    let (_, body) = transfers::queue(app, caller, Job::Export(pull), None).await?;
-    let started_as: Value = serde_json::from_str(&body)
-        .map_err(|_| Stop::refused(Refusal::internal("a transfer answer did not read")))?;
-    let id = started_as
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let id = started_id(app, caller, Job::Export(pull)).await?;
     let transfer = wait_for(app, caller, &id, ended)
         .await
-        .map_err(|refusal| Stop::refused(refusal).wrote(true))?;
+        .map_err(|refusal| lost(refusal, &id))?;
     match phase_of(&transfer) {
         "completed" => file_answer(app, caller, transfer, &id).await,
         phase if ended(phase) => {
-            let next = failed_next(&transfer);
-            Ok(answer(transfer, next))
+            let next = match phase {
+                "canceled" => format!("Export {id} was canceled. No file was kept."),
+                _ => failed_next(&transfer),
+            };
+            settle(transfer, next)
         }
         _ => {
             let next = format!(
-                "Marfa is still writing the file. Call marfa_transfer with id {id} until it is completed: it then returns the file in file.content, or says how to read it."
+                "Marfa is still writing the file. Call marfa_transfer with id {id} until it is completed: it then returns the file in file.content, or says how to read it. If you lose this ID, call marfa_transfer with action list before you start again."
             );
-            Ok(answer(transfer, next))
+            settle(transfer, next)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_cut_to_fit_and_a_count_under_the_same_name_is_kept() {
+        let mut held = json!({
+            "records": 3,
+            "samples": [{ "a": "x".repeat(100) }, { "a": "y".repeat(100) }, { "a": "z" }],
+            "refused": [],
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        cap_lists(&mut held, &LISTS, 150);
+        assert_eq!(held["records"], 3);
+        assert_eq!(held["samples"].as_array().unwrap().len(), 1);
+        assert_eq!(held["samples_left_out"], 2);
+        assert_eq!(held["refused"], json!([]));
+        assert!(!held.contains_key("refused_left_out"));
+    }
+
+    #[test]
+    fn a_cancel_says_what_the_phase_it_finds_means() {
+        let said = |transfer: Value| cancel_next(&transfer);
+        let saved = said(json!({
+            "id": "t1", "kind": "import", "phase": "canceled", "report": { "saved": true },
+        }));
+        assert!(
+            saved.contains("What it saved before then stands"),
+            "{saved}"
+        );
+        let unsaved = said(json!({
+            "id": "t1", "kind": "import", "phase": "canceled", "report": { "saved": false },
+        }));
+        assert!(unsaved.contains("Nothing was saved"), "{unsaved}");
+        let export = said(json!({ "id": "t1", "kind": "export", "phase": "canceled" }));
+        assert!(export.contains("No file was kept"), "{export}");
+        let stopping = said(json!({ "id": "t1", "kind": "import", "phase": "writing" }));
+        assert!(
+            stopping.contains("is writing and is stopping"),
+            "{stopping}"
+        );
+        assert!(stopping.contains("marfa_transfer with id t1"), "{stopping}");
+        let failed = said(json!({
+            "id": "t1", "kind": "import", "phase": "failed",
+            "error": { "code": "file_unreadable", "message": "The file could not be read." },
+        }));
+        assert!(failed.contains("already failed"), "{failed}");
+        assert!(failed.contains("The file could not be read"), "{failed}");
+        let done = said(json!({ "id": "t1", "kind": "import", "phase": "completed" }));
+        assert!(done.contains("already completed"), "{done}");
+        let expired = said(json!({ "id": "t1", "kind": "import", "phase": "expired" }));
+        assert!(expired.contains("already expired"), "{expired}");
+    }
+
+    #[test]
+    fn a_status_from_a_cancel_by_a_maintainer_is_told_apart_from_a_report() {
+        let status = cancel_next(&json!({
+            "id": "t1", "kind": "import", "phase": "canceled", "yours": false,
+        }));
+        assert!(
+            status.contains("cannot say what the transfer saved"),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn a_failed_or_expired_transfer_is_an_error_that_carries_the_transfer() {
+        for (phase, code) in [
+            ("failed", "transfer_failed"),
+            ("expired", "transfer_expired"),
+        ] {
+            let transfer = json!({ "id": "t1", "kind": "import", "phase": phase });
+            let Err(stop) = settle(transfer, "It stopped.".into()) else {
+                panic!("{phase} should be an error");
+            };
+            assert_eq!(stop.error["code"], code);
+            assert_eq!(stop.error["transfer_id"], "t1");
+            assert_eq!(stop.error["transfer"]["phase"], phase);
+        }
+        for phase in ["completed", "canceled", "previewed"] {
+            let transfer = json!({ "id": "t1", "phase": phase });
+            assert!(settle(transfer, "Fine.".into()).is_ok(), "{phase}");
+        }
+    }
+
+    #[test]
+    fn an_error_after_a_start_names_the_transfer() {
+        let stop = lost(Refusal::internal("it broke"), "t1");
+        assert_eq!(stop.error["transfer_id"], "t1");
+        assert!(stop.error["hint"].as_str().unwrap().contains("t1"));
+        assert!(stop.wrote);
     }
 }
