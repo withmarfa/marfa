@@ -4,7 +4,7 @@ mod export;
 mod run;
 mod store;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -435,9 +435,9 @@ fn summary(caller: &Caller, held: &store::Summary) -> Value {
 }
 
 fn shown_by(held: &store::Transfer) -> Vec<Shown> {
+    let report = held.report.as_ref();
     let reported = |field: &str| {
-        held.report
-            .as_ref()
+        report
             .and_then(|report| report.get(field))
             .and_then(Value::as_str)
             .map(str::to_string)
@@ -453,14 +453,19 @@ fn shown_by(held: &store::Transfer) -> Vec<Shown> {
         Job::Export(pull) => match &pull.selection {
             Selection::Rows { item, .. } => vec![Shown::Item(item.clone())],
             Selection::Items { type_id, .. } | Selection::View { type_id, .. } => {
-                let mut types: Vec<Shown> = type_id
+                let left_out = report
+                    .and_then(|report| report.get("left_out"))
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flat_map(|counts| counts.keys().cloned());
+                let types: BTreeSet<String> = type_id
                     .iter()
                     .cloned()
                     .chain(reported("type"))
-                    .map(Shown::Type)
+                    .chain(left_out)
+                    .chain(held.types_read.iter().cloned())
                     .collect();
-                types.dedup();
-                types
+                types.into_iter().map(Shown::Type).collect()
             }
         },
     }

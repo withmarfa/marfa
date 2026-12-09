@@ -19482,7 +19482,7 @@
           },
           "withheld": {
             "type": "boolean",
-            "description": "`true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show, or may not read every type while the transfer names none. Absent otherwise."
+            "description": "`true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show: the type or item the transfer names, or a type of an item an export read. Absent otherwise."
           },
           "error": {
             "allOf": [

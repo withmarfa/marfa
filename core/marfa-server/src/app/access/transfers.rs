@@ -89,9 +89,6 @@ impl Caller {
     }
 
     pub fn may_read_shown(&self, tx: &Transaction<'_>, shown: &[Shown]) -> Result<bool> {
-        if shown.is_empty() {
-            return Ok(self.may_read_every_type());
-        }
         for held in shown {
             let readable = match held {
                 Shown::Type(type_id) => self.may_read_type(type_id),

@@ -840,11 +840,19 @@ If the key that started a transfer, or the refresh chain whose token started it 
 
 ### `transfers/records-unnamed`
 
-If an export names no type, as an export of a view without `type` does until it completes, and the credential that holds it does not both hold `grants.manage` and read every type through `*`, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
+If an export names no type, and the credential that holds it may not read a type of an item the export has read, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
 
-**Reason:** until an export names its type, Marfa can't tell whose records its error or report shows, so it shows them only to a credential that may read every item (`keys-and-oauth/grants-items-read`).
+**Reason:** an export that names no type shows, in its error or report, the types of the items it read and how many of each. They are shown only while the holder may read each of them. An export that has read no item shows none, so it is answered whole.
 
-**Tests:** `compliance/transfers-edges.test.ts › answers an export that names no type withheld to a key that may not read every type, and whole to one that may`.
+**Tests:** `compliance/transfers-edges.test.ts › answers a typeless export's error naming its types to a key that reads them, and withheld once the key is narrowed below one`.
+
+### `transfers/records-left-out`
+
+If an export's report counts items it left out of a type, and the credential that holds the export may not read that type, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
+
+**Reason:** the report names each type it left out and how many of its items, which shows records Marfa holds.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers an export of a view of one type withheld once its key may not read a type the view also lists`.
 
 ### `transfers/chain-scopes`
 

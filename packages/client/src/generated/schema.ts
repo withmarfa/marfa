@@ -12153,7 +12153,7 @@ export interface components {
             preview?: components["schemas"]["TransferPreview"] & unknown;
             /** @description What the transfer did. Present once the transfer has ended after it began, unless `withheld` is `true`. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
             report?: components["schemas"]["TransferReport"] | components["schemas"]["TransferExportReport"];
-            /** @description `true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show, or may not read every type while the transfer names none. Absent otherwise. */
+            /** @description `true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show: the type or item the transfer names, or a type of an item an export read. Absent otherwise. */
             withheld?: boolean;
             error?: components["schemas"]["TransferError"] & unknown;
         };

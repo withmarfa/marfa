@@ -181,7 +181,7 @@ describe("who may use a transfer", () => {
     expect(again.data.error?.message).toContain("Books");
   });
 
-  it("answers an export that names no type withheld to a key that may not read every type, and whole to one that may", async ({
+  it("answers a typeless export's error naming its types to a key that reads them, and withheld once the key is narrowed below one", async ({
     signal,
   }) => {
     const other = await bookType(client, `xfer-edge-other-${name("t")}`);
@@ -197,36 +197,74 @@ describe("who may use a transfer", () => {
       query: { types: [book, other] },
     });
     expect(view.status, JSON.stringify(view.error)).toBe(201);
-    const exportOf = async (as: MarfaClient) => {
-      const made = await startExport(as, {
-        view: view.data.item.id,
-        format: "csv",
-      });
-      const ended = await endedExport(as, made.id, signal);
-      expect(ended.phase).toBe("failed");
-      return as.getExport(made.id);
-    };
+    const holder = await writerOf(server, client, "xfer-unnamed", "read");
+    const made = await startExport(holder.client, {
+      view: view.data.item.id,
+      format: "csv",
+    });
+    const ended = await endedExport(holder.client, made.id, signal);
+    expect(ended.phase).toBe("failed");
 
-    const plain = await writerOf(server, client, "xfer-unnamed-plain", "read");
-    const withheld = await exportOf(plain.client);
+    // The witness: a key that reads every type, without grants.manage, reads the message naming the types.
+    const whole = await holder.client.getExport(made.id);
+    expect(whole.status, JSON.stringify(whole.error)).toBe(200);
+    expect(whole.data.withheld).toBeUndefined();
+    expect(whole.data.error?.code).toBe("invalid_export");
+    expect(whole.data.error?.message).toContain(book);
+    expect(whole.data.error?.message).toContain(other);
+
+    const narrowed = await client.updateKey(holder.id, {
+      type_permissions: { [book]: "read", "system.view": "read" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+    const withheld = await holder.client.getExport(made.id);
     expect(withheld.status, JSON.stringify(withheld.error)).toBe(200);
     await expectMatchesSchema("GET", "/transfers/{id}", 200, withheld.data);
     expect(withheld.data.withheld).toBe(true);
     expect(withheld.data.error).toEqual({ code: "invalid_export" });
+    expect(JSON.stringify(withheld.data)).not.toContain(other);
+  });
 
-    // The witness: a key that reads every type and holds grants.manage sees the message.
-    const every = await client.createKey({
-      label: "xfer-unnamed-every",
-      source: "xfer-unnamed-every",
-      permissions: ["grants.manage"],
-      type_permissions: { "*": "read" },
+  it("answers an export of a view of one type withheld once its key may not read a type the view also lists", async ({
+    signal,
+  }) => {
+    const other = await bookType(client, `xfer-edge-left-${name("t")}`);
+    for (const type of [book, other]) {
+      const made = await client.createItem({
+        type,
+        properties: { title: "Dune" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+    }
+    const view = await client.createView({
+      title: "Left out",
+      query: { types: [book, other] },
     });
-    expect(every.ok, JSON.stringify(every.error)).toBe(true);
-    const whole = await exportOf(
-      new MarfaClient({ baseUrl: server.apiUrl, apiKey: every.data.key }),
-    );
+    expect(view.status, JSON.stringify(view.error)).toBe(201);
+    const holder = await writerOf(server, client, "xfer-left-out", "read");
+    const made = await startExport(holder.client, {
+      view: view.data.item.id,
+      type: book,
+      format: "csv",
+    });
+    const ended = await endedExport(holder.client, made.id, signal);
+    expect(ended.phase).toBe("completed");
+
+    // The witness: while the key reads both types, the report counts the type left out.
+    const whole = await holder.client.getExport(made.id);
     expect(whole.data.withheld).toBeUndefined();
-    expect(whole.data.error?.message).toContain(book);
+    expect(whole.data.report?.left_out).toEqual({ [other]: 1 });
+
+    const narrowed = await client.updateKey(holder.id, {
+      type_permissions: { [book]: "read", "system.view": "read" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+    const withheld = await holder.client.getExport(made.id);
+    expect(withheld.status, JSON.stringify(withheld.error)).toBe(200);
+    await expectMatchesSchema("GET", "/transfers/{id}", 200, withheld.data);
+    expect(withheld.data.withheld).toBe(true);
+    expect(withheld.data.report).toBeUndefined();
+    expect(JSON.stringify(withheld.data)).not.toContain(other);
   });
 
   it("answers a maintainer's cancel of a transfer it did not start with its status only, also once it has ended", async ({
