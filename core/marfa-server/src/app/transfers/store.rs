@@ -471,7 +471,6 @@ pub fn stopped_report(saved: Option<Value>, reason: &str) -> Value {
     report
 }
 
-/// Ends a transfer whose runner was lost while it wrote, as failed on its last saved report marked stopped. A report that cannot be read leaves the transfer as it is, for the next start to end.
 pub fn end_lost(
     tx: &Transaction<'_>,
     id: &str,

@@ -896,7 +896,6 @@ pub(super) async fn finish_failed(
     end(app, id, store::FAILED, report, Some(failure.json())).await;
 }
 
-/// Ends a write whose machine was lost on the report last saved, or leaves it open for the next start when that report cannot be read.
 async fn finish_lost_machine(app: &App, id: &str) {
     let failure = Failure::new("transfer_stopped", WRITE_LOST);
     let ended = patiently(app, || {
