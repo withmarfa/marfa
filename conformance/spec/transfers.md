@@ -270,7 +270,7 @@ If two records of the file hold the same key, then the server MUST list each of 
 
 When records of a file hold the same key, the server MUST say in each such record's reason how many records hold the key and name at most five of their positions.
 
-**Reason:** a key that every record of a large file holds would otherwise list every position in every record's reason.
+**Reason:** a reason stays short however many records share a key.
 
 **Tests:** `compliance/transfers-limits.test.ts › names how many records repeat a key and at most five of their places`.
 
@@ -1158,7 +1158,7 @@ If four transfers are open, then the server MUST answer a fifth start with `409 
 
 If the key that starts a transfer, or the refresh chain of the app's access token that starts it, already holds two open transfers, then the server MUST answer the start with `409 transfer_holder_limit_reached` and start no transfer.
 
-**Reason:** one credential could otherwise hold every open transfer the instance allows, and no other key or app could start one.
+**Reason:** the open transfers an instance allows are shared among every key and app.
 
 **Tests:** `compliance/transfers-limits.test.ts › refuses a third open transfer of one key with 409 transfer_holder_limit_reached and admits another key's`, `compliance/transfers-credential.test.ts › counts the transfers of one refresh chain together, whichever of its tokens started them`.
 
