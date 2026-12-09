@@ -10,7 +10,7 @@ use marfa_rules::number;
 use serde_json::Value;
 
 /// The property of an edge that names the import source that wrote it. A later import changes or removes only the edges that name its own.
-pub const LINK_MARK: &str = "import_source";
+pub(crate) const LINK_MARK: &str = "import_source";
 
 const MAX_FILTER_CONDITIONS: usize = 10;
 const MAX_FILTER_CHARS: usize = 1500;
@@ -20,7 +20,7 @@ const MAX_LOOKUP_KEYS: usize = 500;
 
 /// How a cell names the item to link to.
 #[derive(Debug, Clone, PartialEq)]
-pub enum LinkBy {
+pub(crate) enum LinkBy {
     /// By the item's title, as `POST /items/titles` matches one.
     Title,
     /// By a property of the target type. `definition` is the field's, or its elements' for a list.
@@ -33,20 +33,20 @@ pub enum LinkBy {
 #[derive(Debug, Clone)]
 pub struct Link {
     /// The file's header of the column.
-    pub header: String,
+    pub(crate) header: String,
     /// The edge type written, from the record's item to the item named.
-    pub edge_type: String,
+    pub(crate) edge_type: String,
     /// The type the item named is of, or beneath.
-    pub type_id: String,
-    pub by: LinkBy,
+    pub(crate) type_id: String,
+    pub(crate) by: LinkBy,
     /// `type_id` and every type beneath it.
-    pub within: BTreeSet<String>,
+    pub(crate) within: BTreeSet<String>,
     /// The types the edge type takes at its to end, out of `within`.
-    pub admitted: BTreeSet<String>,
+    pub(crate) admitted: BTreeSet<String>,
     /// Whether an item holds at most one edge of the type, so a new link takes the old one's place.
-    pub one_from: bool,
+    pub(crate) one_from: bool,
     /// Whether an item takes at most one edge of the type from others.
-    pub one_to: bool,
+    pub(crate) one_to: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,7 +58,7 @@ pub(crate) enum Named {
 
 /// What an import would do to one record's links of one column.
 #[derive(Debug, Clone, PartialEq)]
-pub enum LinkAction {
+pub(crate) enum LinkAction {
     /// A new edge to the item named.
     Add { to: String },
     /// The import's own edge is moved from `from` to `to`.
@@ -77,23 +77,23 @@ pub enum LinkAction {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct LinkChange {
-    pub header: String,
-    pub edge_type: String,
+pub(crate) struct LinkChange {
+    pub(crate) header: String,
+    pub(crate) edge_type: String,
     /// The name the link goes to; none for a removal.
-    pub named: Option<String>,
-    pub action: LinkAction,
+    pub(crate) named: Option<String>,
+    pub(crate) action: LinkAction,
 }
 
 #[derive(Debug, Clone, Default, Copy, PartialEq, Eq)]
-pub struct LinkCounts {
-    pub added: usize,
-    pub moved: usize,
-    pub removed: usize,
+pub(crate) struct LinkCounts {
+    pub(crate) added: usize,
+    pub(crate) moved: usize,
+    pub(crate) removed: usize,
 }
 
 impl LinkCounts {
-    pub fn count(&mut self, action: &LinkAction) {
+    pub(crate) fn count(&mut self, action: &LinkAction) {
         match action {
             LinkAction::Add { .. } => self.added += 1,
             LinkAction::Move { .. } => self.moved += 1,
@@ -104,11 +104,11 @@ impl LinkCounts {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HeldEdge {
-    pub id: String,
-    pub edge_type: String,
-    pub to: String,
-    pub version: u64,
-    pub mark: Option<String>,
+    pub(crate) id: String,
+    pub(crate) edge_type: String,
+    pub(crate) to: String,
+    pub(crate) version: u64,
+    pub(crate) mark: Option<String>,
 }
 
 pub(crate) fn held_edge(edge: &Value) -> Option<HeldEdge> {
@@ -127,15 +127,15 @@ pub(crate) fn held_edge(edge: &Value) -> Option<HeldEdge> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Candidate {
-    pub id: String,
-    pub type_id: String,
-    pub state: String,
+    pub(crate) id: String,
+    pub(crate) type_id: String,
+    pub(crate) state: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Found {
-    pub items: Vec<Candidate>,
-    pub more: bool,
+    pub(crate) items: Vec<Candidate>,
+    pub(crate) more: bool,
 }
 
 impl Found {

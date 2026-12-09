@@ -17,10 +17,10 @@ use crate::sheet::Position;
 use crate::target::Target;
 
 /// The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
-pub const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
+pub(crate) const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
 /// The most entries and bytes an item page is sent in.
-pub const MAX_ITEM_PAGE: usize = 5000;
-pub const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
+pub(crate) const MAX_ITEM_PAGE: usize = 5000;
+pub(crate) const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_EDGE_PAGE: usize = 5000;
 const MAX_EDGE_PAGE_BYTES: usize = MAX_ROW_BATCH_BYTES;
 const MAX_TRIES: u8 = 4;
@@ -111,8 +111,9 @@ pub enum Answer {
     Lost,
 }
 
+#[cfg(test)]
 impl Answer {
-    pub fn reply(status: u16, body: Value) -> Answer {
+    pub(crate) fn reply(status: u16, body: Value) -> Answer {
         Answer::Reply {
             status,
             body,
@@ -128,12 +129,12 @@ pub enum Step {
 }
 
 /// Where ids and idempotency keys come from. Each is a lowercase UUIDv7.
-pub trait IdSource: Send {
+pub(crate) trait IdSource: Send {
     fn next_id(&mut self) -> String;
 }
 
 /// UUIDv7 from the system clock.
-pub struct Uuids;
+pub(crate) struct Uuids;
 
 impl IdSource for Uuids {
     fn next_id(&mut self) -> String {
@@ -144,92 +145,100 @@ impl IdSource for Uuids {
 /// A record the import did not write, with why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
-    pub position: Position,
-    pub key: Option<String>,
-    pub note: String,
+    pub(crate) position: Position,
+    pub(crate) key: Option<String>,
+    pub(crate) note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rejected {
-    pub position: Position,
-    pub reasons: Reasons,
+    pub(crate) position: Position,
+    pub(crate) reasons: Reasons,
 }
 
 /// An item an import changed, with its version before and after.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemVersions {
-    pub id: String,
+pub(crate) struct ItemVersions {
+    pub(crate) id: String,
     /// The version the import read and wrote over.
-    pub before: Option<u64>,
+    pub(crate) before: Option<u64>,
     /// The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
-    pub after: Option<u64>,
+    pub(crate) after: Option<u64>,
 }
 
 /// What undoing an import needs, kept from the answers Marfa gave.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Undo {
     /// The batch each answered write of rows made, in the order sent.
-    pub row_batches: Vec<String>,
+    pub(crate) row_batches: Vec<String>,
     /// The ids of the items the import created.
-    pub created_items: Vec<String>,
+    pub(crate) created_items: Vec<String>,
     /// The items the import changed.
-    pub changed_items: Vec<ItemVersions>,
+    pub(crate) changed_items: Vec<ItemVersions>,
     /// The ids of the edges the import added.
-    pub added_links: Vec<String>,
+    pub(crate) added_links: Vec<String>,
     /// The edges the import moved to another item.
-    pub moved_links: Vec<MovedLink>,
+    pub(crate) moved_links: Vec<MovedLink>,
     /// The edges the import removed.
-    pub removed_links: Vec<RemovedLink>,
+    pub(crate) removed_links: Vec<RemovedLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MovedLink {
-    pub edge: String,
+pub(crate) struct MovedLink {
+    pub(crate) edge: String,
     /// The item it linked to before.
-    pub from: String,
-    pub to: String,
+    pub(crate) from: String,
+    pub(crate) to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovedLink {
-    pub edge_type: String,
+pub(crate) struct RemovedLink {
+    pub(crate) edge_type: String,
     /// The item the edge started from.
-    pub item: String,
-    pub to: String,
+    pub(crate) item: String,
+    pub(crate) to: String,
 }
 
 /// What an import did, true at any point it stopped: every record is in exactly one place.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
-    pub created: usize,
-    pub updated: usize,
+    pub(crate) created: usize,
+    pub(crate) updated: usize,
     /// Records that already held what the file says.
-    pub unchanged: usize,
+    pub(crate) unchanged: usize,
     /// Records the file holds that cannot be written, with the reasons.
-    pub refused: Vec<Rejected>,
+    pub(crate) refused: Vec<Rejected>,
     /// Records whose row or item changed after the preview, so they were left as they are.
-    pub changed_since_preview: Vec<Mark>,
+    pub(crate) changed_since_preview: Vec<Mark>,
     /// Records Marfa refused when they were sent.
-    pub failed: Vec<Mark>,
+    pub(crate) failed: Vec<Mark>,
     /// Records sent whose outcome is not known, because no answer came and Marfa could not be read to find out.
-    pub unsettled: Vec<Mark>,
+    pub(crate) unsettled: Vec<Mark>,
     /// Links not written, or not known to be, of records counted as saved.
-    pub links_not_written: Vec<Mark>,
+    pub(crate) links_not_written: Vec<Mark>,
     /// Records never sent, because the import stopped or only previewed.
-    pub not_attempted: usize,
+    pub(crate) not_attempted: usize,
     /// Why the import stopped before the end.
     pub stopped: Option<String>,
     /// The id of the table made for the file.
-    pub table: Option<String>,
+    pub(crate) table: Option<String>,
     /// The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
-    pub table_maybe: Option<String>,
+    pub(crate) table_maybe: Option<String>,
     pub preview: Option<Preview>,
-    pub undo: Undo,
+    pub(crate) undo: Undo,
 }
 
 impl Report {
+    pub fn unsent(stopped: &str, not_attempted: usize) -> Report {
+        Report {
+            stopped: Some(stopped.into()),
+            not_attempted,
+            ..Report::default()
+        }
+    }
+
     /// Whether every record was written or already held.
-    pub fn complete(&self) -> bool {
+    pub(crate) fn complete(&self) -> bool {
         self.stopped.is_none()
             && self.refused.is_empty()
             && self.changed_since_preview.is_empty()
@@ -887,7 +896,7 @@ impl Machine {
         Machine::with_ids(import, apply, Box::new(Uuids))
     }
 
-    pub fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
+    pub(crate) fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
         let count = import.len();
         Machine {
             fresh: matches!(import.target, Target::NewTable { .. }),
@@ -2166,7 +2175,7 @@ impl Machine {
     }
 
     /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.
-    pub fn report(&self) -> Report {
+    pub(crate) fn report(&self) -> Report {
         self.report_with(self.preview.clone())
     }
 

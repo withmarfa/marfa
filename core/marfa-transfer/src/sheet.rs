@@ -9,7 +9,7 @@ use crate::read::MAX_HEADERS;
 
 /// How an Excel workbook counts its dates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DateSystem {
+pub(crate) enum DateSystem {
     /// Serial 1 is 1900-01-01, and serial 60 is a 29 February 1900 that never existed.
     Year1900,
     /// Serial 0 is 1904-01-01.
@@ -18,14 +18,14 @@ pub enum DateSystem {
 
 /// An Excel date, time or duration as the workbook stores it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Serial {
-    pub value: f64,
-    pub system: DateSystem,
-    pub duration: bool,
+pub(crate) struct Serial {
+    pub(crate) value: f64,
+    pub(crate) system: DateSystem,
+    pub(crate) duration: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Cell {
+pub(crate) enum Cell {
     Empty,
     Text(String),
     /// A whole number written without a fraction or exponent, kept exactly as written.
@@ -44,7 +44,7 @@ pub enum Cell {
 
 /// Where a record sits in its file, as a person finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Position {
+pub(crate) enum Position {
     /// A line of a CSV, TSV or JSON Lines file, counting from 1.
     Line(u64),
     /// A row of a sheet, as the sheet numbers it.
@@ -64,24 +64,24 @@ impl fmt::Display for Position {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Record {
-    pub position: Position,
+pub(crate) struct Record {
+    pub(crate) position: Position,
     /// One cell for each header; a short record is padded with empty cells.
-    pub cells: Vec<Cell>,
+    pub(crate) cells: Vec<Cell>,
     /// How many cells past the last header hold something. Such a record is refused, because its data would be lost.
-    pub overflow: usize,
+    pub(crate) overflow: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
     /// The sheet's name, for a workbook.
-    pub name: Option<String>,
-    pub headers: Vec<String>,
-    pub records: Vec<Record>,
+    pub(crate) name: Option<String>,
+    pub(crate) headers: Vec<String>,
+    pub(crate) records: Vec<Record>,
 }
 
 /// Whether a cell holds nothing: no value, or text of blanks only.
-pub fn is_blank(cell: &Cell) -> bool {
+pub(crate) fn is_blank(cell: &Cell) -> bool {
     match cell {
         Cell::Empty => true,
         Cell::Text(text) => text.trim().is_empty(),

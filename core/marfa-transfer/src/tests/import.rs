@@ -676,7 +676,6 @@ fn time_options(zone: Option<&str>, layout: Option<&str>) -> Options {
                 .into_iter()
                 .collect(),
             time_zone: zone.map(Into::into),
-            ..Formats::default()
         },
         ..shelf_options("ISBN")
     }

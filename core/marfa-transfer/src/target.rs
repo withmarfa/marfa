@@ -52,7 +52,7 @@ pub struct Options {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
+pub(crate) enum Role {
     Id,
     Value,
     Tags,
@@ -62,19 +62,19 @@ pub enum Role {
 
 /// A place a cell can go.
 #[derive(Debug, Clone)]
-pub struct Slot {
-    pub name: String,
-    pub label: String,
-    pub definition: Value,
-    pub role: Role,
+pub(crate) struct Slot {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) definition: Value,
+    pub(crate) role: Role,
 }
 
-pub const ID: &str = "id";
-pub const TAGS: &str = "tags";
-pub const OCCURRED_AT: &str = "occurred_at";
+pub(crate) const ID: &str = "id";
+pub(crate) const TAGS: &str = "tags";
+pub(crate) const OCCURRED_AT: &str = "occurred_at";
 
 /// The kinds a new column may have: those a cell holds in one piece, and that need nothing more declared.
-pub const NEW_COLUMN_KINDS: [&str; 8] = [
+pub(crate) const NEW_COLUMN_KINDS: [&str; 8] = [
     "string", "number", "integer", "boolean", "url", "email", "date", "datetime",
 ];
 
@@ -106,7 +106,7 @@ fn id_slot() -> Slot {
 }
 
 /// A name read as a label: `due_at` as `Due At`.
-pub fn default_label(name: &str) -> String {
+pub(crate) fn default_label(name: &str) -> String {
     name.split('_')
         .filter(|word| !word.is_empty())
         .map(|word| {
@@ -133,7 +133,7 @@ fn fold(text: &str) -> String {
 }
 
 /// A column name made from a header: the grammar's lowercase letter first, then lowercase letters, digits and underscores, at most 64.
-pub fn fit_name(header: &str) -> String {
+pub(crate) fn fit_name(header: &str) -> String {
     let ascii: String = fold(header)
         .chars()
         .map(|ch| {
@@ -373,17 +373,17 @@ pub(crate) fn route(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnHint {
     /// The column's header in the file.
-    pub header: String,
+    pub(crate) header: String,
     /// The name the column has in the new table.
-    pub column: String,
+    pub(crate) column: String,
     /// The layouts every value fits, such as `DD/MM/YYYY`.
-    pub layouts: Vec<String>,
+    pub(crate) layouts: Vec<String>,
 }
 
 pub(crate) struct Proposal {
-    pub slots: Vec<Slot>,
-    pub routes: Vec<Option<usize>>,
-    pub hints: Vec<ColumnHint>,
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) routes: Vec<Option<usize>>,
+    pub(crate) hints: Vec<ColumnHint>,
 }
 
 pub(crate) fn propose(

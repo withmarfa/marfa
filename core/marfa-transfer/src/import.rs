@@ -23,17 +23,17 @@ use crate::target::{
 
 /// Why one cell, or one record, is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reason {
+pub(crate) struct Reason {
     /// The file's header of the cell, where a cell is at fault.
-    pub header: Option<String>,
+    pub(crate) header: Option<String>,
     /// The column or field the cell goes to.
-    pub column: Option<String>,
+    pub(crate) column: Option<String>,
     /// Shared by every record one fault refuses, such as each record of a repeated key.
-    pub message: Arc<str>,
+    pub(crate) message: Arc<str>,
 }
 
 /// A record's reasons, held once and shared by its preview, its plan and its report.
-pub type Reasons = Arc<[Reason]>;
+pub(crate) type Reasons = Arc<[Reason]>;
 
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -46,14 +46,14 @@ impl fmt::Display for Reason {
 
 /// A value an import would change: what Marfa holds now, and what the file says.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Change {
-    pub field: String,
-    pub current: Value,
-    pub file: Value,
+pub(crate) struct Change {
+    pub(crate) field: String,
+    pub(crate) current: Value,
+    pub(crate) file: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     New,
     Changed(Vec<Change>),
     Unchanged,
@@ -61,42 +61,42 @@ pub enum Outcome {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Previewed {
-    pub position: Position,
-    pub key: Option<String>,
-    pub outcome: Outcome,
+pub(crate) struct Previewed {
+    pub(crate) position: Position,
+    pub(crate) key: Option<String>,
+    pub(crate) outcome: Outcome,
     /// What would happen to the record's links.
-    pub links: Vec<LinkChange>,
+    pub(crate) links: Vec<LinkChange>,
 }
 
 /// The most new records a preview carries the values of.
-pub const SAMPLES: usize = 5;
+pub(crate) const SAMPLES: usize = 5;
 
 /// A new record, with the values the file gives it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Sample {
-    pub position: Position,
-    pub key: Option<String>,
-    pub values: Map<String, Value>,
+pub(crate) struct Sample {
+    pub(crate) position: Position,
+    pub(crate) key: Option<String>,
+    pub(crate) values: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preview {
-    pub records: Vec<Previewed>,
+    pub(crate) records: Vec<Previewed>,
     /// The first new records, up to `SAMPLES`, with their values.
-    pub samples: Vec<Sample>,
+    pub(crate) samples: Vec<Sample>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Counts {
-    pub new: usize,
-    pub changed: usize,
-    pub unchanged: usize,
-    pub refused: usize,
+pub(crate) struct Counts {
+    pub(crate) new: usize,
+    pub(crate) changed: usize,
+    pub(crate) unchanged: usize,
+    pub(crate) refused: usize,
 }
 
 impl Preview {
-    pub fn link_counts(&self) -> LinkCounts {
+    pub(crate) fn link_counts(&self) -> LinkCounts {
         let mut counts = LinkCounts::default();
         for change in self.records.iter().flat_map(|record| &record.links) {
             counts.count(&change.action);
@@ -104,7 +104,7 @@ impl Preview {
         counts
     }
 
-    pub fn counts(&self) -> Counts {
+    pub(crate) fn counts(&self) -> Counts {
         let mut counts = Counts::default();
         for record in &self.records {
             match record.outcome {
@@ -138,32 +138,32 @@ impl Key {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
-    pub position: Position,
-    pub key: Option<String>,
+    pub(crate) position: Position,
+    pub(crate) key: Option<String>,
     /// The id the file's id cell names, where it holds one.
-    pub file_id: Option<String>,
-    pub values: Map<String, Value>,
+    pub(crate) file_id: Option<String>,
+    pub(crate) values: Map<String, Value>,
     /// Tags the file sets; none where it says nothing.
-    pub tags: Option<Vec<String>>,
+    pub(crate) tags: Option<Vec<String>>,
     /// The item's own time the file sets, in UTC; none where it says nothing.
-    pub occurred_at: Option<String>,
-    pub links: Vec<Named>,
-    pub reasons: Reasons,
+    pub(crate) occurred_at: Option<String>,
+    pub(crate) links: Vec<Named>,
+    pub(crate) reasons: Reasons,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Held {
-    pub id: String,
-    pub values: Map<String, Value>,
-    pub tags: Vec<String>,
-    pub version: Option<u64>,
+    pub(crate) id: String,
+    pub(crate) values: Map<String, Value>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) version: Option<u64>,
     /// An item's identifier at its source.
-    pub source_id: Option<String>,
+    pub(crate) source_id: Option<String>,
     /// An item's lifecycle state.
-    pub state: Option<String>,
+    pub(crate) state: Option<String>,
     /// An item's own time, as Marfa answers it.
-    pub occurred_at: Option<String>,
-    pub edges: Vec<HeldEdge>,
+    pub(crate) occurred_at: Option<String>,
+    pub(crate) edges: Vec<HeldEdge>,
 }
 
 #[derive(Debug, Clone)]
@@ -176,8 +176,8 @@ pub(crate) enum Class {
 
 #[derive(Debug, Default)]
 pub(crate) struct Existing {
-    pub by_key: HashMap<String, Vec<Held>>,
-    pub ids: HashSet<String>,
+    pub(crate) by_key: HashMap<String, Vec<Held>>,
+    pub(crate) ids: HashSet<String>,
 }
 
 impl Existing {
@@ -480,12 +480,9 @@ impl Import {
         Ok(import)
     }
 
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.records.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
     }
 
     /// For each of the file's headers, the column, field or id it goes to, or none where it is skipped.

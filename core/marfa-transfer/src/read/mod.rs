@@ -48,22 +48,22 @@ impl Format {
 /// What an import may read. A file past any of these is refused before it is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    pub max_file_bytes: u64,
-    pub max_records: usize,
+    pub(crate) max_file_bytes: u64,
+    pub(crate) max_records: usize,
     /// What a workbook may inflate to, counted before a reader opens it.
-    pub max_inflated_bytes: u64,
-    pub max_parts: usize,
+    pub(crate) max_inflated_bytes: u64,
+    pub(crate) max_parts: usize,
     /// Every cell of the file, the empty ones a short record is padded with included.
-    pub max_cells: usize,
+    pub(crate) max_cells: usize,
 }
 
-pub const MAX_CELLS: usize = 5_000_000;
+pub(crate) const MAX_CELLS: usize = 5_000_000;
 /// The most columns a file may have: as many as a workbook sheet holds, column XFD.
-pub const MAX_HEADERS: usize = 16_384;
-pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-pub const MAX_RECORDS: usize = 100_000;
-pub const MAX_INFLATED_BYTES: u64 = 256 * 1024 * 1024;
-pub const MAX_PARTS: usize = 10_000;
+pub(crate) const MAX_HEADERS: usize = 16_384;
+pub(crate) const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_RECORDS: usize = 100_000;
+pub(crate) const MAX_INFLATED_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_PARTS: usize = 10_000;
 
 impl Default for Limits {
     fn default() -> Self {

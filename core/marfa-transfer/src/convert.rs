@@ -202,14 +202,14 @@ impl Local {
 
 /// How cells become values: the date layout and the zone, read once.
 #[derive(Debug, Clone)]
-pub struct Convert {
+pub(crate) struct Convert {
     columns: HashMap<String, Layout>,
     zone: Option<Zone>,
     zone_name: String,
 }
 
 impl Convert {
-    pub fn new(formats: &Formats) -> Result<Convert, Refusal> {
+    pub(crate) fn new(formats: &Formats) -> Result<Convert, Refusal> {
         let columns = formats
             .column_date_formats
             .iter()
@@ -230,12 +230,12 @@ impl Convert {
     }
 
     /// The value of a cell that is not blank, for a column or field of this definition. The message says what is wrong and what to do.
-    pub fn value(&self, cell: &Cell, definition: &Value) -> Result<Value, String> {
+    pub(crate) fn value(&self, cell: &Cell, definition: &Value) -> Result<Value, String> {
         self.value_in(cell, definition, None)
     }
 
     /// As `value`, for a cell under this header of the file, which may have a date layout of its own.
-    pub fn value_in(
+    pub(crate) fn value_in(
         &self,
         cell: &Cell,
         definition: &Value,
@@ -259,7 +259,7 @@ impl Convert {
     }
 
     /// The common layouts in which every cell is text that reads as a date, none where the cells are not all text or no common layout fits them all. Padded layouts (`DD/MM/YYYY`) are tried first, and the ones that do not pad (`D/M/YYYY`) only where no padded one fits.
-    pub fn date_layouts(&self, cells: &[&Cell]) -> Vec<&'static str> {
+    pub(crate) fn date_layouts(&self, cells: &[&Cell]) -> Vec<&'static str> {
         const PADDED: [&str; 6] = [
             "DD/MM/YYYY",
             "MM/DD/YYYY",
@@ -298,7 +298,7 @@ impl Convert {
     }
 
     /// Whether a column of `kind` holds every cell exactly.
-    pub fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
+    pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
         let definition = serde_json::json!({ "type": kind });
         cells
             .iter()
@@ -345,7 +345,7 @@ impl Convert {
     }
 
     /// The instant of a cell that is not blank, for an item's own time: read as a `datetime` is, and written as the server answers one, in UTC. A date alone is its midnight in the named zone, and a time with no seconds has none.
-    pub fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
+    pub(crate) fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
         let layout = header.and_then(|header| self.columns.get(header));
         if let (Cell::Text(source), None) = (cell, layout) {
             let source = source.trim();
@@ -541,7 +541,7 @@ fn not_a(cell: &Cell, wanted: &str) -> String {
 }
 
 /// Why a cell cannot be read, whatever the column: an error or an unsaved formula.
-pub fn unusable(cell: &Cell) -> Option<String> {
+pub(crate) fn unusable(cell: &Cell) -> Option<String> {
     match cell {
         Cell::Error(error) => Some(format!("holds {error}. Fix the cell, or clear it.")),
         Cell::UnsavedFormula(formula) => Some(format!(
