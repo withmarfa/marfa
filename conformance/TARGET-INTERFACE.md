@@ -116,7 +116,12 @@ stays because that thing is what it checks.
   404 with nothing stored when none does", counts a key's row in the database
   file before and after `credential-cleanup`, to show the key was kept and
   then removed. Every door answers a revoked key and a removed one alike, and
-  the `keys.purged` audit entry names no key.
+  the `keys.purged` audit entry names no key. "holds every delivery while the
+  signing secret does not read, raises one attention entry, and once the
+  secret is set offers those that verify and rejects the rest" and "offers
+  every held delivery unchecked once the owner clears the signing secret"
+  remove `marfa.settings.key` while their own server is stopped, because only
+  a lost or broken disk leaves a stored signing secret that does not open.
 - `compliance/connector-older-registration.test.ts` inserts a row into the
   connector registrations table, with the key a plain mint made, as a server
   wrote it before a connector needed a key a connector host minted, and where a
