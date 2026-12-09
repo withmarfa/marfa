@@ -345,16 +345,16 @@ impl Items<'_, '_> {
         if type_id.is_empty() || !self.read.insert(type_id.to_string()) {
             return Ok(());
         }
-        let id = self.acting.held.id.clone();
+        let (app, id) = (self.acting.app, self.acting.held.id.as_str());
         let types: Vec<String> = self.read.iter().cloned().collect();
-        self.acting
-            .app
-            .db
-            .write(Write::own(), move |tx| {
+        patiently(app, || {
+            let (id, types) = (id.to_string(), types.clone());
+            app.db.write(Write::own(), move |tx| {
                 store::note_types_read(tx, &id, &types)
             })
-            .await
-            .map_err(|refusal| not_saved(&refusal))
+        })
+        .await
+        .map_err(|refusal| not_saved(&refusal))
     }
 
     async fn open(&mut self, sink: &mut Sink, type_id: &str) -> std::result::Result<(), Halt> {
