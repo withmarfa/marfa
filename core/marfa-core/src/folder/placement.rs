@@ -267,13 +267,20 @@ impl Folder {
         original: &str,
         path: &str,
     ) -> Result<Value> {
-        let displacing: Vec<Value> = store::server_edges_to(tx, &self.folder)?
-            .into_iter()
-            .filter(|edge| edge.edge_type == PLACEMENT_EDGE && edge.from_id != original)
-            .filter(|edge| path_of(edge).is_some_and(|at| same_path(at, path)))
-            .take(DISPLACING_MOST)
-            .map(|edge| serde_json::json!({ "edge_id": edge.id, "version": edge.version }))
-            .collect();
+        let mut displacing: Vec<Value> = Vec::new();
+        for edge in store::server_edges_to(tx, &self.folder)? {
+            if edge.edge_type != PLACEMENT_EDGE
+                || edge.from_id == original
+                || !path_of(&edge).is_some_and(|at| same_path(at, path))
+                || copy_of(tx, &edge.from_id, original)?
+            {
+                continue;
+            }
+            displacing.push(serde_json::json!({ "edge_id": edge.id, "version": edge.version }));
+            if displacing.len() == DISPLACING_MOST {
+                break;
+            }
+        }
         Ok(serde_json::json!({
             "folder": self.folder,
             "path": path,
@@ -733,6 +740,15 @@ fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> 
         ],
     )
 }
+
+// Another device's copy of the same text keeps its path: two copies of one original are one class of fault, not a put-back.
+fn copy_of(tx: &rusqlite::Connection, item: &str, original: &str) -> Result<bool> {
+    Ok(store::edges_from(tx, item)?
+        .iter()
+        .any(|edge| edge.edge_type == DERIVED_FROM && edge.to_id == original))
+}
+
+const DERIVED_FROM: &str = "derived-from";
 
 fn places_by(conn: &rusqlite::Connection, folder: &str, row: &QueuedWrite) -> Result<bool> {
     if row.to_id.as_deref() != Some(folder) {

@@ -413,3 +413,54 @@ fn another_writers_move_onto_a_settled_copys_path_keeps_the_ordinary_order() {
         )],
     );
 }
+
+fn displacing(folder: &Folder, path: &str) -> serde_json::Value {
+    let conn = folder.core.conn().unwrap();
+    folder.copy_placement(&conn, ORIGINAL, path).unwrap()["displacing"].clone()
+}
+
+#[test]
+fn a_copy_lists_what_the_server_holds_at_its_path_beneath_this_devices_own_moves() {
+    let (_dir, folder) = pulled();
+    let listed = json!([{ "edge_id": OTHER_EDGE, "version": 1 }]);
+    assert_eq!(displacing(&folder, "Mine.md"), listed);
+    assert_eq!(displacing(&folder, "./mine.md"), listed);
+    // The original's own placement keeps its path, so it is never listed.
+    assert_eq!(displacing(&folder, "Lost.md"), json!([]));
+    folder
+        .core
+        .update_edge(
+            OTHER_EDGE,
+            &EdgeEdit {
+                properties: json!({ "path": "Gone.md" }).as_object().unwrap().clone(),
+                base_version: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store::block_unanswered(&folder.core.conn().unwrap(), BlockedReason::ServerRestored).unwrap();
+    assert_eq!(
+        displacing(&folder, "Mine.md"),
+        listed,
+        "the server's path, not the kept move's"
+    );
+    assert_eq!(displacing(&folder, "Gone.md"), json!([]));
+}
+
+#[test]
+fn a_copy_lists_no_other_copy_of_its_original() {
+    let (_dir, folder) = pulled();
+    // The witness: the other note is listed until it is a copy of the original.
+    assert_eq!(displacing(&folder, "Mine.md").as_array().unwrap().len(), 1);
+    {
+        let conn = folder.core.conn().unwrap();
+        let derived = store::testing::wire_edge(
+            "01a00000-0000-7000-8000-0000000000e9",
+            OTHER,
+            ORIGINAL,
+            "derived-from",
+        );
+        store::put_server_edge(&conn, &derived).unwrap();
+    }
+    assert_eq!(displacing(&folder, "Mine.md"), json!([]));
+}
