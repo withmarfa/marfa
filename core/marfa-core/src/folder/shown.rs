@@ -38,6 +38,177 @@ struct Proof<T> {
     passed: i64,
     #[serde(default = "BTreeSet::new", skip_serializing_if = "BTreeSet::is_empty")]
     dropped: BTreeSet<T>,
+    seen: Seen<T>,
+}
+
+// folder-documents/restored-line-proven: what every file written under each version line above `since` showed,
+// so a line a restore brings back is judged against the files written under it before.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de> + Ord"))]
+struct Seen<T> {
+    since: i64,
+    #[serde(default, skip_serializing_if = "Spans::is_empty")]
+    written: Spans,
+    // Only values some file showed; a value not listed was lacked at every written line.
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    values: Vec<SeenValue<T>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SeenValue<T> {
+    value: T,
+    shown: Spans,
+    #[serde(default, skip_serializing_if = "Spans::is_empty")]
+    lacked: Spans,
+}
+
+// Runs of version lines, each `[low, high]`, sorted and apart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Spans(Vec<[i64; 2]>);
+
+// The runs a record keeps, beyond one for each value and one for the lines written, before it forgets its lowest lines.
+const SEEN_KEPT: usize = 48;
+
+impl Spans {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn contains(&self, line: i64) -> bool {
+        self.0
+            .iter()
+            .any(|[low, high]| (*low..=*high).contains(&line))
+    }
+
+    fn add(&mut self, line: i64) {
+        if self.contains(line) {
+            return;
+        }
+        self.0.push([line, line]);
+        self.0.sort_unstable();
+        let mut runs: Vec<[i64; 2]> = Vec::with_capacity(self.0.len());
+        for [low, high] in self.0.drain(..) {
+            match runs.last_mut() {
+                Some(last) if low <= last[1] + 1 => last[1] = last[1].max(high),
+                _ => runs.push([low, high]),
+            }
+        }
+        self.0 = runs;
+    }
+
+    fn above(&mut self, since: i64) {
+        self.0.retain(|[_, high]| *high > since);
+        for run in &mut self.0 {
+            run[0] = run[0].max(since + 1);
+        }
+    }
+
+    fn lowest_end(&self) -> Option<i64> {
+        self.0.first().map(|[_, high]| *high)
+    }
+}
+
+impl<T: Ord + Clone> Seen<T> {
+    fn unknown_through(since: i64) -> Seen<T> {
+        Seen {
+            since,
+            written: Spans::default(),
+            values: Vec::new(),
+        }
+    }
+
+    // None where files may have been written under `line` that this record never saw.
+    fn moved_at(&self, line: i64, after: &[T]) -> Option<Moved<T>> {
+        if line <= self.since {
+            return None;
+        }
+        if !self.written.contains(line) {
+            return Some(Moved::default());
+        }
+        let entry = |value: &T| self.values.iter().find(|seen| seen.value == *value);
+        Some(Moved {
+            added: after
+                .iter()
+                .filter(|value| entry(value).is_none_or(|seen| seen.lacked.contains(line)))
+                .cloned()
+                .collect(),
+            removed: self
+                .values
+                .iter()
+                .filter(|seen| seen.shown.contains(line) && !after.contains(&seen.value))
+                .map(|seen| seen.value.clone())
+                .collect(),
+        })
+    }
+
+    fn record(&mut self, line: i64, after: &[T]) {
+        if line <= self.since {
+            return;
+        }
+        for seen in &mut self.values {
+            if after.contains(&seen.value) {
+                seen.shown.add(line);
+            } else {
+                seen.lacked.add(line);
+            }
+        }
+        for value in after {
+            if !self.values.iter().any(|seen| seen.value == *value) {
+                let mut shown = Spans::default();
+                shown.add(line);
+                self.values.push(SeenValue {
+                    value: value.clone(),
+                    shown,
+                    lacked: self.written.clone(),
+                });
+            }
+        }
+        self.written.add(line);
+        self.bound(SEEN_KEPT);
+    }
+
+    // Forgets the lowest lines until the record keeps at most `kept` runs beyond one for each value and one for
+    // the lines written; a line forgotten proves nothing again.
+    fn bound(&mut self, kept: usize) {
+        loop {
+            self.values.retain(|seen| !seen.shown.is_empty());
+            let runs = self.written.0.len()
+                + self
+                    .values
+                    .iter()
+                    .map(|seen| seen.shown.0.len() + seen.lacked.0.len())
+                    .sum::<usize>();
+            if runs <= kept + self.values.len() + 1 {
+                return;
+            }
+            let Some(since) = std::iter::once(&self.written)
+                .chain(
+                    self.values
+                        .iter()
+                        .flat_map(|seen| [&seen.shown, &seen.lacked]),
+                )
+                .filter_map(Spans::lowest_end)
+                .min()
+            else {
+                return;
+            };
+            self.raise(since);
+        }
+    }
+
+    fn raise(&mut self, since: i64) {
+        if since <= self.since {
+            return;
+        }
+        self.since = since;
+        self.written.above(since);
+        for seen in &mut self.values {
+            seen.shown.above(since);
+            seen.lacked.above(since);
+        }
+        self.values.retain(|seen| !seen.shown.is_empty());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +263,10 @@ impl<T: Ord + Clone> Proof<T> {
         let mut dropped = was.map(|was| was.dropped.clone()).unwrap_or_default();
         dropped.extend(taken_out());
         dropped.retain(|shown| !after.contains(shown));
+        let mut seen = was.map_or_else(
+            || Seen::unknown_through(floor.unwrap_or(0)),
+            |was| was.seen.clone(),
+        );
         let moved = match was.filter(|was| was.line == line) {
             Some(was) => was.moved.clone().map(|mut moved| {
                 moved.added.extend(
@@ -103,15 +278,19 @@ impl<T: Ord + Clone> Proof<T> {
                 moved.removed.extend(taken_out());
                 moved
             }),
-            None => passed
-                .is_none_or(|passed| line > passed)
-                .then(Moved::default),
+            // folder-documents/restored-line-proven: a line written before is judged against every file written under it.
+            None => match passed {
+                Some(passed) if line <= passed => seen.moved_at(line, after),
+                _ => Some(Moved::default()),
+            },
         };
+        seen.record(line, after);
         Proof {
             line,
             moved,
             passed: passed.map_or(line, |passed| passed.max(line)),
             dropped,
+            seen,
         }
     }
 
@@ -129,6 +308,7 @@ impl<T: Ord + Clone> Proof<T> {
     fn narrowed(&self, line: Option<i64>) -> Proof<T> {
         Proof {
             moved: self.at(line).cloned(),
+            seen: Seen::unknown_through(self.passed),
             ..self.clone()
         }
     }
@@ -136,17 +316,20 @@ impl<T: Ord + Clone> Proof<T> {
     fn unproven(&self) -> Proof<T> {
         Proof {
             moved: None,
+            seen: Seen::unknown_through(self.passed),
             ..self.clone()
         }
     }
 
     // folder-documents/answered-record-joined: what either shows taken out counts, and neither proves the other's file.
     fn joined(&self, other: &Proof<T>) -> Proof<T> {
+        let passed = self.passed.max(other.passed);
         Proof {
             line: self.line.max(other.line),
             moved: None,
-            passed: self.passed.max(other.passed),
+            passed,
             dropped: self.dropped.union(&other.dropped).cloned().collect(),
+            seen: Seen::unknown_through(passed),
         }
     }
 }
@@ -165,6 +348,13 @@ impl EdgeRecord {
             proof: Proof::next(None, floor, line, before, after),
             lines: after.to_vec(),
         }
+    }
+
+    // folder-documents/upgraded-lines-proven: proves `line` with `lines`, and no line at or below it a restore brings back.
+    fn upgraded(line: i64, lines: &[Line]) -> EdgeRecord {
+        let mut record = EdgeRecord::first(None, lines, line, lines);
+        record.proof.seen = Seen::unknown_through(line);
+        record
     }
 
     pub fn written(&self, line: i64, after: &[Line]) -> EdgeRecord {
@@ -239,29 +429,54 @@ pub struct TagRecord {
     #[serde(flatten)]
     proof: Proof<String>,
     agreed: Own,
-    // folder-documents/old-buffer-state: the states a pull moved the item away from under the proven line.
+    // folder-documents/old-buffer-state: the states a pull or a save moved the item away from under the proven line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     states: Vec<ItemState>,
+    // folder-documents/restored-line-proven: the state lines, kept to the tag lines' `since`.
+    state_seen: Seen<ItemState>,
 }
 
 impl TagRecord {
     // folder-documents/old-buffer-tags: at or below `floor`, a buffer may show tags this record never saw.
     pub fn first(floor: Option<i64>, line: i64, own: Own) -> TagRecord {
+        let mut state_seen = Seen::unknown_through(floor.unwrap_or(0));
+        state_seen.record(line, &[own.state]);
         TagRecord {
             proof: Proof::next(None, floor, line, &[], &own.tags),
             agreed: own,
             states: Vec::new(),
+            state_seen,
         }
+        .aligned()
     }
 
     pub fn written(&self, line: i64, own: Own) -> TagRecord {
-        let proof = Proof::next(Some(&self.proof), None, line, &self.agreed.tags, &own.tags);
-        let states = self.states_after(&proof, &own);
+        let mut proof = Proof::next(Some(&self.proof), None, line, &self.agreed.tags, &own.tags);
+        let reused = self.proof.line != line && line <= self.proof.passed;
+        let states = if reused {
+            match self.state_seen.moved_at(line, &[own.state]) {
+                Some(moved) => moved.removed.into_iter().collect(),
+                None => {
+                    proof.moved = None;
+                    Vec::new()
+                }
+            }
+        } else {
+            self.states_after(&proof, &own)
+        };
+        let mut state_seen = self.state_seen.clone();
+        state_seen.record(line, &[own.state]);
         TagRecord {
+            states: if proof.moved.is_some() {
+                states
+            } else {
+                Vec::new()
+            },
             proof,
             agreed: own,
-            states,
+            state_seen,
         }
+        .aligned()
     }
 
     fn states_after(&self, proof: &Proof<String>, own: &Own) -> Vec<ItemState> {
@@ -275,15 +490,27 @@ impl TagRecord {
         states
     }
 
-    // folder-documents/old-buffer-tags: a save's own tag and state changes, which a buffer read before it never showed.
+    // folder-documents/old-buffer-tags, folder-documents/old-buffer-state: a save's own tag and state changes, which a buffer read before it never showed.
     pub fn saved(&self, own: Own) -> TagRecord {
         let proof = self.proof.saved(&self.agreed.tags, &own.tags);
         let states = self.states_after(&proof, &own);
+        let mut state_seen = self.state_seen.clone();
+        state_seen.record(proof.line, &[own.state]);
         TagRecord {
             proof,
             agreed: own,
             states,
+            state_seen,
         }
+        .aligned()
+    }
+
+    // The tag and state lines forget the same lines, so a line either proves the other proves too.
+    fn aligned(mut self) -> TagRecord {
+        let since = self.proof.seen.since.max(self.state_seen.since);
+        self.proof.seen.raise(since);
+        self.state_seen.raise(since);
+        self
     }
 
     pub fn at(&self, line: Option<i64>) -> Option<&Moved<String>> {
@@ -303,14 +530,17 @@ impl TagRecord {
             } else {
                 Vec::new()
             },
+            state_seen: Seen::unknown_through(proof.seen.since),
             proof,
             agreed: self.agreed.clone(),
         }
     }
 
     pub fn unproven(&self) -> TagRecord {
+        let proof = self.proof.unproven();
         TagRecord {
-            proof: self.proof.unproven(),
+            state_seen: Seen::unknown_through(proof.seen.since),
+            proof,
             agreed: self.agreed.clone(),
             states: Vec::new(),
         }
@@ -322,8 +552,10 @@ impl TagRecord {
         } else {
             other
         };
+        let proof = self.proof.joined(&other.proof);
         TagRecord {
-            proof: self.proof.joined(&other.proof),
+            state_seen: Seen::unknown_through(proof.seen.since),
+            proof,
             agreed: high.agreed.clone(),
             states: Vec::new(),
         }
@@ -426,25 +658,27 @@ pub(crate) fn upgrade(conn: &Connection) -> Result<(), CoreError> {
     floor_every_unbound_item(conn)
 }
 
-// folder-documents/upgraded-lines-proven: an item's one binding proves the line its tag record carried, as its edge lines do.
+#[derive(Debug, Clone, Deserialize)]
+struct Schema21 {
+    line: i64,
+    agreed: Own,
+    #[serde(default)]
+    moved: Schema21Moved,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Schema21Moved {
+    #[serde(default)]
+    tags_added: BTreeSet<String>,
+    #[serde(default)]
+    tags_removed: BTreeSet<String>,
+    #[serde(default)]
+    states: Vec<ItemState>,
+}
+
+// folder-documents/upgraded-tags-proven: an item's one binding proves the line its tag record carried, as its edge lines do.
 // Two bindings, or a conflicted copy's, may show different tags, so they prove none.
 fn fold_schema_21_tags(conn: &Connection) -> Result<(), CoreError> {
-    #[derive(Deserialize)]
-    struct Schema21 {
-        line: i64,
-        agreed: Own,
-        #[serde(default)]
-        moved: Schema21Moved,
-    }
-    #[derive(Default, Deserialize)]
-    struct Schema21Moved {
-        #[serde(default)]
-        tags_added: BTreeSet<String>,
-        #[serde(default)]
-        tags_removed: BTreeSet<String>,
-        #[serde(default)]
-        states: Vec<ItemState>,
-    }
     let stashed: Vec<(String, String)> = conn
         .prepare(
             "SELECT item_id, json_extract(record, '$.schema_21_tags') FROM folder_shown
@@ -464,38 +698,49 @@ fn fold_schema_21_tags(conn: &Connection) -> Result<(), CoreError> {
             .collect();
         let (held, copies): (i64, i64) =
             bindings.query_row([&item_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        let proven = owns.len() == 1 && held == 1 && copies == 0;
-        let Some(highest) = owns.into_iter().max_by_key(|own| own.line) else {
-            forget(conn, &item_id)?;
-            continue;
-        };
-        let record = TagRecord {
-            proof: Proof {
-                line: highest.line,
-                moved: proven.then_some(Moved {
-                    added: highest.moved.tags_added,
-                    removed: highest.moved.tags_removed,
-                }),
-                passed: highest.line,
-                dropped: BTreeSet::new(),
-            },
-            agreed: highest.agreed,
-            states: if proven {
-                highest.moved.states
-            } else {
-                Vec::new()
-            },
-        };
-        keep(
-            conn,
-            &item_id,
-            &Shown {
-                tags: Some(record),
-                ..Shown::default()
-            },
-        )?;
+        match folded(owns, held == 1 && copies == 0) {
+            Some(record) => keep(
+                conn,
+                &item_id,
+                &Shown {
+                    tags: Some(record),
+                    ..Shown::default()
+                },
+            )?,
+            None => forget(conn, &item_id)?,
+        }
     }
     Ok(())
+}
+
+// `alone` where the item has one binding and it is no conflicted copy's.
+fn folded(owns: Vec<Schema21>, alone: bool) -> Option<TagRecord> {
+    let proven = owns.len() == 1 && alone;
+    // folder-documents/behind-tags-dropped: what any binding saw taken out stays taken out once no line is proven.
+    let dropped = owns
+        .iter()
+        .flat_map(|own| own.moved.tags_removed.iter().cloned())
+        .collect();
+    let highest = owns.into_iter().max_by_key(|own| own.line)?;
+    Some(TagRecord {
+        proof: Proof {
+            line: highest.line,
+            moved: proven.then_some(Moved {
+                added: highest.moved.tags_added,
+                removed: highest.moved.tags_removed,
+            }),
+            passed: highest.line,
+            dropped,
+            seen: Seen::unknown_through(highest.line),
+        },
+        agreed: highest.agreed,
+        states: if proven {
+            highest.moved.states
+        } else {
+            Vec::new()
+        },
+        state_seen: Seen::unknown_through(highest.line),
+    })
 }
 
 // folder-documents/upgraded-unbound-floor: each item the store holds with no binding, the bin included, may have had a file here,
@@ -649,7 +894,7 @@ fn prove(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
         conn,
         &bound.item_id,
         &Shown {
-            edges: Some(EdgeRecord::first(None, &bound.lines, line, &bound.lines)),
+            edges: Some(EdgeRecord::upgraded(line, &bound.lines)),
             tags,
             ..record
         },
@@ -869,24 +1114,35 @@ mod tests {
     }
 
     #[test]
-    fn a_line_a_restore_brings_back_proves_no_edge_line() {
+    fn a_line_restores_bring_back_is_judged_against_every_file_written_under_it() {
         let mut edges = EdgeRecord::first(None, &[], 3, &[about("a")]);
-        for line in 4..=5 {
-            edges = edges.written(line, &[about("a")]);
-            assert!(edges.at(Some(line)).is_some());
-        }
-        for line in [3, 4, 5] {
-            edges = edges.written(line, &[]);
-            assert_eq!(
-                edges.at(Some(line)),
-                None,
-                "line {line} was passed before the restore"
-            );
-        }
-        edges = edges.written(6, &[]);
+        edges = edges.written(4, &[about("a")]);
+        edges = edges.written(4, &[about("a"), about("b")]);
+        edges = edges.written(5, &[about("a"), about("b")]);
+        let restored = edges.written(4, &[about("a")]);
+        let moved = restored.at(Some(4)).expect("every file under 4 is known");
         assert!(
-            edges.at(Some(6)).is_some(),
-            "a line past every earlier one proves again"
+            removable(Some(moved), &about("a")),
+            "every file under 4 showed a, so a buffer lacking it takes it out"
+        );
+        assert!(
+            !makeable(Some(moved), restored.dropped(), &about("b")),
+            "a file under 4 showed b before the restore took it out"
+        );
+        let again = restored
+            .written(5, &[about("a")])
+            .written(4, &[about("a"), about("c")]);
+        let moved = again.at(Some(4)).expect("restored twice, still known");
+        assert!(
+            !removable(Some(moved), &about("c")),
+            "no file under 4 showed c"
+        );
+        assert!(removable(Some(moved), &about("a")));
+        assert!(!makeable(Some(moved), again.dropped(), &about("b")));
+        assert_eq!(
+            again.written(6, &[]).at(Some(6)),
+            Some(&MovedLines::default()),
+            "a line past every earlier one starts afresh"
         );
     }
 
@@ -901,26 +1157,27 @@ mod tests {
     }
 
     #[test]
-    fn a_line_a_restore_brings_back_proves_no_tag_line() {
+    fn a_tag_or_state_line_restores_bring_back_is_judged_against_every_file_written_under_it() {
+        let archived = |tags: &[&str]| Own {
+            state: ItemState::Archived,
+            ..own(tags)
+        };
         let mut tags = TagRecord::first(None, 3, own(&["a"]));
-        for line in 4..=5 {
-            tags = tags.written(line, own(&["a"]));
-            assert!(tags.at(Some(line)).is_some());
-        }
-        for line in [3, 4, 5] {
-            tags = tags.written(line, own(&["a", "b"]));
-            assert_eq!(
-                tags.at(Some(line)),
-                None,
-                "line {line} was passed before the restore"
-            );
-            assert_eq!(tags.states_at(Some(line)), None);
-        }
-        tags = tags.written(6, own(&["a", "b"]));
-        assert!(
-            tags.at(Some(6)).is_some(),
-            "a line past every earlier one proves again"
+        tags = tags.written(4, own(&["a"]));
+        tags = tags.written(4, archived(&["a", "b"]));
+        tags = tags.written(5, archived(&["a", "b"]));
+        let restored = tags.written(4, own(&["a"]));
+        let moved = restored.at(Some(4)).expect("every file under 4 is known");
+        assert!(removable(Some(moved), &"a".to_string()));
+        assert!(!restored.makes(Some(4), &"b".to_string()));
+        assert_eq!(
+            restored.states_at(Some(4)),
+            Some(&[ItemState::Archived][..]),
+            "a file under 4 showed the item archived"
         );
+        let fresh = restored.written(3, own(&["a"]));
+        assert_eq!(fresh.states_at(Some(3)), Some(&[][..]));
+        assert_eq!(fresh.at(Some(3)), Some(&Moved::default()));
     }
 
     #[test]
@@ -1020,8 +1277,8 @@ mod tests {
         edges = edges.written(1, &lines[..5]);
         edges = edges.written(2, &lines[5..]);
         let record = Shown {
-            edges: Some(edges.clone()),
-            original: Some(edges),
+            original: Some(edges.snapshot(Some(2))),
+            edges: Some(edges),
             ..Shown::default()
         };
         let size = serde_json::to_string(&record).unwrap().len();
