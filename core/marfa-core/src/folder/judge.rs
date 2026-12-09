@@ -8,7 +8,7 @@ use super::{
     BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
     Resolver, Result, ScanReport, Scanned, Settings, Value, bytes_of, bytes_type,
     carries_frontmatter, document, executable, fields, identity, is_document,
-    local_admission_refusal, state,
+    local_admission_refusal, shown, state,
 };
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireSnapshot;
@@ -696,6 +696,7 @@ impl Folder {
             let mut record = super::shown::shown(&tx, &item.id)?.unwrap_or_default();
             if record.original.is_none() {
                 record.original = Some(super::shown::snapshot_of(&tx, original, file.line)?);
+                record.original_tags = super::shown::tags_snapshot_of(&tx, original, file.line)?;
             }
             super::shown::keep(&tx, &item.id, &record)?;
         }
@@ -858,30 +859,6 @@ impl Folder {
             .cloned()
             .collect();
         draft.tags.retain(|tag| !unmade.contains(tag));
-        // A copy asked for again keeps the record it has.
-        let tags = match again {
-            Some(_) => None,
-            None => file.line.map(|line| {
-                let mut tags = draft.tags.clone();
-                tags.sort();
-                fields::OwnBase {
-                    line,
-                    agreed: fields::Own {
-                        r#type: draft.r#type.clone(),
-                        tier: draft.tier,
-                        tags,
-                        state: ItemState::Active,
-                        occurred_at: draft
-                            .occurred_at
-                            .as_deref()
-                            .map(marfa_rules::time::projected)
-                            .unwrap_or_default(),
-                    },
-                    moved: Default::default(),
-                    dropped: unmade.iter().cloned().collect(),
-                }
-            }),
-        };
         let presentation = (!bytes_item).then(|| file.document().presentation());
         let blob = bytes_item
             .then(|| file.source.as_deref().map(crate::blob::name_of))
@@ -894,9 +871,9 @@ impl Folder {
                     tx,
                     &copy_id,
                     &super::shown::Shown {
-                        edges: None,
-                        tags: tags.clone(),
                         original: Some(super::shown::snapshot_of(tx, &original, file.line)?),
+                        original_tags: super::shown::tags_snapshot_of(tx, &original, file.line)?,
+                        ..super::shown::Shown::default()
                     },
                 )?;
             }
@@ -1268,21 +1245,21 @@ fn records(bound: &state::Bound, held: &Item) -> bool {
 }
 
 // folder-files/unproven-adds-taken-out
-fn tag_taken_out(recorded: Option<&fields::OwnBase>, line: Option<i64>, tag: &String) -> bool {
-    recorded.is_some_and(|recorded| match line {
-        Some(line) if line == recorded.line => recorded.moved.tags_removed.contains(tag),
-        _ => recorded.dropped.contains(tag),
+fn tag_taken_out(recorded: Option<&shown::TagRecord>, line: Option<i64>, tag: &String) -> bool {
+    recorded.is_some_and(|recorded| match recorded.at(line) {
+        Some(moved) => moved.removed.contains(tag),
+        None => recorded.dropped().contains(tag),
     })
 }
 
-fn unmade_flag(path: &str, unmade: &[String], recorded: Option<&fields::OwnBase>) -> Flagged {
+fn unmade_flag(path: &str, unmade: &[String], recorded: Option<&shown::TagRecord>) -> Flagged {
     Flagged {
         path: path.to_string(),
         flag: "behind",
         reason: format!(
             "{} not made: a pull took it out of the file, so Marfa can't tell this change from one made in an older copy of the file. {}",
             unmade.join(", "),
-            super::lines::again(recorded.map(|recorded| recorded.line))
+            super::lines::again(recorded.map(shown::TagRecord::passed))
         ),
         item: None,
     }

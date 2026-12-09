@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -53,61 +52,6 @@ impl Own {
             tags,
             state: item.state,
             occurred_at: marfa_rules::time::projected(&item.occurred_at),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OwnBase {
-    pub line: i64,
-    pub agreed: Own,
-    #[serde(default)]
-    pub moved: Moved,
-    // folder-files/unproven-adds-taken-out: tags a pull took out of the file and no later pull wrote back.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub dropped: BTreeSet<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Moved {
-    pub tags_added: BTreeSet<String>,
-    pub tags_removed: BTreeSet<String>,
-    pub states: Vec<ItemState>,
-}
-
-impl OwnBase {
-    pub fn written(was: Option<&OwnBase>, line: i64, own: Own) -> OwnBase {
-        let mut dropped = was.map(|was| was.dropped.clone()).unwrap_or_default();
-        if let Some(was) = was {
-            dropped.extend(was.agreed.tags.iter().cloned());
-        }
-        dropped.retain(|tag| !own.tags.contains(tag));
-        let mut moved = Moved::default();
-        if let Some(was) = was.filter(|was| was.line == line) {
-            moved = was.moved.clone();
-            let before = &was.agreed;
-            moved.tags_added.extend(
-                own.tags
-                    .iter()
-                    .filter(|tag| !before.tags.contains(tag))
-                    .cloned(),
-            );
-            moved.tags_removed.extend(
-                before
-                    .tags
-                    .iter()
-                    .filter(|tag| !own.tags.contains(tag))
-                    .cloned(),
-            );
-            if before.state != own.state && !moved.states.contains(&before.state) {
-                moved.states.push(before.state);
-            }
-        }
-        OwnBase {
-            line,
-            agreed: own,
-            moved,
-            dropped,
         }
     }
 }

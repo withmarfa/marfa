@@ -1129,12 +1129,8 @@ impl Folder {
                 ),
                 tags: Some(
                     match record.as_ref().and_then(|record| record.tags.as_ref()) {
-                        Some(tags) => fields::OwnBase::written(
-                            Some(tags),
-                            item.version,
-                            fields::Own::of(item),
-                        ),
-                        None => fields::OwnBase::first(
+                        Some(tags) => tags.written(item.version, fields::Own::of(item)),
+                        None => shown::TagRecord::first(
                             record.as_ref().and_then(shown::Shown::floor).or(floor),
                             item.version,
                             fields::Own::of(item),
@@ -1142,6 +1138,9 @@ impl Folder {
                     },
                 ),
                 original: record.as_ref().and_then(|record| record.original.clone()),
+                original_tags: record
+                    .as_ref()
+                    .and_then(|record| record.original_tags.clone()),
             })
         };
         let in_place = match &bound {
@@ -1221,16 +1220,9 @@ impl Folder {
             return Ok(PlacementWrite::Done);
         }
         if rebound {
-            let mut taken = written_record(Some(item.version), &[]);
             // A buffer read before the folder took the file can carry its line, with lines this record never saw.
-            if let Some(edges) = taken.as_mut().and_then(|taken| taken.edges.as_mut())
-                && record
-                    .as_ref()
-                    .and_then(|record| record.edges.as_ref())
-                    .is_none_or(|was| was.line != item.version)
-            {
-                edges.moved = None;
-            }
+            let taken = written_record(Some(item.version), &[])
+                .map(|taken| taken.proving_only(record.as_ref(), item.version));
             let conn = self.core.conn()?;
             refuse_unless_held(&conn, &item.id)?;
             let tx = conn.unchecked_transaction()?;
@@ -1326,13 +1318,13 @@ impl Folder {
                     record
                         .as_ref()
                         .and_then(|record| record.tags.as_ref())
-                        .map(|tags| tags.line),
+                        .map(shown::TagRecord::line),
                 ),
                 None => record.as_ref().map(|record| {
                     record
                         .tags
                         .as_ref()
-                        .map_or(item.version, |tags| tags.line.max(item.version))
+                        .map_or(item.version, |tags| tags.line().max(item.version))
                 }),
             },
             bound.as_ref().map_or(&[][..], |bound| &bound.lines),
@@ -2266,7 +2258,7 @@ impl Folder {
                 Some(line) => Some(line),
                 None => shown::shown(&*self.core.conn()?, &item.id)?
                     .and_then(|shown| shown.tags)
-                    .map(|tags| tags.line),
+                    .map(|tags| tags.line()),
             },
             false => None,
         };
@@ -2563,7 +2555,7 @@ impl Folder {
                 &tx,
                 &item.id,
                 &shown::Shown {
-                    tags: Some(fields::OwnBase::first(
+                    tags: Some(shown::TagRecord::first(
                         record
                             .as_ref()
                             .and_then(shown::Shown::floor)

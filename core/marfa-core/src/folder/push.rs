@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
+
 use super::bases::{Bases, Generation, Mapped};
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
     Retitle, Scanned, Settings, Value, blank, bytes_of, bytes_type, carries_frontmatter, document,
-    executable, fields, identity, local_admission_refusal, local_properties_refusal,
+    Tags, executable, fields, identity, local_admission_refusal, local_properties_refusal,
     local_refusal_reason, name_of, names, placement, pull, removal_holds, state, state_conflict,
-    title_of,
+    shown, title_of,
 };
 
 fn named_item(queued: crate::model::QueuedWrite, key: &str) -> Result<String> {
@@ -211,35 +213,38 @@ fn sending(write: &str, version: i64, line: Option<i64>, bytes: &str) -> Generat
 
 struct OwnRead {
     changes: OwnChanges,
-    base: Option<fields::OwnBase>,
+    // The record to keep where the save changed what it agrees.
+    base: Option<shown::TagRecord>,
     flag: Option<String>,
     tags: Option<Vec<String>>,
     state: Option<ItemState>,
 }
 
+// folder-documents/old-buffer-tags: `taken_from_copy` is refused at any line (folder-files/unproven-copy-lines-taken-out).
 fn own_changes(
     lines: &fields::Lines,
     standing: &Standing,
     held: &Item,
-    was: Option<&fields::OwnBase>,
+    record: Option<&shown::TagRecord>,
     file_line: Option<i64>,
+    taken_from_copy: &BTreeSet<String>,
 ) -> OwnRead {
     let now = fields::Own::of(held);
-    let written = was.filter(|was| Some(was.line) == file_line);
-    let unknown = match standing {
-        Standing::Current(_) => written.is_none() && file_line != Some(held.version),
-        Standing::Waiting => written.is_none(),
+    let proven = record.is_some_and(|record| record.at(file_line).is_some());
+    let behind = match standing {
+        Standing::Current(_) => !proven && file_line != Some(held.version),
+        Standing::Waiting => !proven,
         Standing::Behind(_)
         | Standing::Lineless(_)
         | Standing::MergedDiff(..)
         | Standing::Unproven(_) => true,
     };
-    if unknown {
-        let shown = was.map_or(&now, |was| &was.agreed);
+    if behind {
+        let shown = record.map_or(&now, shown::TagRecord::agreed);
         let differ = differing(lines, shown);
         return OwnRead {
             changes: OwnChanges::default(),
-            base: was.cloned(),
+            base: None,
             tags: lines.tags.clone(),
             state: lines.state,
             flag: (!differ.is_empty()).then(|| {
@@ -256,12 +261,19 @@ fn own_changes(
                 )
             }),
         };
-    }
-    let base = written.map_or_else(|| now.clone(), |written| written.agreed.clone());
-    let moved = written
-        .map(|written| written.moved.clone())
-        .unwrap_or_default();
-    let clears = written.is_some();
+    };
+    // With no record, the fields that move the version stand as held, and no tag or state line is proven.
+    let none = BTreeSet::new();
+    let (base, moved, states, dropped, passed) = match record {
+        Some(record) => (
+            record.agreed().clone(),
+            record.at(file_line),
+            record.states_at(file_line),
+            record.dropped(),
+            Some(record.passed()),
+        ),
+        None => (now.clone(), None, None, &none, None),
+    };
     let mut changes = OwnChanges::default();
     let mut agreed = base.clone();
     let mut unsent = Vec::new();
@@ -281,33 +293,33 @@ fn own_changes(
         agreed.occurred_at = time.clone();
         changes.occurred_at = (time != now.occurred_at).then_some(time);
     }
-    let tags = lines.tags.clone().or_else(|| clears.then(Vec::new));
-    if let Some(tags) = &tags {
-        for tag in tags.iter().filter(|tag| !base.tags.contains(tag)) {
-            if moved.tags_removed.contains(tag) {
-                unsent.push(format!("tag {tag}"));
-            } else {
-                agreed.tags.push(tag.clone());
-                if !now.tags.contains(tag) {
-                    changes.added.push(tag.clone());
-                }
+    let tags = lines.tags.clone().unwrap_or_default();
+    for tag in tags.iter().filter(|tag| !base.tags.contains(tag)) {
+        let taken_out = taken_from_copy.contains(tag)
+            || moved.map_or(dropped.contains(tag), |moved| moved.removed.contains(tag));
+        if taken_out {
+            unsent.push(format!("tag {tag}"));
+        } else {
+            agreed.tags.push(tag.clone());
+            if !now.tags.contains(tag) {
+                changes.added.push(tag.clone());
             }
         }
-        for tag in base.tags.iter().filter(|tag| !tags.contains(tag)) {
-            if moved.tags_added.contains(tag) {
-                unsent.push(format!("tag {tag}"));
-            } else {
-                agreed.tags.retain(|held| held != tag);
-                if now.tags.contains(tag) {
-                    changes.removed.push(tag.clone());
-                }
-            }
-        }
-        agreed.tags.sort();
     }
-    let state = lines.state.or_else(|| clears.then_some(ItemState::Active));
-    if let Some(state) = state.filter(|state| *state != base.state) {
-        if moved.states.contains(&state) {
+    for tag in base.tags.iter().filter(|tag| !tags.contains(tag)) {
+        if moved.is_none_or(|moved| moved.added.contains(tag)) {
+            unsent.push(format!("tag {tag}"));
+        } else {
+            agreed.tags.retain(|held| held != tag);
+            if now.tags.contains(tag) {
+                changes.removed.push(tag.clone());
+            }
+        }
+    }
+    agreed.tags.sort();
+    let state = lines.state.unwrap_or(ItemState::Active);
+    if state != base.state {
+        if states.is_none_or(|states| states.contains(&state)) {
             unsent.push("state".into());
         } else {
             agreed.state = state;
@@ -316,24 +328,22 @@ fn own_changes(
             .then_some(state);
         }
     }
+    let why = match moved {
+        Some(_) => "changed elsewhere at this file's version",
+        None => "the folder may not hold every own-field line written under its version line",
+    };
     OwnRead {
         changes,
-        tags,
-        state,
-        base: match written {
-            Some(written) => Some(fields::OwnBase {
-                line: written.line,
-                agreed,
-                moved,
-                dropped: written.dropped.clone(),
-            }),
-            None => was.cloned(),
-        },
+        tags: Some(tags),
+        state: Some(state),
+        base: record
+            .filter(|_| agreed != base)
+            .map(|record| record.agreeing(agreed)),
         flag: (!unsent.is_empty()).then(|| {
             format!(
-                "{} not sent: changed elsewhere at this file's version, so Marfa can't tell this change from one made in an older copy of the file. {}",
+                "{} not sent: {why}, so Marfa can't tell this change from one made in an older copy of the file. {}",
                 unsent.join(", "),
-                super::lines::again(written.map(|written| written.line))
+                super::lines::again(passed)
             )
         }),
     }
@@ -817,8 +827,28 @@ impl Folder {
             return Ok(false);
         }
         let whole = matches!(standing, Standing::Current(_));
-        let tags = super::shown::shown(&*self.core.conn()?, item_id)?.and_then(|shown| shown.tags);
-        let own = own_changes(&read.lines, &standing, &held, tags.as_ref(), file.line);
+        let names_original =
+            bound.is_some_and(|bound| bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id);
+        let record = shown::shown(&*self.core.conn()?, item_id)?.unwrap_or_default();
+        // folder-files/unproven-copy-lines-kept: a buffer naming a copy's original is judged against what the copy keeps of the original's record.
+        let (tags, taken_from_copy) = match names_original {
+            true => (
+                record.original_tags,
+                record
+                    .tags
+                    .map(|own| own.dropped().clone())
+                    .unwrap_or_default(),
+            ),
+            false => (record.tags, BTreeSet::new()),
+        };
+        let own = own_changes(
+            &read.lines,
+            &standing,
+            &held,
+            tags.as_ref(),
+            file.line,
+            &taken_from_copy,
+        );
         if let Some(reason) = &own.flag {
             flagged.push(Flagged {
                 path: file.key.clone(),
@@ -1065,7 +1095,7 @@ impl Folder {
                 }
                 sent = Some((
                     Generation {
-                        own: own.base.as_ref().map(|base| base.agreed.clone()),
+                        own: own.base.as_ref().map(|base| base.agreed().clone()),
                         ..sending(&id, base_version, file.line, &file.hash)
                     },
                     standing.base().and_then(|base| base.on),
@@ -1142,7 +1172,10 @@ impl Folder {
             lines,
             Kept {
                 edit_line: bound.and_then(|bound| bound.edit_line),
-                tags: own.base.filter(|base| Some(base) != tags.as_ref()),
+                tags: own.base.map(|base| match names_original {
+                    true => Tags::Original(base),
+                    false => Tags::Own(base),
+                }),
                 held: None,
                 writes,
                 named,
@@ -1568,7 +1601,10 @@ impl Folder {
         let tx = conn.unchecked_transaction()?;
         if let Some(tags) = kept.tags {
             let mut shown = super::shown::shown(&tx, item_id)?.unwrap_or_default();
-            shown.tags = Some(tags);
+            match tags {
+                Tags::Own(tags) => shown.tags = Some(tags),
+                Tags::Original(tags) => shown.original_tags = Some(tags),
+            }
             super::shown::keep(&tx, item_id, &shown)?;
         }
         state::bind(
@@ -1843,19 +1879,28 @@ mod tests {
     fn a_current_files_time_is_sent_only_where_it_differs_from_the_items() {
         let held = held_at("2026-10-06T00:00:00.000Z");
         let current = Standing::Current(base(2, "f2"));
+        let record = shown::TagRecord::first(None, 2, fields::Own::of(&held));
         let moved = own_changes(
             &naming(Some("2026-10-07T00:00:00.000Z")),
             &current,
             &held,
-            None,
+            Some(&record),
             Some(2),
+            &BTreeSet::new(),
         );
         assert_eq!(
             moved.changes.occurred_at.as_deref(),
             Some("2026-10-07T00:00:00.000Z")
         );
         for same in [Some("2026-10-06T00:00:00.000Z"), None] {
-            let quiet = own_changes(&naming(same), &current, &held, None, Some(2));
+            let quiet = own_changes(
+                &naming(same),
+                &current,
+                &held,
+                Some(&record),
+                Some(2),
+                &BTreeSet::new(),
+            );
             assert!(quiet.changes.is_empty(), "{same:?} was sent as a change");
             assert_eq!(quiet.flag, None);
         }
@@ -1870,6 +1915,7 @@ mod tests {
             &held,
             None,
             Some(1),
+            &BTreeSet::new(),
         );
         assert!(consumed.changes.is_empty());
         assert!(
@@ -1889,6 +1935,7 @@ mod tests {
             &held,
             None,
             Some(1),
+            &BTreeSet::new(),
         );
         assert!(behind.changes.is_empty());
         assert!(

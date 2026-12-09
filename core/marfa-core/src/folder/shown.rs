@@ -5,9 +5,10 @@ use marfa_rules::resolve::carries_frontmatter;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::fields::{Own, OwnBase};
+use super::fields::Own;
 use super::state::{Bound, Line};
 use crate::error::CoreError;
+use crate::model::ItemState;
 use crate::store::Cached;
 
 // folder-documents/old-buffer-edges: what a buffer of an item read from this folder could show.
@@ -18,87 +19,56 @@ pub struct Shown {
     pub edges: Option<EdgeRecord>,
     // folder-documents/old-buffer-tags
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<OwnBase>,
+    pub tags: Option<TagRecord>,
     // folder-files/unproven-copy-lines-kept: for a conflicted copy, its original's record as it stood when the copy was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<EdgeRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_tags: Option<TagRecord>,
+}
+
+// What a record proves of the lines written under one version line. Only a pull's `next` proves a line;
+// every join, move or copy of a record keeps a proof for the same item exactly or goes through `unproven`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de> + Ord"))]
+struct Proof<T> {
+    line: i64,
+    // None where lines may have been written under `line` that this record never saw.
+    moved: Option<Moved<T>>,
+    passed: i64,
+    #[serde(default = "BTreeSet::new", skip_serializing_if = "BTreeSet::is_empty")]
+    dropped: BTreeSet<T>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EdgeRecord {
-    pub line: i64,
-    // None where lines may have been written under `line` that this record never saw.
-    pub moved: Option<MovedLines>,
-    pub passed: i64,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub dropped: BTreeSet<Line>,
-    #[serde(default)]
-    pub lines: Vec<Line>,
+#[serde(bound(serialize = "T: Serialize", deserialize = "T: Deserialize<'de> + Ord"))]
+pub struct Moved<T> {
+    #[serde(default = "BTreeSet::new")]
+    pub added: BTreeSet<T>,
+    #[serde(default = "BTreeSet::new")]
+    pub removed: BTreeSet<T>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct MovedLines {
-    #[serde(default)]
-    pub added: BTreeSet<Line>,
-    #[serde(default)]
-    pub removed: BTreeSet<Line>,
+impl<T> Default for Moved<T> {
+    fn default() -> Self {
+        Moved {
+            added: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        }
+    }
 }
 
-impl EdgeRecord {
+pub type MovedLines = Moved<Line>;
+
+impl<T: Ord + Clone> Proof<T> {
     // folder-documents/behind-edges: `floor` is the highest line a binding with no record carried, `None` where no buffer can have been read from the file.
-    pub fn first(floor: Option<i64>, before: &[Line], line: i64, after: &[Line]) -> EdgeRecord {
-        EdgeRecord::next(None, floor, line, before, after)
-    }
-
-    pub fn written(&self, line: i64, after: &[Line]) -> EdgeRecord {
-        EdgeRecord::next(Some(self), None, line, &self.lines, after)
-    }
-
-    // folder-documents/behind-edges-dropped: only a pull that writes a line again takes it out of `dropped`.
-    pub fn saved(&self, after: &[Line]) -> EdgeRecord {
-        let mut next = self.written(self.line, after);
-        next.dropped.extend(self.dropped.iter().cloned());
-        next
-    }
-
-    pub fn at(&self, line: Option<i64>) -> Option<&MovedLines> {
-        self.moved.as_ref().filter(|_| line == Some(self.line))
-    }
-
-    // folder-files/unproven-copy-lines-kept: what a conflicted copy keeps of its original's record when it is asked for, proving only the buffer's line.
-    pub fn snapshot(&self, line: Option<i64>) -> EdgeRecord {
-        EdgeRecord {
-            moved: self.at(line).cloned(),
-            ..self.clone()
-        }
-    }
-
-    // folder-documents/answered-record-joined: what either record showed counts, and neither proves the other's file.
-    fn joined(&self, other: &EdgeRecord) -> EdgeRecord {
-        let mut lines = self.lines.clone();
-        lines.extend(
-            other
-                .lines
-                .iter()
-                .filter(|line| !self.lines.contains(line))
-                .cloned(),
-        );
-        EdgeRecord {
-            line: self.line.max(other.line),
-            moved: None,
-            passed: self.passed.max(other.passed),
-            dropped: self.dropped.union(&other.dropped).cloned().collect(),
-            lines,
-        }
-    }
-
     fn next(
-        was: Option<&EdgeRecord>,
+        was: Option<&Proof<T>>,
         floor: Option<i64>,
         line: i64,
-        before: &[Line],
-        after: &[Line],
-    ) -> EdgeRecord {
+        before: &[T],
+        after: &[T],
+    ) -> Proof<T> {
         let passed = was.map_or(floor, |was| Some(was.passed));
         let taken_out = || {
             before
@@ -122,33 +92,269 @@ impl EdgeRecord {
             }),
             None => passed
                 .is_none_or(|passed| line > passed)
-                .then(MovedLines::default),
+                .then(Moved::default),
         };
-        EdgeRecord {
+        Proof {
             line,
             moved,
             passed: passed.map_or(line, |passed| passed.max(line)),
             dropped,
-            lines: after.to_vec(),
+        }
+    }
+
+    // folder-documents/behind-edges-dropped: only a pull that writes a line again takes it out of `dropped`.
+    fn saved(&self, before: &[T], after: &[T]) -> Proof<T> {
+        let mut next = Proof::next(Some(self), None, self.line, before, after);
+        next.dropped.extend(self.dropped.iter().cloned());
+        next
+    }
+
+    fn at(&self, line: Option<i64>) -> Option<&Moved<T>> {
+        self.moved.as_ref().filter(|_| line == Some(self.line))
+    }
+
+    fn narrowed(&self, line: Option<i64>) -> Proof<T> {
+        Proof {
+            moved: self.at(line).cloned(),
+            ..self.clone()
+        }
+    }
+
+    fn unproven(&self) -> Proof<T> {
+        Proof {
+            moved: None,
+            ..self.clone()
+        }
+    }
+
+    // folder-documents/answered-record-joined: what either shows taken out counts, and neither proves the other's file.
+    fn joined(&self, other: &Proof<T>) -> Proof<T> {
+        Proof {
+            line: self.line.max(other.line),
+            moved: None,
+            passed: self.passed.max(other.passed),
+            dropped: self.dropped.union(&other.dropped).cloned().collect(),
         }
     }
 }
 
-impl OwnBase {
-    // folder-documents/old-buffer-tags: at or below `floor`, a buffer may show fewer tags than this record, so none is taken out.
-    pub fn first(floor: Option<i64>, line: i64, own: Own) -> OwnBase {
-        let mut first = OwnBase::written(None, line, own);
-        if floor.is_some_and(|floor| line <= floor) {
-            first.moved.tags_added = first.agreed.tags.iter().cloned().collect();
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EdgeRecord {
+    #[serde(flatten)]
+    proof: Proof<Line>,
+    #[serde(default)]
+    lines: Vec<Line>,
+}
+
+impl EdgeRecord {
+    pub fn first(floor: Option<i64>, before: &[Line], line: i64, after: &[Line]) -> EdgeRecord {
+        EdgeRecord {
+            proof: Proof::next(None, floor, line, before, after),
+            lines: after.to_vec(),
         }
-        first
+    }
+
+    pub fn written(&self, line: i64, after: &[Line]) -> EdgeRecord {
+        EdgeRecord {
+            proof: Proof::next(Some(&self.proof), None, line, &self.lines, after),
+            lines: after.to_vec(),
+        }
+    }
+
+    pub fn saved(&self, after: &[Line]) -> EdgeRecord {
+        EdgeRecord {
+            proof: self.proof.saved(&self.lines, after),
+            lines: after.to_vec(),
+        }
+    }
+
+    pub fn at(&self, line: Option<i64>) -> Option<&MovedLines> {
+        self.proof.at(line)
+    }
+
+    // folder-files/unproven-copy-lines-kept: what a conflicted copy keeps of its original's record when it is asked for, proving only the buffer's line.
+    pub fn snapshot(&self, line: Option<i64>) -> EdgeRecord {
+        EdgeRecord {
+            proof: self.proof.narrowed(line),
+            lines: self.lines.clone(),
+        }
+    }
+
+    pub fn unproven(&self) -> EdgeRecord {
+        EdgeRecord {
+            proof: self.proof.unproven(),
+            lines: self.lines.clone(),
+        }
+    }
+
+    // folder-documents/answered-record-joined: what either record showed counts, and neither proves the other's file.
+    fn joined(&self, other: &EdgeRecord) -> EdgeRecord {
+        let mut lines = self.lines.clone();
+        lines.extend(
+            other
+                .lines
+                .iter()
+                .filter(|line| !self.lines.contains(line))
+                .cloned(),
+        );
+        EdgeRecord {
+            proof: self.proof.joined(&other.proof),
+            lines,
+        }
+    }
+
+    pub fn line(&self) -> i64 {
+        self.proof.line
+    }
+
+    pub fn passed(&self) -> i64 {
+        self.proof.passed
+    }
+
+    pub fn dropped(&self) -> &BTreeSet<Line> {
+        &self.proof.dropped
+    }
+
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+}
+
+// folder-documents/old-buffer-tags: the item's own-field lines as written, with the tag lines' proof.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TagRecord {
+    #[serde(flatten)]
+    proof: Proof<String>,
+    agreed: Own,
+    // folder-documents/old-buffer-state: the states a pull moved the item away from under the proven line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    states: Vec<ItemState>,
+}
+
+impl TagRecord {
+    // folder-documents/old-buffer-tags: at or below `floor`, a buffer may show tags this record never saw.
+    pub fn first(floor: Option<i64>, line: i64, own: Own) -> TagRecord {
+        TagRecord {
+            proof: Proof::next(None, floor, line, &[], &own.tags),
+            agreed: own,
+            states: Vec::new(),
+        }
+    }
+
+    pub fn written(&self, line: i64, own: Own) -> TagRecord {
+        let proof = Proof::next(Some(&self.proof), None, line, &self.agreed.tags, &own.tags);
+        let states = self.states_after(&proof, &own);
+        TagRecord {
+            proof,
+            agreed: own,
+            states,
+        }
+    }
+
+    fn states_after(&self, proof: &Proof<String>, own: &Own) -> Vec<ItemState> {
+        if proof.moved.is_none() || self.proof.at(Some(proof.line)).is_none() {
+            return Vec::new();
+        }
+        let mut states = self.states.clone();
+        if self.agreed.state != own.state && !states.contains(&self.agreed.state) {
+            states.push(self.agreed.state);
+        }
+        states
+    }
+
+    // What a save that sent `agreed` leaves: the proof as it was, with the fields as saved.
+    pub fn agreeing(&self, agreed: Own) -> TagRecord {
+        TagRecord {
+            agreed,
+            ..self.clone()
+        }
+    }
+
+    pub fn at(&self, line: Option<i64>) -> Option<&Moved<String>> {
+        self.proof.at(line)
+    }
+
+    pub fn states_at(&self, line: Option<i64>) -> Option<&[ItemState]> {
+        self.proof.at(line).map(|_| self.states.as_slice())
+    }
+
+    // folder-files/unproven-copy-lines-kept: the tag lines a conflicted copy keeps of its original's record when it is asked for.
+    pub fn snapshot(&self, line: Option<i64>) -> TagRecord {
+        let proof = self.proof.narrowed(line);
+        TagRecord {
+            states: if proof.moved.is_some() {
+                self.states.clone()
+            } else {
+                Vec::new()
+            },
+            proof,
+            agreed: self.agreed.clone(),
+        }
+    }
+
+    pub fn unproven(&self) -> TagRecord {
+        TagRecord {
+            proof: self.proof.unproven(),
+            agreed: self.agreed.clone(),
+            states: Vec::new(),
+        }
+    }
+
+    fn joined(&self, other: &TagRecord) -> TagRecord {
+        let high = if self.proof.line >= other.proof.line {
+            self
+        } else {
+            other
+        };
+        TagRecord {
+            proof: self.proof.joined(&other.proof),
+            agreed: high.agreed.clone(),
+            states: Vec::new(),
+        }
+    }
+
+    pub fn line(&self) -> i64 {
+        self.proof.line
+    }
+
+    pub fn passed(&self) -> i64 {
+        self.proof.passed
+    }
+
+    pub fn agreed(&self) -> &Own {
+        &self.agreed
+    }
+
+    pub fn dropped(&self) -> &BTreeSet<String> {
+        &self.proof.dropped
+    }
+}
+
+impl Shown {
+    // A record taken over with a file found as written keeps only the proof `was` already held of `line`.
+    pub fn proving_only(self, was: Option<&Shown>, line: i64) -> Shown {
+        let edges_held = was
+            .and_then(|was| was.edges.as_ref())
+            .is_some_and(|edges| edges.at(Some(line)).is_some());
+        let tags_held = was
+            .and_then(|was| was.tags.as_ref())
+            .is_some_and(|tags| tags.at(Some(line)).is_some());
+        Shown {
+            edges: self
+                .edges
+                .map(|edges| if edges_held { edges } else { edges.unproven() }),
+            tags: self
+                .tags
+                .map(|tags| if tags_held { tags } else { tags.unproven() }),
+            ..self
+        }
     }
 }
 
 impl Shown {
     // The highest line a buffer of the item may carry with edge lines this record never saw.
     pub fn floor(&self) -> Option<i64> {
-        self.edges.as_ref().map(|edges| edges.passed)
+        self.edges.as_ref().map(EdgeRecord::passed)
     }
 }
 
@@ -165,6 +371,7 @@ pub(super) fn floor(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             return Ok(());
         }
         record.original = Some(snapshot_of(conn, original, None)?);
+        record.original_tags = tags_snapshot_of(conn, original, None)?;
         return keep(conn, &bound.item_id, &record);
     }
     if record.as_ref().is_some_and(|record| record.edges.is_some()) {
@@ -173,7 +380,7 @@ pub(super) fn floor(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let tags_line = record
         .as_ref()
         .and_then(|record| record.tags.as_ref())
-        .map(|tags| tags.line);
+        .map(TagRecord::line);
     let Some(line) = carried(bound, tags_line) else {
         return Ok(());
     };
@@ -194,8 +401,81 @@ pub(super) fn floor(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
 
 // The upgrade from schema 21, whose bindings recorded no edge lines.
 pub(crate) fn upgrade(conn: &Connection) -> Result<(), CoreError> {
+    fold_schema_21_tags(conn)?;
     record_every_binding(conn)?;
     floor_every_unbound_item(conn)
+}
+
+// folder-documents/upgraded-lines-proven: an item's one binding proves the line its tag record carried, as its edge lines do.
+// Two bindings, or a conflicted copy's, may show different tags, so they prove none.
+fn fold_schema_21_tags(conn: &Connection) -> Result<(), CoreError> {
+    #[derive(Deserialize)]
+    struct Schema21 {
+        line: i64,
+        agreed: Own,
+        #[serde(default)]
+        moved: Schema21Moved,
+    }
+    #[derive(Default, Deserialize)]
+    struct Schema21Moved {
+        #[serde(default)]
+        tags_added: BTreeSet<String>,
+        #[serde(default)]
+        tags_removed: BTreeSet<String>,
+        #[serde(default)]
+        states: Vec<ItemState>,
+    }
+    let stashed: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT item_id, json_extract(record, '$.schema_21_tags') FROM folder_shown
+              WHERE json_type(record, '$.schema_21_tags') = 'array'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut bindings = conn.prepare(
+        "SELECT COUNT(*), COALESCE(SUM(json_valid(bases) AND json_type(bases, '$.copy_of') = 'text'), 0)
+           FROM folder_files WHERE item_id = ?1",
+    )?;
+    for (item_id, owns) in stashed {
+        let owns: Vec<Schema21> = serde_json::from_str::<Vec<serde_json::Value>>(&owns)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|own| serde_json::from_value(own).ok())
+            .collect();
+        let (held, copies): (i64, i64) =
+            bindings.query_row([&item_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let proven = owns.len() == 1 && held == 1 && copies == 0;
+        let Some(highest) = owns.into_iter().max_by_key(|own| own.line) else {
+            forget(conn, &item_id)?;
+            continue;
+        };
+        let record = TagRecord {
+            proof: Proof {
+                line: highest.line,
+                moved: proven.then(|| Moved {
+                    added: highest.moved.tags_added,
+                    removed: highest.moved.tags_removed,
+                }),
+                passed: highest.line,
+                dropped: BTreeSet::new(),
+            },
+            agreed: highest.agreed,
+            states: if proven {
+                highest.moved.states
+            } else {
+                Vec::new()
+            },
+        };
+        keep(
+            conn,
+            &item_id,
+            &Shown {
+                tags: Some(record),
+                ..Shown::default()
+            },
+        )?;
+    }
+    Ok(())
 }
 
 // folder-documents/upgraded-unbound-floor: each item the store holds with no binding, the bin included, may have had a file here,
@@ -255,7 +535,7 @@ fn floor_every_unbound_item(conn: &Connection) -> Result<(), CoreError> {
                 tags: record
                     .tags
                     .clone()
-                    .or_else(|| Some(OwnBase::first(floor, item.version, Own::of(&item)))),
+                    .or_else(|| Some(TagRecord::first(floor, item.version, Own::of(&item)))),
                 ..record
             },
         )?;
@@ -281,7 +561,7 @@ fn record_every_binding(conn: &Connection) -> Result<(), CoreError> {
             .ok()
             .flatten()
             .and_then(|record| record.tags)
-            .map(|tags| tags.line);
+            .map(|tags| tags.line());
         std::cmp::Reverse(carried(bound, tags_line))
     });
     for bound in &bindings {
@@ -310,7 +590,7 @@ fn record_every_binding(conn: &Connection) -> Result<(), CoreError> {
                 record
                     .as_ref()
                     .and_then(|record| record.tags.as_ref())
-                    .map(|tags| tags.line),
+                    .map(TagRecord::line),
             )
             .max()
             .unwrap_or(0);
@@ -334,16 +614,24 @@ fn prove(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let tags_line = record
         .as_ref()
         .and_then(|record| record.tags.as_ref())
-        .map(|tags| tags.line);
+        .map(TagRecord::line);
     let Some(line) = carried(bound, tags_line) else {
         return Ok(());
+    };
+    let record = record.unwrap_or_default();
+    // A binding with no tag record never said which tags its file showed: the item's as held, proving no line.
+    let tags = match record.tags {
+        Some(tags) => Some(tags),
+        None => crate::store::item_by_id(conn, &bound.item_id)?
+            .map(|item| TagRecord::first(Some(line), line, Own::of(&item))),
     };
     keep(
         conn,
         &bound.item_id,
         &Shown {
             edges: Some(EdgeRecord::first(None, &bound.lines, line, &bound.lines)),
-            ..record.unwrap_or_default()
+            tags,
+            ..record
         },
     )
 }
@@ -384,6 +672,17 @@ pub(super) fn snapshot_of(
             || EdgeRecord::first(Some(floor), &[], floor, &[]),
             |edges| edges.snapshot(line),
         ))
+}
+
+// folder-files/unproven-copy-lines-kept: what a copy keeps of its original's tag record when it is asked for, set once.
+pub(super) fn tags_snapshot_of(
+    conn: &Connection,
+    original: &str,
+    line: Option<i64>,
+) -> Result<Option<TagRecord>, CoreError> {
+    Ok(shown(conn, original)?
+        .and_then(|shown| shown.tags)
+        .map(|tags| tags.snapshot(line)))
 }
 
 /// An unreadable record proves nothing, as no record does.
@@ -437,62 +736,43 @@ pub(crate) fn adopt(conn: &Connection, local: &str, answered: &str) -> Result<()
 
 impl Shown {
     fn joined(&self, other: &Shown) -> Shown {
-        let edges = match (&self.edges, &other.edges) {
-            (Some(one), Some(two)) => Some(one.joined(two)),
-            (one, two) => one.as_ref().or(two.as_ref()).map(|edges| EdgeRecord {
-                moved: None,
-                ..edges.clone()
-            }),
-        };
-        let tags = match (&self.tags, &other.tags) {
-            (Some(one), Some(two)) => Some(one.joined(two)),
-            (one, two) => one.as_ref().or(two.as_ref()).map(OwnBase::proving_nothing),
-        };
-        Shown {
-            edges,
-            tags,
-            original: match (&self.original, &other.original) {
-                (Some(one), Some(two)) => Some(one.joined(two)),
-                (one, two) => one.clone().or_else(|| two.clone()),
-            },
-        }
-    }
-}
-
-impl OwnBase {
-    // At its line, no tag it or its moves name is taken out or added again.
-    fn proving_nothing(&self) -> OwnBase {
-        let mut moved = self.moved.clone();
-        moved.tags_added.extend(self.agreed.tags.iter().cloned());
-        moved.tags_removed.extend(self.dropped.iter().cloned());
-        OwnBase {
-            moved,
-            ..self.clone()
-        }
-    }
-
-    fn joined(&self, other: &OwnBase) -> OwnBase {
-        let (high, low) = if self.line >= other.line {
-            (self, other)
-        } else {
-            (other, self)
-        };
-        let mut joined = high.proving_nothing();
-        let low = low.proving_nothing();
-        joined.moved.tags_added.extend(low.moved.tags_added);
-        joined.moved.tags_removed.extend(low.moved.tags_removed);
-        for state in low.moved.states {
-            if !joined.moved.states.contains(&state) {
-                joined.moved.states.push(state);
+        fn either<R: Clone>(
+            one: Option<&R>,
+            two: Option<&R>,
+            joined: impl Fn(&R, &R) -> R,
+            unproven: impl Fn(&R) -> R,
+        ) -> Option<R> {
+            match (one, two) {
+                (Some(one), Some(two)) => Some(joined(one, two)),
+                (one, two) => one.or(two).map(unproven),
             }
         }
-        if low.agreed.state != joined.agreed.state
-            && !joined.moved.states.contains(&low.agreed.state)
-        {
-            joined.moved.states.push(low.agreed.state);
+        Shown {
+            edges: either(
+                self.edges.as_ref(),
+                other.edges.as_ref(),
+                EdgeRecord::joined,
+                EdgeRecord::unproven,
+            ),
+            tags: either(
+                self.tags.as_ref(),
+                other.tags.as_ref(),
+                TagRecord::joined,
+                TagRecord::unproven,
+            ),
+            original: either(
+                self.original.as_ref(),
+                other.original.as_ref(),
+                EdgeRecord::joined,
+                EdgeRecord::unproven,
+            ),
+            original_tags: either(
+                self.original_tags.as_ref(),
+                other.original_tags.as_ref(),
+                TagRecord::joined,
+                TagRecord::unproven,
+            ),
         }
-        joined.dropped.extend(low.dropped);
-        joined
     }
 }
 
@@ -524,27 +804,27 @@ mod tests {
             Some(&MovedLines::default()),
             "a new line starts afresh"
         );
-        assert_eq!(next.dropped, BTreeSet::from([about("a")]));
+        assert_eq!(next.dropped(), &BTreeSet::from([about("a")]));
         let back = next.written(3, &[about("a")]);
         assert_eq!(
-            back.dropped,
-            BTreeSet::from([about("b")]),
+            back.dropped(),
+            &BTreeSet::from([about("b")]),
             "a line written again is no longer dropped"
         );
-        assert_eq!(back.lines, vec![about("a")]);
+        assert_eq!(back.lines(), vec![about("a")]);
     }
 
     #[test]
     fn a_save_takes_no_line_out_of_what_a_pull_dropped() {
         let first = EdgeRecord::first(None, &[], 1, &[about("a")]);
         let pulled = first.written(2, &[]);
-        assert_eq!(pulled.dropped, BTreeSet::from([about("a")]));
+        assert_eq!(pulled.dropped(), &BTreeSet::from([about("a")]));
         // The witness: a pull that writes the line again takes it out.
-        assert!(pulled.written(3, &[about("a")]).dropped.is_empty());
+        assert!(pulled.written(3, &[about("a")]).dropped().is_empty());
         let saved = pulled.saved(&[about("a")]);
-        assert_eq!(saved.dropped, BTreeSet::from([about("a")]));
-        assert_eq!(saved.lines, vec![about("a")]);
-        assert_eq!(saved.line, 2, "a save writes no version line");
+        assert_eq!(saved.dropped(), &BTreeSet::from([about("a")]));
+        assert_eq!(saved.lines(), vec![about("a")]);
+        assert_eq!(saved.line(), 2, "a save writes no version line");
     }
 
     #[test]
@@ -584,6 +864,92 @@ mod tests {
             edges.at(Some(6)).is_some(),
             "a line past every earlier one proves again"
         );
+    }
+
+    fn own(tags: &[&str]) -> Own {
+        Own {
+            r#type: "core.note".into(),
+            tier: None,
+            tags: tags.iter().map(|tag| tag.to_string()).collect(),
+            state: ItemState::Active,
+            occurred_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_line_a_restore_brings_back_proves_no_tag_line() {
+        let mut tags = TagRecord::first(None, 3, own(&["a"]));
+        for line in 4..=5 {
+            tags = tags.written(line, own(&["a"]));
+            assert!(tags.at(Some(line)).is_some());
+        }
+        for line in [3, 4, 5] {
+            tags = tags.written(line, own(&["a", "b"]));
+            assert_eq!(
+                tags.at(Some(line)),
+                None,
+                "line {line} was passed before the restore"
+            );
+            assert_eq!(tags.states_at(Some(line)), None);
+        }
+        tags = tags.written(6, own(&["a", "b"]));
+        assert!(
+            tags.at(Some(6)).is_some(),
+            "a line past every earlier one proves again"
+        );
+    }
+
+    #[test]
+    fn a_pull_under_the_same_line_records_the_tags_and_states_it_moved() {
+        let first = TagRecord::first(None, 1, own(&["a"]));
+        let archived = Own {
+            state: ItemState::Archived,
+            ..own(&["b"])
+        };
+        let second = first.written(1, archived.clone());
+        let moved = second.at(Some(1)).expect("the line is proven");
+        assert_eq!(moved.added, BTreeSet::from(["b".to_string()]));
+        assert_eq!(moved.removed, BTreeSet::from(["a".to_string()]));
+        assert_eq!(second.states_at(Some(1)), Some(&[ItemState::Active][..]));
+        let next = second.written(2, archived);
+        assert_eq!(next.at(Some(2)), Some(&Moved::default()));
+        assert_eq!(next.states_at(Some(2)), Some(&[][..]));
+        assert_eq!(next.dropped(), &BTreeSet::from(["a".to_string()]));
+    }
+
+    #[test]
+    fn every_way_a_record_is_moved_or_joined_proves_no_line_it_did_not_prove_for_the_same_item() {
+        let edges = EdgeRecord::first(None, &[], 1, &[about("a")]);
+        let tags = TagRecord::first(None, 1, own(&["a"]));
+        assert!(edges.at(Some(1)).is_some() && tags.at(Some(1)).is_some());
+        let one = Shown {
+            edges: Some(edges.clone()),
+            tags: Some(tags.clone()),
+            original: Some(edges.clone()),
+            original_tags: Some(tags.clone()),
+        };
+        for joined in [one.joined(&Shown::default()), Shown::default().joined(&one), one.joined(&one)] {
+            assert_eq!(joined.edges.unwrap().at(Some(1)), None);
+            assert_eq!(joined.tags.unwrap().at(Some(1)), None);
+            assert_eq!(joined.original.unwrap().at(Some(1)), None);
+            assert_eq!(joined.original_tags.unwrap().at(Some(1)), None);
+        }
+        assert_eq!(edges.snapshot(Some(2)).at(Some(1)), None);
+        assert_eq!(tags.snapshot(Some(2)).at(Some(1)), None);
+        // The witness: a snapshot at the line it proves keeps the proof.
+        assert!(edges.snapshot(Some(1)).at(Some(1)).is_some());
+        assert!(tags.snapshot(Some(1)).at(Some(1)).is_some());
+        let taken = Shown {
+            edges: Some(edges.written(1, &[])),
+            tags: Some(tags.written(1, own(&[]))),
+            ..Shown::default()
+        };
+        let over = taken.clone().proving_only(None, 1);
+        assert_eq!(over.edges.unwrap().at(Some(1)), None);
+        assert_eq!(over.tags.unwrap().at(Some(1)), None);
+        let kept = taken.proving_only(Some(&one), 1);
+        assert!(kept.edges.unwrap().at(Some(1)).is_some());
+        assert!(kept.tags.unwrap().at(Some(1)).is_some());
     }
 
     #[test]

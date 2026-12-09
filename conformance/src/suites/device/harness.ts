@@ -71,7 +71,17 @@ export function asStoreBeforeItemRecord(store: string): void {
     db.exec(
       [
         "ALTER TABLE folder_files ADD COLUMN own TEXT",
-        "UPDATE folder_files SET own = (SELECT json_extract(record, '$.tags') FROM folder_shown WHERE folder_shown.item_id = folder_files.item_id)",
+        `UPDATE folder_files SET own = (
+           SELECT json_object(
+             'line', json_extract(record, '$.tags.line'),
+             'agreed', json(json_extract(record, '$.tags.agreed')),
+             'moved', json_object(
+               'tags_added', json(COALESCE(json_extract(record, '$.tags.moved.added'), '[]')),
+               'tags_removed', json(COALESCE(json_extract(record, '$.tags.moved.removed'), '[]')),
+               'states', json(COALESCE(json_extract(record, '$.tags.states'), '[]'))))
+             FROM folder_shown
+            WHERE folder_shown.item_id = folder_files.item_id
+              AND json_type(record, '$.tags') IS NOT NULL)`,
         "DROP TABLE folder_shown",
         "PRAGMA user_version = 21",
       ].join("; "),

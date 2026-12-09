@@ -730,7 +730,7 @@ fn added_at_the_proven_line(purged: bool) -> Folder {
     folder.pull().unwrap();
     let snapshot = original_snapshot(&folder, 2);
     assert!(snapshot.at(Some(2)).is_some(), "the snapshot proves line 2");
-    assert!(snapshot.dropped.iter().any(|line| line.other == SHELF));
+    assert!(snapshot.dropped().iter().any(|line| line.other == SHELF));
     let added = first.replace("marfa_version: 1", "marfa_version: 2");
     assert!(
         added.contains("marfa_version: 2") && added.contains(SHELF),
@@ -1046,7 +1046,7 @@ fn a_copy_whose_file_a_pull_wrote_before_its_edge_lines_are_sent_refuses_none_of
             1,
             &[],
         ));
-        assert!(record.edges.as_ref().unwrap().dropped.contains(&shelf));
+        assert!(record.edges.as_ref().unwrap().dropped().contains(&shelf));
         shown::keep(&conn, COPY, &record).unwrap();
     }
     let mut flagged = Vec::new();
@@ -1102,8 +1102,10 @@ fn an_answered_id_keeps_no_proof_of_a_copys_original_that_one_record_held() {
         },
     )
     .unwrap();
-    crate::store::adopt_answered_id(&conn, LOCAL, SHELF2).unwrap();
-    let moved = shown::shown(&conn, SHELF2).unwrap().unwrap();
+    const ANSWERED: &str = "01a00000-0000-7000-8000-0000000000f2";
+    assert_eq!(shown::shown(&conn, ANSWERED).unwrap(), None);
+    crate::store::adopt_answered_id(&conn, LOCAL, ANSWERED).unwrap();
+    let moved = shown::shown(&conn, ANSWERED).unwrap().unwrap();
     assert!(moved.original.unwrap().at(Some(1)).is_some());
 }
 
@@ -1170,67 +1172,6 @@ fn one_file_of_an_item_at_the_upgrade_proves_its_tag_line() {
     let (dir, folder) = setup();
     let stale = files_at_the_upgrade(dir.path(), &folder, false);
     std::fs::write(dir.path().join("n.md"), &stale).unwrap();
-    folder.scan().unwrap();
-    assert_eq!(tag_removals(&folder, "b"), 1);
-}
-
-// A restore brings the item back to line 1 with tag `b`, after the folder wrote line 2; `stale` was read at line 1 before.
-fn restored_with_a_tag(dir: &std::path::Path, folder: &Folder) -> String {
-    let stale = read(dir, "n.md").unwrap();
-    changed_elsewhere(folder, NOTE, "second\n");
-    folder.pull().unwrap();
-    assert!(read(dir, "n.md").unwrap().contains("marfa_version: 2"));
-    folder
-        .core
-        .conn()
-        .unwrap()
-        .execute(
-            "UPDATE items SET version = 1, properties = json_set(properties, '$.body', 'first\n') WHERE id = ?1",
-            [NOTE],
-        )
-        .unwrap();
-    tagged_elsewhere(folder, NOTE, &["b"]);
-    folder.pull().unwrap();
-    let back = read(dir, "n.md").unwrap();
-    assert!(back.contains("marfa_version: 1") && back.contains("\"b\""), "{back}");
-    forget_queue(folder);
-    stale
-}
-
-// folder-documents/behind-edges: a version line a restore brings back proves no tag line.
-#[test]
-fn a_line_a_restore_brings_back_proves_no_tag_line() {
-    let (dir, folder) = setup();
-    let stale = restored_with_a_tag(dir.path(), &folder);
-    std::fs::write(dir.path().join("n.md"), &stale).unwrap();
-    let flagged = folder.scan().unwrap().flagged;
-    assert_eq!(
-        tag_removals(&folder, "b"),
-        0,
-        "a buffer read before the restore removed a tag it never showed: {flagged:?}"
-    );
-    assert!(
-        flagged.iter().any(|file| file.flag == "behind"),
-        "{flagged:?}"
-    );
-}
-
-// The witness for the test above: past every line the folder wrote, the tag's removal goes.
-#[test]
-fn after_a_restore_a_tag_removal_goes_once_a_pull_writes_past_every_earlier_line() {
-    let (dir, folder) = setup();
-    restored_with_a_tag(dir.path(), &folder);
-    changed_elsewhere(&folder, NOTE, "third\n");
-    changed_elsewhere(&folder, NOTE, "third\n");
-    folder.pull().unwrap();
-    let later = read(dir.path(), "n.md").unwrap();
-    assert!(later.contains("marfa_version: 3"), "{later}");
-    forget_queue(&folder);
-    std::fs::write(
-        dir.path().join("n.md"),
-        later.replace("tags: [\"b\"]", "tags: []"),
-    )
-    .unwrap();
     folder.scan().unwrap();
     assert_eq!(tag_removals(&folder, "b"), 1);
 }

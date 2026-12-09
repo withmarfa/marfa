@@ -1577,7 +1577,7 @@ fn lines_shown(
     let snapshot = record.and_then(|record| record.original.as_ref());
     let proven = snapshot.filter(|snapshot| snapshot.at(file.line).is_some());
     let (base, had) = match (original, proven) {
-        (Some(_), Some(shown)) => (Some(shown), shown.lines.clone()),
+        (Some(_), Some(shown)) => (Some(shown), shown.lines().to_vec()),
         // folder-files/unproven-copy-link-kept
         (Some(original), None) => (None, {
             let mut had = had();
@@ -1598,8 +1598,8 @@ fn lines_shown(
         (Some(_), None) => {
             "the folder holds no record of the edge lines written under its version line"
         }
-        (Some(line), Some(base)) if line < base.line => "the file is behind the item",
-        (Some(line), Some(base)) if line > base.line => {
+        (Some(line), Some(base)) if line < base.line() => "the file is behind the item",
+        (Some(line), Some(base)) if line > base.line() => {
             "its version line names a version the folder did not write"
         }
         (Some(_), Some(_)) => {
@@ -1608,15 +1608,15 @@ fn lines_shown(
     };
     // folder-files/unproven-adds-taken-out, folder-files/unproven-copy-lines-taken-out
     let (dropped, taken_from_copy) = match (base, original) {
-        (Some(base), None) => (base.dropped.clone(), BTreeSet::new()),
+        (Some(base), None) => (base.dropped().clone(), BTreeSet::new()),
         (_, Some(_)) => (
             snapshot
-                .map(|snapshot| snapshot.dropped.clone())
+                .map(|snapshot| snapshot.dropped().clone())
                 .unwrap_or_default(),
             record
                 .and_then(|record| record.edges.as_ref())
                 .filter(|_| bound.is_some_and(|bound| !bound.bases.edges_due))
-                .map(|own| own.dropped.clone())
+                .map(|own| own.dropped().clone())
                 .unwrap_or_default(),
         ),
         (None, None) => (BTreeSet::new(), BTreeSet::new()),
@@ -1626,7 +1626,7 @@ fn lines_shown(
         dropped,
         taken_from_copy,
         why,
-        passed: base.map(|base| base.passed),
+        passed: base.map(shown::EdgeRecord::passed),
     };
     (had, shown, original.is_some())
 }
@@ -1697,11 +1697,16 @@ fn waited_on(bound: &state::Bound) -> Vec<String> {
         .collect()
 }
 
+enum Tags {
+    Own(shown::TagRecord),
+    Original(shown::TagRecord),
+}
+
 #[derive(Default)]
 struct Kept {
     edit_line: Option<i64>,
-    // folder-documents/old-buffer-tags: the item's tag record, kept in the binding's transaction.
-    tags: Option<fields::OwnBase>,
+    // folder-documents/old-buffer-tags: the item's tag record, or what a copy keeps of its original's, kept in the binding's transaction.
+    tags: Option<Tags>,
     held: Option<String>,
     writes: state::Writes,
     named: Option<(String, Option<Value>)>,

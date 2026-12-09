@@ -1829,20 +1829,26 @@ fn a_folder_store_upgraded_from_schema_21_keeps_each_bindings_tag_record_as_its_
     };
     let kept = tags("a").expect("the binding's tag record is the item's");
     assert_eq!(
-        (kept.line, kept.agreed.tags.clone()),
+        (kept.line(), kept.agreed().tags.clone()),
         (3, vec!["a".to_string()])
     );
-    assert_eq!(kept.moved.tags_added, ["b".to_string()].into());
+    assert_eq!(
+        kept.at(Some(3)).map(|moved| moved.added.clone()),
+        Some(["b".to_string()].into()),
+        "one binding proves its tag record's line"
+    );
     assert_eq!(
         tags("b"),
         None,
         "a binding with no record gives its item none"
     );
     assert_eq!(tags("c"), None, "an unreadable record proves nothing");
+    let joined = tags("d").expect("two bindings' records become one");
+    assert_eq!(joined.line(), 5, "the highest line wins");
     assert_eq!(
-        tags("d").map(|kept| kept.line),
-        Some(5),
-        "the highest line wins"
+        joined.at(Some(5)),
+        None,
+        "two bindings may show different tags, so neither proves its line"
     );
     let bindings: i64 = conn
         .query_row("SELECT COUNT(*) FROM folder_files", [], |row| row.get(0))
@@ -1932,17 +1938,17 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
     let proven = |item: &str| {
         let edges = edges(item).unwrap_or_else(|| panic!("{item} has no edge record"));
         assert_eq!(
-            edges.at(Some(edges.line)),
+            edges.at(Some(edges.line())),
             Some(&crate::folder::shown::MovedLines::default()),
             "{item} proves no line, or something moved under it"
         );
-        assert!(edges.dropped.is_empty(), "{item} dropped a line");
-        (edges.line, edges.passed, edges.lines.len())
+        assert!(edges.dropped().is_empty(), "{item} dropped a line");
+        (edges.line(), edges.passed(), edges.lines().len())
     };
     let floor = |item: &str| {
         let edges = edges(item).unwrap_or_else(|| panic!("{item} has no edge record"));
-        assert_eq!(edges.at(Some(edges.line)), None, "{item} proves its line");
-        (edges.line, edges.passed, edges.lines.len())
+        assert_eq!(edges.at(Some(edges.line())), None, "{item} proves its line");
+        (edges.line(), edges.passed(), edges.lines().len())
     };
     assert_eq!(proven("a"), (3, 3, 1), "the tag record's line");
     assert_eq!(proven("b"), (4, 4, 0), "a binding with no tag record");
@@ -1993,9 +1999,10 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         .unwrap()
         .and_then(|shown| shown.tags)
         .expect("an item in the bin keeps its tags as held");
-    assert_eq!(binned.agreed.tags, vec!["k1".to_string()]);
-    assert!(
-        binned.moved.tags_added.contains("k1"),
+    assert_eq!(binned.agreed().tags, vec!["k1".to_string()]);
+    assert_eq!(
+        binned.at(Some(9)),
+        None,
         "a buffer of its file proves no tag removal at its line"
     );
     assert_eq!(

@@ -31,17 +31,16 @@ pub(super) const UPGRADES: &[&str] = &[
     FOLDER_SHOWN,
 ];
 
-// Each binding's tag record becomes its item's, the highest line's where two bindings held one.
+// Each item's bindings' tag records, which `folder::shown::upgrade` folds into one in the same transaction.
 pub(super) const FOLDER_SHOWN: &str = "
 CREATE TABLE folder_shown (
   item_id TEXT PRIMARY KEY,
   record TEXT NOT NULL
 ) WITHOUT ROWID;
 INSERT INTO folder_shown (item_id, record)
-  SELECT item_id, json_object('tags', json(own)) FROM folder_files
+  SELECT item_id, json_object('schema_21_tags', json_group_array(json(own))) FROM folder_files
    WHERE own IS NOT NULL AND json_valid(own)
-   ORDER BY json_extract(own, '$.line')
-  ON CONFLICT (item_id) DO UPDATE SET record = excluded.record;
+   GROUP BY item_id;
 ALTER TABLE folder_files DROP COLUMN own;
 ";
 
