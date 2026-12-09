@@ -31,6 +31,14 @@ mod injected {
         milliseconds("MARFA_TEST_UPGRADE_LIMIT_MS", otherwise)
     }
 
+    pub fn transfer_retry_budget(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_TRANSFER_RETRY_MS", otherwise)
+    }
+
+    pub fn transfer_queue_notice(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_TRANSFER_QUEUE_MS", otherwise)
+    }
+
     pub fn tailscale_processes() -> Option<Result<String, CliError>> {
         let file = std::env::var_os("MARFA_TEST_TAILSCALE_PROCESSES")?;
         Some(
@@ -73,6 +81,14 @@ mod absent {
     }
 
     pub fn upgrade_limit(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn transfer_retry_budget(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn transfer_queue_notice(otherwise: Duration) -> Duration {
         otherwise
     }
 

@@ -870,8 +870,8 @@ impl Remote {
     }
 
     /// A stream whose reads can also end on a stop, for a command that must answer Ctrl-C while the server is silent.
-    pub fn watched(&self, request: &Request) -> Result<Watched, CliError> {
-        Ok(self.stream_within(request, STREAM_IDLE)?.1)
+    pub fn watched(&self, request: &Request) -> Result<(String, Watched), CliError> {
+        self.stream_within(request, STREAM_IDLE)
     }
 
     fn stream_within(
@@ -2047,7 +2047,8 @@ mod tests {
             Some("marfa_k1_x"),
         )
         .watched(&Request::get(&["events"]).streamed())
-        .unwrap();
+        .unwrap()
+        .1;
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut first = [0u8; 3];
         assert_eq!(reader.read_watching(&mut first, &stop).unwrap(), Some(3));

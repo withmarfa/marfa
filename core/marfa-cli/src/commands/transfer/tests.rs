@@ -1019,7 +1019,7 @@ mod driving {
     }
 
     #[test]
-    fn a_read_of_the_transfer_that_drops_is_sent_again_and_the_start_is_not() {
+    fn a_read_that_drops_is_sent_again_without_a_second_start_or_confirm() {
         let dir = folder();
         let file = csv(&dir);
         let fake = Fake::start(Script {
@@ -1033,13 +1033,16 @@ mod driving {
         assert_eq!(fake.said("POST", "/confirm"), 1);
     }
 
-    fn export_fake(file: &[u8], cut: bool) -> Fake {
-        Fake::start(Script {
+    fn export_script(file: &[u8]) -> Script {
+        Script {
             report: fake::export_report(json!({ "records": 2, "size_bytes": file.len() })),
             file: file.to_vec(),
-            cut_file: cut,
             ..Script::default()
-        })
+        }
+    }
+
+    fn export_fake(file: &[u8]) -> Fake {
+        Fake::start(export_script(file))
     }
 
     #[test]
@@ -1050,13 +1053,7 @@ mod driving {
         let output = path.display().to_string();
         let words = ["rows", "export", "it", "wines", "--output", &output];
 
-        let cut = export_fake(b"name\nAlba\nBruno\n", true);
-        assert!(run(&cut, &words).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before\n");
-        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
-        assert_eq!(left.len(), 1, "a partial file was left behind");
-
-        let whole = export_fake(b"name\nAlba\nBruno\n", false);
+        let whole = export_fake(b"name\nAlba\nBruno\n");
         run(&whole, &words).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -1076,7 +1073,7 @@ mod driving {
 
     #[test]
     fn an_export_to_standard_output_fetches_the_finished_file() {
-        let fake = export_fake(b"name\nAlba\n", false);
+        let fake = export_fake(b"name\nAlba\n");
         run(
             &fake,
             &[
@@ -1121,8 +1118,12 @@ mod driving {
 
     const CHILD: &str = "MARFA_TEST_TRANSFER_CHILD";
 
-    /// Runs `body` in a process of its own, since the stop it raises stays raised, and answers that process's standard error once it passed.
-    fn apart(name: &str, body: impl FnOnce()) -> Option<String> {
+    /// Runs `body` in a process of its own, since the stop it raises stays raised, with `env` set there, and answers that process's standard output and error once it passed.
+    fn apart_with(
+        name: &str,
+        env: &[(&str, &str)],
+        body: impl FnOnce(),
+    ) -> Option<(String, String)> {
         if std::env::var(CHILD).as_deref() == Ok(name) {
             body();
             return None;
@@ -1134,36 +1135,23 @@ mod driving {
                 "--nocapture",
             ])
             .env(CHILD, name)
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&ran.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&ran.stdout);
+        let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
         assert!(ran.status.success(), "{stdout}{stderr}");
         assert!(stdout.contains("1 passed"), "{stdout}{stderr}");
-        Some(stderr)
+        Some((stdout, stderr))
+    }
+
+    /// As `apart_with`, with nothing set, answering only the standard error.
+    fn apart(name: &str, body: impl FnOnce()) -> Option<String> {
+        apart_with(name, &[], body).map(|(_, stderr)| stderr)
     }
 
     fn goes_on() -> String {
         format!("goes on in Marfa: marfa transfers show {}", fake::ID)
-    }
-
-    #[test]
-    fn a_confirm_that_fails_cancels_and_names_the_transfer_when_the_cancel_fails_too() {
-        let name = "a_confirm_that_fails_cancels_and_names_the_transfer_when_the_cancel_fails_too";
-        let said = apart(name, || {
-            let dir = folder();
-            let fake = Fake::start(Script {
-                preview: two_new(),
-                refuse_confirm: true,
-                refuse_cancel: true,
-                ..Script::default()
-            });
-            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
-            assert_eq!(fake.said("POST", "/cancel"), 1);
-        });
-        if let Some(said) = said {
-            assert!(said.contains(&goes_on()), "{said}");
-        }
     }
 
     #[test]
@@ -1198,18 +1186,6 @@ mod driving {
         let refused = run(&fake, &["items", "export", "--type", "user.book"]).unwrap_err();
         assert!(refused.to_string().contains("withheld"), "{refused}");
         assert_eq!(fake.said("GET", "/file"), 0);
-    }
-
-    #[test]
-    fn a_confirm_that_fails_cancels_the_transfer() {
-        let dir = folder();
-        let fake = Fake::start(Script {
-            preview: two_new(),
-            refuse_confirm: true,
-            ..Script::default()
-        });
-        assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
-        assert_eq!(fake.said("POST", "/cancel"), 1);
     }
 
     #[test]
@@ -1280,7 +1256,7 @@ mod driving {
             std::fs::write(&path, "before\n").unwrap();
             let output = path.display().to_string();
             let fake = Fake::start(Script {
-                report: fake::export_report(json!({ "records": 2 })),
+                report: fake::export_report(json!({ "records": 2, "size_bytes": 16 })),
                 file: b"name\nAlba\nBruno\n".to_vec(),
                 stall_file: true,
                 ..Script::default()
@@ -1348,5 +1324,397 @@ mod driving {
         assert_eq!(error.exit(), Exit::Refused);
         assert!(error.to_string().contains("67108865 bytes"), "{error}");
         assert_eq!(fake.said("POST", "/blobs"), 0);
+    }
+
+    const RETRY_BUDGET: &str = "MARFA_TEST_TRANSFER_RETRY_MS";
+    const QUEUE_NOTICE: &str = "MARFA_TEST_TRANSFER_QUEUE_MS";
+    const FILE: &[u8] = b"MARKER-first-row\nAlba\nBruno\n";
+
+    fn started_line() -> String {
+        format!(
+            "Transfer {id} started: marfa transfers show {id} reads it.",
+            id = fake::ID
+        )
+    }
+
+    fn shown_to_the_end(said: &str) {
+        assert!(said.contains(&started_line()), "{said}");
+    }
+
+    #[test]
+    fn the_transfer_is_named_on_standard_error_as_soon_as_the_start_answers() {
+        let name = "the_transfer_is_named_on_standard_error_as_soon_as_the_start_answers";
+        let said = apart_with(name, &[], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                ..Script::default()
+            });
+            assert_eq!(import(&fake, &csv(&dir), &["--yes"]).unwrap(), Exit::Done);
+        });
+        if let Some((printed, said)) = said {
+            shown_to_the_end(&said);
+            assert_eq!(said.matches(&started_line()).count(), 1, "{said}");
+            assert!(!printed.contains("started:"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn a_start_answer_that_is_cut_and_then_held_is_sent_again_and_makes_one_transfer() {
+        let name = "a_start_answer_that_is_cut_and_then_held_is_sent_again_and_makes_one_transfer";
+        let said = apart(name, || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                cut_start: 1,
+                in_flight: 1,
+                ..Script::default()
+            });
+            assert_eq!(import(&fake, &csv(&dir), &["--yes"]).unwrap(), Exit::Done);
+            assert_eq!(fake.said("POST", "/transfers"), 3);
+            assert_eq!(fake.made(), 1);
+            assert_eq!(fake.said("POST", "/confirm"), 1);
+        });
+        if let Some(said) = said {
+            assert_eq!(said.matches(&started_line()).count(), 1, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_start_still_held_when_the_budget_ends_is_sent_once_more() {
+        let name = "a_start_still_held_when_the_budget_ends_is_sent_once_more";
+        apart_with(name, &[(RETRY_BUDGET, "0")], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                in_flight: 1,
+                ..Script::default()
+            });
+            assert_eq!(import(&fake, &csv(&dir), &["--yes"]).unwrap(), Exit::Done);
+            assert_eq!(fake.said("POST", "/transfers"), 2);
+            assert_eq!(fake.made(), 1);
+        });
+    }
+
+    #[test]
+    fn a_start_held_through_the_last_send_says_a_transfer_may_have_started() {
+        let name = "a_start_held_through_the_last_send_says_a_transfer_may_have_started";
+        let said = apart_with(name, &[(RETRY_BUDGET, "0")], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                in_flight: 2,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(fake.said("POST", "/transfers"), 2);
+        });
+        if let Some((_, said)) = said {
+            assert!(said.contains("may have started"), "{said}");
+            assert!(said.contains("marfa transfers list"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_start_whose_answer_never_comes_says_a_transfer_may_have_started() {
+        let name = "a_start_whose_answer_never_comes_says_a_transfer_may_have_started";
+        let said = apart_with(name, &[(RETRY_BUDGET, "0")], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                cut_start: usize::MAX,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+        });
+        if let Some((_, said)) = said {
+            assert!(said.contains("marfa transfers list"), "{said}");
+            assert!(!said.contains("started: marfa transfers show"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_confirm_that_is_refused_is_never_canceled_and_the_transfer_is_named() {
+        let name = "a_confirm_that_is_refused_is_never_canceled_and_the_transfer_is_named";
+        let said = apart(name, || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                refuse_confirm: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(fake.said("POST", "/cancel"), 0);
+            assert_eq!(fake.phase(), "previewed");
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+            assert!(
+                said.contains(&format!("marfa transfers cancel {}", fake::ID)),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_confirm_answer_that_is_cut_and_never_read_back_names_the_transfer_and_cancels_nothing() {
+        let name = "a_confirm_answer_that_is_cut_and_never_read_back_names_the_transfer_and_cancels_nothing";
+        let said = apart_with(name, &[(RETRY_BUDGET, "600")], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                cut_confirm: true,
+                fail_reads_after_confirm: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(fake.said("POST", "/confirm"), 1);
+            assert_eq!(fake.said("POST", "/cancel"), 0);
+            assert_eq!(fake.phase(), "writing");
+        });
+        if let Some((_, said)) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_preview_left_without_a_terminal_whose_cancel_fails_names_the_transfer() {
+        let name = "a_preview_left_without_a_terminal_whose_cancel_fails_names_the_transfer";
+        let said = apart(name, || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                refuse_cancel: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &[]).is_err());
+            assert_eq!(fake.said("POST", "/cancel"), 1);
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_export_that_cannot_be_followed_and_cannot_be_canceled_names_the_transfer() {
+        let name = "an_export_that_cannot_be_followed_and_cannot_be_canceled_names_the_transfer";
+        let said = apart(name, || {
+            let fake = Fake::start(Script {
+                limit_read: Some(1),
+                refuse_cancel: true,
+                ..export_script(FILE)
+            });
+            assert!(run(&fake, &["rows", "export", "it", "wines"]).is_err());
+            assert_eq!(fake.said("POST", "/cancel"), 1);
+        });
+        if let Some(said) = said {
+            assert!(said.contains(&goes_on()), "{said}");
+            assert!(said.contains("The export goes on"), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_output_that_cannot_be_written_sends_no_start() {
+        let dir = folder();
+        let missing = dir.path().join("none").join("out.csv");
+        let words = [
+            "rows",
+            "export",
+            "it",
+            "wines",
+            "--output",
+            &missing.display().to_string(),
+        ];
+        let fake = export_fake(FILE);
+        let error = run(&fake, &words).unwrap_err();
+        assert!(error.to_string().contains("out.csv"), "{error}");
+        assert_eq!(fake.said("POST", "/transfers"), 0);
+
+        let witness = dir.path().join("out.csv").display().to_string();
+        let fake = export_fake(FILE);
+        let words = ["rows", "export", "it", "wines", "--output", &witness];
+        run(&fake, &words).unwrap();
+        assert_eq!(fake.said("POST", "/transfers"), 1);
+    }
+
+    #[test]
+    fn a_download_cut_mid_stream_is_fetched_again_and_the_file_is_whole() {
+        let dir = folder();
+        let path = dir.path().join("out.csv");
+        std::fs::write(&path, "before\n").unwrap();
+        let output = path.display().to_string();
+        let fake = Fake::start(Script {
+            cut_file: 2,
+            short_file: 1,
+            ..export_script(FILE)
+        });
+        run(
+            &fake,
+            &["rows", "export", "it", "wines", "--output", &output],
+        )
+        .unwrap();
+        assert_eq!(fake.said("GET", "/file"), 4);
+        assert_eq!(std::fs::read(&path).unwrap(), FILE);
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "a partial file was left behind");
+    }
+
+    #[test]
+    fn a_download_that_stays_short_writes_nothing_and_names_the_transfer() {
+        let name = "a_download_that_stays_short_writes_nothing_and_names_the_transfer";
+        let said = apart_with(name, &[(RETRY_BUDGET, "700")], || {
+            let dir = folder();
+            let path = dir.path().join("out.csv");
+            std::fs::write(&path, "before\n").unwrap();
+            let output = path.display().to_string();
+            let fake = Fake::start(Script {
+                short_file: usize::MAX,
+                ..export_script(FILE)
+            });
+            assert!(
+                run(
+                    &fake,
+                    &["rows", "export", "it", "wines", "--output", &output]
+                )
+                .is_err()
+            );
+            assert!(fake.said("GET", "/file") > 1);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "before\n");
+            let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+            assert_eq!(left.len(), 1, "a partial file was left behind");
+        });
+        if let Some((_, said)) = said {
+            assert!(
+                said.contains(&format!("marfa transfers file {}", fake::ID)),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_longer_than_the_export_reports_is_refused_and_not_fetched_again() {
+        let name = "a_file_longer_than_the_export_reports_is_refused_and_not_fetched_again";
+        let said = apart(name, || {
+            let dir = folder();
+            let path = dir.path().join("out.csv");
+            let output = path.display().to_string();
+            let fake = Fake::start(Script {
+                report: fake::export_report(json!({ "records": 2, "size_bytes": 4 })),
+                file: FILE.to_vec(),
+                ..Script::default()
+            });
+            assert!(
+                run(
+                    &fake,
+                    &["rows", "export", "it", "wines", "--output", &output]
+                )
+                .is_err()
+            );
+            assert_eq!(fake.said("GET", "/file"), 1);
+            assert!(!path.exists());
+        });
+        if let Some(said) = said {
+            assert!(
+                said.contains(&format!("marfa transfers file {}", fake::ID)),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn transfers_file_to_standard_output_writes_nothing_when_the_download_is_cut() {
+        let name = "transfers_file_to_standard_output_writes_nothing_when_the_download_is_cut";
+        let said = apart_with(name, &[(RETRY_BUDGET, "700")], || {
+            let fake = Fake::finished_export(Script {
+                cut_file: usize::MAX,
+                ..export_script(FILE)
+            });
+            assert!(run(&fake, &["transfers", "file", fake::ID]).is_err());
+            assert!(fake.said("GET", "/file") > 1);
+        });
+        if let Some((printed, said)) = said {
+            assert!(!printed.contains("MARKER-first-row"), "{printed}");
+            assert!(
+                said.contains(&format!("marfa transfers file {}", fake::ID)),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn transfers_file_to_standard_output_writes_the_whole_file_once_it_is_checked() {
+        let name = "transfers_file_to_standard_output_writes_the_whole_file_once_it_is_checked";
+        let said = apart_with(name, &[], || {
+            let fake = Fake::finished_export(Script {
+                cut_file: 1,
+                ..export_script(FILE)
+            });
+            run(&fake, &["transfers", "file", fake::ID]).unwrap();
+            assert_eq!(fake.said("GET", "/file"), 2);
+        });
+        if let Some((printed, _)) = said {
+            assert_eq!(printed.matches("MARKER-first-row").count(), 1, "{printed}");
+            assert!(printed.contains("Bruno"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn transfers_file_to_a_path_refuses_a_file_that_is_not_the_size_the_export_reports() {
+        let dir = folder();
+        let path = dir.path().join("out.csv");
+        let output = path.display().to_string();
+        let fake = Fake::finished_export(Script {
+            report: fake::export_report(json!({ "records": 2, "size_bytes": 3 })),
+            file: FILE.to_vec(),
+            ..Script::default()
+        });
+        let error = run(&fake, &["transfers", "file", fake::ID, "--output", &output]).unwrap_err();
+        assert!(error.to_string().contains("bytes"), "{error}");
+        assert!(!path.exists());
+        let unwritable = dir
+            .path()
+            .join("none")
+            .join("out.csv")
+            .display()
+            .to_string();
+        let fake = Fake::finished_export(export_script(FILE));
+        assert!(
+            run(
+                &fake,
+                &["transfers", "file", fake::ID, "--output", &unwritable]
+            )
+            .is_err()
+        );
+        assert_eq!(fake.said("GET", "/file"), 0);
+    }
+
+    #[test]
+    fn a_transfer_that_waits_in_the_queue_says_so_once() {
+        let name = "a_transfer_that_waits_in_the_queue_says_so_once";
+        let said = apart_with(name, &[(QUEUE_NOTICE, "200")], || {
+            let fake = Fake::start(Script {
+                queued: 6,
+                ..export_script(FILE)
+            });
+            run(&fake, &["rows", "export", "it", "wines"]).unwrap();
+        });
+        if let Some((_, said)) = said {
+            assert_eq!(
+                said.matches("waits for another transfer").count(),
+                1,
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transfer_that_does_not_queue_says_nothing_of_a_queue() {
+        let name = "a_transfer_that_does_not_queue_says_nothing_of_a_queue";
+        let said = apart_with(name, &[(QUEUE_NOTICE, "0")], || {
+            let fake = export_fake(FILE);
+            run(&fake, &["rows", "export", "it", "wines"]).unwrap();
+        });
+        if let Some((_, said)) = said {
+            assert!(!said.contains("waits for another transfer"), "{said}");
+        }
     }
 }
