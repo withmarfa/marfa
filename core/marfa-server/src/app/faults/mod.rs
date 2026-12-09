@@ -40,6 +40,7 @@ macro_rules! point_list {
         FAIL_TRANSFER_PROGRESS = Fail "transfer:progress" Nth;
         HOLD_TRANSFER_PROGRESS = Hold "transfer:progress" Nth;
         FAIL_TRANSFER_END = Fail "transfer:end" Nth;
+        FAIL_TRANSFER_FEED = Fail "transfer:feed" Nth;
         HOLD_UPDATE_START = Hold "update-start" None;
         FAIL_STREAM_HEAD = Fail "stream-head" Nth;
         FAIL_STREAM_REPLAY = Fail "stream-replay" Nth;

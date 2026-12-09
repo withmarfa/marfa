@@ -19,8 +19,8 @@ use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
-    FAIL_TRANSFER_END, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
-    HOLD_TRANSFER_PROGRESS,
+    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES,
+    HOLD_TRANSFER_CLAIMED, HOLD_TRANSFER_PROGRESS,
 };
 use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::{Code, Result};
@@ -39,6 +39,10 @@ const UNSAVED_RETRY: Duration = Duration::from_secs(30);
 pub(super) const CANCELED_TEXT: &str =
     "Canceled. What was saved before then stands, and the rest was not sent.";
 pub(super) const CANCELED_UNREAD: &str = "Canceled before it was confirmed. Nothing was saved.";
+pub(super) const STOPPED_UNREAD: &str =
+    "The server stopped before this transfer was previewed. Nothing was saved.";
+pub(super) const STOPPED_UNWRITTEN: &str =
+    "The server stopped before this transfer was written. Nothing was saved.";
 
 /// A transfer whose end could not be saved: the runner takes no new work until it is.
 pub(super) struct Unsaved {
@@ -449,7 +453,7 @@ async fn read_and_preview(
                     return end_reading(app, id, Some(machine), cut).await;
                 }
                 let answer = acting.send(&request).await?;
-                let (next, stepped) = feed(machine, answer).await?;
+                let (next, stepped) = feed(machine, answer, false).await?;
                 machine = next;
                 step = stepped;
             }
@@ -511,7 +515,7 @@ async fn end_reading(
     let text = if canceled {
         CANCELED_UNREAD
     } else {
-        "The server stopped before this transfer was previewed. Nothing was saved."
+        STOPPED_UNREAD
     };
     let value = unsent_report(machine.as_mut(), text);
     let phase = if canceled {
@@ -594,8 +598,13 @@ fn plan_of(import: &Import, title: Option<&str>) -> Plan {
     }
 }
 
-async fn feed(machine: Machine, answer: Answer) -> std::result::Result<(Machine, Step), Failure> {
+async fn feed(
+    machine: Machine,
+    answer: Answer,
+    crash: bool,
+) -> std::result::Result<(Machine, Step), Failure> {
     tokio::task::spawn_blocking(move || {
+        assert!(!crash, "a fault made the machine panic");
         let mut machine = machine;
         let step = machine.feed(answer);
         (machine, step)
@@ -883,6 +892,21 @@ pub(super) async fn finish_failed(
     end(app, id, store::FAILED, report, Some(failure.json())).await;
 }
 
+async fn finish_lost_machine(app: &App, id: &str, failure: &Failure) {
+    let saved = app
+        .db
+        .read({
+            let id = id.to_string();
+            move |tx| store::by_id(tx, &id)
+        })
+        .await
+        .ok()
+        .flatten()
+        .and_then(|held| held.report);
+    let report = store::stopped_report(saved, &failure.message);
+    end(app, id, store::FAILED, Some(report), Some(failure.json())).await;
+}
+
 fn is_write(request: &Request) -> bool {
     !request.reads()
 }
@@ -1029,10 +1053,11 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         };
         let answer = acting.door.send(caller, &request).await;
         let refused = refused_access(&answer);
-        let (next, stepped) = match feed(machine, answer).await {
+        let crash = writing && app.faults.fail(FAIL_TRANSFER_FEED, None);
+        let (next, stepped) = match feed(machine, answer, crash).await {
             Ok(fed) => fed,
             Err(failure) => {
-                finish_failed(app, id, &failure, None).await;
+                finish_lost_machine(app, id, &failure).await;
                 return Ran::Done;
             }
         };

@@ -92,6 +92,100 @@ describe("a transfer the server stops on", () => {
     expect((await client.confirmTransfer(previewed.id)).status).toBe(409);
   });
 
+  it("is failed with server_stopped and nothing saved when the server is killed while it is confirmed and queued", async ({
+    signal,
+  }) => {
+    const as = name("queued-killed");
+    const previewed = await start(client, {
+      ...items(as),
+      content: many(ROWS),
+      format: "csv",
+    });
+    await settled(client, previewed.id, ["previewed"], signal);
+
+    await server.setFault(HOLD.claimed);
+    const ahead = await start(client, {
+      ...items(name("ahead")),
+      content: many(ROWS),
+      format: "csv",
+    });
+    await server.waitForHold(HOLD.claimed, signal);
+    expect((await client.confirmTransfer(previewed.id)).status).toBe(202);
+    expect((await client.getTransfer(previewed.id)).data.phase).toBe("queued");
+    expect((await client.getTransfer(ahead.id)).data.phase).toBe("reading");
+
+    await server.restart({ signal: "SIGKILL" });
+    client = clientOf(server);
+
+    const failed = (await client.getTransfer(previewed.id)).data;
+    expect(failed.phase).toBe("failed");
+    expect(failed.error?.code).toBe("server_stopped");
+    expect(failed.report?.saved).toBe(false);
+    expect(failed.report?.complete).toBe(false);
+    expect(failed.report?.stopped).toEqual(expect.any(String));
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("is failed with server_stopped and not read again when the server is killed while it reads, and an import not yet read goes on", async ({
+    signal,
+  }) => {
+    await server.setFault(HOLD.claimed);
+    const reading = await start(client, {
+      ...items(name("reading-killed")),
+      content: many(ROWS),
+      format: "csv",
+    });
+    await server.waitForHold(HOLD.claimed, signal);
+    const behind = await start(client, {
+      ...items(name("behind")),
+      content: many(ROWS),
+      format: "csv",
+    });
+    expect((await client.getTransfer(reading.id)).data.phase).toBe("reading");
+    expect((await client.getTransfer(behind.id)).data.phase).toBe("queued");
+
+    await server.restart({ signal: "SIGKILL" });
+    client = clientOf(server);
+
+    const read = (await client.getTransfer(reading.id)).data;
+    expect(read.phase).toBe("failed");
+    expect(read.error?.code).toBe("server_stopped");
+    expect(read.report?.saved).toBe(false);
+    expect(read.report?.stopped).toEqual(expect.any(String));
+    expect(
+      (await settled(client, behind.id, ["previewed"], signal)).phase,
+    ).toBe("previewed");
+    expect((await client.getTransfer(reading.id)).data.phase).toBe("failed");
+    await client.cancelTransfer(behind.id);
+  });
+
+  it("ends a transfer failed with its last write unsettled when the server fails while it writes", async ({
+    signal,
+  }) => {
+    const as = name("panicked");
+    await server.setFault("fail:transfer:feed=2");
+    const writing = await start(client, {
+      ...items(as),
+      content: many(MORE_THAN_A_PAGE),
+      format: "csv",
+      confirm: true,
+    });
+    const failed = await settled(client, writing.id, ["failed"], signal);
+    await server.clearFault("fail:transfer:feed");
+
+    expect(failed.error?.code).toBeDefined();
+    const report = failed.report!;
+    expect(report.saved).toBe(true);
+    expect(report.complete).toBe(false);
+    expect(report.stopped).toEqual(expect.any(String));
+    expect(report.created).toBeGreaterThan(0);
+    expect(report.unsettled.length).toBeGreaterThan(0);
+    const saved = await itemsOf(client, book, sourceOf(book, as));
+    expect(
+      report.created + report.unsettled.length + report.not_attempted,
+    ).toBeGreaterThanOrEqual(saved.length);
+  });
+
   it("ends a transfer canceled while it reads, and one canceled while it writes, as canceled when the server is killed before they end", async ({
     signal,
   }) => {

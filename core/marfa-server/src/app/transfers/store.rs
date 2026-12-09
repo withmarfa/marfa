@@ -17,6 +17,7 @@ pub const CANCELED: &str = "canceled";
 pub const EXPIRED: &str = "expired";
 
 const TYPES_READ: &str = "types_read";
+const BEYOND_OWN: &str = "beyond_own";
 
 const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 
@@ -37,6 +38,7 @@ pub struct Transfer {
     pub touched_at: String,
     pub finished_at: Option<String>,
     pub types_read: Vec<String>,
+    pub beyond_own: Vec<String>,
 }
 
 impl Transfer {
@@ -77,13 +79,17 @@ fn holder_of(kind: &str, id: String, scopes: Option<String>) -> rusqlite::Result
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     let mut request: Value =
         serde_json::from_str(&row.get::<_, String>(1)?).map_err(|error| unreadable(1, error))?;
-    let types_read = request
-        .as_object_mut()
-        .and_then(|fields| fields.remove(TYPES_READ))
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| unreadable(1, error))?
-        .unwrap_or_default();
+    let mut take_types = |name: &str| -> rusqlite::Result<Vec<String>> {
+        Ok(request
+            .as_object_mut()
+            .and_then(|fields| fields.remove(name))
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| unreadable(1, error))?
+            .unwrap_or_default())
+    };
+    let types_read = take_types(TYPES_READ)?;
+    let beyond_own = take_types(BEYOND_OWN)?;
     let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
@@ -101,6 +107,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         finished_at: row.get(13)?,
         blob_hash: row.get(15)?,
         types_read,
+        beyond_own,
     })
 }
 
@@ -145,12 +152,22 @@ pub fn insert(
     Ok(())
 }
 
-pub fn note_types_read(tx: &Transaction<'_>, id: &str, types: &[String]) -> Result<()> {
-    let types = serde_json::to_string(types)
-        .map_err(|_| Refusal::internal("a transfer's types did not print"))?;
+pub fn note_types_read(
+    tx: &Transaction<'_>,
+    id: &str,
+    types: &[String],
+    beyond_own: &[String],
+) -> Result<()> {
+    let print = |types: &[String]| {
+        serde_json::to_string(types)
+            .map_err(|_| Refusal::internal("a transfer's types did not print"))
+    };
     tx.execute(
-        &format!("UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2)) WHERE id = ?1"),
-        params![id, types],
+        &format!(
+            "UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2), \
+             '$.{BEYOND_OWN}', json(?3)) WHERE id = ?1"
+        ),
+        params![id, print(types)?, print(beyond_own)?],
     )?;
     Ok(())
 }
@@ -460,6 +477,17 @@ pub fn end(
     Ok(())
 }
 
+pub fn stopped_report(saved: Option<Value>, reason: &str) -> Value {
+    let mut report = saved.unwrap_or_else(|| super::run::unsent_report(None, reason));
+    if let Some(map) = report.as_object_mut()
+        && map.get("stopped").is_none_or(Value::is_null)
+    {
+        map.insert("stopped".into(), Value::String(reason.into()));
+        map.insert("complete".into(), Value::Bool(false));
+    }
+    report
+}
+
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0) \
@@ -498,8 +526,12 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 end(tx, &id, CANCELED, at, Some(&report), None)?;
             }
             (READING, false) => {
-                tx.execute("UPDATE transfers SET phase = 'queued' WHERE id = ?1", [&id])?;
-                continue;
+                let report = super::run::unsent_report(None, super::run::STOPPED_UNREAD);
+                let error = serde_json::json!({
+                    "code": "server_stopped",
+                    "message": super::run::STOPPED_UNREAD
+                });
+                end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
             }
             (WRITING, canceled) => {
                 let reason = if canceled {
@@ -507,21 +539,24 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 } else {
                     stopped
                 };
-                let mut report: Value = report
-                    .and_then(|text| serde_json::from_str(&text).ok())
-                    .unwrap_or_else(|| super::run::unsent_report(None, reason));
-                if let Some(map) = report.as_object_mut()
-                    && map.get("stopped").is_none_or(Value::is_null)
-                {
-                    map.insert("stopped".into(), Value::String(reason.into()));
-                    map.insert("complete".into(), Value::Bool(false));
-                }
+                let report = stopped_report(
+                    report.and_then(|text| serde_json::from_str(&text).ok()),
+                    reason,
+                );
                 if canceled {
                     end(tx, &id, CANCELED, at, Some(&report), None)?;
                 } else {
                     let error = serde_json::json!({"code": "server_stopped", "message": stopped});
                     end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
                 }
+            }
+            (QUEUED, _) => {
+                let report = super::run::unsent_report(None, super::run::STOPPED_UNWRITTEN);
+                let error = serde_json::json!({
+                    "code": "server_stopped",
+                    "message": super::run::STOPPED_UNWRITTEN
+                });
+                end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
             }
             _ => end(tx, &id, EXPIRED, at, None, None)?,
         }
@@ -713,13 +748,20 @@ mod tests {
 
         let mut ended = recover(&tx, "later", "stopped").unwrap();
         ended.sort();
-        assert_eq!(ended, ["read-canceled", "write-canceled", "write-plain"]);
+        assert_eq!(
+            ended,
+            [
+                "read-canceled",
+                "read-plain",
+                "write-canceled",
+                "write-plain"
+            ]
+        );
 
         let (phase, report, error) = phase_of(&tx, "read-canceled");
         assert_eq!(phase, CANCELED);
         assert!(report.unwrap().contains("Nothing was saved"));
         assert!(error.is_none());
-        assert_eq!(phase_of(&tx, "read-plain").0, QUEUED);
         let (phase, report, error) = phase_of(&tx, "write-canceled");
         assert_eq!(phase, CANCELED);
         assert!(report.unwrap().contains("\"created\":3"));
@@ -727,6 +769,72 @@ mod tests {
         let (phase, _, error) = phase_of(&tx, "write-plain");
         assert_eq!(phase, FAILED);
         assert!(error.unwrap().contains("server_stopped"));
+    }
+
+    #[test]
+    fn an_import_read_when_the_server_stopped_is_failed_and_not_read_again() {
+        let mut conn = database();
+        row(&conn, "reading", "reading", REQUEST);
+        let tx = conn.transaction().unwrap();
+
+        assert_eq!(recover(&tx, "later", "stopped").unwrap(), ["reading"]);
+
+        let (phase, report, error) = phase_of(&tx, "reading");
+        assert_eq!(phase, FAILED);
+        assert!(error.unwrap().contains("server_stopped"));
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["saved"], false);
+        assert_eq!(report["complete"], false);
+        assert!(report["stopped"].as_str().unwrap().contains("previewed"));
+        assert_eq!(next_queued(&tx).unwrap(), None);
+    }
+
+    #[test]
+    fn a_confirmed_import_still_queued_is_failed_with_nothing_saved_and_an_unread_one_stays_queued()
+    {
+        let mut conn = database();
+        row(&conn, "confirmed", "queued", REQUEST);
+        row(&conn, "unread", "queued", REQUEST);
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "UPDATE transfers SET confirmed = 1 WHERE id = 'confirmed'",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(recover(&tx, "later", "stopped").unwrap(), ["confirmed"]);
+
+        let (phase, report, error) = phase_of(&tx, "confirmed");
+        assert_eq!(phase, FAILED);
+        assert!(error.unwrap().contains("server_stopped"));
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["saved"], false);
+        assert_eq!(report["complete"], false);
+        assert!(report["stopped"].as_str().unwrap().contains("written"));
+        assert_eq!(phase_of(&tx, "unread").0, QUEUED);
+        assert_eq!(next_queued(&tx).unwrap().as_deref(), Some("unread"));
+    }
+
+    #[test]
+    fn a_report_saved_before_the_last_write_is_marked_stopped_with_that_write_unsettled() {
+        let saved = serde_json::json!({
+            "created": 5000,
+            "complete": false,
+            "stopped": null,
+            "unsettled": [{"row": 5001}]
+        });
+        let report = stopped_report(Some(saved.clone()), "why");
+        assert_eq!(report["stopped"], "why");
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["created"], 5000);
+        assert_eq!(report["unsettled"], saved["unsettled"]);
+
+        let said = serde_json::json!({"stopped": "already", "complete": false});
+        assert_eq!(stopped_report(Some(said.clone()), "why"), said);
+
+        let none = stopped_report(None, "why");
+        assert_eq!(none["stopped"], "why");
+        assert_eq!(none["saved"], false);
     }
 
     const EXPORT: &str = r#"{"kind":"export","format":"csv","selection":{"kind":"items","type_id":"t","filter":null},"guard_formulas":false}"#;
@@ -789,9 +897,16 @@ mod tests {
         let tx = conn.transaction().unwrap();
         assert!(by_id(&tx, "e").unwrap().unwrap().types_read.is_empty());
 
-        note_types_read(&tx, "e", &["user.a".into(), "user.b".into()]).unwrap();
+        note_types_read(
+            &tx,
+            "e",
+            &["user.a".into(), "user.b".into()],
+            &["user.b".into()],
+        )
+        .unwrap();
         let held = by_id(&tx, "e").unwrap().unwrap();
         assert_eq!(held.types_read, ["user.a", "user.b"]);
+        assert_eq!(held.beyond_own, ["user.b"]);
         assert!(matches!(held.job, Job::Export(_)));
     }
 }
