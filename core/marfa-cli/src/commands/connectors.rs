@@ -206,12 +206,14 @@ impl DeliveryOutcome {
 
 #[derive(Debug, Subcommand)]
 pub enum DeliveriesCommand {
-    /// A connector's deliveries, oldest first, the unhandled ones unless
+    /// A connector's deliveries, oldest first, the pending ones unless
     /// --state says otherwise.
     List {
         /// The connector id.
         id: String,
-        /// Which deliveries: not yet handled, handled, or both.
+        /// Which deliveries: `pending` is those not yet handled, leaving out
+        /// deliveries the server holds unchecked; `handled` is those handled;
+        /// `any` is both, held deliveries included.
         #[arg(long, value_enum)]
         state: Option<DeliveryState>,
         /// Only what this endpoint received.

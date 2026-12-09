@@ -3608,7 +3608,7 @@ marfa connectors deliveries [OPTIONS] <COMMAND>
 
 ### marfa connectors deliveries list
 
-A connector's deliveries, oldest first, the unhandled ones unless --state says otherwise.
+A connector's deliveries, oldest first, the pending ones unless --state says otherwise.
 
 ```text
 marfa connectors deliveries list [OPTIONS] <ID>
@@ -3620,7 +3620,7 @@ marfa connectors deliveries list [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--state <STATE>` | Which deliveries: not yet handled, handled, or both. One of `pending`, `handled`, `any`. |
+| `--state <STATE>` | Which deliveries: `pending` is those not yet handled, leaving out deliveries the server holds unchecked; `handled` is those handled; `any` is both, held deliveries included. One of `pending`, `handled`, `any`. |
 | `--endpoint <ENDPOINT>` | Only what this endpoint received. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
