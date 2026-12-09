@@ -2,7 +2,12 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answers, edgeEvent, wireEdge } from "../../device/marfa-answers.js";
+import {
+  answers,
+  edgeEvent,
+  refusal,
+  wireEdge,
+} from "../../device/marfa-answers.js";
 import type { WireEdgeOptions } from "../../device/marfa-answers.js";
 import type { FolderDoor } from "../../device/folder-door.js";
 import { StreamFeed } from "../../device/scripted-server.js";
@@ -46,12 +51,18 @@ const later: WireEdgeOptions = {
   edge_type: "about",
 };
 
-/** A note pulled into `Kept.md`, with `held` edges at the start, and a second shelf `Later` where `withLater`; the event stream is held open while `watching`. `creating` answers a create in place of the door. */
+/** A note pulled into `Kept.md`, with `held` edges at the start, and a second shelf `Later` where `withLater`; the event stream is held open while `watching`. `creating` answers a create in place of the door, and `busy` an update or a tag write. */
 async function pulled(
   label: string,
   held: WireEdgeOptions[] = [],
   withLater = false,
-  creating?: (answer: Answer, request: RecordedRequest) => Answer,
+  {
+    creating,
+    busy,
+  }: {
+    creating?: (answer: Answer, request: RecordedRequest) => Answer;
+    busy?: (request: RecordedRequest) => Answer | undefined;
+  } = {},
 ) {
   const edges = new EdgeDoor();
   for (const edge of held) edges.hold(edge);
@@ -103,6 +114,7 @@ async function pulled(
       door = opened;
     },
     ...(creating === undefined ? {} : { creating }),
+    ...(busy === undefined ? {} : { updating: busy, tagging: busy }),
   });
   expect((await made.folder.pull()).ok).toBe(true);
   const tell = (frame: SseFrame) => {
@@ -1138,6 +1150,42 @@ describe("an edge line a save on this device wrote", () => {
     );
   });
 
+  it("keeps a tag a save added, flagged, when a save of a buffer read before it at the same version line lacks it, before the server answers the first save", async () => {
+    let answering = false;
+    const { made } = await pulled("folder-tag-saved-then-old", [], false, {
+      busy: () =>
+        answering
+          ? undefined
+          : refusal(503, "unavailable", "The fixture's server is busy"),
+    });
+    const buffer = read(made, "Kept.md");
+    expect(buffer).toMatch(/^marfa_version: 1$/m);
+    expect(buffer).toContain("\n  - a\n");
+    put(made, "Kept.md", buffer.replace("\n  - a\n", "\n  - a\n  - b\n"));
+    let pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(read(made, "Kept.md")).toMatch(/^marfa_version: 1$/m);
+
+    put(made, "Kept.md", withBody(buffer, "Kept, mine"));
+    pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    answering = true;
+    const mark = made.server.requests.length;
+    expect((await made.folder.push()).ok).toBe(true);
+    // The witness is "removes a tag the file showed before its item left the folder, when a buffer read after it came back takes it out".
+    expect(
+      tagWrites(made, mark).filter((request) => request.method === "DELETE"),
+      "a buffer read before the save removed the tag the save added",
+    ).toEqual([]);
+    expect(
+      tagWrites(made, mark).filter((request) => request.method === "POST"),
+      "the save's tag never went",
+    ).toHaveLength(1);
+    expect(flagged(pushed, "behind")).toContainEqual(
+      expect.stringMatching(/tag b not sent/),
+    );
+  });
+
   it("deletes the edge whose line a buffer takes out of the file its item's first pull wrote", async () => {
     const { made, edges } = await pulled("folder-edge-first-pull", [about]);
     const shown = read(made, "Kept.md");
@@ -1298,13 +1346,15 @@ describe("an edge line in a file whose item a create was answered with", () => {
   async function answered(label: string, withTheNote: boolean) {
     let answering = false;
     let opened: FolderDoor | undefined;
-    const pulledNote = await pulled(label, [about], true, (answer, request) => {
-      if (!answering) return answer;
-      // The door made the asked-for item before this answer replaces its own.
-      opened!.rows.delete(
-        String((JSON.parse(request.body) as { id?: string }).id),
-      );
-      return answers.created(opened!.wire(note));
+    const pulledNote = await pulled(label, [about], true, {
+      creating: (answer, request) => {
+        if (!answering) return answer;
+        // The door made the asked-for item before this answer replaces its own.
+        opened!.rows.delete(
+          String((JSON.parse(request.body) as { id?: string }).id),
+        );
+        return answers.created(opened!.wire(note));
+      },
     });
     const { made, elsewhere, door } = pulledNote;
     opened = door();

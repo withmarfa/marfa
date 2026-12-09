@@ -275,11 +275,14 @@ impl TagRecord {
         states
     }
 
-    // What a save that sent `agreed` leaves: the proof as it was, with the fields as saved.
-    pub fn agreeing(&self, agreed: Own) -> TagRecord {
+    // folder-documents/old-buffer-tags: a save's own tag and state changes, which a buffer read before it never showed.
+    pub fn saved(&self, own: Own) -> TagRecord {
+        let proof = self.proof.saved(&self.agreed.tags, &own.tags);
+        let states = self.states_after(&proof, &own);
         TagRecord {
-            agreed,
-            ..self.clone()
+            proof,
+            agreed: own,
+            states,
         }
     }
 

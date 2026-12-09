@@ -7032,7 +7032,7 @@ describe("what frontmatter says", () => {
     ).toEqual([[], []]);
   });
 
-  it("sends a tag the person adds and then takes out again at one version", async () => {
+  it("keeps a tag the person adds and then takes out again at one version, flagged", async () => {
     const id = "01a00000-0000-7000-8000-0000000014f1";
     harness = await folderHarness("folder-tag-add-remove", {
       items: {
@@ -7055,11 +7055,18 @@ describe("what frontmatter says", () => {
     writeFileSync(join(harness.dir, "T.md"), written);
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    // At one version line a buffer read before the save looks the same, so the removal waits for a later version.
+    expect(sentTags(harness)).toEqual([`add ${id} x`]);
     expect(
-      sentTags(harness),
-      "the person's own tag, added and taken out at one version, was not taken out",
-    ).toEqual([`add ${id} x`, `remove ${id} x`]);
-    expect(pushed.ok && pushed.value.scan.flagged).toEqual([]);
+      pushed.ok &&
+        pushed.value.scan.flagged
+          .filter((file) => file.flag === "behind")
+          .map((file) => file.reason),
+    ).toContainEqual(
+      expect.stringMatching(
+        /^tag x not sent: changed elsewhere at this file's version/,
+      ),
+    );
   });
 
   it("does not re-archive from a buffer written before a restore elsewhere", async () => {

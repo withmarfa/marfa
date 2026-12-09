@@ -502,11 +502,17 @@ When a file behind the copy differs in own-field lines, a device MUST flag it `b
 
 ### `folder-documents/old-buffer-tags`
 
-When an old buffer would reverse tags received from another device at the same item version, a device MUST NOT send that tag change.
+When an old buffer would reverse a tag change received from another device, or made by a save of another buffer, at the same item version, a device MUST NOT send that tag change.
 
-**Reason:** the device keeps the own-field lines written under each version line, with the tag lines a pull added or took out under it, in the record the directory keeps for the item until the item is purged, apart from any file bound to it. So an item that leaves the directory and comes back at the same version keeps it, and a buffer read before it left never removes a tag the item gained while it was away. A tag the file showed is the person's to remove. As for edge lines (`folder-documents/behind-edges`), only a pull that writes the file under a version line above every line it wrote before proves that line; a version line a restore brings back, two records joined (`folder-documents/answered-record-joined`), two files of one item at an upgrade and an item the record does not cover yet prove none. Where the record does not prove the buffer's version line, the buffer removes no tag and moves no state, and adds a tag only where no pull took it out (`folder-files/unproven-adds-taken-out`); the change goes once the folder writes the file at a later version.
+**Reason:** the device keeps the own-field lines written under each version line, with the tag lines a pull added or took out under it, in the record the directory keeps for the item until the item is purged, apart from any file bound to it. So an item that leaves the directory and comes back at the same version keeps it, and a buffer read before it left never removes a tag the item gained while it was away. A tag the file showed is the person's to remove. As for edge lines (`folder-documents/behind-edges`), only a pull that writes the file under a version line above every line it wrote before proves that line; a version line a restore brings back, two records joined (`folder-documents/answered-record-joined`), two files of one item at an upgrade and an item the record does not cover yet prove none. Where the record does not prove the buffer's version line, the buffer removes no tag and moves no state, and adds a tag only where no pull took it out (`folder-files/unproven-adds-taken-out`); the change goes once the folder writes the file at a later version. A save records the tags it changed under the line as a pull does, since a buffer read before that save never showed them; so a person who adds a tag and takes it out again, or takes one out and puts it back, without changing the text, sends only the first change, as for edge lines (`folder-documents/old-buffer-edges`).
 
-**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › sends no tag change from an old buffer however many tag writes came at one version`, `device/folders-old-buffer-edges.test.ts › keeps a tag another client added after its item came back from the bin, when a buffer read before the item left the folder is saved`, `› removes a tag the file showed before its item left the folder, when a buffer read after it came back takes it out`, `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`.
+**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › sends no tag change from an old buffer however many tag writes came at one version`, `device/folders-old-buffer-edges.test.ts › keeps a tag another client added after its item came back from the bin, when a buffer read before the item left the folder is saved`, `› removes a tag the file showed before its item left the folder, when a buffer read after it came back takes it out`, `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-old-buffer-edges.test.ts › keeps a tag a save added, flagged, when a save of a buffer read before it at the same version line lacks it, before the server answers the first save`, `device/folders-frontmatter.test.ts › keeps a tag the person adds and then takes out again at one version, flagged`.
+
+### `folder-documents/old-buffer-tags-flagged`
+
+When a device leaves a tag or state line a document changed unsent under `folder-documents/old-buffer-tags` or `folder-documents/old-buffer-state`, a device MUST flag the file `behind` naming each line.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › keeps a tag a save added, flagged, when a save of a buffer read before it at the same version line lacks it, before the server answers the first save`, `device/folders-frontmatter.test.ts › keeps a tag the person adds and then takes out again at one version, flagged`, `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`.
 
 ### `folder-documents/old-buffer-edges`
 
@@ -591,12 +597,6 @@ When a device flags a file under `folder-documents/old-buffer-edges-flagged` or 
 When an old buffer would reverse an archive or restore received from another device, a device MUST NOT send that state change.
 
 **Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › does not re-archive from a buffer written before a restore elsewhere`, `device/folders-frontmatter.test.ts › does not re-archive from the buffer of an archive restored elsewhere`.
-
-### `folder-documents/own-tag-reversal`
-
-When a person adds and then removes a tag through the same file at one item version, a device MUST send both changes.
-
-**Tests:** `device/folders-frontmatter.test.ts › sends a tag the person adds and then takes out again at one version`.
 
 ### `folder-documents/successive-saves`
 

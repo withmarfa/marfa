@@ -73,7 +73,7 @@ impl Record for TagRecord {
         TagRecord::written(self, line, own(after))
     }
     fn saved(&self, after: &[String]) -> Self {
-        self.agreeing(own(after))
+        TagRecord::saved(self, own(after))
     }
     fn snapshot(&self, line: Option<i64>) -> Self {
         TagRecord::snapshot(self, line)
@@ -336,9 +336,5 @@ fn no_sequence_of_six_steps_lets_an_edge_buffer_undo_what_it_never_showed() {
 
 #[test]
 fn no_sequence_of_six_steps_lets_a_tag_buffer_undo_what_it_never_showed() {
-    let steps: Vec<Step> = STEPS
-        .into_iter()
-        .filter(|step| !matches!(step, Step::Save(_)))
-        .collect();
-    every_sequence::<TagRecord>(["x".to_string(), "y".to_string()], &steps);
+    every_sequence::<TagRecord>(["x".to_string(), "y".to_string()], &STEPS);
 }

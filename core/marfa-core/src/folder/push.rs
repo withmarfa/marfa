@@ -294,37 +294,38 @@ fn own_changes(
         changes.occurred_at = (time != now.occurred_at).then_some(time);
     }
     let tags = lines.tags.clone().unwrap_or_default();
+    // As for edge lines, only a change the server does not already hold is judged.
     for tag in tags.iter().filter(|tag| !base.tags.contains(tag)) {
-        let taken_out = taken_from_copy.contains(tag) || !shown::makeable(moved, dropped, tag);
-        if taken_out {
+        if now.tags.contains(tag) {
+            agreed.tags.push(tag.clone());
+        } else if taken_from_copy.contains(tag) || !shown::makeable(moved, dropped, tag) {
             unsent.push(format!("tag {tag}"));
         } else {
             agreed.tags.push(tag.clone());
-            if !now.tags.contains(tag) {
-                changes.added.push(tag.clone());
-            }
+            changes.added.push(tag.clone());
         }
     }
     for tag in base.tags.iter().filter(|tag| !tags.contains(tag)) {
-        if !shown::removable(moved, tag) {
+        if !now.tags.contains(tag) {
+            agreed.tags.retain(|held| held != tag);
+        } else if !shown::removable(moved, tag) {
             unsent.push(format!("tag {tag}"));
         } else {
             agreed.tags.retain(|held| held != tag);
-            if now.tags.contains(tag) {
-                changes.removed.push(tag.clone());
-            }
+            changes.removed.push(tag.clone());
         }
     }
     agreed.tags.sort();
     let state = lines.state.unwrap_or(ItemState::Active);
     if state != base.state {
-        if states.is_none_or(|states| states.contains(&state)) {
+        if state == now.state {
+            agreed.state = state;
+        } else if states.is_none_or(|states| states.contains(&state)) {
             unsent.push("state".into());
         } else {
             agreed.state = state;
-            changes.state = (state != now.state
-                && matches!(now.state, ItemState::Active | ItemState::Archived))
-            .then_some(state);
+            changes.state =
+                matches!(now.state, ItemState::Active | ItemState::Archived).then_some(state);
         }
     }
     let why = match moved {
@@ -337,7 +338,7 @@ fn own_changes(
         state: Some(state),
         base: record
             .filter(|_| agreed != base)
-            .map(|record| record.agreeing(agreed)),
+            .map(|record| record.saved(agreed)),
         flag: (!unsent.is_empty()).then(|| {
             format!(
                 "{} not sent: {why}, so Marfa can't tell this change from one made in an older copy of the file. {}",
@@ -1984,5 +1985,56 @@ mod tests {
             &BTreeSet::new(),
         );
         assert_eq!(added.changes.added, vec!["kept".to_string()]);
+    }
+
+    // A save's own tag that the server refused stays among the record's moves; the tag is not on the item.
+    #[test]
+    fn a_refused_tag_a_save_left_among_the_moves_holds_back_no_later_save() {
+        let held = held_at("2026-10-06T00:00:00.000Z");
+        let current = Standing::Current(base(2, "f2"));
+        let record = shown::TagRecord::first(None, 2, fields::Own::of(&held));
+        let added = own_changes(
+            &tagged(&["refused"]),
+            &current,
+            &held,
+            Some(&record),
+            Some(2),
+            &BTreeSet::new(),
+        );
+        assert_eq!(added.changes.added, vec!["refused".to_string()]);
+        let saved = added.base.expect("the save changed what the file agrees");
+        assert!(
+            saved
+                .at(Some(2))
+                .is_some_and(|moved| moved.added.contains("refused"))
+        );
+        let mended = own_changes(
+            &tagged(&["good"]),
+            &current,
+            &held,
+            Some(&saved),
+            Some(2),
+            &BTreeSet::new(),
+        );
+        assert_eq!(mended.changes.added, vec!["good".to_string()]);
+        assert!(mended.changes.removed.is_empty());
+        assert_eq!(mended.flag, None, "a tag the item never held was held back");
+        // The witness: had the server taken the tag, a buffer at the line that lacks it is held back.
+        let mut taken = held.clone();
+        taken.tags = vec!["refused".to_string()];
+        let behind = own_changes(
+            &tagged(&[]),
+            &current,
+            &taken,
+            Some(&saved),
+            Some(2),
+            &BTreeSet::new(),
+        );
+        assert!(behind.changes.removed.is_empty());
+        assert!(
+            behind
+                .flag
+                .is_some_and(|reason| reason.starts_with("tag refused not sent"))
+        );
     }
 }
