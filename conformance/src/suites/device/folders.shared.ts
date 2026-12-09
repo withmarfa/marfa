@@ -352,6 +352,14 @@ export class EdgeDoor {
     return writeAnswers.edge(edge, 201);
   }
 
+  /** Another client deletes the edge. */
+  remove(id: string): void {
+    const held = this.edges.get(id);
+    if (held === undefined) throw new Error(`no edge ${id}`);
+    this.edges.delete(id);
+    this.log("edge.deleted", held);
+  }
+
   script(server: ScriptedServer): void {
     server.answer("POST", "/edges", (request) =>
       this.create(JSON.parse(request.body) as WireEdgeOptions),

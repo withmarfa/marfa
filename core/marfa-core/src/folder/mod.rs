@@ -37,6 +37,7 @@ mod scan;
 mod scoped;
 mod seeding;
 mod selective;
+pub(crate) mod shown;
 mod unmatched;
 mod unsent;
 mod usage;
@@ -90,7 +91,7 @@ pub use watch_record::WatchRecord;
 pub mod state;
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1496,9 +1497,18 @@ impl Folder {
             .then_some(file_type)
     }
 
-    fn edge_work(&self, file: &Scanned, item_id: &str, bound: Option<&state::Bound>) -> EdgeWork {
+    fn edge_work(
+        &self,
+        file: &Scanned,
+        item_id: &str,
+        bound: Option<&state::Bound>,
+    ) -> Result<EdgeWork> {
         let document = file.document();
-        EdgeWork {
+        let conn = self.core.conn()?;
+        let record = shown::shown(&conn, item_id)?;
+        drop(conn);
+        let (had_lines, shown, names_original) = lines_shown(bound, file, record.as_ref());
+        Ok(EdgeWork {
             path: file.key.clone(),
             item_id: item_id.to_string(),
             links: document.links,
@@ -1508,12 +1518,12 @@ impl Folder {
             had_unattached: bound
                 .map(|bound| bound.writes.unattached.clone())
                 .unwrap_or_default(),
-            had_lines: bound
-                .map(|bound| lines_read(bound, file))
-                .unwrap_or_default(),
+            had_lines,
+            shown,
+            names_original,
             embeds: Vec::new(),
             refused_lookups: BTreeMap::new(),
-        }
+        })
     }
 
     fn bind_held(
@@ -1531,7 +1541,7 @@ impl Folder {
         writes.save += i64::from(bound.is_none_or(|bound| bound.content_hash != file.hash));
         let kept = Kept {
             edit_line: bound.and_then(|bound| bound.edit_line),
-            own: bound.and_then(|bound| bound.own.clone()),
+            tags: None,
             held: Some(held),
             writes,
             named: named.cloned(),
@@ -1554,26 +1564,71 @@ const LOCAL_ADMISSION_REFUSAL: &str = "refused: local item validation: ";
 
 const OVER_LIMIT_SAID: &str = "This file is ";
 
-// folder-files/unproven-copy-link-kept
-fn lines_read(bound: &state::Bound, file: &Scanned) -> Vec<state::Line> {
-    let Some(original) = bound
-        .bases
-        .copy_of
-        .as_deref()
-        .filter(|original| file.id.as_deref() == Some(*original))
-    else {
-        return bound.lines.clone();
+// folder-documents/old-buffer-edges
+fn lines_shown(
+    bound: Option<&state::Bound>,
+    file: &Scanned,
+    record: Option<&shown::Shown>,
+) -> (Vec<state::Line>, lines::Shown, bool) {
+    let original = bound
+        .and_then(|bound| bound.bases.copy_of.as_deref())
+        .filter(|original| file.id.as_deref() == Some(*original));
+    let had = || bound.map(|bound| bound.lines.clone()).unwrap_or_default();
+    let snapshot = record.and_then(|record| record.original.as_ref());
+    let proven = snapshot.filter(|snapshot| snapshot.at(file.line).is_some());
+    let (base, had) = match (original, proven) {
+        (Some(_), Some(shown)) => (Some(shown), shown.lines.clone()),
+        // folder-files/unproven-copy-link-kept
+        (Some(original), None) => (None, {
+            let mut had = had();
+            had.retain(|line| {
+                !(line.edge_type == crate::CONFLICTED_COPY_EDGE
+                    && line.end == marfa_rules::catalog::End::From
+                    && line.other == original)
+            });
+            had
+        }),
+        (None, _) => match record.and_then(|record| record.edges.as_ref()) {
+            None if bound.is_none() => return (Vec::new(), lines::Shown::new_file(), false),
+            edges => (edges, had()),
+        },
     };
-    bound
-        .lines
-        .iter()
-        .filter(|line| {
-            !(line.edge_type == crate::CONFLICTED_COPY_EDGE
-                && line.end == marfa_rules::catalog::End::From
-                && line.other == original)
-        })
-        .cloned()
-        .collect()
+    let why = match (file.line, base) {
+        (None, _) => "the file has no version line",
+        (Some(_), None) => {
+            "the folder holds no record of the edge lines written under its version line"
+        }
+        (Some(line), Some(base)) if line < base.line => "the file is behind the item",
+        (Some(line), Some(base)) if line > base.line => {
+            "its version line names a version the folder did not write"
+        }
+        (Some(_), Some(_)) => {
+            "the folder may not hold every edge line written under its version line"
+        }
+    };
+    // folder-files/unproven-adds-taken-out, folder-files/unproven-copy-lines-taken-out
+    let (dropped, taken_from_copy) = match (base, original) {
+        (Some(base), None) => (base.dropped.clone(), BTreeSet::new()),
+        (_, Some(_)) => (
+            snapshot
+                .map(|snapshot| snapshot.dropped.clone())
+                .unwrap_or_default(),
+            record
+                .and_then(|record| record.edges.as_ref())
+                .filter(|_| bound.is_some_and(|bound| !bound.bases.edges_due))
+                .map(|own| own.dropped.clone())
+                .unwrap_or_default(),
+        ),
+        (None, None) => (BTreeSet::new(), BTreeSet::new()),
+    };
+    let shown = lines::Shown {
+        moved: base.and_then(|base| base.at(file.line)).cloned(),
+        dropped,
+        taken_from_copy,
+        why,
+        passed: base.map(|base| base.passed),
+    };
+    (had, shown, original.is_some())
 }
 
 fn over_limit_words(held: &str) -> Option<&str> {
@@ -1645,7 +1700,8 @@ fn waited_on(bound: &state::Bound) -> Vec<String> {
 #[derive(Default)]
 struct Kept {
     edit_line: Option<i64>,
-    own: Option<fields::OwnBase>,
+    // folder-documents/old-buffer-tags: the item's tag record, kept in the binding's transaction.
+    tags: Option<fields::OwnBase>,
     held: Option<String>,
     writes: state::Writes,
     named: Option<(String, Option<Value>)>,
@@ -1777,7 +1833,10 @@ mod held_links_tests;
 #[cfg(test)]
 mod held_tests;
 #[cfg(test)]
+mod item_record_tests;
+#[cfg(test)]
 mod judge_tests;
+
 #[cfg(test)]
 mod kept_move_tests;
 #[cfg(test)]

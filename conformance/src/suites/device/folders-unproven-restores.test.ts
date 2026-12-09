@@ -609,13 +609,14 @@ describe("a folder across a restore", () => {
           ),
         );
       }
-      // The server's item changes, and the pull writes the file again from what the server holds.
+      // The server's item changes, and the pull writes the file again from what the server holds, under a version line the file never carried before, so no buffer of that line can predate the pull (`folder-documents/behind-edges`).
       const later = { title: "Note", body: "three\nlater\n" };
       const row = made.rows.get(judged)!;
+      const version = differs ? row.version + 1 : 4;
       made.rows.set(judged, {
         ...row,
         properties: later,
-        version: row.version + 1,
+        version,
       });
       const served = harness.items["core.note"]!;
       const own: Record<string, { data: unknown[]; next_cursor: null }> = {};
@@ -628,7 +629,7 @@ describe("a folder across a restore", () => {
       }
       const item = {
         id: judged,
-        version: row.version + 1,
+        version,
         properties: later,
         edges: own,
       };
@@ -661,6 +662,294 @@ describe("a folder across a restore", () => {
       ).toEqual(shown);
     },
   );
+
+  it.each([
+    ["takes the line out", true],
+    ["keeps the line", false],
+  ] as const)(
+    "judges the edge line a file showed before its server was put back as the person's, when the save that becomes a copy %s",
+    async (_label, removes) => {
+      const shelved = {
+        id: "01a00000-0000-7000-8000-0000000c0e02",
+        from_id: ID,
+        to_id: SHELF,
+        edge_type: "about",
+      };
+      const made = await restored(
+        `copy-shown-line-${removes ? "out" : "kept"}`,
+        undefined,
+        {
+          others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
+          edges: [shelved],
+        },
+      );
+      const harness = kept(made.harness);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      expect(frontOf(harness, "Note.md"), "the line the file shows").toContain(
+        "[[Shelf]]",
+      );
+      const restoredAs = { title: "Note", body: "three, restored\n" };
+      made.rows.set(ID, {
+        ...made.rows.get(ID)!,
+        properties: restoredAs,
+        version: 3,
+      });
+      harness.items["core.note"]![0]!.item = {
+        id: ID,
+        version: 3,
+        properties: restoredAs,
+        edges: {
+          about: {
+            data: [wireEdge(made.edges.edges.get(shelved.id)!)],
+            next_cursor: null,
+          },
+        },
+      };
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      let saved = read(harness, "Note.md").replace("three\n", "three, mine\n");
+      if (removes) saved = saved.replace(/^about:.*\n(?: {2}- .*\n)*/m, "");
+      saveAtomically(harness, "Note.md", saved);
+      await pushed(harness);
+      await pushed(harness);
+      const [asked] = copies(harness);
+      expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
+      const copy = String(asked!.id);
+      const copied = [...made.edges.edges.values()].filter(
+        (edge) => edge.from_id === copy && edge.edge_type === "about",
+      );
+      const [name, file] =
+        Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
+        [];
+      expect(file?.body).toBe("three, mine\n");
+      if (removes) {
+        expect(copied, "the copy's edge the person took out").toEqual([]);
+        expect(frontOf(harness, name!)).not.toContain("[[Shelf]]");
+      } else {
+        // The witness: the copy takes the original's edge, and the file keeps its line.
+        expect(copied.map((edge) => edge.to_id)).toEqual([SHELF]);
+        expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+      }
+      expect(made.edges.edges.has(shelved.id), "the original's own edge").toBe(
+        true,
+      );
+    },
+  );
+
+  it("keeps the edge the copy-making save added, on a later save of an earlier buffer naming the original", async () => {
+    const LATER = "01a00000-0000-7000-8000-0000000c0e09";
+    const shelved = {
+      id: "01a00000-0000-7000-8000-0000000c0e02",
+      from_id: ID,
+      to_id: SHELF,
+      edge_type: "about",
+    };
+    const made = await restored("copy-saved-line", undefined, {
+      others: [
+        { id: SHELF, properties: { title: "Shelf", body: "" } },
+        { id: LATER, properties: { title: "Later", body: "" } },
+      ],
+      edges: [shelved],
+    });
+    const harness = kept(made.harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const restoredAs = { title: "Note", body: "three, restored\n" };
+    made.rows.set(ID, {
+      ...made.rows.get(ID)!,
+      properties: restoredAs,
+      version: 3,
+    });
+    harness.items["core.note"]![0]!.item = {
+      id: ID,
+      version: 3,
+      properties: restoredAs,
+      edges: {
+        about: {
+          data: [wireEdge(made.edges.edges.get(shelved.id)!)],
+          next_cursor: null,
+        },
+      },
+    };
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const earlier = read(harness, "Note.md");
+    const added = earlier
+      .replace("three\n", "three, mine\n")
+      .replace('  - "[[Shelf]]"\n', `  - "[[Shelf]]"\n  - "[[${LATER}]]"\n`);
+    saveAtomically(harness, "Note.md", added);
+    await pushed(harness);
+    await pushed(harness);
+    const [asked] = copies(harness);
+    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
+    const copy = String(asked!.id);
+    const aboutOf = () =>
+      [...made.edges.edges.values()]
+        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
+        .map((edge) => edge.to_id)
+        .sort();
+    // The witness: the copy holds the edge the save added.
+    expect(aboutOf()).toContain(LATER);
+    const [copyName] =
+      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
+      [];
+    // An editor that followed the person's file to where the copy landed saves a buffer read before the save that became the copy.
+    saveAtomically(
+      harness,
+      copyName!,
+      earlier.replace("three\n", "three, earlier\n"),
+    );
+    await pushed(harness);
+    await pushed(harness);
+    expect(
+      aboutOf(),
+      "an earlier buffer naming the original took out the save's edge",
+    ).toContain(LATER);
+  });
+
+  it("keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer's save becomes a copy", async () => {
+    const made = await restored("copy-unshown-line", undefined, {
+      others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
+    });
+    const harness = kept(made.harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const buffer = read(harness, "Note.md");
+    const shelved = {
+      id: "01a00000-0000-7000-8000-0000000c0e03",
+      from_id: ID,
+      to_id: SHELF,
+      edge_type: "about",
+    };
+    made.edges.create(shelved);
+    const edges = {
+      about: {
+        data: [wireEdge(made.edges.edges.get(shelved.id)!)],
+        next_cursor: null,
+      },
+    };
+    harness.items["core.note"]![0]!.item.edges = edges;
+    await pushed(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const pulled = read(harness, "Note.md");
+    expect(pulled, "the pull wrote the line").toContain("[[Shelf]]");
+    expect(pulled, "under the buffer's version line").toContain(
+      "marfa_version: 3\n",
+    );
+    const restoredAs = { title: "Note", body: "three, restored\n" };
+    made.rows.set(ID, {
+      ...made.rows.get(ID)!,
+      properties: restoredAs,
+      version: 3,
+    });
+    harness.items["core.note"]![0]!.item = {
+      id: ID,
+      version: 3,
+      properties: restoredAs,
+      edges,
+    };
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    saveAtomically(
+      harness,
+      "Note.md",
+      buffer.replace("three\n", "three, mine\n"),
+    );
+    await pushed(harness);
+    await pushed(harness);
+    const [asked] = copies(harness);
+    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
+    const copy = String(asked!.id);
+    // The witness that a save that becomes a copy removes the copy's edge is "takes the line out" above, where the buffer is the file that showed the line.
+    expect(
+      [...made.edges.edges.values()]
+        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
+        .map((edge) => edge.to_id),
+      "the copy's edge the buffer never showed",
+    ).toEqual([SHELF]);
+    const [name, file] =
+      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
+      [];
+    expect(file?.body).toBe("three, mine\n");
+    expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+  });
+
+  it("keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when an answered edit and a pull of only its version line came between and that buffer's save becomes a copy", async () => {
+    const made = await restored("copy-unshown-line-answered", undefined, {
+      others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
+    });
+    const harness = kept(made.harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const buffer = read(harness, "Note.md");
+    const shelved = {
+      id: "01a00000-0000-7000-8000-0000000c0e04",
+      from_id: ID,
+      to_id: SHELF,
+      edge_type: "about",
+    };
+    made.edges.create(shelved);
+    const edges = {
+      about: {
+        data: [wireEdge(made.edges.edges.get(shelved.id)!)],
+        next_cursor: null,
+      },
+    };
+    harness.items["core.note"]![0]!.item.edges = edges;
+    await pushed(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const pulled = read(harness, "Note.md");
+    expect(pulled, "the pull wrote the line").toContain("[[Shelf]]");
+    expect(pulled, "under the buffer's version line").toContain(
+      "marfa_version: 3\n",
+    );
+    edit(harness, "Note.md", "three\n", "three, edited\n");
+    await pushed(harness);
+    const answered = made.rows.get(ID)!;
+    expect(answered.version, "the edit was answered").toBe(4);
+    harness.items["core.note"]![0]!.item = {
+      id: ID,
+      version: 4,
+      properties: answered.properties,
+      edges,
+    };
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const landed = read(harness, "Note.md");
+    expect(landed, "the pull wrote only the version line").toBe(
+      pulled
+        .replace("three\n", "three, edited\n")
+        .replace("marfa_version: 3\n", "marfa_version: 4\n"),
+    );
+    const restoredAs = { title: "Note", body: "three, restored\n" };
+    made.rows.set(ID, { ...answered, properties: restoredAs, version: 3 });
+    harness.items["core.note"]![0]!.item = {
+      id: ID,
+      version: 3,
+      properties: restoredAs,
+      edges,
+    };
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    saveAtomically(
+      harness,
+      "Note.md",
+      buffer.replace("three\n", "three, mine\n"),
+    );
+    await pushed(harness);
+    await pushed(harness);
+    const [asked] = copies(harness);
+    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
+    const copy = String(asked!.id);
+    // The witness that a save that becomes a copy removes the copy's edge is "takes the line out" above, where the buffer is the file that showed the line.
+    expect(
+      [...made.edges.edges.values()]
+        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
+        .map((edge) => edge.to_id),
+      "the copy's edge the buffer never showed",
+    ).toEqual([SHELF]);
+    const [name, file] =
+      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
+      [];
+    expect(file?.body).toBe("three, mine\n");
+    expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+  });
 });
 
 describe("a folder across an upgrade", () => {

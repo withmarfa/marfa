@@ -1698,6 +1698,7 @@ fn drain_lines(folder: &Folder, drained: &marfa_core::Drained) -> Vec<String> {
     if drained.gave_way > 0 {
         lines.push(gave_way_line(drained.gave_way));
     }
+    lines.extend(flagged_lines(&drained.flagged));
     lines
 }
 
@@ -2548,7 +2549,9 @@ fn describe_scan(report: &marfa_core::ScanReport) -> String {
         ));
     }
     if behind > 0 {
-        line.push_str(&format!("; {behind} behind: own-field lines not sent"));
+        line.push_str(&format!(
+            "; {behind} behind: changes from an older copy of the file not sent"
+        ));
     }
     if report.paused > 0 {
         line.push('\n');

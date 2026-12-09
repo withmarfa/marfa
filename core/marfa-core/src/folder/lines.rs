@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::edge_types::{self, EdgeTypes};
 use super::embeds::{self, ATTACHMENT_EDGE, Target};
+use super::shown::MovedLines;
 use super::state::{self, Line};
 use super::{
     FILE_TYPE, Folder, LINK_EDGE, PLACEMENT_EDGE, bytes_of, fields, local_admission_refusal,
@@ -27,8 +28,71 @@ pub(super) struct EdgeWork {
     pub had_embeds: Vec<String>,
     pub had_unattached: Vec<String>,
     pub had_lines: Vec<Line>,
+    pub shown: Shown,
+    pub names_original: bool,
     pub embeds: Vec<(String, Target)>,
     pub refused_lookups: BTreeMap<String, String>,
+}
+
+// folder-documents/old-buffer-edges
+#[derive(Default)]
+pub(super) struct Shown {
+    // None where what pulls wrote under the buffer's version line cannot be told.
+    pub moved: Option<MovedLines>,
+    pub dropped: BTreeSet<Line>,
+    // folder-files/unproven-copy-lines-taken-out: refused at any version line.
+    pub taken_from_copy: BTreeSet<Line>,
+    pub why: &'static str,
+    pub passed: Option<i64>,
+}
+
+impl Shown {
+    pub fn new_file() -> Shown {
+        Shown {
+            moved: Some(MovedLines::default()),
+            ..Shown::default()
+        }
+    }
+
+    fn unshown(&self, line: &Line) -> bool {
+        self.moved
+            .as_ref()
+            .is_none_or(|moved| moved.added.contains(line))
+    }
+
+    fn taken_out(&self, line: &Line) -> bool {
+        self.taken_from_copy.contains(line)
+            || match &self.moved {
+                Some(moved) => moved.removed.contains(line),
+                None => self.dropped.contains(line),
+            }
+    }
+
+    pub(super) fn reason(&self, unsent: &[String]) -> Option<String> {
+        if unsent.is_empty() {
+            return None;
+        }
+        let why = match self.moved {
+            Some(_) => "changed elsewhere at this file's version",
+            None => self.why,
+        };
+        Some(format!(
+            "{}: {why}, so Marfa can't tell this change from one made in an older copy of the file. {}",
+            unsent.join(", "),
+            again(self.passed)
+        ))
+    }
+}
+
+// folder-documents/behind-edges
+pub(super) fn again(passed: Option<i64>) -> String {
+    let when = match passed {
+        Some(passed) => format!("at a version after {passed}"),
+        None => "at a newer version".to_string(),
+    };
+    format!(
+        "Make the change again once Marfa writes the file {when}; changing the text moves the item to a new version."
+    )
 }
 
 impl EdgeWork {
@@ -69,6 +133,8 @@ pub(super) struct Outcome {
     pub embeds: Vec<String>,
     pub refused_lookups: BTreeMap<String, String>,
     pub unmatched: bool,
+    // folder-documents/old-buffer-edges-flagged
+    pub unsent: Option<String>,
 }
 
 struct Unresolved<'w> {
@@ -529,6 +595,8 @@ impl Folder {
 
         let mut unattached: Vec<String> = Vec::new();
         let mut lines: Vec<Line> = Vec::new();
+        let mut kept: BTreeSet<Line> = BTreeSet::new();
+        let mut unmade: BTreeSet<Line> = BTreeSet::new();
         let mut batch: Vec<Planned> = Vec::new();
         let mut shown_by_group: Vec<(String, End, Vec<String>)> = Vec::new();
         for ((edge_type, end), group) in &groups {
@@ -603,16 +671,39 @@ impl Folder {
                 }
             }
             let held: Vec<String> = current.iter().map(|edge| other_of(edge)).collect();
-            let adds: Vec<&String> = wanted.iter().filter(|id| !held.contains(id)).collect();
-            let may_remove = !links_group || links_resolved;
-            let mut removes: Vec<&Edge> = current
+            let adds: Vec<&String> = wanted
                 .iter()
-                .copied()
-                .filter(|edge| {
-                    let other = other_of(edge);
-                    may_remove && had.contains(&other) && !wanted.contains(&other)
+                .filter(|id| !held.contains(id))
+                .filter(|id| {
+                    let line = line_of(edge_type, end, id);
+                    let taken_out =
+                        !embeds_group && shown.contains(id) && work.shown.taken_out(&line);
+                    if taken_out {
+                        unmade.insert(line);
+                    }
+                    !taken_out
                 })
                 .collect();
+            let may_remove = !links_group || links_resolved;
+            let unshown = |other: &str| {
+                !embeds_group
+                    && recorded.iter().any(|shown| shown == other)
+                    && work.shown.unshown(&line_of(edge_type, end, other))
+            };
+            let droppable =
+                |other: &String| may_remove && had.contains(other) && !wanted.contains(other);
+            let mut removes: Vec<&Edge> = Vec::new();
+            for edge in current.iter().copied() {
+                let other = other_of(edge);
+                if !droppable(&other) {
+                    continue;
+                }
+                if unshown(&other) {
+                    kept.insert(line_of(edge_type, end, &other));
+                } else {
+                    removes.push(edge);
+                }
+            }
             let draft = |other: &str| match end {
                 End::From => EdgeDraft {
                     from_id: item_id.to_string(),
@@ -642,9 +733,18 @@ impl Folder {
             if moves && adds.len() == 1 && !current.is_empty() {
                 let Some(old) = current
                     .iter()
-                    .find(|edge| had.contains(&other_of(edge)) && !wanted.contains(&other_of(edge)))
+                    .find(|edge| droppable(&other_of(edge)) && !unshown(&other_of(edge)))
                     .copied()
                 else {
+                    if current.iter().any(|edge| droppable(&other_of(edge))) {
+                        unmade.insert(line_of(edge_type, end, adds[0]));
+                        lines.extend(recorded.into_iter().map(|other| Line {
+                            edge_type: edge_type.to_string(),
+                            end,
+                            other,
+                        }));
+                        continue;
+                    }
                     let held = self.title_or_id(&other_of(current[0]), catalog)?;
                     reasons.push(format!(
                         "its {} line names another item, and this one already has [[{held}]] from elsewhere, which the file has not shown yet; take the line out to see it",
@@ -740,7 +840,7 @@ impl Folder {
             }));
         }
 
-        let kept = |mut found: Vec<String>, had: &[String]| {
+        let kept_too = |mut found: Vec<String>, had: &[String]| {
             if !links_resolved {
                 for id in had {
                     if !found.contains(id) {
@@ -750,9 +850,27 @@ impl Folder {
             }
             found
         };
-        let links = kept(named, &work.had_links);
-        let embedded = kept(embedded, &work.had_embeds);
+        let links = kept_too(named, &work.had_links);
+        let embedded = kept_too(embedded, &work.had_embeds);
+        let mut unsent = Vec::new();
+        for (line, said) in kept
+            .iter()
+            .map(|line| (line, "not removed"))
+            .chain(unmade.iter().map(|line| (line, "not made")))
+        {
+            let name = types
+                .get(&line.edge_type)
+                .and_then(|def| def.name_at(line.end))
+                .unwrap_or(line.edge_type.as_str())
+                .to_string();
+            unsent.push(format!(
+                "{name} [[{}]] {said}",
+                self.title_or_id(&line.other, catalog)?
+            ));
+        }
+        lines.extend(kept);
         lines.sort();
+        lines.dedup();
         let held = (!reasons.is_empty()).then(|| {
             let prefix = if unresolved.waiting {
                 state::EDGES_WAITING
@@ -771,6 +889,7 @@ impl Folder {
             embeds: embed_reasons,
             refused_lookups: unresolved.refused,
             unmatched: unresolved.unmatched,
+            unsent: work.shown.reason(&unsent),
         })
     }
 

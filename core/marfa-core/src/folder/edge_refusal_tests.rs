@@ -1,5 +1,7 @@
 use super::drain::moved_line;
-use super::test_support::{BINNED_SHELF, SHELF, ScannedDir, folder_beside_shelves, queued_kinds};
+use super::test_support::{
+    BINNED_SHELF, SHELF, ScannedDir, as_pulled, folder_beside_shelves, queued_kinds,
+};
 use super::*;
 
 #[test]
@@ -55,7 +57,6 @@ fn a_move_of_an_edge_whose_stored_properties_cannot_be_read_still_names_its_type
         lines: Vec::new(),
         edit_line: None,
         held: None,
-        own: None,
         writes: Default::default(),
         bases: Default::default(),
     };
@@ -771,6 +772,7 @@ fn a_retype_that_takes_out_the_line_refusing_it_is_queued_in_one_save() {
     };
     std::fs::write(dir.path().join("n.md"), file("core.note", true)).unwrap();
     let first = folder.scan().unwrap();
+    as_pulled(&folder, "n.md");
     assert!(refused_at(&first, "n.md").is_empty(), "{first:?}");
     let updates = queued_kinds(&folder, WriteKind::UpdateItem);
     let deletes = queued_kinds(&folder, WriteKind::DeleteEdge);
@@ -874,6 +876,7 @@ fn a_line_taken_out_with_a_retype_another_edge_refuses_stays_taken_out() {
     )
     .unwrap();
     let first = folder.scan().unwrap();
+    as_pulled(&folder, "n.md");
     assert!(refused_at(&first, "n.md").is_empty(), "{first:?}");
     let updates = queued_kinds(&folder, WriteKind::UpdateItem);
 
@@ -949,6 +952,7 @@ pub(super) fn move_that_found_its_edge_gone() -> (ScannedDir, Folder, crate::mod
     };
     std::fs::write(dir.path().join("a.md"), file(FIRST)).unwrap();
     folder.scan().unwrap();
+    as_pulled(&folder, "a.md");
     std::fs::write(dir.path().join("a.md"), file(SECOND)).unwrap();
     folder.scan().unwrap();
     let moved = folder

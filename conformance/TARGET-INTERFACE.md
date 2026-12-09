@@ -430,6 +430,14 @@ stays because that thing is what it checks.
 - `device/restored-at-live.test.ts` and `device/hydration.test.ts` drop a
   column from a device's store and set its schema version back, to upgrade a
   copy this build filled: no published release holds the shape yet to dump.
+- `device/folders-old-buffer-edges.test.ts` sets a device's store back to
+  schema 21, dropping the `folder_shown` table and moving each item's tag
+  record back onto its binding, so the next push upgrades it as a store a
+  release before that table saved, including while an item is in the bin: no
+  command makes a store an earlier build saved. It also deletes a file's `folder_files`
+  row, and the file, to end a binding while its item stays in the directory's
+  query, so that a file put back is judged as the item: no door ends a binding
+  that way.
 - `device/store-upgrade.test.ts` loads `fixtures/store-v*.sql`, text dumps of
   stores published releases wrote, into a device's store file, and reads that
   file's version, store id and queue before and after the device opens it. No

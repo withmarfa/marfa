@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 21;
+pub const SCHEMA_VERSION: i64 = 22;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -28,7 +28,22 @@ pub(super) const UPGRADES: &[&str] = &[
     FINGERPRINTS,
     FOLDER_BASES,
     LAST_ACTIVITY,
+    FOLDER_SHOWN,
 ];
+
+// Each binding's tag record becomes its item's, the highest line's where two bindings held one.
+const FOLDER_SHOWN: &str = "
+CREATE TABLE folder_shown (
+  item_id TEXT PRIMARY KEY,
+  record TEXT NOT NULL
+) WITHOUT ROWID;
+INSERT INTO folder_shown (item_id, record)
+  SELECT item_id, json_object('tags', json(own)) FROM folder_files
+   WHERE own IS NOT NULL AND json_valid(own)
+   ORDER BY json_extract(own, '$.line')
+  ON CONFLICT (item_id) DO UPDATE SET record = excluded.record;
+ALTER TABLE folder_files DROP COLUMN own;
+";
 
 macro_rules! fill_read_last_activity {
     () => {
@@ -320,6 +335,9 @@ fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
     if from < 21 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
         crate::reach::owe_refill(conn)?;
     }
+    if from < 22 {
+        crate::folder::shown::upgrade(conn)?;
+    }
     Ok(())
 }
 
@@ -438,8 +456,13 @@ fn in_folder(error: CoreError, label: &Path, conn: &Connection) -> CoreError {
 }
 
 #[cfg(unix)]
-pub(crate) const FOLDER_TABLES: [&str; 4] =
-    ["folder_files", "folder_journal", "folder_stats", "pins"];
+pub(crate) const FOLDER_TABLES: [&str; 5] = [
+    "folder_files",
+    "folder_journal",
+    "folder_stats",
+    "pins",
+    "folder_shown",
+];
 
 #[cfg(unix)]
 fn folder_store(conn: &Connection) -> Result<crate::FolderStore, CoreError> {
@@ -450,7 +473,8 @@ fn folder_store(conn: &Connection) -> Result<crate::FolderStore, CoreError> {
         return Ok(crate::FolderStore::Upgradable);
     }
     Ok(match uncarried(conn)? {
-        Some(table) => crate::FolderStore::Uncarried(table.to_string()),
+        Some(table) if version(conn)? > SCHEMA_VERSION => crate::FolderStore::Newer(table.into()),
+        Some(table) => crate::FolderStore::Uncarried(table.into()),
         None => crate::FolderStore::Replaceable,
     })
 }

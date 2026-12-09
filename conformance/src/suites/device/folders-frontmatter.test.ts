@@ -1327,8 +1327,9 @@ describe("edges in frontmatter", () => {
     ).toEqual([]);
     expect(heldEdges(door)).toEqual([`${project} parent-of ${child}`]);
 
-    // The witness: once the file shows the parent, the same change replaces it.
+    // The witness: once the file shows the parent, the same change replaces it. The text edit has the parent's line written under a new version line, which no buffer read before it carries (`folder-documents/old-buffer-edges`).
     edit(harness, "Child.md", 'child-of: "[[Two]]"\n', "");
+    edit(harness, "Child.md", /Child\n$/, "Child, edited\n");
     expect((await harness.folder.push()).ok).toBe(true);
     expect(frontOf(harness, "Child.md")).toContain('child-of: "[[One]]"');
     edit(harness, "Child.md", "[[One]]", "[[Two]]");
@@ -1379,8 +1380,9 @@ describe("edges in frontmatter", () => {
     expect(sentEdgeWrites(harness)).toEqual([]);
     expect(heldEdges(door)).toEqual([`${project} parent-of ${child}`]);
 
-    // The witness: once the file shows the parent, the same name moves it.
+    // The witness: once the file shows the parent, the same name moves it. The text edit has the parent's line written under a new version line, which no buffer read before it carries (`folder-documents/old-buffer-edges`).
     edit(harness, "Child.md", 'child-of: "[[Later]]"\n', "");
+    edit(harness, "Child.md", /Child\n$/, "Child, edited\n");
     expect((await harness.folder.push()).ok).toBe(true);
     edit(harness, "Child.md", "[[One]]", "[[Later]]");
     expect((await harness.folder.push()).ok).toBe(true);
@@ -2320,7 +2322,9 @@ describe("edges in frontmatter", () => {
     ).toEqual([]);
     expect(frontOf(harness, "Child.md")).toContain('child-of: "[[Two]]"');
 
-    // The witness: the door's history sees an end emptied where a write empties it.
+    // The witness: the door's history sees an end emptied where a write empties it. The text edit has the line the move wrote rewritten under a new version line, which no buffer read before the move carries (`folder-documents/old-buffer-edges`).
+    edit(harness, "Child.md", /Child\n$/, "Child, edited\n");
+    expect((await harness.folder.push()).ok).toBe(true);
     edit(harness, "Child.md", 'child-of: "[[Two]]"\n', "");
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toContain(`delete ${parentEdge}`);

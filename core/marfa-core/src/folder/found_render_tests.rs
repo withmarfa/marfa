@@ -168,9 +168,8 @@ fn a_sweep_trashes_the_item_of_a_file_found_as_its_render_with_no_line_of_its_ow
         .core
         .conn()
         .unwrap()
-        .execute(
-            "UPDATE folder_files SET own = NULL, written_hash = NULL WHERE path = 'a.md'",
-            [],
+        .execute_batch(
+            "UPDATE folder_files SET written_hash = NULL WHERE path = 'a.md'; DELETE FROM folder_shown;",
         )
         .unwrap();
     std::fs::remove_file(dir.path().join("a.md")).unwrap();
@@ -286,9 +285,8 @@ fn a_pull_removes_a_file_found_as_its_render_before_its_item_moved_on_once_the_i
         .core
         .conn()
         .unwrap()
-        .execute(
-            "UPDATE folder_files SET own = NULL, written_hash = NULL WHERE path = 'a.md'",
-            [],
+        .execute_batch(
+            "UPDATE folder_files SET written_hash = NULL WHERE path = 'a.md'; DELETE FROM folder_shown;",
         )
         .unwrap();
     let before = std::fs::read(dir.path().join("a.md")).unwrap();
@@ -324,9 +322,8 @@ fn a_pull_removes_a_file_found_as_its_render_whose_item_was_binned_before_it_rec
             .core
             .conn()
             .unwrap()
-            .execute(
-                "UPDATE folder_files SET own = NULL, written_hash = NULL WHERE path = 'a.md'",
-                [],
+            .execute_batch(
+                "UPDATE folder_files SET written_hash = NULL WHERE path = 'a.md'; DELETE FROM folder_shown;",
             )
             .unwrap();
         binned_elsewhere(&folder, &id);
@@ -349,9 +346,8 @@ fn a_pull_keeps_a_file_found_as_its_render_and_then_changed_once_the_item_is_bin
         .core
         .conn()
         .unwrap()
-        .execute(
-            "UPDATE folder_files SET own = NULL, written_hash = NULL WHERE path = 'a.md'",
-            [],
+        .execute_batch(
+            "UPDATE folder_files SET written_hash = NULL WHERE path = 'a.md'; DELETE FROM folder_shown;",
         )
         .unwrap();
     binned_elsewhere(&folder, &id);
@@ -437,9 +433,8 @@ fn unrecorded(folder: &Folder) {
         .core
         .conn()
         .unwrap()
-        .execute(
-            "UPDATE folder_files SET own = NULL, written_hash = NULL WHERE path = 'a.md'",
-            [],
+        .execute_batch(
+            "UPDATE folder_files SET written_hash = NULL WHERE path = 'a.md'; DELETE FROM folder_shown;",
         )
         .unwrap();
 }

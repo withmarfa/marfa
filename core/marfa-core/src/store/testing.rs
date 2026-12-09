@@ -44,7 +44,45 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+pub fn as_schema_21(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE folder_shown;
+             DROP INDEX folder_files_item;
+             ALTER TABLE folder_files RENAME TO folder_files_made;
+             CREATE TABLE folder_files (
+               path TEXT PRIMARY KEY,
+               item_id TEXT NOT NULL,
+               identity TEXT,
+               content_hash TEXT NOT NULL,
+               presentation TEXT,
+               blob TEXT,
+               written_hash TEXT,
+               links TEXT NOT NULL,
+               edge_lines TEXT NOT NULL,
+               edit_line INTEGER,
+               held TEXT,
+               own TEXT,
+               writes TEXT NOT NULL DEFAULT '{}',
+               seen_at TEXT NOT NULL,
+               embeds TEXT,
+               bases TEXT
+             ) WITHOUT ROWID;
+             INSERT INTO folder_files (path, item_id, identity, content_hash, presentation, blob,
+               written_hash, links, edge_lines, edit_line, held, writes, seen_at, embeds, bases)
+               SELECT path, item_id, identity, content_hash, presentation, blob, written_hash,
+                 links, edge_lines, edit_line, held, writes, seen_at, embeds, bases
+               FROM folder_files_made;
+             DROP TABLE folder_files_made;
+             CREATE INDEX folder_files_item ON folder_files (item_id);
+             PRAGMA user_version = 21;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_20(path: &std::path::Path) {
+    as_schema_21(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

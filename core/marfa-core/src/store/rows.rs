@@ -183,6 +183,7 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
     }
     let before = attachments_before(conn, &[local, answered])?;
     rename_shown_edges(conn, local, answered)?;
+    crate::folder::shown::adopt(conn, local, answered)?;
     conn.execute_cached(
         "DELETE FROM items_fts WHERE rowid IN (SELECT seq FROM items WHERE id = ?1)",
         [local],
@@ -446,6 +447,7 @@ pub fn purge_item(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     if unpinned {
         meta_set(conn, &purged_key(id), "true")?;
     }
+    crate::folder::shown::forget(conn, id)?;
     let removed = remove_item(conn, id, "from_id = ?1 OR to_id = ?1", &[])?;
     Ok(removed || unpinned)
 }

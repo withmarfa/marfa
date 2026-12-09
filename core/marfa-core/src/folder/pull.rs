@@ -1,5 +1,6 @@
 use super::bases::{self, Bases, Generation, Since};
 use super::selective::{Pick, Selection};
+use super::shown;
 use super::{
     ATTACHMENT_EDGE, Among, BoundFiles, Catalog, CoreError, EdgeTypes, FOLDER_TYPE, Flagged,
     Folder, HashMap, HashSet, Item, ItemState, Lists, Look, Mode, Names, OFlags, Path, Peers,
@@ -1116,13 +1117,33 @@ impl Folder {
                 }
             })
         };
-        let own = carries_frontmatter(Path::new(&want)).then(|| {
-            fields::OwnBase::written(
-                bound.as_ref().and_then(|bound| bound.own.as_ref()),
-                item.version,
-                fields::Own::of(item),
-            )
-        });
+        let record = shown::shown(&*self.core.conn()?, &item.id)?;
+        // folder-documents/old-buffer-edges: `floor` and `before` count only where the item has no record yet.
+        let written_record = |floor: Option<i64>, before: &[state::Line]| {
+            carries_frontmatter(Path::new(&want)).then(|| shown::Shown {
+                edges: Some(
+                    match record.as_ref().and_then(|record| record.edges.as_ref()) {
+                        Some(edges) => edges.written(item.version, &lines),
+                        None => shown::EdgeRecord::first(floor, before, item.version, &lines),
+                    },
+                ),
+                tags: Some(
+                    match record.as_ref().and_then(|record| record.tags.as_ref()) {
+                        Some(tags) => fields::OwnBase::written(
+                            Some(tags),
+                            item.version,
+                            fields::Own::of(item),
+                        ),
+                        None => fields::OwnBase::first(
+                            record.as_ref().and_then(shown::Shown::floor).or(floor),
+                            item.version,
+                            fields::Own::of(item),
+                        ),
+                    },
+                ),
+                original: record.as_ref().and_then(|record| record.original.clone()),
+            })
+        };
         let in_place = match &bound {
             Some(bound) if ours && bound.content_hash == hash && self.exists(&path) => true,
             Some(bound) => {
@@ -1200,10 +1221,24 @@ impl Folder {
             return Ok(PlacementWrite::Done);
         }
         if rebound {
+            let mut taken = written_record(Some(item.version), &[]);
+            // A buffer read before the folder took the file can carry its line, with lines this record never saw.
+            if let Some(edges) = taken.as_mut().and_then(|taken| taken.edges.as_mut())
+                && record
+                    .as_ref()
+                    .and_then(|record| record.edges.as_ref())
+                    .is_none_or(|was| was.line != item.version)
+            {
+                edges.moved = None;
+            }
             let conn = self.core.conn()?;
             refuse_unless_held(&conn, &item.id)?;
+            let tx = conn.unchecked_transaction()?;
+            if let Some(taken) = &taken {
+                shown::keep(&tx, &item.id, taken)?;
+            }
             rendering.bind(
-                &conn,
+                &tx,
                 &state::Bound {
                     path: want.clone(),
                     item_id: item.id.clone(),
@@ -1214,10 +1249,9 @@ impl Folder {
                     written_hash: Some(hash.clone()),
                     links: wrote.0,
                     embeds: wrote.1,
-                    lines,
+                    lines: lines.clone(),
                     edit_line: None,
                     held: None,
-                    own,
                     writes: state::Writes::default(),
                     bases: {
                         let mut bases = Bases::fresh();
@@ -1228,7 +1262,7 @@ impl Folder {
                                 own: Some(fields::Own::of(item)),
                                 ..Generation::written(
                                     item.version,
-                                    bases::print_at(&conn, &item.id, item.version)?,
+                                    bases::print_at(&tx, &item.id, item.version)?,
                                     carries_frontmatter(Path::new(&want)).then_some(item.version),
                                 )
                             },
@@ -1238,6 +1272,7 @@ impl Folder {
                     },
                 },
             )?;
+            tx.commit()?;
             state::journal_clear(&conn, &want, &item.id)?;
             report.unchanged += 1;
             if let Some(pick) = rendering.pick {
@@ -1283,6 +1318,25 @@ impl Folder {
             .as_ref()
             .map_or_else(Bases::fresh, |bound| bound.bases.clone());
         let line = carries_frontmatter(Path::new(&want)).then_some(item.version);
+        // folder-documents/behind-edges: an item with a record but no binding was in the folder, so a buffer may carry its line.
+        let taken = written_record(
+            match bound.as_ref() {
+                Some(bound) => shown::carried(
+                    bound,
+                    record
+                        .as_ref()
+                        .and_then(|record| record.tags.as_ref())
+                        .map(|tags| tags.line),
+                ),
+                None => record.as_ref().map(|record| {
+                    record
+                        .tags
+                        .as_ref()
+                        .map_or(item.version, |tags| tags.line.max(item.version))
+                }),
+            },
+            bound.as_ref().map_or(&[][..], |bound| &bound.lines),
+        );
         if !waiting.is_empty() && !bases.lift_waiting(line) {
             let last = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
                 .into_iter()
@@ -1329,7 +1383,6 @@ impl Folder {
             lines: lines.clone(),
             edit_line,
             held: None,
-            own: own.clone(),
             writes: state::Writes {
                 landing: None,
                 ..writes.clone()
@@ -1350,8 +1403,13 @@ impl Folder {
             crate::store::purge_item(&conn, &item.id)?;
         }
         refuse_unless_held(&conn, &item.id)?;
+        // Kept before the write lands: a crash between leaves a record that proves less, never more.
+        let tx = conn.unchecked_transaction()?;
+        if let Some(taken) = &taken {
+            shown::keep(&tx, &item.id, taken)?;
+        }
         rendering.bind(
-            &conn,
+            &tx,
             &state::Bound {
                 writes: state::Writes {
                     landing: Some(state::Landing {
@@ -1362,6 +1420,7 @@ impl Folder {
                 ..binding(None)
             },
         )?;
+        tx.commit()?;
         drop(conn);
         landing::move_folder_if_asked(&self.root);
         // Expiry and rebuild take this same lock. Keep authority stable through
@@ -1386,10 +1445,15 @@ impl Folder {
         let written = match written {
             Ok(written) => written,
             Err(error) => {
-                match &before {
-                    Some(before) => rendering.bind(&conn, before)?,
-                    None => rendering.unbind(&conn, &want)?,
+                let tx = conn.unchecked_transaction()?;
+                if taken.is_some() {
+                    shown::put_back(&tx, &item.id, record.as_ref())?;
                 }
+                match &before {
+                    Some(before) => rendering.bind(&tx, before)?,
+                    None => rendering.unbind(&tx, &want)?,
+                }
+                tx.commit()?;
                 match error {
                     landing::Unlanded::Busy => report.not_written(
                         NotWritten::Busy,
@@ -2193,16 +2257,19 @@ impl Folder {
         {
             return Ok(false);
         }
-        let line = carries_frontmatter(Path::new(&bound.path))
-            .then(|| {
-                bound.own.as_ref().map(|own| own.line).or_else(|| {
-                    bound
-                        .presentation
-                        .as_ref()
-                        .and_then(|agreed| line_of(agreed.front()))
-                })
-            })
-            .flatten();
+        let line = match carries_frontmatter(Path::new(&bound.path)) {
+            true => match bound
+                .presentation
+                .as_ref()
+                .and_then(|agreed| line_of(agreed.front()))
+            {
+                Some(line) => Some(line),
+                None => shown::shown(&*self.core.conn()?, &item.id)?
+                    .and_then(|shown| shown.tags)
+                    .map(|tags| tags.line),
+            },
+            false => None,
+        };
         let previous = bound
             .presentation
             .as_ref()
@@ -2408,8 +2475,12 @@ impl Folder {
         if bound.written_hash.as_deref() == Some(bound.content_hash.as_str())
             || bound.held.is_some()
             || !bound.writes.queued.is_empty()
-            || document && bound.own.is_some()
         {
+            return Ok(None);
+        }
+        let record = shown::shown(&*self.core.conn()?, &item.id)?;
+        // folder-documents/old-buffer-tags: a file found as written proves no tag line a record already holds.
+        if document && record.as_ref().is_some_and(|record| record.tags.is_some()) {
             return Ok(None);
         }
         let Ok(bytes) = self.read(self.root.join(&bound.path)) else {
@@ -2482,11 +2553,30 @@ impl Folder {
         );
         let recorded = state::Bound {
             written_hash: Some(bound.content_hash.clone()),
-            own: document.then(|| fields::OwnBase::written(None, line, fields::Own::of(item))),
             bases,
             ..bound.clone()
         };
-        state::bind(&*self.core.conn()?, &recorded)?;
+        let conn = self.core.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        if document {
+            shown::keep(
+                &tx,
+                &item.id,
+                &shown::Shown {
+                    tags: Some(fields::OwnBase::first(
+                        record
+                            .as_ref()
+                            .and_then(shown::Shown::floor)
+                            .or_else(|| shown::carried(bound, None)),
+                        line,
+                        fields::Own::of(item),
+                    )),
+                    ..record.unwrap_or_default()
+                },
+            )?;
+        }
+        state::bind(&tx, &recorded)?;
+        tx.commit()?;
         Ok(Some(recorded))
     }
 
@@ -2999,7 +3089,6 @@ mod tests {
                     lines: Vec::new(),
                     edit_line: None,
                     held: None,
-                    own: None,
                     writes: state::Writes::default(),
                     bases: Default::default(),
                 };

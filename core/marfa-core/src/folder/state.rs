@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::fields::OwnBase;
 use crate::error::CoreError;
 use crate::model::{ItemState, QueuedWrite, Verdict, WriteKind};
 use crate::store::now_iso;
@@ -27,7 +26,6 @@ pub struct Bound {
     pub lines: Vec<Line>,
     pub edit_line: Option<i64>,
     pub held: Option<String>,
-    pub own: Option<OwnBase>,
     pub writes: Writes,
     pub bases: super::bases::Bases,
 }
@@ -274,8 +272,8 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let before = bound_at(conn, &bound.path)?;
     crate::store::pin(conn, &bound.item_id)?;
     conn.execute_cached(
-        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, seen_at, embeds, bases)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, blob, seen_at, embeds, bases)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT (path) DO UPDATE SET
            item_id = excluded.item_id,
            identity = excluded.identity,
@@ -285,7 +283,6 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
            edge_lines = excluded.edge_lines,
            edit_line = excluded.edit_line,
            held = excluded.held,
-           own = excluded.own,
            writes = excluded.writes,
            presentation = excluded.presentation,
            blob = excluded.blob,
@@ -302,10 +299,6 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             serde_json::to_string(&bound.lines).unwrap_or_else(|_| "[]".into()),
             bound.edit_line,
             bound.held,
-            bound
-                .own
-                .as_ref()
-                .and_then(|own| serde_json::to_string(own).ok()),
             serde_json::to_string(&bound.writes).unwrap_or_else(|_| "{}".into()),
             bound.presentation.as_ref().map(serde_json::to_string).transpose().map_err(|error| CoreError::Store(error.to_string()))?,
             bound.blob,
@@ -314,6 +307,7 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             bases_column(&bound.bases)
         ],
     )?;
+    super::shown::floor(conn, bound)?;
     if before
         .as_ref()
         .is_none_or(|before| before.item_id != bound.item_id)
@@ -713,7 +707,7 @@ pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), C
 }
 
 /// In the order `read_bound` reads and `bindings` digests; `seen_at` is left out because every scan rewrites it.
-const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, embeds, bases";
+const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, blob, embeds, bases";
 
 pub fn bound_at(conn: &Connection, path: &str) -> Result<Option<Bound>, CoreError> {
     Ok(conn
@@ -760,6 +754,22 @@ pub fn bound_paths(conn: &Connection) -> Result<Vec<(String, String)>, CoreError
 
 pub fn every_bound(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "", [])
+}
+
+// Every binding whose record can be read, and the item of each one that cannot.
+pub(crate) fn every_bound_readable(
+    conn: &Connection,
+) -> Result<(Vec<Bound>, Vec<String>), CoreError> {
+    let mut statement = conn.prepare(&format!("SELECT {BOUND_COLUMNS} FROM folder_files"))?;
+    let mut rows = statement.query([])?;
+    let (mut readable, mut unreadable) = (Vec::new(), Vec::new());
+    while let Some(row) = rows.next()? {
+        match read_bound(row) {
+            Ok(bound) => readable.push(bound),
+            Err(_) => unreadable.push(row.get(1)?),
+        }
+    }
+    Ok((readable, unreadable))
 }
 
 pub fn bound_landing(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
@@ -917,26 +927,22 @@ fn read_bound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bound> {
         content_hash: row.get(3)?,
         written_hash: row.get(4)?,
         presentation: row
-            .get::<_, Option<String>>(11)?
+            .get::<_, Option<String>>(10)?
             .and_then(|value| serde_json::from_str(&value).ok()),
-        blob: row.get(12)?,
+        blob: row.get(11)?,
         // Unreadable, it names no links, so no edge is removed for it.
         links: serde_json::from_str(&links).unwrap_or_default(),
         embeds: row
-            .get::<_, Option<String>>(13)?
+            .get::<_, Option<String>>(12)?
             .and_then(|embeds| serde_json::from_str(&embeds).ok())
             .unwrap_or_default(),
         lines: recorded(row, 6, &path)?,
         edit_line: row.get(7)?,
         held: row.get(8)?,
-        // Unreadable, it remembers nothing written, and no own line is sent.
-        own: row
-            .get::<_, Option<String>>(9)?
-            .and_then(|own| serde_json::from_str(&own).ok()),
-        writes: recorded(row, 10, &path)?,
+        writes: recorded(row, 9, &path)?,
         // Unreadable, the binding is seeded again from the copy.
         bases: row
-            .get::<_, Option<String>>(14)?
+            .get::<_, Option<String>>(13)?
             .and_then(|bases| serde_json::from_str(&bases).ok())
             .unwrap_or_default(),
         path,
@@ -1263,7 +1269,7 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
         Ok(())
     };
     take(
-        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, held, own, writes, bases FROM folder_files ORDER BY path",
+        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, held, writes, bases FROM folder_files ORDER BY path",
         &[],
     )?;
     take(
@@ -1785,8 +1791,8 @@ mod tests {
         let row = |conn: &rusqlite::Connection| {
             conn.execute("DELETE FROM folder_files", []).unwrap();
             conn.execute(
-                "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, embeds, seen_at)
-                 VALUES ('a.md', 'item', 'id', 'hash', NULL, '[]', '[]', 1, NULL, NULL, '{}', NULL, NULL, NULL, 'then')",
+                "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, blob, embeds, seen_at)
+                 VALUES ('a.md', 'item', 'id', 'hash', NULL, '[]', '[]', 1, NULL, '{}', NULL, NULL, NULL, 'then')",
                 [],
             )
             .unwrap();
@@ -1815,7 +1821,7 @@ mod tests {
             .unwrap();
         let (_, held) = digest_of_only_row(&conn);
         row(&conn);
-        conn.execute("UPDATE folder_files SET own = 'x'", [])
+        conn.execute("UPDATE folder_files SET blob = 'x'", [])
             .unwrap();
         assert_ne!(digest_of_only_row(&conn).1, held);
 

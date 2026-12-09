@@ -221,11 +221,10 @@ fn own_changes(
     lines: &fields::Lines,
     standing: &Standing,
     held: &Item,
-    bound: Option<&state::Bound>,
+    was: Option<&fields::OwnBase>,
     file_line: Option<i64>,
 ) -> OwnRead {
     let now = fields::Own::of(held);
-    let was = bound.and_then(|bound| bound.own.as_ref());
     let written = was.filter(|was| Some(was.line) == file_line);
     let unknown = match standing {
         Standing::Current(_) => written.is_none() && file_line != Some(held.version),
@@ -326,13 +325,15 @@ fn own_changes(
                 line: written.line,
                 agreed,
                 moved,
+                dropped: written.dropped.clone(),
             }),
             None => was.cloned(),
         },
         flag: (!unsent.is_empty()).then(|| {
             format!(
-                "{} not sent: changed elsewhere at this file's version, so it cannot be told from an old buffer's; reload it",
-                unsent.join(", ")
+                "{} not sent: changed elsewhere at this file's version, so Marfa can't tell this change from one made in an older copy of the file. {}",
+                unsent.join(", "),
+                super::lines::again(written.map(|written| written.line))
             )
         }),
     }
@@ -570,7 +571,7 @@ impl Folder {
                 ..Kept::default()
             },
         )?;
-        work.push(self.edge_work(file, &item_id, None));
+        work.push(self.edge_work(file, &item_id, None)?);
         Ok(true)
     }
 
@@ -816,7 +817,8 @@ impl Folder {
             return Ok(false);
         }
         let whole = matches!(standing, Standing::Current(_));
-        let own = own_changes(&read.lines, &standing, &held, bound, file.line);
+        let tags = super::shown::shown(&*self.core.conn()?, item_id)?.and_then(|shown| shown.tags);
+        let own = own_changes(&read.lines, &standing, &held, tags.as_ref(), file.line);
         if let Some(reason) = &own.flag {
             flagged.push(Flagged {
                 path: file.key.clone(),
@@ -997,7 +999,7 @@ impl Folder {
                     let mut resolver =
                         Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
                     if let Err(error) = self.queue_edges(
-                        &self.edge_work(file, item_id, bound),
+                        &self.edge_work(file, item_id, bound)?,
                         edge_types,
                         catalog,
                         &mut resolver,
@@ -1140,7 +1142,7 @@ impl Folder {
             lines,
             Kept {
                 edit_line: bound.and_then(|bound| bound.edit_line),
-                own: own.base,
+                tags: own.base.filter(|base| Some(base) != tags.as_ref()),
                 held: None,
                 writes,
                 named,
@@ -1152,7 +1154,7 @@ impl Folder {
                 }),
             },
         )?;
-        work.push(self.edge_work(file, item_id, bound));
+        work.push(self.edge_work(file, item_id, bound)?);
         Ok(!in_step)
     }
 
@@ -1193,14 +1195,7 @@ impl Folder {
             drop(conn);
             let kept = Kept {
                 edit_line: bound.edit_line,
-                own: file
-                    .line
-                    .map(|line| fields::OwnBase {
-                        line,
-                        agreed: fields::Own::of(held),
-                        moved: Default::default(),
-                    })
-                    .or_else(|| bound.own.clone()),
+                tags: None,
                 held: None,
                 writes: bound.writes.clone(),
                 named: named.cloned(),
@@ -1233,7 +1228,7 @@ impl Folder {
             bound.lines.clone(),
             Kept {
                 edit_line: bound.edit_line,
-                own: bound.own.clone(),
+                tags: None,
                 held: Some(reason),
                 writes,
                 named: named.cloned(),
@@ -1570,8 +1565,14 @@ impl Folder {
         kept: Kept,
     ) -> Result<()> {
         let conn = self.core.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        if let Some(tags) = kept.tags {
+            let mut shown = super::shown::shown(&tx, item_id)?.unwrap_or_default();
+            shown.tags = Some(tags);
+            super::shown::keep(&tx, item_id, &shown)?;
+        }
         state::bind(
-            &conn,
+            &tx,
             &state::Bound {
                 path: file.key.clone(),
                 item_id: item_id.to_string(),
@@ -1591,11 +1592,12 @@ impl Folder {
                 lines,
                 edit_line: kept.edit_line,
                 held: kept.held,
-                own: kept.own,
                 writes: kept.writes,
                 bases: kept.bases.unwrap_or_else(super::bases::Bases::fresh),
             },
-        )
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 }
 

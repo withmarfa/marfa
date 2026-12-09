@@ -602,11 +602,10 @@ describe("a file whose base is unproven", () => {
   );
 
   it("adds the tags a judged file holds that the item lacks, and removes none and moves no state", async () => {
-    await restored(
-      "unproven-adds-only",
-      `---\nmarfa_id: ${ID}\nmarfa_version: 3\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`,
-      { door: (door) => door.rows.set(ID, note(3, "three\n", ["elsewhere"])) },
-    );
+    const judged = `---\nmarfa_id: ${ID}\nmarfa_version: 3\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`;
+    await restored("unproven-adds-only", judged, {
+      door: (door) => door.rows.set(ID, note(3, "three\n", ["elsewhere"])),
+    });
     expect((await harness!.folder.push()).ok).toBe(true);
     const tagWrites = () =>
       harness!.server.requests
@@ -622,9 +621,25 @@ describe("a file whose base is unproven", () => {
       ),
       "the file's state line moved the item's state",
     ).toBe(false);
-    // The witness: once the file is judged, a tag the person takes out of it is removed.
+    // The judged file never showed the tag added elsewhere, so saving it again removes nothing while the item is at the version it carried.
     const path = join(harness!.dir, "Note.md");
-    writeFileSync(path, readFileSync(path, "utf8").replace("  - mine\n", ""));
+    expect(readFileSync(path, "utf8")).toContain("  - elsewhere\n");
+    writeFileSync(path, judged.replace("three\n", "three, mine\n"));
+    const again = await harness!.folder.push();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(tagWrites().filter((write) => write.startsWith("DELETE"))).toEqual(
+      [],
+    );
+    expect(
+      again.ok &&
+        again.value.scan.flagged
+          .filter((file) => file.flag === "behind")
+          .map((file) => file.reason),
+    ).toContainEqual(expect.stringMatching(/^tag elsewhere not sent/));
+    // The witness: once the folder writes the file at a later version, a tag the person takes out of it is removed.
+    const later = readFileSync(path, "utf8");
+    expect(later).toMatch(/^marfa_version: 4$/m);
+    writeFileSync(path, later.replace("  - mine\n", ""));
     expect((await harness!.folder.push()).ok).toBe(true);
     expect(tagWrites().filter((write) => write.startsWith("DELETE"))).toEqual([
       "DELETE mine {}",

@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 21] = [
+const SHAPES: [&str; 22] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -877,6 +877,7 @@ const SHAPES: [&str; 21] = [
     "dff6caef5e8de14d",
     "3248f0a2baa811c8",
     "054f6bd88c6f52fd",
+    "56de57c1153f3699",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -1785,4 +1786,234 @@ fn a_waiting_write_shows_its_time_only_for_the_kinds_and_verdicts_that_count() {
             assert_eq!(shown(&conn), held, "{kind} gone leaves the server's time");
         }
     }
+}
+
+#[test]
+fn a_folder_store_upgraded_from_schema_21_keeps_each_bindings_tag_record_as_its_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&path).unwrap());
+    as_schema_21(&path);
+    let own = |line: i64| {
+        format!(
+            r#"{{"line":{line},"agreed":{{"type":"core.note","tier":null,"tags":["a"],"state":"active","occurred_at":""}},"moved":{{"tags_added":["b"],"tags_removed":[],"states":[]}}}}"#
+        )
+    };
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(version(&conn).unwrap(), 21);
+        let mut bind = conn
+            .prepare(
+                "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, held, own, seen_at)
+                 VALUES (?1, ?2, 'hash', '[]', '[]', NULL, ?3, 'then')",
+            )
+            .unwrap();
+        for (at, item, own) in [
+            ("a.md", "a", Some(own(3))),
+            ("b.md", "b", None),
+            ("c.md", "c", Some("unreadable".to_string())),
+            ("d-high.md", "d", Some(own(5))),
+            ("d-low.md", "d", Some(own(2))),
+        ] {
+            bind.execute(rusqlite::params![at, item, own]).unwrap();
+        }
+    }
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    let tags = |item: &str| {
+        crate::folder::shown::shown(&conn, item)
+            .unwrap()
+            .and_then(|shown| shown.tags)
+    };
+    let kept = tags("a").expect("the binding's tag record is the item's");
+    assert_eq!(
+        (kept.line, kept.agreed.tags.clone()),
+        (3, vec!["a".to_string()])
+    );
+    assert_eq!(kept.moved.tags_added, ["b".to_string()].into());
+    assert_eq!(
+        tags("b"),
+        None,
+        "a binding with no record gives its item none"
+    );
+    assert_eq!(tags("c"), None, "an unreadable record proves nothing");
+    assert_eq!(
+        tags("d").map(|kept| kept.line),
+        Some(5),
+        "the highest line wins"
+    );
+    let bindings: i64 = conn
+        .query_row("SELECT COUNT(*) FROM folder_files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(bindings, 5, "the upgrade lost a binding");
+}
+
+#[test]
+fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_carried() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    {
+        let conn = open(&path).unwrap();
+        crate::store::put_server_item(
+            &conn,
+            &crate::store::testing::note("e", "e", "e\n", "2026-01-01T00:00:00Z"),
+            None,
+            &marfa_rules::catalog::Catalog::empty(),
+        )
+        .unwrap();
+        conn.execute("UPDATE items SET version = 7 WHERE id = 'e'", [])
+            .unwrap();
+        for (id, state) in [("g", "trashed"), ("h", "active")] {
+            crate::store::put_server_item(
+                &conn,
+                &crate::store::testing::note(id, id, "g\n", "2026-01-01T00:00:00Z"),
+                None,
+                &marfa_rules::catalog::Catalog::empty(),
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE items SET version = 9, state = ?2 WHERE id = ?1",
+                [id, state],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO tags (item_id, tag, position) VALUES ('g', 'k1', 0)",
+            [],
+        )
+        .unwrap();
+        crate::store::upsert_edge(
+            &conn,
+            &crate::store::testing::wire_edge("g-shelf", "g", "shelf", "about"),
+        )
+        .unwrap();
+    }
+    as_schema_21(&path);
+    let own = r#"{"line":3,"agreed":{"type":"core.note","tier":null,"tags":["a"],"state":"active","occurred_at":""},"moved":{"tags_added":[],"tags_removed":[],"states":[]}}"#;
+    let shelf = r#"[{"edge_type":"about","end":"from","other":"shelf"}]"#;
+    {
+        let conn = Connection::open(&path).unwrap();
+        let mut bind = conn
+            .prepare(
+                "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, edit_line, own, seen_at, bases)
+                 VALUES (?1, ?2, 'hash', '[]', ?3, ?4, ?5, 'then', ?6)",
+            )
+            .unwrap();
+        for (at, item, lines, edit_line, own, bases) in [
+            ("a.md", "a", shelf, None, Some(own), None),
+            ("b.md", "b", "[]", Some(4), None, None),
+            ("d-high.md", "d", shelf, Some(5), None, None),
+            ("d-low.md", "d", "[]", Some(2), None, None),
+            ("e.md", "e", "unreadable", Some(1), None, None),
+            ("f.png", "f", "[]", Some(6), None, None),
+            (
+                "copy.md",
+                "copy",
+                "[]",
+                Some(1),
+                None,
+                Some(r#"{"seeded":true,"copy_of":"a"}"#),
+            ),
+        ] {
+            bind.execute(rusqlite::params![at, item, lines, edit_line, own, bases])
+                .unwrap();
+        }
+    }
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    let edges = |item: &str| {
+        crate::folder::shown::shown(&conn, item)
+            .unwrap()
+            .and_then(|shown| shown.edges)
+    };
+    let proven = |item: &str| {
+        let edges = edges(item).unwrap_or_else(|| panic!("{item} has no edge record"));
+        assert_eq!(
+            edges.at(Some(edges.line)),
+            Some(&crate::folder::shown::MovedLines::default()),
+            "{item} proves no line, or something moved under it"
+        );
+        assert!(edges.dropped.is_empty(), "{item} dropped a line");
+        (edges.line, edges.passed, edges.lines.len())
+    };
+    let floor = |item: &str| {
+        let edges = edges(item).unwrap_or_else(|| panic!("{item} has no edge record"));
+        assert_eq!(edges.at(Some(edges.line)), None, "{item} proves its line");
+        (edges.line, edges.passed, edges.lines.len())
+    };
+    assert_eq!(proven("a"), (3, 3, 1), "the tag record's line");
+    assert_eq!(proven("b"), (4, 4, 0), "a binding with no tag record");
+    assert_eq!(
+        floor("d"),
+        (5, 5, 1),
+        "two bindings may show different lines: the higher, proving nothing"
+    );
+    assert_eq!(
+        floor("e"),
+        (7, 7, 0),
+        "an unreadable binding: the held version"
+    );
+    assert_eq!(
+        edges("f"),
+        None,
+        "a file with no front matter shows no edge line"
+    );
+    assert_eq!(
+        edges("copy"),
+        None,
+        "no buffer names a copy before it is made"
+    );
+    let copy = crate::folder::shown::shown(&conn, "copy").unwrap().unwrap();
+    let kept = copy.original.expect("the copy keeps its original's record");
+    assert_eq!(
+        kept.at(Some(3)),
+        None,
+        "a copy made before the record proves none of its original's lines"
+    );
+    assert!(
+        crate::folder::shown::shown(&conn, "a")
+            .unwrap()
+            .and_then(|shown| shown.tags)
+            .is_some(),
+        "the tag record is kept"
+    );
+    let bindings: i64 = conn
+        .query_row("SELECT COUNT(*) FROM folder_files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(bindings, 7, "the upgrade lost a binding");
+    assert_eq!(
+        floor("g"),
+        (9, 9, 1),
+        "an item in the bin with no binding: its edges as held, proving nothing"
+    );
+    let binned = crate::folder::shown::shown(&conn, "g")
+        .unwrap()
+        .and_then(|shown| shown.tags)
+        .expect("an item in the bin keeps its tags as held");
+    assert_eq!(binned.agreed.tags, vec!["k1".to_string()]);
+    assert!(
+        binned.moved.tags_added.contains("k1"),
+        "a buffer of its file proves no tag removal at its line"
+    );
+    assert_eq!(
+        floor("h"),
+        (9, 9, 0),
+        "an item with no binding and no edge still proves nothing at its line"
+    );
+    let fresh = open(&dir.path().join("fresh.sqlite")).unwrap();
+    crate::store::put_server_item(
+        &fresh,
+        &crate::store::testing::note("n", "n", "n\n", "2026-01-01T00:00:00Z"),
+        None,
+        &marfa_rules::catalog::Catalog::empty(),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::folder::shown::shown(&fresh, "n").unwrap(),
+        None,
+        "a store made at this schema keeps no record of an item no pull wrote"
+    );
 }

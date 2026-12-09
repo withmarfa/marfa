@@ -20,6 +20,28 @@ import {
 
 const harnesses: FolderHarness[] = [];
 
+const OTHER = "01a00000-0000-7000-8000-0000000c0002";
+
+/** The original holds an `about` edge to another note, which its conflicted copy is given (`versions/copy-edges-own`). */
+const edged: Pick<RestoredOptions, "edges" | "others"> = {
+  others: [{ id: OTHER, properties: { title: "Other", body: "" } }],
+  edges: [
+    {
+      id: "01a00000-0000-7000-8000-0000000c0e02",
+      from_id: ID,
+      to_id: OTHER,
+      edge_type: "about",
+    },
+  ],
+};
+
+/** The `about` edges `from` holds on the server. */
+function aboutEdges(made: Pending, from: string): string[] {
+  return [...made.edges.edges.values()]
+    .filter((edge) => edge.from_id === from && edge.edge_type === "about")
+    .map((edge) => edge.to_id);
+}
+
 afterEach(async () => {
   for (const harness of harnesses.splice(0)) await harness.stop();
 });
@@ -37,7 +59,10 @@ async function pushed(harness: FolderHarness): Promise<void> {
 /** A directory whose file is bound to a conflicted copy the server answers 503 until `stopFailing` or refuses after `refuseCopies`, and a second directory of the folder on this Mac. */
 async function pendingCopy(
   label: string,
-  options: Pick<RestoredOptions, "at" | "settings" | "placed"> = {},
+  options: Pick<
+    RestoredOptions,
+    "at" | "settings" | "edges" | "others" | "placed"
+  > = {},
 ) {
   let answering: "busy" | "refused" | "open" = "busy";
   let updates: "busy" | "open" = "open";
@@ -196,6 +221,31 @@ describe("a file bound to a conflicted copy, moved into another directory of the
       expect(after.originalEdits, "the original was edited").toEqual([]);
       expect(after.removals).toEqual([]);
       expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+    },
+  );
+
+  it.each([unanswered, written])(
+    "keeps the edges its copy took from the original when moved %s, on a later save of a buffer that never reloads",
+    async (when, before) => {
+      const made = await pendingCopy(labelled("copy-moved-lines", when), edged);
+      const { first, second } = made;
+      await before(made);
+      renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
+      await pushed(second);
+      await pushed(first);
+      made.stopFailing();
+      for (const directory of [second, first, second, first]) {
+        await pushed(directory);
+      }
+      expect(settled(made).copies).toEqual([made.copy]);
+      // The witness: the pull wrote the line of the edge the copy took, which the old buffer lacks.
+      expect(readFileSync(join(second.dir, "Note.md"), "utf8")).toMatch(
+        /^about: .*Other/m,
+      );
+      await savedFromOldBuffer(made, second);
+      expect(made.rows.get(made.copy)?.properties.body).toBe("mine, more\n");
+      expect(settled(made).removals).toEqual([]);
+      expect(aboutEdges(made, made.copy)).toEqual([OTHER]);
     },
   );
 
@@ -816,6 +866,164 @@ describe("a file waiting on its conflicted copy, moved into another directory of
 });
 
 describe("a later save from a file bound to a conflicted copy", () => {
+  it("removes an edge the copy took from its original when a save of the file the pull wrote takes its line out", async () => {
+    const made = await pendingCopy("copy-lines-removed", edged);
+    made.stopFailing();
+    for (const directory of [made.first, made.first]) await pushed(directory);
+    const written = readFileSync(join(made.first.dir, "Note.md"), "utf8");
+    expect(written).toMatch(/^about: .*Other/m);
+    expect(aboutEdges(made, made.copy)).toEqual([OTHER]);
+    saveAtomically(
+      made.first,
+      "Note.md",
+      written.replace(/^about: .*\n/m, "").replace("mine\n", "mine, more\n"),
+    );
+    await pushed(made.first);
+    expect(made.rows.get(made.copy)?.properties.body).toBe("mine, more\n");
+    expect(aboutEdges(made, made.copy)).toEqual([]);
+    expect(aboutEdges(made, ID), "the original's edge was removed").toEqual([
+      OTHER,
+    ]);
+  });
+
+  it.each(moments)(
+    "keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s",
+    async (when, before) => {
+      const made = await pendingCopy(labelled("copy-lines-kept", when), edged);
+      await before(made);
+      made.stopFailing();
+      for (const directory of [made.first, made.first]) await pushed(directory);
+      // The witness: the pull wrote the line of the edge the copy took, which a save of this file would take out.
+      expect(readFileSync(join(made.first.dir, "Note.md"), "utf8")).toMatch(
+        /^about: .*Other/m,
+      );
+      expect(aboutEdges(made, made.copy)).toEqual([OTHER]);
+      await savedFromOldBuffer(made, made.first);
+      expect(made.rows.get(made.copy)?.properties.body).toBe("mine, more\n");
+      const after = settled(made);
+      expect(after.copies).toEqual([made.copy]);
+      expect(after.removals).toEqual([]);
+      expect(aboutEdges(made, made.copy)).toEqual([OTHER]);
+    },
+  );
+
+  it("keeps an edge another client gave the copy after the pull wrote its id, on a save of a buffer read before the copy was asked for", async () => {
+    const LATER = "01a00000-0000-7000-8000-0000000c0003";
+    const made = await pendingCopy("copy-lines-later", {
+      ...edged,
+      others: [
+        ...edged.others!,
+        { id: LATER, properties: { title: "Later", body: "" } },
+      ],
+    });
+    made.stopFailing();
+    for (const directory of [made.first, made.first]) await pushed(directory);
+    expect(filesIn(made.first)["Note.md"]?.id).toBe(made.copy);
+    made.edges.create({
+      id: "01a00000-0000-7000-8000-0000000c0e05",
+      from_id: made.copy,
+      to_id: LATER,
+      edge_type: "about",
+    });
+    await pushed(made.first);
+    // The witness: the pull wrote the later edge's line, which the old buffer lacks.
+    expect(readFileSync(join(made.first.dir, "Note.md"), "utf8")).toMatch(
+      /Later/,
+    );
+    await savedFromOldBuffer(made, made.first);
+    expect(made.rows.get(made.copy)?.properties.body).toBe("mine, more\n");
+    expect(settled(made).removals).toEqual([]);
+    expect(aboutEdges(made, made.copy).sort()).toEqual([OTHER, LATER].sort());
+  });
+
+  it("keeps an edge a save naming the original made on the copy, on a later save of an earlier buffer naming the original", async () => {
+    const LATER = "01a00000-0000-7000-8000-0000000c0003";
+    const made = await pendingCopy("copy-lines-saved", {
+      ...edged,
+      others: [
+        ...edged.others!,
+        { id: LATER, properties: { title: "Later", body: "" } },
+      ],
+    });
+    made.stopFailing();
+    for (const directory of [made.first, made.first]) await pushed(directory);
+    expect(filesIn(made.first)["Note.md"]?.id).toBe(made.copy);
+    for (const directory of [made.first, made.first, made.first])
+      await pushed(directory);
+    // A buffer naming the original adds a line.
+    saveAtomically(
+      made.first,
+      "Note.md",
+      lined(2, "mine, added\n").replace(
+        "title: Note\n",
+        `title: Note\nabout: ["[[${LATER}]]"]\n`,
+      ),
+    );
+    await pushed(made.first);
+    // The witness: the save made the edge.
+    expect(aboutEdges(made, made.copy)).toContain(LATER);
+    // An earlier buffer naming the original, read before that save, lacks the line.
+    saveAtomically(made.first, "Note.md", lined(2, "mine, earlier\n"));
+    await pushed(made.first);
+    expect(
+      settled(made).removals.filter((sent) => sent.includes("/edges/")),
+    ).toEqual([]);
+    expect(aboutEdges(made, made.copy)).toContain(LATER);
+  });
+
+  it("gives a conflicted copy no edge another client removed from it, on a later save of a buffer naming the original that still shows its line", async () => {
+    const LATER = "01a00000-0000-7000-8000-0000000c0003";
+    const made = await pendingCopy("copy-lines-removed", {
+      others: [{ id: LATER, properties: { title: "Later", body: "" } }],
+    });
+    made.stopFailing();
+    for (const directory of [made.first, made.first]) await pushed(directory);
+    expect(filesIn(made.first)["Note.md"]?.id).toBe(made.copy);
+    const linked = (body: string) =>
+      lined(2, body).replace(
+        "title: Note\n",
+        `title: Note\nabout: ["[[${LATER}]]"]\n`,
+      );
+    // A buffer naming the original adds the line; the witness that such a save makes the edge.
+    saveAtomically(made.first, "Note.md", linked("mine, linked\n"));
+    await pushed(made.first);
+    expect(aboutEdges(made, made.copy)).toEqual([LATER]);
+    for (const directory of [made.first, made.first]) await pushed(directory);
+    expect(readFileSync(join(made.first.dir, "Note.md"), "utf8")).toContain(
+      made.copy,
+    );
+    const given = [...made.edges.edges.values()].find(
+      (edge) => edge.from_id === made.copy && edge.to_id === LATER,
+    );
+    made.edges.remove(given!.id);
+    await pushed(made.first);
+    const pulled = readFileSync(join(made.first.dir, "Note.md"), "utf8");
+    expect(
+      pulled,
+      "the pull took the line out of the copy's file",
+    ).not.toContain(LATER);
+    const mark = made.first.server.requests.length;
+    saveAtomically(made.first, "Note.md", linked("mine, linked, more\n"));
+    const result = await made.first.folder.push();
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(made.rows.get(made.copy)?.properties.body).toBe(
+      "mine, linked, more\n",
+    );
+    expect(
+      made.first.server.requests
+        .slice(mark)
+        .filter(
+          (request) =>
+            request.method === "POST" &&
+            request.pathname.startsWith("/edges") &&
+            request.body.includes(LATER),
+        ),
+      "the old buffer made again an edge another client removed from the copy",
+    ).toEqual([]);
+    expect(aboutEdges(made, made.copy)).toEqual([]);
+    expect(JSON.stringify(result)).toMatch(/about \[\[Later\]\] not made/);
+  });
+
   it("removes the copy's link to its original when a save of the file the pull wrote takes its line out", async () => {
     const made = await pendingCopy("copy-link-removed");
     made.stopFailing();

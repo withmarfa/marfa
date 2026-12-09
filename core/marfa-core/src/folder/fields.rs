@@ -63,6 +63,9 @@ pub struct OwnBase {
     pub agreed: Own,
     #[serde(default)]
     pub moved: Moved,
+    // folder-files/unproven-adds-taken-out: tags a pull took out of the file and no later pull wrote back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub dropped: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -74,6 +77,11 @@ pub struct Moved {
 
 impl OwnBase {
     pub fn written(was: Option<&OwnBase>, line: i64, own: Own) -> OwnBase {
+        let mut dropped = was.map(|was| was.dropped.clone()).unwrap_or_default();
+        if let Some(was) = was {
+            dropped.extend(was.agreed.tags.iter().cloned());
+        }
+        dropped.retain(|tag| !own.tags.contains(tag));
         let mut moved = Moved::default();
         if let Some(was) = was.filter(|was| was.line == line) {
             moved = was.moved.clone();
@@ -99,6 +107,7 @@ impl OwnBase {
             line,
             agreed: own,
             moved,
+            dropped,
         }
     }
 }

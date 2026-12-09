@@ -64,8 +64,26 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before folders kept a record of each item's edge and tag lines left it, at schema 21, where each binding held its item's tag record and nothing recorded edge lines. */
+export function asStoreBeforeItemRecord(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "ALTER TABLE folder_files ADD COLUMN own TEXT",
+        "UPDATE folder_files SET own = (SELECT json_extract(record, '$.tags') FROM folder_shown WHERE folder_shown.item_id = folder_files.item_id)",
+        "DROP TABLE folder_shown",
+        "PRAGMA user_version = 21",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before its items held `last_activity_at` left it, at schema 20. */
 export function asStoreBeforeLastActivity(store: string): void {
+  asStoreBeforeItemRecord(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(

@@ -1408,6 +1408,8 @@ export interface PushReport {
   } | null;
   drain: DrainReport & {
     gave_way: number;
+    /** Files judging bound that keep a line their item's record shows a pull took out; absent when none. */
+    flagged?: FlaggedFile[];
   };
   catch_up: {
     caught_up?: CatchUpReport | null;

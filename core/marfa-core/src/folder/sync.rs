@@ -405,6 +405,7 @@ mod tests {
             },
             gave_way: 0,
             withdrawn: withdrawn.iter().map(|id| id.to_string()).collect(),
+            flagged: Vec::new(),
         };
         let mut first = drained(vec![told("kept"), told("withdrawn"), told("cleared")], &[]);
         first.absorb(drained(vec![told("later")], &["withdrawn"]));
