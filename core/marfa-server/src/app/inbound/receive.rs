@@ -209,7 +209,12 @@ fn section_of(tx: &Transaction<'_>, source: &str) -> Result<Option<(String, Valu
 
 pub(super) enum Check {
     Open,
-    Unreadable { plugin: String, setting: String },
+    Unreadable {
+        plugin: String,
+        setting: String,
+        inbound: Inbound,
+        enabled: BTreeSet<String>,
+    },
     Signed(Gate),
 }
 
@@ -232,7 +237,9 @@ fn check_of(
         SigningSecret::Unset => Check::Open,
         SigningSecret::Unreadable => Check::Unreadable {
             plugin,
-            setting: inbound.signature.secret,
+            setting: inbound.signature.secret.clone(),
+            inbound,
+            enabled: enabled()?,
         },
         SigningSecret::Opened(secret) => Check::Signed(Gate {
             inbound,
@@ -299,9 +306,9 @@ pub async fn admit(app: &Arc<App>, token: &str, arrival: Arrival) -> Result<Plac
                 .declared
                 .is_some_and(|declared| declared > live.get(INBOUND_MAX_BYTES));
             let tally = store::tally(tx, &target.source)?;
-            // A signature check decides store or decline after the body is read, so capacity waits.
-            let checked = matches!(check(tx, &target.source, &sealer)?, Check::Signed(_));
-            if declared_over || !checked {
+            // Store or decline is decided after the body is read, so capacity waits.
+            let may_decline = !matches!(check(tx, &target.source, &sealer)?, Check::Open);
+            if declared_over || !may_decline {
                 backlog_room(&tally, &live)?;
                 if !declared_over {
                     let size = arrival
@@ -433,7 +440,15 @@ pub async fn receive(
             let target = bound.target;
             let (gate, held) = match check(tx, &target.source, &sealer)? {
                 Check::Open => (None, false),
-                Check::Unreadable { plugin, setting } => {
+                Check::Unreadable {
+                    plugin,
+                    setting,
+                    inbound,
+                    enabled,
+                } => {
+                    if signature::declines(&inbound, &sent_headers, &enabled) {
+                        return Ok(Receipt::Declined);
+                    }
                     report_unreadable_secret(&plugin, &setting);
                     (None, true)
                 }
@@ -545,18 +560,25 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_signing_secret_checks_nothing_and_names_the_setting_to_report() {
+    fn an_unreadable_signing_secret_names_the_setting_and_reads_the_kinds_that_are_on() {
         let unread = || -> Result<BTreeSet<String>> {
             Err(Refusal::unread(
-                "the mapping is read only for a secret that opened",
+                "the mapping is not read for an unset secret",
             ))
         };
-        match check_of("demo".into(), declared(), SigningSecret::Unreadable, unread).unwrap() {
-            Check::Unreadable { plugin, setting } => {
+        let on = || Ok(BTreeSet::from(["issue".to_string()]));
+        match check_of("demo".into(), declared(), SigningSecret::Unreadable, on).unwrap() {
+            Check::Unreadable {
+                plugin,
+                setting,
+                enabled,
+                ..
+            } => {
                 assert_eq!(
                     (plugin.as_str(), setting.as_str()),
                     ("demo", "signing_secret")
                 );
+                assert!(enabled.contains("issue"));
             }
             _ => panic!("an unreadable secret is reported"),
         }
@@ -564,7 +586,6 @@ mod tests {
             check_of("demo".into(), declared(), SigningSecret::Unset, unread).unwrap(),
             Check::Open
         ));
-        let on = || Ok(BTreeSet::from(["issue".to_string()]));
         match check_of(
             "demo".into(),
             declared(),
