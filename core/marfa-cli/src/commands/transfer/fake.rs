@@ -39,6 +39,8 @@ pub struct Script {
     pub refuse_cancel: bool,
     /// Each confirm is refused `400`.
     pub refuse_confirm: bool,
+    /// Answers the transfer without its preview and report, as to a holder that may no longer read them.
+    pub withheld: bool,
 }
 
 impl Default for Script {
@@ -59,6 +61,7 @@ impl Default for Script {
             stop_at_read: None,
             refuse_cancel: false,
             refuse_confirm: false,
+            withheld: false,
         }
     }
 }
@@ -264,6 +267,13 @@ impl State {
                 }
                 None => transfer["report"] = self.script.report.clone(),
             }
+        }
+        if self.script.withheld
+            && let Some(fields) = transfer.as_object_mut()
+        {
+            fields.remove("preview");
+            fields.remove("report");
+            fields.insert("withheld".into(), json!(true));
         }
         transfer
     }

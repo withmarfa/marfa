@@ -1167,6 +1167,40 @@ mod driving {
     }
 
     #[test]
+    fn a_withheld_preview_cancels_the_import_and_confirms_nothing() {
+        let dir = folder();
+        let shown = Fake::start(Script {
+            preview: two_new(),
+            ..Script::default()
+        });
+        import(&shown, &csv(&dir), &["--yes"]).unwrap();
+        assert_eq!(shown.said("POST", "/confirm"), 1);
+
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            withheld: true,
+            ..Script::default()
+        });
+        let refused = import(&fake, &csv(&dir), &["--yes"]).unwrap_err();
+        assert!(refused.to_string().contains("withheld"), "{refused}");
+        assert_eq!(fake.said("POST", "/confirm"), 0);
+        assert_eq!(fake.said("POST", "/cancel"), 1);
+    }
+
+    #[test]
+    fn a_withheld_export_report_fetches_no_file() {
+        let fake = Fake::start(Script {
+            report: fake::export_report(json!({ "records": 1 })),
+            file: b"name\nAlba\n".to_vec(),
+            withheld: true,
+            ..Script::default()
+        });
+        let refused = run(&fake, &["items", "export", "--type", "user.book"]).unwrap_err();
+        assert!(refused.to_string().contains("withheld"), "{refused}");
+        assert_eq!(fake.said("GET", "/file"), 0);
+    }
+
+    #[test]
     fn a_confirm_that_fails_cancels_the_transfer() {
         let dir = folder();
         let fake = Fake::start(Script {

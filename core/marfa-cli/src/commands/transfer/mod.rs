@@ -470,6 +470,17 @@ fn typed<T: serde::de::DeserializeOwned + Default>(value: Option<&Value>) -> T {
 }
 
 /// Why a transfer ended without what the command waited for, with the server's code and message.
+/// The server leaves out a transfer's preview and report once its holder may no longer read where it writes or what it exports.
+pub(super) fn withheld(transfer: &Value) -> bool {
+    transfer.get("withheld").and_then(Value::as_bool) == Some(true)
+}
+
+pub(super) fn withheld_error(id: &str) -> CliError {
+    CliError::Invalid(format!(
+        "the transfer {id} holds records this credential may no longer read, so Marfa withheld them"
+    ))
+}
+
 pub(super) fn ended_badly(transfer: &Value) -> CliError {
     let error = transfer.get("error");
     let text = |field: &str| {
@@ -580,6 +591,10 @@ fn import(
     };
     if !previewed(&transfer) {
         return Err(ended_badly(&transfer));
+    }
+    if withheld(&transfer) {
+        poll::cancel_or_name(remote, &id, "import")?;
+        return Err(withheld_error(&id));
     }
     let preview_value = transfer.get("preview").cloned().unwrap_or(Value::Null);
     let preview: Preview = typed(Some(&preview_value));

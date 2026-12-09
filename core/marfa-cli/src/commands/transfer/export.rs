@@ -285,6 +285,9 @@ fn exported(
     if poll::phase(&transfer) != "completed" {
         return Err(super::ended_badly(&transfer));
     }
+    if super::withheld(&transfer) {
+        return Err(super::withheld_error(&id));
+    }
     let report = transfer.get("report").cloned().unwrap_or(Value::Null);
     let mut sink = Sink::open(output)?;
     match download(remote, &id, &mut sink) {
