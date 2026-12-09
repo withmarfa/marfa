@@ -448,10 +448,8 @@ enum Held {
     Unread,
 }
 
-async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Held), Stop> {
-    let exported = transfers::file(app, caller, id.to_string())
-        .await
-        .map_err(|refusal| lost(refusal, id))?;
+async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Held), Refusal> {
+    let exported = transfers::file(app, caller, id.to_string()).await?;
     let size = exported
         .found
         .as_ref()
@@ -467,10 +465,7 @@ async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Hel
     }
     let mut bytes = Vec::new();
     if let Some(found) = &exported.found {
-        let mut stream = app
-            .bytes_of(found, 0, size)
-            .await
-            .map_err(|refusal| lost(refusal, id))?;
+        let mut stream = app.bytes_of(found, 0, size).await?;
         while let Some(chunk) = stream.next().await {
             let Ok(chunk) = chunk else {
                 return Ok((file, Held::Unread));
@@ -491,8 +486,19 @@ async fn inline(app: &Arc<App>, caller: &Caller, id: &str) -> Result<(Value, Hel
     Ok((file, Held::Content))
 }
 
+async fn file_refused(app: &Arc<App>, caller: &Caller, id: &str, refusal: Refusal) -> Stop {
+    let stop = refused(refusal, caller, id);
+    match transfers::read(app, caller, id.to_string()).await {
+        Ok(transfer) => stop.with("transfer", trimmed(transfer)),
+        Err(_) => stop,
+    }
+}
+
 async fn file_answer(app: &Arc<App>, caller: &Caller, transfer: Value, id: &str) -> Outcome {
-    let (file, held) = inline(app, caller, id).await?;
+    let (file, held) = match inline(app, caller, id).await {
+        Ok(read) => read,
+        Err(refusal) => return Err(file_refused(app, caller, id, refusal).await),
+    };
     let next = match held {
         Held::Content => "The file is in file.content.".to_string(),
         Held::TooLarge => format!(

@@ -348,12 +348,14 @@ describe("marfa_transfer", () => {
         );
         expect(refused.code, action).toBe("transfer_not_found");
       }
-      const canceled = toolResult(
+      const answer = toolResult(
         await callTool(maintainer, "marfa_transfer", {
           id: transfer.id,
           action: "cancel",
         }),
-      ).transfer as Record<string, unknown>;
+      );
+      const canceled = answer.transfer as Record<string, unknown>;
+      expect(answer.next).toContain("cannot say what the transfer saved");
       expect(canceled.phase).toBe("canceled");
       expect(canceled.yours).toBe(false);
       expect(canceled).not.toHaveProperty("preview");
@@ -409,6 +411,46 @@ describe("marfa_transfer reading an export", () => {
     const file = answer.file as { content: string };
     expect(file.content).toContain("Dune");
     expect(answer.next).toContain("file.content");
+  });
+
+  it("answers the refusal of the file and the transfer withheld to a credential that lost read on the type after the export completed", async () => {
+    const minted = await owner.createKey({
+      label: "mcp-transfers-narrowed",
+      source: "mcp-transfers-narrowed",
+      permissions: [],
+      type_permissions: { [book]: "read", "core.bookmark": "read" },
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    const own = await connectMcp(
+      server.apiUrl,
+      minted.data.key,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      const made = toolResult(
+        await callTool(own, "marfa_export", { format: "csv", type: book }),
+      ).transfer as { id: string; phase: string };
+      expect(made.phase).toBe("completed");
+      // The witness: while the key reads the type, the file comes back.
+      const before = toolResult(
+        await callTool(own, "marfa_transfer", { id: made.id }),
+      );
+      expect((before.file as { content?: string }).content).toContain("Dune");
+      const narrowed = await owner.updateKey(minted.data.id, {
+        type_permissions: { "core.bookmark": "read" },
+      });
+      expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+      const refused = toolError(
+        await callTool(own, "marfa_transfer", { id: made.id }),
+      );
+      expect(refused.code).toBe("transfer_file_not_found");
+      expect(refused.transfer_id).toBe(made.id);
+      expect(refused.transfer).toMatchObject({ id: made.id, withheld: true });
+    } finally {
+      await own.close();
+      await owner.revokeKey(minted.data.id);
+    }
   });
 });
 

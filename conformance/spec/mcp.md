@@ -1940,15 +1940,15 @@ When `marfa_transfer` is called with `action` `cancel` for a previewed import, t
 
 ### `mcp/transfer-cancel-says`
 
-When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `next` what the transfer saved, from the phase the cancel finds: that it is canceled and saved nothing or kept what it had saved, that it had already ended as `completed`, `failed` or `expired`, or that it is still stopping.
+When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `next` what the transfer saved, from the phase the cancel finds: that it is canceled and saved nothing or kept what it had saved, that it had already ended as `completed`, `failed` or `expired`, or that it is still stopping, and, for a transfer the credential did not start, that it is canceled and that this credential cannot see what the transfer saved.
 
 **Reason:** an agent tells the person what is in their data, and a transfer that was writing keeps what it saved, whereas a preview saved nothing.
 
-**Tests:** `compliance/mcp-transfers.test.ts › says what a canceled transfer saved, and that a transfer that had ended was not stopped`.
+**Tests:** `compliance/mcp-transfers.test.ts › says what a canceled transfer saved, and that a transfer that had ended was not stopped`, `› lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
 
 ### `mcp/transfer-maintainer-cancels`
 
-When a credential that holds `instance.maintain` calls `marfa_transfer` with `action` `cancel` for a transfer another credential started, the server MUST cancel it and answer, as `transfer`, only its `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed.
+When a credential that holds `instance.maintain` calls `marfa_transfer` with `action` `cancel` for a transfer another credential started, the server MUST ask the transfer to stop and answer, as `transfer`, only its `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed, as the phase it finds after waiting up to 15 seconds, where a transfer still `reading` or `writing` is answered as stopping.
 
 **Reason:** the tool reaches what the API does (`transfers/maintainer-cancels`, `transfers/maintainer-cancel-status`), and a maintainer who reaches no type is offered the tool for it (`mcp/tools-for-schema`).
 
@@ -1964,11 +1964,19 @@ When `marfa_transfer` is called with `action` `list`, the server MUST answer, as
 
 ### `mcp/transfer-failed-error`
 
-When a transfer that `marfa_import`, `marfa_export` or `marfa_transfer` answers is `failed` or `expired`, the server MUST answer a tool error with the code `transfer_failed` or `transfer_expired` that carries the transfer and its ID.
+When a transfer that `marfa_import`, `marfa_export` or `marfa_transfer` with `action` `read` or `confirm` answers is `failed` or `expired`, the server MUST answer a tool error with the code `transfer_failed` or `transfer_expired` that carries the transfer and its ID.
 
 **Reason:** a tool that answers success for a transfer that ended in failure leaves an agent to read the phase to learn it. The ID in the error lets it read the report of what was saved.
 
 **Tests:** `compliance/mcp-transfers.test.ts › answers a tool error that carries the transfer for an import that fails`.
+
+### `mcp/transfer-file-refused`
+
+If a `marfa_export` call or a `marfa_transfer` read of a completed export is refused the export's file, then the server MUST answer a tool error with the refusal's own code and message, the `transfer_id`, and the transfer as `GET /transfers/{id}` answers it to that credential, with its preview and report withheld where the API withholds them.
+
+**Reason:** a credential that lost read on the exported type after the export completed is refused the file, and the transfer is not running: an agent told the transfer may still be open waits for nothing.
+
+**Tests:** `compliance/mcp-transfers.test.ts › answers the refusal of the file and the transfer withheld to a credential that lost read on the type after the export completed`.
 
 ### `mcp/transfer-counts-kept`
 

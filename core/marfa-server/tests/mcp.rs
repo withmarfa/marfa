@@ -1576,6 +1576,65 @@ async fn an_export_answers_the_count_of_records_it_wrote() {
 }
 
 #[tokio::test]
+async fn a_file_refused_to_a_holder_who_lost_read_is_its_own_error_with_the_transfer_withheld() {
+    let instance = with_runner().await;
+    let (token, id) = instance
+        .key_with_id(json!({
+            "type_permissions": { "core.note": "write", "core.bookmark": "read" },
+        }))
+        .await;
+    instance.note(&token, "one").await.payload();
+    let exported = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_export",
+            json!({ "format": "json", "type": "core.note" }),
+        )
+        .await;
+    let answer = exported.payload();
+    assert_eq!(answer["transfer"]["phase"], "completed", "{answer}");
+    let transfer_id = answer["transfer"]["id"].as_str().unwrap().to_string();
+    // The witness: while the key may read the type, the file comes back whole.
+    let before = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": transfer_id }),
+        )
+        .await;
+    assert!(
+        before.payload()["file"]["content"].is_string(),
+        "{}",
+        before.value
+    );
+    let narrowed = instance
+        .local(
+            Method::PATCH,
+            &format!("/keys/{id}"),
+            Some(json!({ "type_permissions": { "core.bookmark": "read" } })),
+        )
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
+    let read = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": transfer_id }),
+        )
+        .await;
+    assert!(read.failed, "{}", read.value);
+    assert_eq!(read.code(), "transfer_file_not_found", "{}", read.value);
+    let error = &read.value["error"];
+    assert_eq!(error["transfer_id"], transfer_id, "{error}");
+    assert_eq!(error["transfer"]["withheld"], true, "{error}");
+    assert!(error["transfer"].get("report").is_none(), "{error}");
+    assert!(error.get("hint").is_none(), "{error}");
+}
+
+#[tokio::test]
 async fn an_import_that_fails_is_an_error_that_still_carries_the_transfer() {
     let instance = with_runner().await;
     let token = instance.writer().await;
