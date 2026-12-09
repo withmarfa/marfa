@@ -18,6 +18,8 @@ pub enum X {
     F(&'static str, Option<f64>),
     /// A cell that names a shared string by its place in the list.
     S(usize),
+    /// Text in a cell that gives no address, so its place follows the cell before it.
+    Unaddressed(&'static str),
 }
 
 fn address(row: usize, mut column: usize) -> String {
@@ -50,6 +52,7 @@ fn sheet_xml(rows: &[Vec<X>]) -> String {
                 X::F(f, Some(v)) => format!(r#"<c r="{at}"><f>{f}</f><v>{v}</v></c>"#),
                 X::F(f, None) => format!(r#"<c r="{at}"><f>{f}</f></c>"#),
                 X::S(index) => format!(r#"<c r="{at}" t="s"><v>{index}</v></c>"#),
+                X::Unaddressed(text) => format!(r#"<c t="inlineStr"><is><t>{text}</t></is></c>"#),
             };
         }
         out += "</row>";

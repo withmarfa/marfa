@@ -146,10 +146,11 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
     let mut budget = Budget::new(limits);
     let mut held = 0_usize;
     {
-        let malformed = |error: XlsxError| {
-            Refusal::Malformed(format!(
+        let malformed = |error: XlsxError| match error {
+            XlsxError::ColumnNumberOverflow => Refusal::TooManyColumns { limit: MAX_HEADERS },
+            error => Refusal::Malformed(format!(
                 "The sheet \"{name}\" could not be read ({error}). Save the workbook again, or as CSV."
-            ))
+            )),
         };
         let mut reader = book.worksheet_cells_reader(&name).map_err(malformed)?;
         while let Some(found) = reader.next_cell_with_formula().map_err(malformed)? {

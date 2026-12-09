@@ -383,15 +383,12 @@ fn a_file_with_more_columns_than_a_sheet_holds_is_refused_in_every_format() {
     refused(Format::JsonLines, objects.join("\n").as_bytes());
     let mut row = vec![X::Blank; MAX_HEADERS];
     row.push(X::T("past XFD"));
-    // A workbook cannot address a column past XFD, so its reader refuses the cell before the header is counted.
-    assert!(
-        read(
-            &workbook(&[("Wide", vec![row])], false),
-            Format::Xlsx,
-            &ReadOptions::default()
-        )
-        .is_err()
-    );
+    refused(Format::Xlsx, &workbook(&[("Wide", vec![row])], false));
+    let rows = vec![
+        vec![X::T("name")],
+        vec![X::Unaddressed("c"); MAX_HEADERS + 1],
+    ];
+    refused(Format::Xlsx, &workbook(&[("Wide", rows)], false));
 
     let fit = &names[..MAX_HEADERS];
     let csv = read(
