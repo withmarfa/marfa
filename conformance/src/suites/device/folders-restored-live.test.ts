@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { UpdateItemInput } from "../../client/api.js";
 import { CliFolder } from "../../device/cli-adapter.js";
@@ -344,6 +351,152 @@ describe("two directories of a folder over a data directory put back", () => {
         ),
         "a recovery edit stayed blocked",
       ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});
+
+/** Where each of an item's placements in the folder stands on the server. */
+async function placedAt(
+  w: World,
+  id: string,
+  folder: string,
+): Promise<string[]> {
+  const listed = await w.client().listItemEdges(id, { edge_type: "in-folder" });
+  expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+  return listed.data.data
+    .filter((edge) => edge.to_id === folder)
+    .map((edge) => String((edge.properties as Record<string, unknown>).path));
+}
+
+function idOf(text: string): string | undefined {
+  return /^marfa_id: (.+)$/m.exec(text)?.[1];
+}
+
+/** The device's kept writes of `id`'s placement, blocked after the restore. */
+async function keptMoves(a: CliFolder, id: string): Promise<unknown[]> {
+  return value(await a.device().queue()).filter(
+    (row) =>
+      row.kind === "update_edge" &&
+      row.item_id === id &&
+      row.verdict === "blocked" &&
+      row.reason === "server_restored",
+  );
+}
+
+/** A note at `Lost.md`, the server's image taken, and the note then moved to `Mine.md` and edited here, by this Mac's rename or by another writer's move that this Mac pulled and then a form this Mac sent for the placement there, so the image lacks both and the device keeps its own lost write of the placement. */
+async function movedAfterTheImage(
+  w: World,
+  label: string,
+  by: "this Mac" | "another writer",
+): Promise<{ a: CliFolder; id: string; folder: string }> {
+  const made = await w.client().createFolder({
+    title: label,
+    query: { types: ["core.note"] },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const folder = made.data.item.id;
+  const dir = join(tempFolder(`marfa-${label}-`), "A");
+  mkdirSync(dir);
+  const a = new CliFolder(dir, {
+    binary: requireBinary(),
+    url: w.url,
+    key: w.original.workingKey,
+    registry: join(dir, "..", "folders.json"),
+  });
+  value(await a.add(folder));
+  writeFileSync(join(dir, "Lost.md"), note("Lost", "before the backup"));
+  value(await a.push());
+  const id = idOf(readFileSync(join(dir, "Lost.md"), "utf8")) ?? "";
+  const image = await w.original.image();
+  if (by === "this Mac") {
+    renameSync(join(dir, "Lost.md"), join(dir, "Mine.md"));
+  } else {
+    const listed = await w
+      .client()
+      .listItemEdges(id, { edge_type: "in-folder" });
+    expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+    const [placed] = listed.data.data;
+    const moved = await w.client().updateEdge(placed!.id, {
+      properties: { path: "Mine.md" },
+      version: placed!.version,
+    });
+    expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+    value(await a.push());
+    expect(
+      existsSync(join(dir, "Mine.md")),
+      "the pull did not move the file",
+    ).toBe(true);
+  }
+  const path = join(dir, "Mine.md");
+  const sentBefore = w.writes.length;
+  const edited = readFileSync(path, "utf8").replace(
+    "before the backup",
+    "after the backup",
+  );
+  // Quoting the title changes only the placement's form, which the device sends with the path it names once the edit is answered.
+  writeFileSync(
+    path,
+    by === "this Mac" ? edited : edited.replace("title: Lost", 'title: "Lost"'),
+  );
+  for (let pass = 0; pass < 2; pass += 1) value(await a.push());
+  if (by === "another writer") {
+    expect(
+      w.writes
+        .slice(sentBefore)
+        .filter(
+          (write) =>
+            write.line.startsWith("PATCH /edges/") &&
+            JSON.stringify(write.body).includes('"form"'),
+        ),
+      "the device sent no form of the placement after the move",
+    ).toHaveLength(1);
+  }
+  expect(await placedAt(w, id, folder)).toEqual(["Mine.md"]);
+  await w.restore(image);
+  expect(await placedAt(w, id, folder)).toEqual(["Lost.md"]);
+  expect((await a.device().catchUp()).ok).toBe(false);
+  value(await a.hydrate());
+  // The witness: the device keeps its own lost write of the placement, which names the file's path.
+  const kept = await keptMoves(a, id);
+  expect(kept.length, "no write of the placement was kept").toBeGreaterThan(0);
+  expect(JSON.stringify(kept)).toContain('"path":"Mine.md"');
+  return { a, id, folder };
+}
+
+describe("a file moved after the image whose server is put back", () => {
+  it.each(["this Mac", "another writer"] as const)(
+    "keeps the person's file at the path it was moved to by %s as a conflicted copy, and writes the restored original at the path the image holds",
+    async (by) => {
+      const label = `folder-moved-${by === "this Mac" ? "here" : "there"}`;
+      const w = await world(label);
+      const { a, id, folder } = await movedAfterTheImage(w, label, by);
+      for (let pass = 0; pass < 3; pass += 1) value(await a.push());
+      const files = Object.fromEntries(
+        readdirSync(a.dir)
+          .filter((name) => name.endsWith(".md"))
+          .map((name) => {
+            const text = readFileSync(join(a.dir, name), "utf8");
+            return [
+              name,
+              { id: idOf(text), mine: text.includes("after the backup") },
+            ];
+          }),
+      );
+      const copy = files["Mine.md"]?.id;
+      expect(files, "the files in the directory").toEqual({
+        "Mine.md": { id: copy, mine: true },
+        "Lost.md": { id, mine: false },
+      });
+      expect(copy).not.toBe(id);
+      expect(await placedAt(w, copy!, folder), "the copy's placements").toEqual(
+        ["Mine.md"],
+      );
+      expect(
+        await placedAt(w, id, folder),
+        "the original's placements",
+      ).toEqual(["Lost.md"]);
+      expect(await keptMoves(a, id), "a kept move of the original").toEqual([]);
     },
     TIMEOUT,
   );
