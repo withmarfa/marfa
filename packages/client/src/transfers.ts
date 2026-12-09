@@ -5,6 +5,7 @@ export type Transfer = components["schemas"]["Transfer"];
 export type TransferPhase = components["schemas"]["TransferPhase"];
 export type TransferImport = components["schemas"]["TransferImport"];
 export type TransferExport = components["schemas"]["TransferExport"];
+export type TransferStatus = components["schemas"]["TransferStatus"];
 
 const ENDED: readonly TransferPhase[] = [
   "completed",
@@ -203,12 +204,12 @@ export async function confirmTransfer(
   );
 }
 
-/** Stops a transfer. What it saved stands. */
+/** Stops a transfer. What it saved stands. Returns the transfer, or only its status when the caller maintains the instance and did not start it. */
 export async function cancelTransfer(
   client: MarfaClient,
   id: string,
   signal?: AbortSignal,
-): Promise<Transfer> {
+): Promise<Transfer | TransferStatus> {
   return answered(
     await client.POST("/transfers/{id}/cancel", {
       params: { path: { id } },
