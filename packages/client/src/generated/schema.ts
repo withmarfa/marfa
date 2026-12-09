@@ -18721,7 +18721,7 @@ export interface operations {
             };
             /**
              * @description - `blob_not_found`: no file you uploaded or can read has this hash.
-             *     - `item_not_found`: the item whose table the transfer fills or writes doesn't exist, or you can't read it.
+             *     - `item_not_found`: the item or view the transfer names doesn't exist, or you can't read it.
              *     - `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.
              */
             404: {

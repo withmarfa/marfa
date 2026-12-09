@@ -31058,7 +31058,7 @@
             }
           },
           "404": {
-            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `item_not_found`: the item whose table the transfer fills or writes doesn't exist, or you can't read it.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
+            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `item_not_found`: the item or view the transfer names doesn't exist, or you can't read it.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
             "content": {
               "application/json": {
                 "schema": {

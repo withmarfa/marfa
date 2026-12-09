@@ -654,22 +654,26 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
                 under: Some(caller.own_source().to_string()),
             }),
         },
-        Job::Export(pull) => match &pull.selection {
-            Selection::Items {
-                type_id: Some(type_id),
-                ..
+        Job::Export(pull) => {
+            let type_id = match &pull.selection {
+                Selection::Items { type_id, .. } => type_id.as_ref(),
+                Selection::View { view, type_id } => {
+                    needs.push(Need::ItemRef { id: view.clone() });
+                    type_id.as_ref()
+                }
+                Selection::Rows { item, .. } => {
+                    needs.push(Need::ItemRef { id: item.clone() });
+                    None
+                }
+            };
+            if let Some(type_id) = type_id {
+                needs.push(Need::Type {
+                    name: type_id.clone(),
+                    write: false,
+                    under: None,
+                });
             }
-            | Selection::View {
-                type_id: Some(type_id),
-                ..
-            } => needs.push(Need::Type {
-                name: type_id.clone(),
-                write: false,
-                under: None,
-            }),
-            Selection::Rows { item, .. } => needs.push(Need::ItemRef { id: item.clone() }),
-            Selection::Items { .. } | Selection::View { .. } => {}
-        },
+        }
     }
     Ok(needs)
 }

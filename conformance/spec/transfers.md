@@ -88,9 +88,17 @@ If a credential starts an export of the rows of an item's table, and the item do
 
 **Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`.
 
+### `transfers/start-view-unreadable`
+
+If a credential starts an export of a saved view, and the view does not exist or the credential may not read it, then the server MUST answer `404 item_not_found` and start no transfer.
+
+**Reason:** an export of a view reads the view's items through the view, and a view the credential may not read is answered as one that does not exist, as `transfers/start-rows-unreadable` answers an item.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a view the key may not read, or that does not exist, with 404 item_not_found and starts nothing`.
+
 ### `transfers/start-read-replay`
 
-When an export's start is sent again under the same `Idempotency-Key` after its credential lost read of the type or the item the export names, the server MUST answer it as it answers a new start by that credential, and not with the first answer.
+When an export's start is sent again under the same `Idempotency-Key` after its credential lost read of the type, the item or the view the export names, the server MUST answer it as it answers a new start by that credential, and not with the first answer.
 
 **Reason:** the first answer names a transfer the credential may no longer start.
 

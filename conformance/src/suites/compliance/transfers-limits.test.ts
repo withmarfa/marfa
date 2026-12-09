@@ -221,15 +221,65 @@ describe("an export the caller may not read", () => {
     }
   });
 
+  it("refuses an export of a view the key may not read, or that does not exist, with 404 item_not_found and starts nothing", async ({
+    signal,
+  }) => {
+    const opened = closing();
+    const held = await shelf();
+    const view = await client.createView({
+      title: "Shelves",
+      query: { types: [held.type] },
+    });
+    expect(view.status, JSON.stringify(view.error)).toBe(201);
+    const reader = await writerOf(server, client, "xfer-view-reader", "read");
+    const narrowed = await client.updateKey(reader.id, {
+      type_permissions: { [held.type]: "read" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+
+    for (const body of [
+      { view: view.data.item.id, format: "csv" as const },
+      { view: view.data.item.id, type: held.type, format: "csv" as const },
+      { view: randomUUID(), type: held.type, format: "csv" as const },
+    ]) {
+      const refused = await reader.client.createExport(body);
+      expect(refused.status, JSON.stringify(body)).toBe(404);
+      expect(refused.error?.error.code, JSON.stringify(body)).toBe(
+        "item_not_found",
+      );
+    }
+    expect(await listed(reader.client)).toEqual([]);
+
+    // The witness: once the key reads the view, the same export is taken.
+    const widened = await client.updateKey(reader.id, {
+      type_permissions: { [held.type]: "read", "system.view": "read" },
+    });
+    expect(widened.ok, JSON.stringify(widened.error)).toBe(true);
+    const taken = await reader.client.createExport({
+      view: view.data.item.id,
+      type: held.type,
+      format: "csv",
+    });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(202);
+    opened.push(taken.data.id);
+    await settled(reader.client, taken.data.id, ENDED, signal);
+  });
+
   it("answers an export's start sent again after its key lost read as it answers a new start", async ({
     signal,
   }) => {
     const opened = closing();
     const held = await shelf();
     const reader = await writerOf(server, client, "xfer-loses-read", "read");
+    const view = await client.createView({
+      title: "Shelves",
+      query: { types: [held.type] },
+    });
+    expect(view.status, JSON.stringify(view.error)).toBe(201);
     const bodies = [
       { type: held.type, format: "csv" as const },
       { item: held.item, table: "rows", format: "csv" as const },
+      { view: view.data.item.id, type: held.type, format: "csv" as const },
     ];
     const keys = bodies.map(() => randomUUID());
     const first: string[] = [];
@@ -249,6 +299,7 @@ describe("an export the caller may not read", () => {
     expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
     const answers: [number, string][] = [
       [403, "type_not_permitted"],
+      [404, "item_not_found"],
       [404, "item_not_found"],
     ];
     for (const [at, body] of bodies.entries()) {
