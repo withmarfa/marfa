@@ -1011,7 +1011,7 @@ describe("a conflicted copy a restore hold keeps", () => {
   );
 
   it.each(RESTORE_KINDS)(
-    "places the copy at the numbered path when the server is put back %s with the original placed at another path and a third item placed ahead at the person's file's path",
+    "keeps the person's file at its path and numbers a third item the put-back places ahead there, when the server is put back %s with the original placed at another path",
     async (_kind, restoredVersion) => {
       const { copy, onDisk, standing, h } = await restoreHoldCopy(
         rowLabel("unproven-copy-third", restoredVersion, "nothing"),
@@ -1019,16 +1019,16 @@ describe("a conflicted copy a restore hold keeps", () => {
         "nothing",
         { restoredAt: "Elsewhere.md", third: true },
       );
-      expect(onDisk[THIRD], "where the third item is").toBe("Note.md");
-      expect(onDisk[copy], "where the person's file is").toBe("Note (2).md");
-      expect(read(h, "Note (2).md")).toContain("three\n");
-      expect(standing(copy), "the copy's placements").toEqual(["Note (2).md"]);
+      expect(onDisk[copy], "where the person's file is").toBe("Note.md");
+      expect(read(h, "Note.md")).toContain("three\n");
+      expect(onDisk[THIRD], "where the third item is").toBe("Note (2).md");
+      expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
       expect(standing(ID), "the original's placements").toEqual([
         "Elsewhere.md",
       ]);
       expect(onDisk[ID]).toBe("Elsewhere.md");
       expect(standing(THIRD), "the third item's placements").toEqual([
-        "Note.md",
+        "Note (2).md",
       ]);
     },
   );
