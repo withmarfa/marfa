@@ -4560,11 +4560,11 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.130, the first that ships version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`); a server older than that answers no fingerprint for a device to name or compare, refuses `conflicted_copy_of`, and refuses a `version` on a row `put` or `patch`, so a device could neither put back nor keep beside the server's what a restore lost. The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.142, the first that places a conflicted copy at the path its request names (`versions/copy-asked-placement`), after version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`) in 0.0.130; a server older than that refuses the `placement` a folder sends with a conflicted copy, so a file whose text a restore lost would stay held with no copy, and a server older than 0.0.130 answers no fingerprint for a device to name or compare, refuses `conflicted_copy_of`, and refuses a `version` on a row `put` or `patch`. The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
-If the root of a server names a release older than the oldest a device works with, 0.0.130, the first that serves version fingerprints, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
+If the root of a server names a release older than the oldest a device works with, 0.0.142, the first that places a conflicted copy at the path its request names, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
 
 **Reason:** a server that old answers the copy's requests in shapes the device does not read, so a copy would fail partway with an error that names nothing the owner can fix.
 
