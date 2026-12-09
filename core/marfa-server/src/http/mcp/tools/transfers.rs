@@ -237,7 +237,11 @@ fn import_next(transfer: &Value) -> String {
         .get("id")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let withheld = transfer.get("withheld").and_then(Value::as_bool) == Some(true);
     match phase_of(transfer) {
+        "previewed" if withheld => format!(
+            "Nothing has been saved. Marfa withheld the preview because this credential may no longer read what it holds. Do not confirm it: call marfa_transfer with id {id} and action cancel to drop it."
+        ),
         "previewed" => format!(
             "Nothing has been saved. Show the person the preview and ask before you confirm: call marfa_transfer with id {id} and action confirm to write it, or action cancel to drop it. To preview again with other options, cancel this one first: an instance holds only a few open transfers. A preview that nobody reads for 30 minutes expires."
         ),
