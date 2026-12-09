@@ -1057,3 +1057,217 @@ fn a_copy_whose_file_a_pull_wrote_before_its_edge_lines_are_sent_refuses_none_of
         "{flagged:?}"
     );
 }
+
+// folder-documents/answered-record-joined: a copy's snapshot of its original only one of two joined records held.
+#[test]
+fn an_answered_id_keeps_no_proof_of_a_copys_original_that_one_record_held() {
+    const LOCAL: &str = "01a00000-0000-7000-8000-0000000000f1";
+    let (_dir, folder) = setup();
+    let snapshot = original_snapshot(&folder, 1);
+    let snapshot_again = snapshot.clone();
+    assert!(snapshot.at(Some(1)).is_some(), "the snapshot proves line 1");
+    let conn = folder.core.conn().unwrap();
+    shown::keep(
+        &conn,
+        LOCAL,
+        &shown::Shown {
+            original: Some(snapshot),
+            ..shown::Shown::default()
+        },
+    )
+    .unwrap();
+    shown::keep(
+        &conn,
+        COPY,
+        &shown::Shown {
+            edges: Some(shown::EdgeRecord::first(None, &[], 1, &[])),
+            ..shown::Shown::default()
+        },
+    )
+    .unwrap();
+    crate::store::adopt_answered_id(&conn, LOCAL, COPY).unwrap();
+    let joined = shown::shown(&conn, COPY).unwrap().unwrap();
+    assert_eq!(
+        joined.original.as_ref().and_then(|original| original.at(Some(1))),
+        None,
+        "the joined record kept a proof of the original's line"
+    );
+    // The witness: a record answered under an ID with no record moves as it is, proof and all.
+    shown::keep(
+        &conn,
+        LOCAL,
+        &shown::Shown {
+            original: Some(snapshot_again),
+            ..shown::Shown::default()
+        },
+    )
+    .unwrap();
+    crate::store::adopt_answered_id(&conn, LOCAL, SHELF2).unwrap();
+    let moved = shown::shown(&conn, SHELF2).unwrap().unwrap();
+    assert!(moved.original.unwrap().at(Some(1)).is_some());
+}
+
+fn schema_21_own(folder: &Folder, line: i64, tags: &[&str], added: &[&str]) -> String {
+    let mut own = super::fields::Own::of(&folder.core.get(NOTE).unwrap().unwrap());
+    own.tags = tags.iter().map(|tag| tag.to_string()).collect();
+    serde_json::json!({
+        "line": line,
+        "agreed": own,
+        "moved": { "tags_added": added, "tags_removed": [], "states": [] },
+    })
+    .to_string()
+}
+
+// Files of one item at the upgrade from schema 21: `n.md` was written before another client added tag `b` at line 1,
+// and, where `second`, `z.md` after. `stale` is a buffer of `n.md` read before the tag was added.
+fn files_at_the_upgrade(dir: &std::path::Path, folder: &Folder, second: bool) -> String {
+    let stale = read(dir, "n.md").unwrap();
+    tagged_elsewhere(folder, NOTE, &["b"]);
+    folder.pull().unwrap();
+    let tagged = read(dir, "n.md").unwrap();
+    assert!(tagged.contains("tags: [\"b\"]") && tagged.contains("marfa_version: 1"), "{tagged}");
+    let mut owns = vec![("n.md", schema_21_own(folder, 1, &["b"], &["b"]))];
+    if second {
+        std::fs::write(dir.join("z.md"), &tagged).unwrap();
+        owns.push(("z.md", schema_21_own(folder, 1, &["b"], &[])));
+    } else {
+        owns[0].1 = schema_21_own(folder, 1, &["b"], &[]);
+    }
+    let conn = folder.core.conn().unwrap();
+    if second {
+        let mut bound = state::bound_at(&conn, "n.md").unwrap().unwrap();
+        bound.path = "z.md".into();
+        state::bind(&conn, &bound).unwrap();
+    }
+    crate::store::testing::folder_shown_from_21(
+        &conn,
+        &owns
+            .iter()
+            .map(|(path, own)| (*path, own.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    conn.execute("DELETE FROM queue", []).unwrap();
+    stale
+}
+
+// folder-documents/behind-edges: two files of one item at the upgrade may show different tags, so neither proves its line.
+#[test]
+fn two_files_of_one_item_at_the_upgrade_prove_no_tag_line() {
+    let (dir, folder) = setup();
+    let stale = files_at_the_upgrade(dir.path(), &folder, true);
+    std::fs::write(dir.path().join("n.md"), &stale).unwrap();
+    let flagged = folder.scan().unwrap().flagged;
+    assert_eq!(
+        tag_removals(&folder, "b"),
+        0,
+        "a buffer that never showed the tag removed it: {flagged:?}"
+    );
+}
+
+// The witness for the test above: the same buffer removes the tag where the item's one file proves the line at the upgrade (folder-documents/upgraded-lines-proven).
+#[test]
+fn one_file_of_an_item_at_the_upgrade_proves_its_tag_line() {
+    let (dir, folder) = setup();
+    let stale = files_at_the_upgrade(dir.path(), &folder, false);
+    std::fs::write(dir.path().join("n.md"), &stale).unwrap();
+    folder.scan().unwrap();
+    assert_eq!(tag_removals(&folder, "b"), 1);
+}
+
+// A restore brings the item back to line 1 with tag `b`, after the folder wrote line 2; `stale` was read at line 1 before.
+fn restored_with_a_tag(dir: &std::path::Path, folder: &Folder) -> String {
+    let stale = read(dir, "n.md").unwrap();
+    changed_elsewhere(folder, NOTE, "second\n");
+    folder.pull().unwrap();
+    assert!(read(dir, "n.md").unwrap().contains("marfa_version: 2"));
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute(
+            "UPDATE items SET version = 1, properties = json_set(properties, '$.body', 'first\n') WHERE id = ?1",
+            [NOTE],
+        )
+        .unwrap();
+    tagged_elsewhere(folder, NOTE, &["b"]);
+    folder.pull().unwrap();
+    let back = read(dir, "n.md").unwrap();
+    assert!(back.contains("marfa_version: 1") && back.contains("\"b\""), "{back}");
+    forget_queue(folder);
+    stale
+}
+
+// folder-documents/behind-edges: a version line a restore brings back proves no tag line.
+#[test]
+fn a_line_a_restore_brings_back_proves_no_tag_line() {
+    let (dir, folder) = setup();
+    let stale = restored_with_a_tag(dir.path(), &folder);
+    std::fs::write(dir.path().join("n.md"), &stale).unwrap();
+    let flagged = folder.scan().unwrap().flagged;
+    assert_eq!(
+        tag_removals(&folder, "b"),
+        0,
+        "a buffer read before the restore removed a tag it never showed: {flagged:?}"
+    );
+    assert!(
+        flagged.iter().any(|file| file.flag == "behind"),
+        "{flagged:?}"
+    );
+}
+
+// The witness for the test above: past every line the folder wrote, the tag's removal goes.
+#[test]
+fn after_a_restore_a_tag_removal_goes_once_a_pull_writes_past_every_earlier_line() {
+    let (dir, folder) = setup();
+    restored_with_a_tag(dir.path(), &folder);
+    changed_elsewhere(&folder, NOTE, "third\n");
+    changed_elsewhere(&folder, NOTE, "third\n");
+    folder.pull().unwrap();
+    let later = read(dir.path(), "n.md").unwrap();
+    assert!(later.contains("marfa_version: 3"), "{later}");
+    forget_queue(&folder);
+    std::fs::write(
+        dir.path().join("n.md"),
+        later.replace("tags: [\"b\"]", "tags: []"),
+    )
+    .unwrap();
+    folder.scan().unwrap();
+    assert_eq!(tag_removals(&folder, "b"), 1);
+}
+
+// folder-documents/old-buffer-edges-removed: at one version line a pull writes edge line X, takes it out, writes it back
+// and takes it out again. A person who puts X back saves bytes identical to a buffer read after the first write, so it is refused.
+#[test]
+fn a_line_put_back_at_the_version_line_a_pull_took_it_out_under_is_refused_as_an_old_buffer_would_be() {
+    let (dir, folder) = setup();
+    add_edge(&folder, EDGE2, SHELF2);
+    folder.pull().unwrap();
+    let first_write = read(dir.path(), "n.md").unwrap();
+    assert!(first_write.contains(SHELF2) && first_write.contains("marfa_version: 1"));
+    for _ in 0..2 {
+        crate::store::delete_edge(&folder.core.conn().unwrap(), EDGE2).unwrap();
+        folder.pull().unwrap();
+        assert!(!read(dir.path(), "n.md").unwrap().contains(SHELF2));
+        add_edge(&folder, EDGE2, SHELF2);
+        folder.pull().unwrap();
+        assert!(read(dir.path(), "n.md").unwrap().contains(SHELF2));
+    }
+    crate::store::delete_edge(&folder.core.conn().unwrap(), EDGE2).unwrap();
+    folder.pull().unwrap();
+    let taken_out = read(dir.path(), "n.md").unwrap();
+    assert!(!taken_out.contains(SHELF2) && taken_out.contains("marfa_version: 1"));
+    forget_queue(&folder);
+    let put_back = taken_out.replace(
+        &format!("  - \"[[{SHELF}]]\"\n"),
+        &format!("  - \"[[{SHELF}]]\"\n  - \"[[{SHELF2}]]\"\n"),
+    );
+    // The witness: the person's save is byte for byte a buffer read after the first write.
+    assert_eq!(put_back, first_write);
+    std::fs::write(dir.path().join("n.md"), &put_back).unwrap();
+    let flagged = folder.scan().unwrap().flagged;
+    assert_eq!(creates_to(&folder, SHELF2), 0, "{flagged:?}");
+    assert!(
+        flagged.iter().any(|file| file.flag == "behind" && file.reason.contains("not made")),
+        "{flagged:?}"
+    );
+}

@@ -32,7 +32,7 @@ pub(super) const UPGRADES: &[&str] = &[
 ];
 
 // Each binding's tag record becomes its item's, the highest line's where two bindings held one.
-const FOLDER_SHOWN: &str = "
+pub(super) const FOLDER_SHOWN: &str = "
 CREATE TABLE folder_shown (
   item_id TEXT PRIMARY KEY,
   record TEXT NOT NULL

@@ -44,6 +44,24 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+// The folder store's step from schema 21, run on bindings that carry the tag records `owns` names by path.
+pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
+    conn.execute_batch(
+        "DROP TABLE folder_shown;
+         ALTER TABLE folder_files ADD COLUMN own TEXT;",
+    )
+    .unwrap();
+    for (path, own) in owns {
+        conn.execute(
+            "UPDATE folder_files SET own = ?2 WHERE path = ?1",
+            [path, own],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(super::open::FOLDER_SHOWN).unwrap();
+    crate::folder::shown::upgrade(conn).unwrap();
+}
+
 pub fn as_schema_21(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
