@@ -561,6 +561,19 @@ pub(crate) fn live_of_host(tx: &Transaction<'_>, host: &str, at: &str) -> Result
         .collect())
 }
 
+pub(crate) fn own_source_stands(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
+    Ok(!live_rows(
+        tx,
+        &format!(
+            "SELECT k.id, k.id, k.expires_at FROM api_keys k \
+             WHERE {UNREVOKED} AND k.source = ?1"
+        ),
+        [source],
+        at,
+    )?
+    .is_empty())
+}
+
 pub(crate) fn oldest_holding(
     tx: &Transaction<'_>,
     source: &str,

@@ -1,6 +1,8 @@
 mod cleanup;
 mod receive;
+mod release;
 mod request;
+mod signature;
 mod store;
 
 use base64::Engine;
@@ -19,14 +21,18 @@ use super::unit::Unit;
 use crate::app::clock::Stamp;
 pub use cleanup::delivery_cleanup;
 pub use receive::{
-    Arrival, Full, InFlight, Landed, Place, Reservation, Sent, admit, head_charge, receive,
+    Arrival, Full, InFlight, Place, Receipt, Reservation, Sent, admit, head_charge, receive,
 };
+pub(crate) use release::any_held;
+pub use release::{HeldSecret, held_secrets};
 pub use request::{Mark, NewEndpoint, state_of};
-use store::{Delivery, Endpoint};
+pub use store::State;
+use store::{Delivery, Endpoint, Signature};
 
 const LIVE_ENDPOINTS: i64 = 10;
 const TOKEN_BYTES: usize = 32;
 pub const PREFIX: &str = "/inbound/";
+pub const CLEANUP_JOB: &str = "inbound-delivery-cleanup";
 
 pub(crate) fn bind(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<()> {
     store::bind(tx, source, connector_id)
@@ -46,6 +52,14 @@ fn endpoint_not_found() -> Refusal {
 
 fn delivery_not_found() -> Refusal {
     Refusal::new(Code::DeliveryNotFound, "Delivery not found")
+}
+
+fn delivery_held(id: &str) -> Refusal {
+    Refusal::new(
+        Code::Conflict,
+        "The delivery is held until the connector's signing secret reads and the server checks it.",
+    )
+    .with_detail("delivery_id", id)
 }
 
 fn address_of(endpoint: &Endpoint, token: Option<&str>) -> String {
@@ -326,11 +340,12 @@ fn delivery_json(tx: &Transaction<'_>, delivery: &Delivery) -> Result<Value> {
         "duplicate_of": original,
         "handled_at": delivery.handled_at,
         "outcome": delivery.outcome,
+        "signature": delivery.signature.map(Signature::word),
     }))
 }
 
 pub struct Listing {
-    pub handled: Option<bool>,
+    pub state: State,
     pub endpoint_id: Option<String>,
 }
 
@@ -357,7 +372,7 @@ pub async fn list_deliveries(
         let mut page = store::deliveries_page(
             tx,
             &registration.source,
-            listing.handled,
+            listing.state,
             listing.endpoint_id.as_deref(),
             after,
             window.limit + 1,
@@ -386,9 +401,13 @@ pub async fn delivery_body(
     connectors::reading(app, caller, move |tx, caller, _| {
         let registration = own_deliveries(tx, caller, &connector_id)?;
         let held = store::holds(tx, &registration.source, &registration.id)?;
-        store::body(tx, &registration.source, &delivery_id)?
+        let (body, signature) = store::body(tx, &registration.source, &delivery_id)?
             .filter(|_| held)
-            .ok_or_else(delivery_not_found)
+            .ok_or_else(delivery_not_found)?;
+        if signature == Some(Signature::Held) {
+            return Err(delivery_held(&delivery_id));
+        }
+        Ok(body)
     })
     .await
 }
@@ -409,6 +428,9 @@ pub async fn mark_handled(
             let delivery = store::delivery_of(tx, &registration.source, id)?
                 .filter(|_| held)
                 .ok_or_else(delivery_not_found)?;
+            if delivery.signature == Some(Signature::Held) {
+                return Err(delivery_held(id));
+            }
             named.push(delivery);
         }
         for delivery in named.iter_mut().filter(|d| d.handled_at.is_none()) {

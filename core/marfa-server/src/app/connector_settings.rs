@@ -95,6 +95,52 @@ fn held_of(tx: &Transaction<'_>, record: &Record) -> Result<Held> {
     })
 }
 
+pub(crate) fn string_of(plugin: &str, secret: &Secret) -> Result<String> {
+    serde_json::from_str(secret.expose()).map_err(|_| {
+        Refusal::unread(&format!(
+            "an opened secret of plugin {plugin} does not read"
+        ))
+    })
+}
+
+pub(crate) enum SigningSecret {
+    Unset,
+    Opened(String),
+    Unreadable,
+}
+
+pub(crate) fn signing_secret(
+    tx: &Transaction<'_>,
+    plugin: &str,
+    setting: &str,
+    sealer: &Sealer,
+) -> Result<SigningSecret> {
+    let Some(record) = connector_hosts::record(tx, plugin)? else {
+        return Ok(SigningSecret::Unset);
+    };
+    let held = held_of(tx, &record)?;
+    let Some(declared) = held
+        .declared
+        .iter()
+        .find(|item| item.name == setting && item.secret)
+    else {
+        return Ok(SigningSecret::Unreadable);
+    };
+    Ok(signing_of(plugin, held.now(declared, sealer)?))
+}
+
+fn signing_of(plugin: &str, now: Now) -> SigningSecret {
+    match now {
+        Now::Unset => SigningSecret::Unset,
+        Now::Opened(secret) => match string_of(plugin, &secret) {
+            Ok(text) if text.is_empty() => SigningSecret::Unset,
+            Ok(text) => SigningSecret::Opened(text),
+            Err(_) => SigningSecret::Unreadable,
+        },
+        Now::Plain(_) | Now::Unreadable => SigningSecret::Unreadable,
+    }
+}
+
 fn held(tx: &Transaction<'_>, plugin: &str) -> Result<Held> {
     if plugins::installed(tx, plugin)?.is_none() {
         return Err(plugin_not_found(plugin));
@@ -191,12 +237,7 @@ impl Held {
             let value = match &now {
                 Now::Plain(value) => value.clone(),
                 Now::Opened(_) if withheld => Value::Null,
-                Now::Opened(secret) => serde_json::from_str(secret.expose()).map_err(|_| {
-                    Refusal::internal(&format!(
-                        "an opened secret of plugin {} does not read",
-                        self.plugin
-                    ))
-                })?,
+                Now::Opened(secret) => Value::String(string_of(&self.plugin, secret)?),
                 Now::Unset if !setting.secret => setting.default.clone().unwrap_or(Value::Null),
                 Now::Unset | Now::Unreadable => Value::Null,
             };
@@ -278,17 +319,11 @@ impl ForSignIn {
         let Some(setting) = self.held.declared.iter().find(|held| held.name == name) else {
             return Ok(None);
         };
-        let value = match self.held.now(setting, sealer)? {
-            Now::Plain(value) => value,
-            Now::Opened(secret) => serde_json::from_str(secret.expose()).map_err(|_| {
-                Refusal::internal(&format!(
-                    "an opened secret of plugin {} does not read",
-                    self.held.plugin
-                ))
-            })?,
-            Now::Unset | Now::Unreadable => return Ok(None),
-        };
-        Ok(value.as_str().map(str::to_string))
+        match self.held.now(setting, sealer)? {
+            Now::Plain(value) => Ok(value.as_str().map(str::to_string)),
+            Now::Opened(secret) => string_of(&self.held.plugin, &secret).map(Some),
+            Now::Unset | Now::Unreadable => Ok(None),
+        }
     }
 
     pub(crate) fn store_secret(
@@ -387,6 +422,9 @@ pub async fn set(
         }
         if !written.is_empty() {
             unit.audit("plugin", &plugin, Some(json!({ "settings": written })))?;
+            if super::inbound::any_held(tx)? {
+                super::housekeeping::bring_forward(tx, super::inbound::CLEANUP_JOB, &unit.at)?;
+            }
         }
         Held {
             rows: rows(tx, &plugin)?,
@@ -613,4 +651,34 @@ fn unreadable_of(tx: &Transaction<'_>, record: &Record, sealer: &Sealer) -> Resu
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(raw: &str) -> SigningSecret {
+        signing_of("demo", Now::Opened(Secret::new(raw.to_string())))
+    }
+
+    #[test]
+    fn a_signing_secret_is_unset_opened_or_unreadable_and_never_quietly_empty() {
+        assert!(matches!(
+            signing_of("demo", Now::Unset),
+            SigningSecret::Unset
+        ));
+        assert!(matches!(opened("\"\""), SigningSecret::Unset));
+        assert!(matches!(opened("\"kept\""), SigningSecret::Opened(text) if text == "kept"));
+        for raw in ["not-a-json-string", "1", "null", "{", "[\"kept\"]"] {
+            assert!(matches!(opened(raw), SigningSecret::Unreadable), "{raw}");
+        }
+        assert!(matches!(
+            signing_of("demo", Now::Unreadable),
+            SigningSecret::Unreadable
+        ));
+        assert!(matches!(
+            signing_of("demo", Now::Plain(Value::String("kept".into()))),
+            SigningSecret::Unreadable
+        ));
+    }
 }

@@ -509,6 +509,7 @@ export interface InboundDeliveryRow {
   duplicate_of: { id: string; outcome: InboundOutcome | null } | null;
   handled_at: string | null;
   outcome: InboundOutcome | null;
+  signature: "held" | "failed" | null;
 }
 
 export interface ErrorResponse {

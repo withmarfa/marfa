@@ -16,6 +16,7 @@ export interface RegisteredConnectorOptions {
   keyChanges?: Partial<ApiKeyRequest>;
   connector?: Record<string, unknown>;
   source?: string;
+  types?: Record<string, unknown>[];
 }
 
 export interface RegisteredConnector {
@@ -86,6 +87,13 @@ export async function registeredConnector(
   const root = `cx${unique}`;
   const source = options.source ?? `cx-${unique}`;
   const type = `${root}.entry`;
+  const types = options.types ?? [
+    {
+      id: type,
+      description: "An entry a service holds.",
+      fields: { note: { type: "string" } },
+    },
+  ];
 
   const installed = await owner.installPlugin({
     format: 1,
@@ -96,13 +104,7 @@ export async function registeredConnector(
     maker: "Marfa",
     marfa: "0.0.1",
     version: "1.0.0",
-    types: [
-      {
-        id: type,
-        description: "An entry a service holds.",
-        fields: { note: { type: "string" } },
-      },
-    ],
+    types,
     edge_types: [],
     connector: {
       source,

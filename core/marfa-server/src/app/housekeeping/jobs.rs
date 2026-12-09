@@ -55,13 +55,9 @@ pub(super) const JOBS: &[Job] = &[
         Box::pin(cleanups::event_log(app, run))
     })
     .deleting(),
-    Job::new(
-        "inbound-delivery-cleanup",
-        MINUTE_MS,
-        15_000,
-        HOUR,
-        |app, run| Box::pin(inbound::delivery_cleanup(app, run)),
-    )
+    Job::new(inbound::CLEANUP_JOB, MINUTE_MS, 15_000, HOUR, |app, run| {
+        Box::pin(inbound::delivery_cleanup(app, run))
+    })
     .deleting(),
     Job::new("bulk-action-gc", HOUR_MS, 30_000, HOUR, |app, run| {
         Box::pin(jobs::gc(app, run))

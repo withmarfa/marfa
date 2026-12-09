@@ -6,7 +6,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { idOf, openCounted, send } from "../../utils/inbound-sender.js";
+import { codeOf, idOf, openCounted, send } from "../../utils/inbound-sender.js";
 import { connectorKeys } from "../../utils/registered-connector.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 
@@ -160,9 +160,9 @@ describe("source-owned inbound continuity", () => {
         (await call("/keys/current", "GET", undefined, successorKey.key))
           .status,
       ).toBe(200);
-      expect(
-        (await send(server.apiUrl, endpoint.path, "before binding")).status,
-      ).toBe(404);
+      const gap = idOf(
+        await send(server.apiUrl, endpoint.path, "before binding"),
+      );
       await server.setFault("hold:write=connector.register");
       let completed = false;
       const blocked = call(
@@ -230,7 +230,11 @@ describe("source-owned inbound continuity", () => {
         successor.key,
         "deliveries?state=any",
       );
-      expect(deliveries.data.map((d) => d.id)).toEqual([original, pending]);
+      expect(deliveries.data.map((d) => d.id)).toEqual([
+        original,
+        pending,
+        gap,
+      ]);
       expect(deliveries.data[1]?.duplicate_of).toEqual({
         id: original,
         outcome: "processed",
@@ -312,7 +316,7 @@ describe("source-owned inbound continuity", () => {
     2 * FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("refuses an already arriving body after a takeover", async ({
+  it("stores a body that arrives while the source is registered again, and refuses one only when no live key holds the source", async ({
     signal,
   }) => {
     await server.restart({
@@ -321,32 +325,46 @@ describe("source-owned inbound continuity", () => {
         MARFA_INBOUND_IN_FLIGHT_BYTES: "4096",
       },
     });
-    const { source, oldKey, old, endpoint } = await fixture();
-    expect((await send(server.apiUrl, endpoint.path, "x")).status).toBe(202);
-    const held = await openCounted(
-      server,
-      endpoint.path,
-      1900,
-      "h".repeat(1800),
-      signal,
-    );
+    const { source, oldKey, endpoint } = await fixture();
+    const taken = idOf(await send(server.apiUrl, endpoint.path, "x"));
     // The source may hold half of the 4096, which 1900 and 300 each pass, so the probe is refused once the body is counted.
-    expect(
-      (await send(server.apiUrl, endpoint.path, "x".repeat(300))).status,
-    ).toBe(503);
-    const taken = 1;
+    const arriving = async () => {
+      const held = await openCounted(
+        server,
+        endpoint.path,
+        1900,
+        "h".repeat(1800),
+        signal,
+      );
+      expect(
+        (await send(server.apiUrl, endpoint.path, "x".repeat(300))).status,
+      ).toBe(503);
+      return held;
+    };
+    const ids = async (registration: { id: string; key: string }) =>
+      (await listed(registration.id, registration.key, "deliveries")).data.map(
+        (row) => row.id,
+      );
+
+    const unheld = await arriving();
     expect((await call(`/keys/${oldKey.id}`, "DELETE")).status).toBe(200);
+    unheld.finish("d".repeat(100));
+    const refused = await unheld.answer;
+    expect(refused.status).toBe(404);
+    expect(codeOf(refused)).toBe("not_found");
     const successor = await register((await mint(source)).key);
     expect(successor.status).toBe(201);
-    held.finish("d".repeat(100));
-    expect((await held.answer).status).toBe(404);
-    expect(
-      (await listed(successor.id, successor.key, "deliveries")).data,
-    ).toHaveLength(taken);
-    expect((await send(server.apiUrl, endpoint.path, "new")).status).toBe(202);
-    expect((await listed(old.id, server.managementKey)).data).toEqual([]);
+    expect(await ids(successor)).toEqual([taken]);
+
+    const rebinding = await arriving();
+    const next = await register((await mint(source)).key);
+    expect(next.status).toBe(201);
+    rebinding.finish("d".repeat(100));
+    const stored = idOf(await rebinding.answer);
+    expect(await ids(next)).toEqual([taken, stored]);
+    expect((await listed(successor.id, server.managementKey)).data).toEqual([]);
   });
-  it("preserves retired endpoints and retained bodies after key expiry without serving before registration", async () => {
+  it("preserves retired endpoints and retained bodies after key expiry, and stores once a successor key is minted", async () => {
     await server.restart({
       env: {
         MARFA_INBOUND_MAX_BYTES: "26214400",
@@ -390,9 +408,7 @@ describe("source-owned inbound continuity", () => {
     });
     expect(revocations.ok, JSON.stringify(revocations.error)).toBe(true);
     expect(revocations.data.data).toHaveLength(1);
-    expect(
-      (await send(server.apiUrl, endpoint.path, "unregistered")).status,
-    ).toBe(404);
+    const gap = idOf(await send(server.apiUrl, endpoint.path, "unregistered"));
     const successor = await register(next.key);
     expect(successor.status).toBe(201);
     const inherited = (await listed(successor.id, successor.key)).data;
@@ -413,6 +429,12 @@ describe("source-owned inbound continuity", () => {
     );
     expect(body.status).toBe(200);
     expect(await body.text()).toBe("retained");
+    const kept = await listed(
+      successor.id,
+      successor.key,
+      "deliveries?state=any",
+    );
+    expect(kept.data.map((delivery) => delivery.id)).toEqual([receipt, gap]);
     expect((await send(server.apiUrl, endpoint.path, "active")).status).toBe(
       202,
     );

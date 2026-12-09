@@ -212,7 +212,12 @@ describe("the pass that removes deliveries past their retention", () => {
     const pendingEight = ids["pending eight days"]!;
     expect(await w.kept()).toHaveLength(8);
 
-    expect(await sweep()).toEqual({ deleted: 4, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 4,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     expect(await w.kept()).toEqual([
       "handled inside",
       "handled now, arrived long ago",
@@ -225,7 +230,12 @@ describe("the pass that removes deliveries past their retention", () => {
     expect((await body(handledIn)).status).toBe(200);
     expect((await body(pendingEight)).status).toBe(200);
 
-    expect(await sweep()).toEqual({ deleted: 0, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 0,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     expect((await w.client.deleteConnector(w.id)).status).toBe(200);
   });
 
@@ -250,7 +260,12 @@ describe("the pass that removes deliveries past their retention", () => {
           run: async () => void (await w.deliver("pending a day")),
         },
       ]);
-      expect(await sweep()).toEqual({ deleted: 1, remaining: false });
+      expect(await sweep()).toEqual({
+        deleted: 1,
+        remaining: false,
+        released: 0,
+        rejected: 0,
+      });
       expect(await w.kept()).toEqual(["handled long ago", "pending a day"]);
 
       await clock.advance(400 * DAY_MS);
@@ -262,7 +277,12 @@ describe("the pass that removes deliveries past their retention", () => {
           })
         ).status,
       ).toBe(200);
-      expect(await sweep()).toEqual({ deleted: 0, remaining: false });
+      expect(await sweep()).toEqual({
+        deleted: 0,
+        remaining: false,
+        released: 0,
+        rejected: 0,
+      });
       expect(await w.kept()).toEqual(["handled long ago", "pending a day"]);
     } finally {
       await reset();
@@ -289,7 +309,12 @@ describe("the pass that removes deliveries past their retention", () => {
         pendingAfter("pending thirty-one days", 31 * DAY_MS),
       ]);
 
-      expect(await sweep()).toEqual({ deleted: 2, remaining: false });
+      expect(await sweep()).toEqual({
+        deleted: 2,
+        remaining: false,
+        released: 0,
+        rejected: 0,
+      });
       expect(await w.kept()).toEqual([
         "handled twelve hours",
         "pending twenty days",
@@ -307,9 +332,19 @@ describe("the pass that removes deliveries past their retention", () => {
     await clock.advance(40 * DAY_MS);
     expect(await w.kept()).toHaveLength(501);
 
-    expect(await sweep()).toEqual({ deleted: 500, remaining: true });
+    expect(await sweep()).toEqual({
+      deleted: 500,
+      remaining: true,
+      released: 0,
+      rejected: 0,
+    });
     expect(await w.kept()).toEqual(["past 500"]);
-    expect(await sweep()).toEqual({ deleted: 1, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     expect(await w.kept()).toEqual([]);
     expect((await w.client.deleteConnector(w.id)).status).toBe(200);
   }, 120_000);
@@ -352,9 +387,19 @@ describe("the pass that removes deliveries, by the bytes they charge", () => {
     expect(charge(a, half) + charge(b, half)).toBe(TARGET);
     await exact.deliver("small");
     await pastPendingRetention();
-    expect(await sweep()).toEqual({ deleted: 2, remaining: true });
+    expect(await sweep()).toEqual({
+      deleted: 2,
+      remaining: true,
+      released: 0,
+      rejected: 0,
+    });
     expect(await exact.kept()).toEqual(["small"]);
-    expect(await sweep()).toEqual({ deleted: 1, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     expect(await exact.kept()).toEqual([]);
     expect((await exact.client.deleteConnector(exact.id)).status).toBe(200);
 
@@ -364,9 +409,19 @@ describe("the pass that removes deliveries, by the bytes they charge", () => {
     const d = await over.deliverSized("d", overHalf + 1);
     expect(charge(c, overHalf) + charge(d, overHalf + 1)).toBe(TARGET + 1);
     await pastPendingRetention();
-    expect(await sweep()).toEqual({ deleted: 1, remaining: true });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: true,
+      released: 0,
+      rejected: 0,
+    });
     expect(await over.kept()).toEqual(["d"]);
-    expect(await sweep()).toEqual({ deleted: 1, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     expect(await over.kept()).toEqual([]);
     expect((await over.client.deleteConnector(over.id)).status).toBe(200);
   }, 300_000);
@@ -378,9 +433,19 @@ describe("the pass that removes deliveries, by the bytes they charge", () => {
     await w.deliver("small");
     await pastPendingRetention();
 
-    expect(await sweep()).toEqual({ deleted: 1, remaining: true });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: true,
+      released: 0,
+      rejected: 0,
+    });
     expect(await w.kept()).toEqual(["small"]);
-    expect(await sweep()).toEqual({ deleted: 1, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     expect(await w.kept()).toEqual([]);
     expect((await w.client.deleteConnector(w.id)).status).toBe(200);
   }, 300_000);
@@ -402,7 +467,12 @@ describe("the repeat of a delivery whose first was removed by age", () => {
       third: { of: "first", outcome: null },
     });
 
-    expect(await sweep()).toEqual({ deleted: 1, remaining: false });
+    expect(await sweep()).toEqual({
+      deleted: 1,
+      remaining: false,
+      released: 0,
+      rejected: 0,
+    });
     const after = await w.repeats();
     expect(Object.keys(after).sort()).toEqual(["second", "third"]);
     expect(after["third"]).toEqual({ of: "second", outcome: "processed" });

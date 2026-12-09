@@ -184,7 +184,29 @@ If `POST /plugins` sends a bundle whose `connector` object lacks a field `Plugin
 
 **Reason:** a field the server does not read is one a connector host would act on without the owner's knowing, so a later field is a change to the contract, not something a bundle adds.
 
-**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`.
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`, `compliance/inbound-receipt.test.ts › refuses an inbound object with no signature, an unknown algorithm or an unknown key, naming each path and installing nothing`.
+
+### `plugins/inbound-names`
+
+If a bundle's `connector.inbound` names a kind the connector does not declare, or names in `signature.secret` a setting that is not one of the connector's secret settings, then the server MUST answer `400 validation_error` with `details.errors` naming that path, and install nothing.
+
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration that names an unknown kind or a setting that is not secret, naming each path and installing nothing`.
+
+### `plugins/inbound-header-dropped`
+
+If a bundle's `connector.inbound` names as `event_header` or `signature.header` a header whose name begins with `Tailscale-`, in any case, then the server MUST answer `400 validation_error` with `details.errors` naming that path, and install nothing.
+
+**Reason:** the server drops such a header from every delivery (`inbound-webhooks/receipt-no-tailscale`), so a check that reads it would never see it.
+
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration whose event or signature header is one the server drops, or whose two headers are one, naming each path and installing nothing`.
+
+### `plugins/inbound-header-same`
+
+If a bundle's `connector.inbound` names the same header, in any case, as `event_header` and as `signature.header`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.inbound.signature.header`, and install nothing.
+
+**Reason:** a delivery's one header cannot carry both the event and the signature.
+
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration whose event or signature header is one the server drops, or whose two headers are one, naming each path and installing nothing`.
 
 ### `plugins/connector-interval`
 

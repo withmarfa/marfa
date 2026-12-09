@@ -2361,7 +2361,7 @@ export interface paths {
         };
         /**
          * List inbound deliveries
-         * @description Returns the webhook deliveries the connector received, oldest first, without their bodies. Only those not yet handled, unless you set `state`.
+         * @description Returns the webhook deliveries the connector received, oldest first, without their bodies. Only those not yet handled and not held, unless you set `state`.
          */
         get: operations["listInboundDeliveries"];
         put?: never;
@@ -6851,7 +6851,7 @@ export interface components {
             size: number;
             /** @description The SHA-256 hash of the body, in hex. */
             sha256: string;
-            /** @description The earliest retained delivery on the same endpoint with the same `duplicate_header` value; `null` if this is the first with its value, the delivery lacks the header, or the endpoint sets none. */
+            /** @description The earliest retained delivery on the same endpoint with the same `duplicate_header` value and a `signature` of `null`; `null` if this is the first with its value, the delivery lacks the header, or the endpoint sets none. */
             duplicate_of: {
                 /**
                  * @description The ID of the earlier delivery.
@@ -6870,10 +6870,15 @@ export interface components {
              */
             handled_at: string | null;
             /**
-             * @description How the connector handled the delivery: `processed`, `duplicate` or `rejected`; `null` while pending.
+             * @description How the delivery was handled: `processed`, `duplicate` or `rejected`; `null` while pending or held.
              * @enum {string|null}
              */
             outcome: "processed" | "duplicate" | "rejected" | null;
+            /**
+             * @description `held`: the connector's signing secret didn't read when it arrived, so Marfa holds it unchecked and out of the pending list. `failed`: Marfa checked a held delivery, it didn't verify, and Marfa marked it `rejected`. Otherwise `null`.
+             * @enum {string|null}
+             */
+            signature: "held" | "failed" | null;
         };
         /** @description An error response. */
         ConnectorNotFoundOrDeliveryNotFoundRefusal: {
@@ -10480,8 +10485,54 @@ export interface components {
              */
             size: number;
         };
+        /** @description The signature Marfa checks on a delivery's raw body before it stores or declines it. */
+        PluginConnectorInboundSignature: {
+            /**
+             * @description The header that carries the signature. Marfa compares the name without regard to case.
+             * @example X-Hub-Signature-256
+             */
+            header: string;
+            /**
+             * @description The HMAC algorithm.
+             * @example sha256
+             * @enum {string}
+             */
+            algorithm: "sha256" | "sha1" | "sha512";
+            /**
+             * @description How the digest is written.
+             * @example hex
+             * @enum {string}
+             */
+            encoding: "hex" | "base64";
+            /**
+             * @description Text before the digest. It may be empty.
+             * @example sha256=
+             */
+            prefix: string;
+            /**
+             * @description The name of the connector's secret setting that holds the signing secret.
+             * @example webhook_secret
+             */
+            secret: string;
+        };
+        /** @description Which deliveries Marfa keeps for this connector, and the signature it checks before it stores or declines one. */
+        PluginConnectorInbound: {
+            /**
+             * @description The header whose value names the event. Marfa compares the name without regard to case.
+             * @example X-GitHub-Event
+             */
+            event_header: string;
+            /** @description The events each kind reads, by the kind's name. A delivery is stored when a kind that lists its event is on. */
+            events: {
+                [key: string]: string[];
+            };
+            /** @description Events stored while at least one kind is on, and declined when every kind is off. */
+            when_any_kind: string[];
+            /** @description The check on the raw body. A delivery that does not verify is answered 400 signature_invalid and nothing is stored. */
+            signature: components["schemas"]["PluginConnectorInboundSignature"];
+        };
         /**
-         * @description A plugin's connector: the source it writes under, the kinds it brings, the settings it reads, its sign-in, where it runs and where its code is.
+         * @description A plugin's connector: the source it writes under, the kinds it brings, the settings it reads, its sign-in, where it runs, where its code is and how it checks inbound deliveries.
          * @example {
          *       "source": "rss",
          *       "source_name": "RSS",
@@ -10544,6 +10595,8 @@ export interface components {
             runs: components["schemas"]["PluginConnectorRuns"];
             /** @description Where the connector's code is, so a connector host can fetch and check it. A later version of the plugin may change it. Present only when the bundle gives it. */
             code?: components["schemas"]["PluginConnectorCode"];
+            /** @description Which deliveries Marfa keeps, and the signature it checks. Absent: Marfa stores every delivery and checks no signature. */
+            inbound?: components["schemas"]["PluginConnectorInbound"];
         };
         /**
          * @description A connector host is one machine that runs connectors, linked to the instance once.
@@ -12437,6 +12490,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "transfer_file_not_found";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        ConflictOrInstanceChangedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "conflict" | "instance_changed";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -42050,7 +42120,7 @@ export interface operations {
     listInboundDeliveries: {
         parameters: {
             query?: {
-                /** @description Which deliveries to return: `pending` (not yet handled), `handled` or `any`. */
+                /** @description Which deliveries to return: `pending` (not yet handled and not held), `handled` or `any`, which includes held ones. */
                 state?: "pending" | "handled" | "any";
                 /** @description Only the deliveries this endpoint received. */
                 endpoint_id?: string;
@@ -42099,7 +42169,8 @@ export interface operations {
                      *           "sha256": "76dc0ca21d20409227b4bc59d913020a4bb40e46ff10574311a3b3f3bace4cfb",
                      *           "duplicate_of": null,
                      *           "handled_at": null,
-                     *           "outcome": null
+                     *           "outcome": null,
+                     *           "signature": null
                      *         }
                      *       ],
                      *       "next_cursor": null
@@ -42296,6 +42367,18 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectorNotFoundOrDeliveryNotFoundRefusal"];
                 };
             };
+            /** @description `conflict`: the delivery's `signature` is `held`, so its body isn't served until the connector's signing secret reads again and Marfa checks it. */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictRefusal"];
+                };
+            };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
             412: {
                 headers: {
@@ -42418,7 +42501,8 @@ export interface operations {
                      *           "sha256": "76dc0ca21d20409227b4bc59d913020a4bb40e46ff10574311a3b3f3bace4cfb",
                      *           "duplicate_of": null,
                      *           "handled_at": "2026-10-03T10:13:45.564Z",
-                     *           "outcome": "processed"
+                     *           "outcome": "processed",
+                     *           "signature": null
                      *         }
                      *       ]
                      *     }
@@ -42495,7 +42579,10 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address. */
+            /**
+             * @description - `conflict`: a named delivery's `signature` is `held`. Nothing is marked.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -42504,7 +42591,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstanceChangedRefusal"];
+                    "application/json": components["schemas"]["ConflictOrInstanceChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

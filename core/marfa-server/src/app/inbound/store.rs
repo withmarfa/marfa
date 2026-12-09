@@ -27,11 +27,51 @@ pub struct Delivery {
     pub dedupe_key: Option<String>,
     pub handled_at: Option<String>,
     pub outcome: Option<String>,
+    pub signature: Option<Signature>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signature {
+    Held,
+    Failed,
+}
+
+impl Signature {
+    pub fn word(self) -> &'static str {
+        match self {
+            Signature::Held => "held",
+            Signature::Failed => "failed",
+        }
+    }
+
+    fn read(word: &str) -> Option<Signature> {
+        match word {
+            "held" => Some(Signature::Held),
+            "failed" => Some(Signature::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Pending,
+    Handled,
+    Any,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Pending => "pending",
+            State::Handled => "handled",
+            State::Any => "any",
+        }
+    }
 }
 
 pub struct Target {
     pub endpoint_id: String,
-    pub connector_id: String,
     pub source: String,
     pub duplicate_header: Option<String>,
 }
@@ -64,6 +104,7 @@ pub struct Receipt<'a> {
     pub sha256: &'a str,
     pub dedupe_key: Option<&'a str>,
     pub charge: i64,
+    pub held: bool,
 }
 
 fn unread(row: &Row<'_>, column: &str, what: &str) -> rusqlite::Error {
@@ -111,7 +152,17 @@ fn delivery(row: &Row<'_>) -> rusqlite::Result<Delivery> {
         dedupe_key: row.get("dedupe_key")?,
         handled_at: optional_moment(row, "handled_at")?,
         outcome: row.get("outcome")?,
+        signature: signature(row)?,
     })
+}
+
+fn signature(row: &Row<'_>) -> rusqlite::Result<Option<Signature>> {
+    match row.get::<_, Option<String>>("signature")? {
+        None => Ok(None),
+        Some(word) => Signature::read(&word)
+            .map(Some)
+            .ok_or_else(|| unread(row, "signature", "held or failed")),
+    }
 }
 
 pub fn bind(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<()> {
@@ -146,27 +197,34 @@ pub fn holds(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<b
         .exists(params![source, connector_id])?)
 }
 
-/// Excludes retired endpoints and revoked keys; the caller checks expiry.
-pub fn target(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<(Target, Option<String>)>> {
+pub struct Bound {
+    pub target: Target,
+    pub revoked: bool,
+    pub expires_at: Option<String>,
+}
+
+// Retired endpoints are excluded. A missing or revoked key stays visible so another live key on the source can accept.
+pub fn bound(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<Bound>> {
     Ok(tx
         .prepare_cached(
-            "SELECT e.id, e.source, e.duplicate_header, s.connector_id, k.expires_at \
+            "SELECT e.id, e.source, e.duplicate_header, \
+             (k.id IS NULL OR k.revoked_at IS NOT NULL) AS revoked, k.expires_at \
              FROM inbound_endpoints e \
              JOIN inbound_sources s ON s.source = e.source \
              JOIN connectors c ON c.id = s.connector_id \
-             JOIN api_keys k ON k.id = c.key_id \
-             WHERE e.token_hash = ?1 AND e.retired_at IS NULL AND k.revoked_at IS NULL",
+             LEFT JOIN api_keys k ON k.id = c.key_id \
+             WHERE e.token_hash = ?1 AND e.retired_at IS NULL",
         )?
         .query_row([token_hash], |row| {
-            Ok((
-                Target {
+            Ok(Bound {
+                target: Target {
                     endpoint_id: row.get("id")?,
-                    connector_id: row.get("connector_id")?,
                     source: row.get("source")?,
                     duplicate_header: row.get("duplicate_header")?,
                 },
-                optional_moment(row, "expires_at")?,
-            ))
+                revoked: row.get("revoked")?,
+                expires_at: optional_moment(row, "expires_at")?,
+            })
         })
         .optional()?)
 }
@@ -273,8 +331,8 @@ pub fn tally(tx: &Transaction<'_>, source: &str) -> Result<Tally> {
 pub fn insert_delivery(tx: &Transaction<'_>, receipt: &Receipt<'_>) -> Result<i64> {
     tx.prepare_cached(
         "INSERT INTO inbound_deliveries (id, endpoint_id, source, received_at, method, query, \
-         headers, size, sha256, dedupe_key, charge) \
-         VALUES (?1, ?2, ?3, ?4, 'POST', ?5, ?6, ?7, ?8, ?9, ?10)",
+         headers, size, sha256, dedupe_key, charge, signature) \
+         VALUES (?1, ?2, ?3, ?4, 'POST', ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?
     .execute(params![
         receipt.id,
@@ -286,7 +344,8 @@ pub fn insert_delivery(tx: &Transaction<'_>, receipt: &Receipt<'_>) -> Result<i6
         receipt.size,
         receipt.sha256,
         receipt.dedupe_key,
-        receipt.charge
+        receipt.charge,
+        receipt.held.then_some(Signature::Held.word())
     ])?;
     Ok(tx.last_insert_rowid())
 }
@@ -300,7 +359,7 @@ pub fn insert_body(tx: &Transaction<'_>, delivery_seq: i64, body: &[u8]) -> Resu
 pub fn deliveries_page(
     tx: &Transaction<'_>,
     source: &str,
-    state: Option<bool>,
+    state: State,
     endpoint_id: Option<&str>,
     after: Option<(&str, i64)>,
     limit: i64,
@@ -308,20 +367,14 @@ pub fn deliveries_page(
     let (received, seq) = after.unwrap_or(("", 0));
     let mut statement = tx.prepare_cached(
         "SELECT * FROM inbound_deliveries WHERE source = ?1 \
-         AND (?2 IS NULL OR (handled_at IS NOT NULL) = ?2) \
+         AND (?2 = 'any' OR (?2 = 'handled' AND handled_at IS NOT NULL) \
+           OR (?2 = 'pending' AND handled_at IS NULL AND signature IS NULL)) \
          AND (?3 IS NULL OR endpoint_id = ?3) \
          AND (received_at > ?4 OR (received_at = ?4 AND seq > ?5)) \
          ORDER BY received_at, seq LIMIT ?6",
     )?;
     let rows = statement.query_map(
-        params![
-            source,
-            state.map(i64::from),
-            endpoint_id,
-            received,
-            seq,
-            limit
-        ],
+        params![source, state.word(), endpoint_id, received, seq, limit],
         delivery,
     )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -334,14 +387,20 @@ pub fn delivery_of(tx: &Transaction<'_>, source: &str, id: &str) -> Result<Optio
         .optional()?)
 }
 
-pub fn body(tx: &Transaction<'_>, source: &str, id: &str) -> Result<Option<Vec<u8>>> {
+pub fn body(
+    tx: &Transaction<'_>,
+    source: &str,
+    id: &str,
+) -> Result<Option<(Vec<u8>, Option<Signature>)>> {
     Ok(tx
         .prepare_cached(
-            "SELECT b.body FROM inbound_bodies b \
+            "SELECT b.body, d.signature FROM inbound_bodies b \
              JOIN inbound_deliveries d ON d.seq = b.delivery_seq \
              WHERE d.source = ?1 AND d.id = ?2",
         )?
-        .query_row(params![source, id], |row| row.get(0))
+        .query_row(params![source, id], |row| {
+            Ok((row.get("body")?, signature(row)?))
+        })
         .optional()?)
 }
 
@@ -353,7 +412,7 @@ pub fn original(
     Ok(tx
         .prepare_cached(
             "SELECT id, outcome FROM inbound_deliveries WHERE endpoint_id = ?1 AND dedupe_key = ?2 \
-             ORDER BY received_at, seq LIMIT 1",
+             AND signature IS NULL ORDER BY received_at, seq LIMIT 1",
         )?
         .query_row(params![endpoint_id, dedupe_key], |row| {
             Ok((row.get(0)?, row.get(1)?))
@@ -368,6 +427,73 @@ pub fn mark(tx: &Transaction<'_>, id: &str, at: &str, outcome: &str) -> Result<(
     )?
     .execute(params![id, at, outcome])?;
     Ok(())
+}
+
+pub struct HeldRow {
+    pub seq: i64,
+    pub id: String,
+    pub headers: Option<Vec<(String, String)>>,
+    pub charge: i64,
+}
+
+pub fn held_sources(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT DISTINCT source FROM inbound_deliveries WHERE signature = 'held' ORDER BY source",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn held_count(tx: &Transaction<'_>, source: &str) -> Result<i64> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT COUNT(*) FROM inbound_deliveries WHERE source = ?1 AND signature = 'held'",
+        )?
+        .query_row([source], |row| row.get(0))?)
+}
+
+pub fn held_page(tx: &Transaction<'_>, source: &str, limit: i64) -> Result<Vec<HeldRow>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT seq, id, headers, charge FROM inbound_deliveries \
+         WHERE source = ?1 AND signature = 'held' ORDER BY seq LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![source, limit], |row| {
+        let headers: Option<String> = row.get("headers").ok();
+        Ok(HeldRow {
+            seq: row.get("seq")?,
+            id: row.get("id")?,
+            headers: headers.and_then(|headers| serde_json::from_str(&headers).ok()),
+            charge: row.get("charge")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn body_at(tx: &Transaction<'_>, seq: i64) -> Result<Option<Vec<u8>>> {
+    Ok(tx
+        .prepare_cached("SELECT body FROM inbound_bodies WHERE delivery_seq = ?1")?
+        .query_row([seq], |row| row.get(0))
+        .optional()?)
+}
+
+pub fn release(tx: &Transaction<'_>, seq: i64) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "UPDATE inbound_deliveries SET signature = NULL \
+             WHERE seq = ?1 AND signature = 'held' AND handled_at IS NULL",
+        )?
+        .execute([seq])?
+        == 1)
+}
+
+pub fn refuse_held(tx: &Transaction<'_>, seq: i64, at: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "UPDATE inbound_deliveries SET signature = 'failed', handled_at = ?2, \
+             outcome = 'rejected' WHERE seq = ?1 AND signature = 'held' AND handled_at IS NULL",
+        )?
+        .execute(params![seq, at])?
+        == 1)
 }
 
 pub struct Expired {
@@ -435,4 +561,113 @@ pub fn any_expired(
             received = readable("received_at"),
         ))?
         .query_row(params![handled_before, pending_before], |row| row.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::*;
+
+    const AT: &str = "2026-01-01T00:00:00.000Z";
+
+    fn delivered(tx: &Transaction<'_>, id: &str, held: bool, key: &str) -> i64 {
+        let seq = insert_delivery(
+            tx,
+            &Receipt {
+                id,
+                endpoint_id: "e",
+                source: "s",
+                at: AT,
+                query: "",
+                headers: "[]",
+                size: 1,
+                sha256: &"0".repeat(64),
+                dedupe_key: Some(key),
+                charge: 1,
+                held,
+            },
+        )
+        .unwrap();
+        insert_body(tx, seq, b"x").unwrap();
+        seq
+    }
+
+    fn listed(tx: &Transaction<'_>, state: State) -> Vec<(String, Option<Signature>)> {
+        deliveries_page(tx, "s", state, None, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|delivery| (delivery.id, delivery.signature))
+            .collect()
+    }
+
+    #[test]
+    fn a_held_delivery_is_listed_only_as_any_until_it_is_released_or_refused() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        // The registration an endpoint's source names is another area's; this test is the deliveries'.
+        db.pragma_update(None, "foreign_keys", false).unwrap();
+        let tx = db.transaction().unwrap();
+        insert_endpoint(
+            &tx,
+            &Fresh {
+                id: "e",
+                source: "s",
+                token_hash: &"h".repeat(64),
+                token_last4: "abcd",
+                label: None,
+                duplicate_header: Some("x-id"),
+                at: AT,
+            },
+        )
+        .unwrap();
+        delivered(&tx, "open", false, "k");
+        let kept = delivered(&tx, "kept", true, "k");
+        let forged = delivered(&tx, "forged", true, "f");
+        let held = Some(Signature::Held);
+        assert_eq!(listed(&tx, State::Pending), [("open".into(), None)]);
+        assert_eq!(
+            listed(&tx, State::Any),
+            [
+                ("open".into(), None),
+                ("kept".into(), held),
+                ("forged".into(), held)
+            ]
+        );
+        assert_eq!(
+            tally(&tx, "s").unwrap().pending,
+            3,
+            "held is still unhandled"
+        );
+        assert_eq!(held_count(&tx, "s").unwrap(), 2);
+        assert_eq!(held_sources(&tx).unwrap(), ["s"]);
+        assert_eq!(
+            original(&tx, "e", "f").unwrap(),
+            None,
+            "held is no original"
+        );
+
+        assert!(release(&tx, kept).unwrap());
+        assert!(refuse_held(&tx, forged, AT).unwrap());
+        assert!(!release(&tx, kept).unwrap() && !refuse_held(&tx, forged, AT).unwrap());
+        assert_eq!(
+            listed(&tx, State::Pending),
+            [("open".into(), None), ("kept".into(), None)]
+        );
+        let refused = delivery_of(&tx, "s", "forged").unwrap().unwrap();
+        assert_eq!(
+            (refused.signature, refused.outcome.as_deref()),
+            (Some(Signature::Failed), Some("rejected"))
+        );
+        assert_eq!(
+            listed(&tx, State::Handled),
+            [("forged".into(), Some(Signature::Failed))]
+        );
+        assert_eq!(
+            original(&tx, "e", "f").unwrap(),
+            None,
+            "failed is no original"
+        );
+        assert!(held_sources(&tx).unwrap().is_empty());
+    }
 }

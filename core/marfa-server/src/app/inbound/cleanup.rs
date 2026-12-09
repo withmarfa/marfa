@@ -6,6 +6,7 @@ use super::super::App;
 use super::super::faults::FAIL_INBOUND_CLEANUP;
 use super::super::housekeeping::{DAY_MS, Report, Run, cutoff};
 use super::super::refusal::Result;
+use super::release::release_held;
 use super::store;
 use crate::db::{Write, io_refusal};
 use crate::settings::registry::{INBOUND_HANDLED_RETENTION_DAYS, INBOUND_PENDING_RETENTION_DAYS};
@@ -65,9 +66,13 @@ pub async fn delivery_cleanup(app: Arc<App>, run: Run) -> Result<Report> {
         })
         .await?;
     run.kept_unread(kept);
-    Ok(Report::done(
-        json!({ "deleted": deleted, "remaining": remaining }),
-    ))
+    let checked = release_held(&app).await?;
+    Ok(Report::done(json!({
+        "deleted": deleted,
+        "remaining": remaining,
+        "released": checked.released,
+        "rejected": checked.rejected,
+    })))
 }
 
 #[cfg(test)]

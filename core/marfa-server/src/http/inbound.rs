@@ -5,6 +5,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
+use marfa_rules::plugin_connector;
 use serde_json::json;
 
 use super::answer::{Answer, json_answer, refusal_answer};
@@ -21,8 +22,6 @@ use crate::settings::registry::{INBOUND_IN_FLIGHT_BYTES, INBOUND_MAX_BYTES};
 
 const PAGE: i64 = 50;
 const MOST: i64 = 200;
-/// What the proxy of a tailnet adds: who on it sent the request.
-const PROXY_IDENTITY: &str = "tailscale-";
 
 pub async fn create_endpoint(
     State(app): State<Arc<App>>,
@@ -66,26 +65,17 @@ pub async fn list_deliveries(
     uri: Uri,
 ) -> Answer {
     let params = Params::read(&uri, &["state", "endpoint_id", "limit", "cursor"], false)?;
-    let handled = inbound::state_of(params.one("state")?)?;
+    let state = inbound::state_of(params.one("state")?)?;
     let limit = whole_limit(&params, PAGE, MOST)?;
     let endpoint_id = params.one("endpoint_id")?.map(str::to_string);
     let scope = format!(
         "inbound-deliveries:{id}:{}:{}",
-        handled.map_or("any", |handled| if handled { "handled" } else { "pending" }),
+        state.word(),
         endpoint_id.as_deref().unwrap_or("")
     );
     let window = Window::open(&app, scope, limit, params.one("cursor")?)?;
-    let page = inbound::list_deliveries(
-        &app,
-        &caller,
-        id,
-        Listing {
-            handled,
-            endpoint_id,
-        },
-        window,
-    )
-    .await?;
+    let page =
+        inbound::list_deliveries(&app, &caller, id, Listing { state, endpoint_id }, window).await?;
     Ok(json_answer(StatusCode::OK, &page))
 }
 
@@ -148,7 +138,7 @@ fn declared_length(request: &Request) -> Option<u64> {
 }
 
 fn kept(name: &axum::http::HeaderName) -> bool {
-    !name.as_str().starts_with(PROXY_IDENTITY)
+    !plugin_connector::is_dropped_header(name.as_str())
 }
 
 fn head_of(request: &Request) -> i64 {
@@ -320,7 +310,8 @@ pub async fn receive(
     )
     .await;
     match landed {
-        Ok(inbound::Landed(id)) => json_answer(StatusCode::ACCEPTED, &json!({ "id": id })),
+        Ok(inbound::Receipt::Stored(id)) => json_answer(StatusCode::ACCEPTED, &json!({ "id": id })),
+        Ok(inbound::Receipt::Declined) => json_answer(StatusCode::ACCEPTED, &json!({})),
         Err(refusal) => refusal_answer(&refusal),
     }
 }

@@ -18,7 +18,7 @@ pub const NAME_CAP: usize = 64;
 pub const RESERVED_SOURCE_PREFIXES: [&str; 4] =
     ["oauth:", "restored:", "connector-host:", "import:"];
 
-const SECTION_KEYS: [&str; 9] = [
+const SECTION_KEYS: [&str; 10] = [
     "source",
     "source_name",
     "source_mark",
@@ -26,9 +26,20 @@ const SECTION_KEYS: [&str; 9] = [
     "edge_types",
     "settings",
     "sign_in",
+    "inbound",
     "runs",
     "code",
 ];
+const INBOUND_KEYS: [&str; 4] = ["event_header", "events", "when_any_kind", "signature"];
+const SIGNATURE_KEYS: [&str; 5] = ["header", "algorithm", "encoding", "prefix", "secret"];
+const HMAC_ALGORITHMS: [&str; 3] = ["sha256", "sha1", "sha512"];
+const HMAC_ENCODINGS: [&str; 2] = ["hex", "base64"];
+// The longest header name, as an endpoint's duplicate header is held.
+const HEADER_CAP: usize = 100;
+// The longest event value a declaration lists.
+const EVENT_CAP: usize = 200;
+// The longest text a signature's prefix holds.
+const PREFIX_CAP: usize = 100;
 const KIND_KEYS: [&str; 6] = [
     "name",
     "type",
@@ -93,6 +104,33 @@ pub fn is_source(source: &str) -> bool {
         && !RESERVED_SOURCE_PREFIXES
             .iter()
             .any(|prefix| lowered.starts_with(prefix))
+}
+
+/// What a tailnet's proxy adds to name who sent a request; the server drops such a header from a delivery.
+pub const DROPPED_HEADER_PREFIX: &str = "tailscale-";
+
+/// Whether the server drops a header of this name from a delivery, in any case.
+pub fn is_dropped_header(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with(DROPPED_HEADER_PREFIX)
+}
+
+/// An HTTP header name: a token of 1 to 100 characters.
+pub fn is_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= HEADER_CAP
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || "!#$%&'*+.^_`|~-".contains(character)
+        })
+}
+
+fn kind_names(section: &Obj) -> BTreeSet<&str> {
+    section
+        .get("kinds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|kind| kind.get("name").and_then(Value::as_str))
+        .collect()
 }
 
 /// A setting's or a kind's name: lowercase letters, digits and underscores, starting with a letter.
@@ -467,6 +505,153 @@ impl Judge {
         }
     }
 
+    fn header_name(&mut self, object: &Obj, path: &str, key: &str) {
+        let at = format!("{path}.{key}");
+        match object.get(key) {
+            None => self.missing(at),
+            Some(Value::String(name)) if is_dropped_header(name) => self.wrong(
+                at,
+                format!("{key} must not start with {DROPPED_HEADER_PREFIX}, which a delivery never keeps"),
+            ),
+            Some(Value::String(name)) if is_header_name(name) => {}
+            Some(_) => self.wrong(
+                at,
+                format!("{key} must be an HTTP header name of 1 to {HEADER_CAP} characters"),
+            ),
+        }
+    }
+
+    fn event_values(&mut self, value: &Value, path: &str) {
+        self.event_list(value, path, false, "events must be an array");
+    }
+
+    fn events(&mut self, inbound: &Obj, section: &Obj) {
+        let path = "connector.inbound.events";
+        match inbound.get("events") {
+            None => self.missing(path.into()),
+            Some(Value::Object(events)) => {
+                let kinds = kind_names(section);
+                for (name, values) in events {
+                    let at = format!("{path}.{name}");
+                    if !kinds.contains(name.as_str()) {
+                        self.wrong(
+                            at.clone(),
+                            format!("{name} is not a kind the connector declares"),
+                        );
+                    }
+                    self.event_values(values, &at);
+                }
+            }
+            Some(_) => self.wrong(path.into(), "events must be an object"),
+        }
+    }
+
+    fn when_any(&mut self, inbound: &Obj) {
+        let path = "connector.inbound.when_any_kind";
+        match inbound.get("when_any_kind") {
+            None => self.missing(path.into()),
+            Some(value) => self.event_values_allow_empty(value, path),
+        }
+    }
+
+    fn event_values_allow_empty(&mut self, value: &Value, path: &str) {
+        self.event_list(value, path, true, "when_any_kind must be an array");
+    }
+
+    fn event_list(&mut self, value: &Value, path: &str, allow_empty: bool, not_array: &str) {
+        let Some(listed) = value.as_array() else {
+            self.wrong(path.into(), not_array);
+            return;
+        };
+        if listed.is_empty() && !allow_empty {
+            self.wrong(path.into(), "events must name at least one event");
+            return;
+        }
+        let mut seen = BTreeSet::new();
+        for (index, entry) in listed.iter().enumerate() {
+            let at = format!("{path}.{index}");
+            let Some(text) = entry.as_str() else {
+                self.wrong(
+                    at,
+                    format!("an event must be text of 1 to {EVENT_CAP} characters"),
+                );
+                continue;
+            };
+            if text.is_empty() || text.chars().count() > EVENT_CAP {
+                self.wrong(
+                    at,
+                    format!("an event must be text of 1 to {EVENT_CAP} characters"),
+                );
+            } else if !seen.insert(text) {
+                self.wrong(at, "names the event more than once");
+            }
+        }
+    }
+
+    fn signature(&mut self, inbound: &Obj, settings: &[(&str, bool)]) {
+        let path = "connector.inbound.signature";
+        let Some(held) = inbound.get("signature") else {
+            self.missing(path.into());
+            return;
+        };
+        let Some(signature) = held.as_object() else {
+            self.wrong(path.into(), "signature must be an object");
+            return;
+        };
+        self.unknown_keys(signature, path, &SIGNATURE_KEYS);
+        self.header_name(signature, path, "header");
+        self.word(signature, path, "algorithm", &HMAC_ALGORITHMS);
+        self.word(signature, path, "encoding", &HMAC_ENCODINGS);
+        match signature.get("prefix") {
+            None => self.missing(format!("{path}.prefix")),
+            Some(Value::String(text)) if text.chars().count() <= PREFIX_CAP => {}
+            Some(_) => self.wrong(
+                format!("{path}.prefix"),
+                format!("prefix must be text of at most {PREFIX_CAP} characters"),
+            ),
+        }
+        match signature.get("secret") {
+            None => self.missing(format!("{path}.secret")),
+            Some(Value::String(name))
+                if settings
+                    .iter()
+                    .any(|(setting, secret)| *setting == name && *secret) => {}
+            Some(Value::String(_)) => self.wrong(
+                format!("{path}.secret"),
+                "secret must name one of the connector's secret settings",
+            ),
+            Some(_) => self.wrong(format!("{path}.secret"), "secret must name a setting"),
+        }
+    }
+
+    fn inbound(&mut self, section: &Obj, settings: &[(&str, bool)]) {
+        let Some(held) = section.get("inbound") else {
+            return;
+        };
+        let Some(inbound) = held.as_object() else {
+            self.wrong("connector.inbound".into(), "inbound must be an object");
+            return;
+        };
+        self.unknown_keys(inbound, "connector.inbound", &INBOUND_KEYS);
+        self.header_name(inbound, "connector.inbound", "event_header");
+        self.events(inbound, section);
+        self.when_any(inbound);
+        self.signature(inbound, settings);
+        let event = inbound.get("event_header").and_then(Value::as_str);
+        let signed = inbound
+            .get("signature")
+            .and_then(|signature| signature.get("header"))
+            .and_then(Value::as_str);
+        if let (Some(event), Some(signed)) = (event, signed)
+            && event.eq_ignore_ascii_case(signed)
+        {
+            self.wrong(
+                "connector.inbound.signature.header".into(),
+                "the signature header must differ from event_header",
+            );
+        }
+    }
+
     fn runs(&mut self, section: &Obj) {
         let at = "connector.runs".to_string();
         match section.get("runs") {
@@ -598,6 +783,7 @@ pub fn connector_faults(
     judge.edge_types(section, edge_types);
     let declared = judge.settings(section);
     judge.sign_in(section, &declared);
+    judge.inbound(section, &declared);
     judge.runs(section);
     judge.code(section);
     judge.faults
@@ -807,6 +993,134 @@ pub fn sign_in(section: &Obj) -> Option<Option<SignIn>> {
         client_id_setting: text("client_id_setting")?,
         client_secret_setting: text("client_secret_setting")?,
         token_setting: text("token_setting")?,
+    }))
+}
+
+/// The HMAC a declared inbound check uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HmacAlgorithm {
+    Sha256,
+    Sha1,
+    Sha512,
+}
+
+impl HmacAlgorithm {
+    fn parse(word: &str) -> Option<HmacAlgorithm> {
+        match word {
+            "sha256" => Some(HmacAlgorithm::Sha256),
+            "sha1" => Some(HmacAlgorithm::Sha1),
+            "sha512" => Some(HmacAlgorithm::Sha512),
+            _ => None,
+        }
+    }
+}
+
+/// How a declared inbound check writes the digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HmacEncoding {
+    Hex,
+    Base64,
+}
+
+impl HmacEncoding {
+    fn parse(word: &str) -> Option<HmacEncoding> {
+        match word {
+            "hex" => Some(HmacEncoding::Hex),
+            "base64" => Some(HmacEncoding::Base64),
+            _ => None,
+        }
+    }
+}
+
+/// The signature check an inbound declaration names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboundSignature {
+    pub header: String,
+    pub algorithm: HmacAlgorithm,
+    pub encoding: HmacEncoding,
+    pub prefix: String,
+    /// The connector setting that holds the secret.
+    pub secret: String,
+}
+
+/// What a plugin's connector declares about the deliveries it reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inbound {
+    pub event_header: String,
+    pub events: BTreeMap<String, Vec<String>>,
+    pub when_any_kind: Vec<String>,
+    pub signature: InboundSignature,
+}
+
+fn listed_events(value: &Value, allow_empty: bool) -> Option<Vec<String>> {
+    let listed = value.as_array()?;
+    if listed.is_empty() && !allow_empty {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let mut events = Vec::new();
+    for entry in listed {
+        let text = entry.as_str()?;
+        if text.is_empty() || text.chars().count() > EVENT_CAP || !seen.insert(text) {
+            return None;
+        }
+        events.push(text.to_string());
+    }
+    Some(events)
+}
+
+/// `Some(None)` when the section declares no inbound check; `None` when it is not one the install check passed.
+pub fn inbound(section: &Obj) -> Option<Option<Inbound>> {
+    let Some(held) = section.get("inbound") else {
+        return Some(None);
+    };
+    let held = held.as_object()?;
+    if held.keys().any(|key| !INBOUND_KEYS.contains(&key.as_str())) {
+        return None;
+    }
+    let event_header = held.get("event_header")?.as_str()?;
+    if !is_header_name(event_header) || is_dropped_header(event_header) {
+        return None;
+    }
+    let events = held.get("events")?.as_object()?;
+    let kinds = kind_names(section);
+    let mut named = BTreeMap::new();
+    for (name, values) in events {
+        if !kinds.contains(name.as_str()) {
+            return None;
+        }
+        named.insert(name.clone(), listed_events(values, false)?);
+    }
+    let when_any_kind = listed_events(held.get("when_any_kind")?, true)?;
+    let signature = held.get("signature")?.as_object()?;
+    if signature
+        .keys()
+        .any(|key| !SIGNATURE_KEYS.contains(&key.as_str()))
+    {
+        return None;
+    }
+    let header = signature.get("header")?.as_str()?;
+    if !is_header_name(header)
+        || is_dropped_header(header)
+        || header.eq_ignore_ascii_case(event_header)
+    {
+        return None;
+    }
+    let prefix = signature.get("prefix")?.as_str()?;
+    if prefix.chars().count() > PREFIX_CAP {
+        return None;
+    }
+    Some(Some(Inbound {
+        event_header: event_header.to_ascii_lowercase(),
+        events: named,
+        when_any_kind,
+        signature: InboundSignature {
+            header: header.to_ascii_lowercase(),
+            algorithm: HmacAlgorithm::parse(signature.get("algorithm")?.as_str()?)?,
+            encoding: HmacEncoding::parse(signature.get("encoding")?.as_str()?)?,
+            prefix: prefix.to_string(),
+            secret: signature.get("secret")?.as_str()?.to_string(),
+        },
     }))
 }
 
@@ -1334,5 +1648,89 @@ mod tests {
         lines.multiline = true;
         assert!(lines.keeps(&text, Some(&json!("x"))));
         assert!(text.keeps(&lines, Some(&json!("x"))));
+    }
+
+    fn with_secret(inbound: Value) -> Value {
+        let mut held = base();
+        held["settings"] = json!([
+            { "name": "signing_secret", "label": "Secret", "kind": "text", "secret": true, "required": false }
+        ]);
+        held["inbound"] = inbound;
+        held
+    }
+
+    fn signed() -> Value {
+        json!({
+            "event_header": "X-Event",
+            "events": { "entry": ["created"] },
+            "when_any_kind": ["ping"],
+            "signature": {
+                "header": "X-Signature",
+                "algorithm": "sha256",
+                "encoding": "hex",
+                "prefix": "sha256=",
+                "secret": "signing_secret"
+            }
+        })
+    }
+
+    #[test]
+    fn an_inbound_declaration_names_its_kinds_and_a_secret_setting() {
+        let ok = with_secret(signed());
+        assert!(paths(ok.clone()).is_empty());
+        let read = inbound(&section(ok)).unwrap().unwrap();
+        assert_eq!(read.event_header, "x-event");
+        assert_eq!(read.events["entry"], ["created"]);
+        assert_eq!(read.when_any_kind, ["ping"]);
+        assert_eq!(read.signature.header, "x-signature");
+        assert_eq!(read.signature.prefix, "sha256=");
+
+        let mut missing = signed();
+        missing.as_object_mut().unwrap().remove("signature");
+        assert!(paths(with_secret(missing)).contains(&"connector.inbound.signature".to_string()));
+
+        let mut odd = signed();
+        odd["signature"]["algorithm"] = json!("md5");
+        odd["nope"] = json!(true);
+        assert_eq!(
+            paths(with_secret(odd)),
+            [
+                "connector.inbound.nope",
+                "connector.inbound.signature.algorithm"
+            ]
+        );
+
+        let mut dropped = signed();
+        dropped["event_header"] = json!("Tailscale-Event");
+        dropped["signature"]["header"] = json!("tailscale-signature");
+        let refused = with_secret(dropped);
+        assert_eq!(
+            paths(refused.clone()),
+            [
+                "connector.inbound.event_header",
+                "connector.inbound.signature.header"
+            ]
+        );
+        assert_eq!(inbound(&section(refused)), None);
+
+        let mut same = signed();
+        same["signature"]["header"] = json!("x-event");
+        let refused = with_secret(same);
+        assert_eq!(
+            paths(refused.clone()),
+            ["connector.inbound.signature.header"]
+        );
+        assert_eq!(inbound(&section(refused)), None);
+
+        let mut named = signed();
+        named["events"] = json!({ "other": ["created"] });
+        named["signature"]["secret"] = json!("missing");
+        assert_eq!(
+            paths(with_secret(named)),
+            [
+                "connector.inbound.events.other",
+                "connector.inbound.signature.secret"
+            ]
+        );
     }
 }
