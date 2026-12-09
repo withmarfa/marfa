@@ -1594,15 +1594,15 @@ When the server answers `POST /items` that names `conflicted_copy_of` and a `pla
 
 ### `versions/copy-asked-placement-form`
 
-If `POST /items` names `conflicted_copy_of` and a `placement` that is not an object naming a `folder` id and a `path` an `in-folder` edge takes, with `displacing`, where named, a list of at most 100 objects that each name an `edge_id` and a `version` of 1 or more, then the server MUST answer `400 validation_error` naming the field, and write nothing.
+If `POST /items` names `conflicted_copy_of` and a `placement` that is not an object naming a `folder` id and a `path` an `in-folder` edge takes, with `displacing`, where named, a list of at most 100 objects that each name an `edge_id` and a `version` of 1 or more, then the server MUST answer `400` naming the field, `invalid_id` where the field is an id that is not well formed and `validation_error` otherwise, and write nothing.
 
-**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a malformed placement 400 validation_error naming the field, and one sent without conflicted_copy_of, and writes nothing`.
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a malformed placement 400 naming the field, and one sent without conflicted_copy_of, and writes nothing`.
 
 ### `versions/copy-asked-placement-alone`
 
 If `POST /items` names `placement` and no `conflicted_copy_of`, then the server MUST answer `400 validation_error` naming `placement`, and write nothing.
 
-**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a malformed placement 400 validation_error naming the field, and one sent without conflicted_copy_of, and writes nothing`.
+**Tests:** `compliance/conflicted-copy-asked-placement.test.ts › refuses a malformed placement 400 naming the field, and one sent without conflicted_copy_of, and writes nothing`.
 
 ### `versions/copy-asked-placement-refused`
 

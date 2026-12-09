@@ -1016,6 +1016,16 @@ pub fn journal_missing(conn: &Connection, path: &str, item_id: &str) -> Result<(
 }
 
 /// A row that outlives its question becomes a delete nobody asked for.
+/// The paths at which a file of `item_id` went missing from the directory and is still journaled.
+pub fn journaled_paths(conn: &Connection, item_id: &str) -> Result<Vec<String>, CoreError> {
+    let mut statement =
+        conn.prepare_cached("SELECT path FROM folder_journal WHERE item_id = ?1")?;
+    let paths = statement
+        .query_map([item_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(paths)
+}
+
 pub fn journal_clear(conn: &Connection, path: &str, item_id: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "DELETE FROM folder_journal WHERE path = ?1 AND item_id = ?2",

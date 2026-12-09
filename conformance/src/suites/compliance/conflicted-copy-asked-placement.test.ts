@@ -266,13 +266,17 @@ describe("a conflicted copy a client asks to place", () => {
     expect((await edge(second.id)).properties?.path).not.toBe("Shared.md");
   });
 
-  it("refuses a malformed placement 400 validation_error naming the field, and one sent without conflicted_copy_of, and writes nothing", async () => {
+  it("refuses a malformed placement 400 naming the field, and one sent without conflicted_copy_of, and writes nothing", async () => {
     const into = await folder();
     const original = await note("Lost");
-    const cases: [unknown, string][] = [
+    const cases: [unknown, string, string?][] = [
       ["Mine.md", "placement"],
       [{ path: "Mine.md" }, "placement.folder"],
-      [{ folder: "not an id", path: "Mine.md" }, "placement.folder"],
+      [
+        { folder: "not an id", path: "Mine.md" },
+        "placement.folder",
+        "invalid_id",
+      ],
       [{ folder: into }, "placement.path"],
       [{ folder: into, path: "../Mine.md" }, "placement.path"],
       [{ folder: into, path: "" }, "placement.path"],
@@ -301,6 +305,15 @@ describe("a conflicted copy a client asks to place", () => {
         {
           folder: into,
           path: "Mine.md",
+          displacing: [{ edge_id: "not an id", version: 1 }],
+        },
+        "placement.displacing[0].edge_id",
+        "invalid_id",
+      ],
+      [
+        {
+          folder: into,
+          path: "Mine.md",
           displacing: [{ edge_id: uuidv7(), version: 0 }],
         },
         "placement.displacing[0]",
@@ -314,11 +327,11 @@ describe("a conflicted copy a client asks to place", () => {
         "placement.displacing[0]",
       ],
     ];
-    for (const [placement, field] of cases) {
+    for (const [placement, field, code = "validation_error"] of cases) {
       const refused = await ask(original, placement);
       expect(refused.status, JSON.stringify(placement)).toBe(400);
-      expect(refused.body.code).toBe("validation_error");
-      expect(refused.body.details?.field, JSON.stringify(placement)).toBe(
+      expect(refused.body.error.code, JSON.stringify(placement)).toBe(code);
+      expect(refused.body.error.details?.field, JSON.stringify(placement)).toBe(
         field,
       );
       expect((await owner.getItem(refused.id, "any")).status).toBe(404);
@@ -342,10 +355,9 @@ describe("a conflicted copy a client asks to place", () => {
       },
     });
     expect(alone.status).toBe(400);
-    expect((alone.error as Record<string, any>).code).toBe("validation_error");
-    expect((alone.error as Record<string, any>).details?.field).toBe(
-      "placement",
-    );
+    const aloneError = (alone.error as Record<string, any>).error;
+    expect(aloneError.code).toBe("validation_error");
+    expect(aloneError.details?.field).toBe("placement");
     expect((await owner.getItem(id, "any")).status).toBe(404);
   });
 
@@ -397,8 +409,8 @@ describe("a conflicted copy a client asks to place", () => {
       displacing: listing(held),
     });
     expect(refused.status).toBe(direct.status);
-    expect(refused.body.code).toBe(
-      (direct.error as unknown as { code: string }).code,
+    expect(refused.body.error.code).toBe(
+      (direct.error as unknown as { error: { code: string } }).error.code,
     );
     expect((await owner.getItem(refused.id, "any")).status).toBe(404);
     expect(await edge(held.id)).toEqual(held);

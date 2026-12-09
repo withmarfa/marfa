@@ -273,6 +273,7 @@ impl Folder {
                 || edge.from_id == original
                 || !path_of(&edge).is_some_and(|at| same_path(at, path))
                 || copy_of(tx, &edge.from_id, original)?
+                || held_here(tx, &edge.from_id, path)?
             {
                 continue;
             }
@@ -738,6 +739,16 @@ fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> 
             Verdict::Blocked.as_str(),
             BlockedReason::ConflictUnresolved.as_str(),
         ],
+    )
+}
+
+// The directory holds the item's own file at the path, or held it until it went missing there.
+fn held_here(tx: &rusqlite::Connection, item: &str, path: &str) -> Result<bool> {
+    Ok(
+        state::bound_to_item(tx, item)?.is_some_and(|bound| same_path(&bound.path, path))
+            || state::journaled_paths(tx, item)?
+                .iter()
+                .any(|missing| same_path(missing, path)),
     )
 }
 

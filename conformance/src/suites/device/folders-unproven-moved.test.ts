@@ -766,7 +766,14 @@ describe("a file waiting on its conflicted copy, moved into another directory of
         { id: copy, body: "mine\n" },
       ]);
     }
-    expect(held["Note.md"]).toEqual({ id: theirs!.id, body: "theirs\n" });
+    const theirsAt = Object.entries(held).filter(
+      ([, file]) => file.id === theirs!.id,
+    );
+    expect(theirsAt.map(([, file]) => file)).toEqual([
+      { id: theirs!.id, body: "theirs\n" },
+    ]);
+    // The moved file's copy takes the path where the directory it left gave up first; otherwise the replaced file's item keeps it.
+    expect(theirsAt[0]![0]).toBe(leftFirst ? "Note (2).md" : "Note.md");
     expect(made.rows.get(String(theirs!.id))?.properties.body).toBe("theirs\n");
     expect(made.rows.get(ID)?.properties.body).toBe("three\n");
     expect(settled(made).removals, "an item went to the bin").toEqual([]);
@@ -778,7 +785,7 @@ describe("a file waiting on its conflicted copy, moved into another directory of
     expect(asked, "the move asked for another copy").toHaveLength(1);
   });
 
-  it("keeps its text in a second copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and the directory it left looks first", async () => {
+  it("keeps its text in a second copy at the path, and keeps the file it replaced under a free name, when moved over a file the other directory holds and the directory it left looks first", async () => {
     // The directory the file left cannot tell the moved file from a delete, so it follows `folder-files/unproven-copy-deleted`, and the other directory judges the file afresh.
     const asked = await movedOverTheirs("copy-moved-taken-left", true);
     expect(asked).toHaveLength(2);

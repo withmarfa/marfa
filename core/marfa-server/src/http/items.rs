@@ -533,7 +533,8 @@ fn placement_of(object: &mut Map<String, Value>, copying: bool) -> Result<Option
             "placement.folder is the id of the folder to place the copy in.",
         ));
     };
-    validation::id("placement.folder", folder).map_err(ruled)?;
+    validation::id("placement.folder", folder)
+        .map_err(|error| ruled(error).with_detail("field", "placement.folder"))?;
     let Some(path) = named
         .get("path")
         .and_then(Value::as_str)
@@ -575,7 +576,9 @@ fn placement_of(object: &mut Map<String, Value>, copying: bool) -> Result<Option
         ) else {
             return Err(refused());
         };
-        validation::id(&format!("{field}.edge_id"), edge_id).map_err(ruled)?;
+        let named = format!("{field}.edge_id");
+        validation::id(&named, edge_id)
+            .map_err(|error| ruled(error).with_detail("field", named.as_str()))?;
         displacing.push((edge_id.to_string(), version));
     }
     Ok(Some(AskedPlacement {

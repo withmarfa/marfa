@@ -679,12 +679,20 @@ describe("a put-back that places another note at the person's path", () => {
       for (let pass = 0; pass < 3; pass += 1) value(await a.push());
       const files = filesOf(a.dir);
       const copy = files["Other.md"]?.id;
+      // The rename also retitled the other note, which the put-back lost, so its file is kept as a copy of its own.
+      const otherCopy = files["Gone.md"]?.id;
       expect(copy, "the file at the person's path").not.toBe(other);
+      expect(otherCopy, "the other note's renamed file").not.toBe(other);
       expect(files, "the files in the directory").toEqual({
         "Other.md": { id: copy, mine: true },
-        "Gone.md": { id: other, mine: false },
+        "Gone.md": { id: otherCopy, mine: false },
+        "Other (2).md": { id: other, mine: false },
         "Lost.md": { id: lost, mine: false },
       });
+      expect(
+        await placedAt(w, otherCopy!, folder),
+        "the other note's copy's placements",
+      ).toEqual(["Gone.md"]);
       expect(await placedAt(w, copy!, folder), "the copy's placements").toEqual(
         ["Other.md"],
       );

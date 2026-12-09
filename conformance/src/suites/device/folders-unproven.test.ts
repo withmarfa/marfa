@@ -1062,13 +1062,17 @@ describe("a conflicted copy a restore hold keeps", () => {
       "nothing",
       { restoredAt: "Elsewhere.md", third: "Third.md", movingThird: true },
     );
-    expect(onDisk[THIRD], "where the note moved there is written").toBe(
-      "Note.md",
-    );
     expect(onDisk[copy], "where the person's file is").toBe("Note (2).md");
     expect(read(h, "Note (2).md")).toContain("three\n");
     expect(standing(copy), "the copy's placements").toEqual(["Note (2).md"]);
     expect(standing(THIRD), "the third note's placements").toEqual(["Note.md"]);
+    expect(
+      h.server.requests.filter(
+        (request) =>
+          request.method === "PATCH" && request.body.includes('"path":'),
+      ),
+      "a move of a placement the device sent",
+    ).toEqual([]);
   });
 
   it.each(RESTORE_KINDS)(
