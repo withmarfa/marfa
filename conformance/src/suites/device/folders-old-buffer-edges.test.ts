@@ -1342,24 +1342,22 @@ describe("an edge line a buffer never showed, while a folder watch runs", () => 
 });
 
 describe("an edge line in a file whose item a create was answered with", () => {
-  /** `Kept.md` shows `about Shelf` from its first write and gains `about Later` under the same version line after `buffer` was read; then the create of a new file, `New.md`, which shows `about Shelf`, is answered with the note where `withTheNote`, whose record the folder already keeps. */
+  /** `Kept.md` shows `about Shelf` from its first write and gains `about Later` under the same version line after `buffer` was read. A new file's create is answered with the note where `withTheNote`, which joins the two records; the new file is then removed so the note's own file is the one judged. */
   async function answered(label: string, withTheNote: boolean) {
     let answering = false;
     let opened: FolderDoor | undefined;
     const pulledNote = await pulled(label, [about], true, {
-      creating: (answer, request) => {
-        if (!answering) return answer;
-        // The door made the asked-for item before this answer replaces its own.
-        opened!.rows.delete(
-          String((JSON.parse(request.body) as { id?: string }).id),
-        );
-        return answers.created(opened!.wire(note));
+      creating: (answer) => {
+        if (!answering || opened === undefined) return answer;
+        return answers.created(opened.wire(note));
       },
     });
     const { made, elsewhere, door } = pulledNote;
     opened = door();
     const buffer = read(made, "Kept.md");
     expect(buffer).toContain("[[Shelf]]");
+    expect(buffer).not.toContain("[[Later]]");
+    expect(buffer).toMatch(/^marfa_version: 1$/m);
     elsewhere.addLater();
     expect((await made.folder.push()).ok).toBe(true);
     const pulledText = read(made, "Kept.md");
@@ -1370,7 +1368,8 @@ describe("an edge line in a file whose item a create was answered with", () => {
     answering = withTheNote;
     const mark = made.server.requests.length;
     put(made, "New.md", '---\ntitle: New\nabout: ["[[Shelf]]"]\n---\nNew\n');
-    expect((await made.folder.push()).ok).toBe(true);
+    const created = await made.folder.push();
+    expect(created.ok, JSON.stringify(created)).toBe(true);
     answering = false;
     const creates = made.server.requests
       .slice(mark)
@@ -1378,7 +1377,17 @@ describe("an edge line in a file whose item a create was answered with", () => {
         (request) => request.method === "POST" && request.pathname === "/items",
       );
     expect(creates, "the new file's create was sent").toHaveLength(1);
-    return { ...pulledNote, buffer, pulledText };
+    const asked = JSON.parse(creates[0]?.body ?? "{}") as { id?: string };
+    expect(asked.id, "the create named an id of its own").not.toBe(note);
+    // The answered create binds New.md to the note as well, and a scan claims that binding ahead of Kept.md, so the save would be a copy.
+    rmSync(join(made.dir, "New.md"));
+    const cleared = await made.folder.push();
+    expect(cleared.ok, JSON.stringify(cleared)).toBe(true);
+    expect(
+      read(made, "Kept.md"),
+      "the note's own file still holds the pull",
+    ).toBe(pulledText);
+    return { ...pulledNote, buffer };
   }
 
   function withoutShelf(text: string): string {
@@ -1387,48 +1396,77 @@ describe("an edge line in a file whose item a create was answered with", () => {
       .replace(/"\[\[Shelf\]\]", /, "");
   }
 
+  function savedBuffer(buffer: string): string {
+    const saved = withoutShelf(buffer);
+    expect(saved).toMatch(/^marfa_version: 1$/m);
+    expect(saved).not.toContain("[[Shelf]]");
+    expect(saved).not.toContain("[[Later]]");
+    return withBody(saved, "Kept, mine");
+  }
+
   // The server never answers a folder's create with another item: this holds the device to its defence.
   it("deletes no edge a buffer at the item's version line lacks, when a new file's create is answered with the item and that buffer is saved", async () => {
     const { made, edges, buffer } = await answered(
       "folder-edge-answered-joined",
       true,
     );
-    const saved = withoutShelf(buffer);
-    expect(saved).toMatch(/^marfa_version: 1$/m);
-    expect(saved).not.toContain("[[Shelf]]");
     const mark = made.server.requests.length;
-    put(made, "New.md", withBody(saved, "Kept, mine"));
+    put(made, "Kept.md", savedBuffer(buffer));
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    // The witness that the same buffer deletes the edge where the item's record keeps its proof is the next test.
+    // The witness that the same save deletes the edge where the records are not joined is the next test.
     expect(
       edgeDeletes(made, mark),
       "a buffer of the joined record's version line deleted an edge",
     ).toEqual([]);
-    expect(heldEdges(edges)).toContain(`${note} about ${shelf}`);
+    expect(heldEdges(edges)).toEqual(
+      [`${note} about ${laterShelf}`, `${note} about ${shelf}`].sort(),
+    );
     expect(
-      pushed.ok &&
-        pushed.value.scan.flagged
-          .filter((file) => file.path === "New.md")
-          .map((file) => file.flag),
-      "the save went as if the file showed the item's lines",
-    ).toEqual(["unproven"]);
+      made.server.requests
+        .slice(mark)
+        .filter((request) => request.body.includes("conflicted_copy_of")),
+      "the save was kept as a copy",
+    ).toEqual([]);
+    expect(
+      made.server.requests
+        .slice(mark)
+        .filter(
+          (request) =>
+            request.method === "PATCH" && request.pathname === `/items/${note}`,
+        ),
+      "the save was not judged as the note's own file",
+    ).toHaveLength(1);
+    expect(flagged(pushed, "behind")).toEqual([
+      expect.stringMatching(
+        /about \[\[Shelf\]\] not removed: the folder may not hold every edge line written under its version line, .*Make the change again once Marfa writes the file at a version after 1;/,
+      ),
+    ]);
+    const written = read(made, "Kept.md");
+    expect(written).toContain("Kept, mine");
+    expect(written).toContain(`marfa_id: ${note}`);
+    expect(written).toMatch(/^marfa_version: 1$/m);
   });
 
   it("deletes the edge whose line a buffer takes out after the item's first write showed it, when a new file's create is answered with an item of its own", async () => {
-    const { made, pulledText } = await answered(
+    const { made, edges, buffer } = await answered(
       "folder-edge-answered-own",
       false,
     );
-    const taken = withoutShelf(pulledText);
-    expect(taken).not.toContain("[[Shelf]]");
-    expect(taken).toContain("[[Later]]");
     const mark = made.server.requests.length;
-    put(made, "Kept.md", withBody(taken, "Kept, mine"));
+    put(made, "Kept.md", savedBuffer(buffer));
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     expect(edgeDeletes(made, mark).map((request) => request.target)).toEqual([
       `/edges/${about.id}`,
+    ]);
+    expect(
+      heldEdges(edges).filter((held) => held.startsWith(`${note} `)),
+    ).toEqual([`${note} about ${laterShelf}`]);
+    expect(flagged(pushed, "behind")).toEqual([
+      expect.stringMatching(
+        /about \[\[Later\]\] not removed: changed elsewhere at this file's version, .*Make the change again once Marfa writes the file at a version after 1;/,
+      ),
     ]);
   });
 });
