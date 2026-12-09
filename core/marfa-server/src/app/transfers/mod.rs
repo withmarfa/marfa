@@ -359,8 +359,8 @@ fn status(caller: &Caller, held: &store::Transfer) -> Value {
     let mut out = summary(caller, &store::Summary::of(held));
     if let Value::Object(fields) = &mut out {
         fields.insert("progress".into(), progress(held));
-        if let Some(code) = held.error.as_ref().and_then(|error| error.get("code")) {
-            fields.insert("error".into(), json!({ "code": code }));
+        if let Some(code) = held.error.as_ref().and_then(code_only) {
+            fields.insert("error".into(), code);
         }
     }
     out
@@ -405,10 +405,18 @@ fn answer(transfer: &store::Transfer, withheld: bool) -> Value {
             out.insert("report".into(), report.clone());
         }
     }
-    if let Some(error) = &transfer.error {
-        out.insert("error".into(), error.clone());
+    let error = match &transfer.error {
+        Some(error) if withheld => code_only(error),
+        error => error.clone(),
+    };
+    if let Some(error) = error {
+        out.insert("error".into(), error);
     }
     Value::Object(out)
+}
+
+fn code_only(error: &Value) -> Option<Value> {
+    error.get("code").map(|code| json!({ "code": code }))
 }
 
 fn summary(caller: &Caller, held: &store::Summary) -> Value {
@@ -561,10 +569,7 @@ pub async fn queue(
                     claim.note(need.clone());
                 }
             }
-            // An export's reads are judged as it runs, and refuse it there.
-            if matches!(job, Job::Import(_)) {
-                idempotency::authorize(tx, &unit.caller, needs)?;
-            }
+            idempotency::authorize(tx, &unit.caller, needs)?;
             let (blob, file_bytes) = match (&hash, job.file()) {
                 (Some(hash), _) => {
                     let found = App::proved_in(tx, &unit.caller, hash)?;
@@ -646,6 +651,10 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
         },
         Job::Export(pull) => match &pull.selection {
             Selection::Items {
+                type_id: Some(type_id),
+                ..
+            }
+            | Selection::View {
                 type_id: Some(type_id),
                 ..
             } => needs.push(Need::Type {

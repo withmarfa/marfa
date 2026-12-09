@@ -19368,13 +19368,12 @@
           },
           "message": {
             "type": "string",
-            "description": "Why the transfer failed, for a person to read.",
+            "description": "Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.",
             "example": "The workbook has several sheets. Name one."
           }
         },
         "required": [
-          "code",
-          "message"
+          "code"
         ],
         "additionalProperties": false,
         "description": "Why a transfer failed. Present only when `phase` is `failed`."
@@ -19483,7 +19482,7 @@
           },
           "withheld": {
             "type": "boolean",
-            "description": "`true` if Marfa leaves out the preview and the report because the credential that holds the transfer may no longer read what they show. Absent otherwise."
+            "description": "`true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show, or may not read every type while the transfer names none. Absent otherwise."
           },
           "error": {
             "allOf": [
@@ -31038,7 +31037,7 @@
             }
           },
           "403": {
-            "description": "- `forbidden`: your credential can't read files.\n- `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or the caller is the owner's browser session or the local control socket, which hold no write on any type. Start it with an API key or an app's access token.",
+            "description": "- `forbidden`: your credential can't read files.\n- `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or you can't read the type the export names. Or the caller is the owner's browser session or the local control socket, which hold no write on any type. Start it with an API key or an app's access token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31059,7 +31058,7 @@
             }
           },
           "404": {
-            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `item_not_found`: the item whose table the import fills doesn't exist, or you can't read it.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
+            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `item_not_found`: the item whose table the transfer fills or writes doesn't exist, or you can't read it.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
             "content": {
               "application/json": {
                 "schema": {

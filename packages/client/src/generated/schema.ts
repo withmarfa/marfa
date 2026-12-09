@@ -12106,10 +12106,10 @@ export interface components {
              */
             code: string;
             /**
-             * @description Why the transfer failed, for a person to read.
+             * @description Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.
              * @example The workbook has several sheets. Name one.
              */
-            message: string;
+            message?: string;
         };
         /** @description A spreadsheet import or export Marfa runs. An import has a preview, progress and a report; an export has progress and a report, and its file is read with `GET /transfers/{id}/file`. */
         Transfer: {
@@ -12153,7 +12153,7 @@ export interface components {
             preview?: components["schemas"]["TransferPreview"] & unknown;
             /** @description What the transfer did. Present once the transfer has ended after it began, unless `withheld` is `true`. An import's is a `TransferReport` and an export's is a `TransferExportReport`. */
             report?: components["schemas"]["TransferReport"] | components["schemas"]["TransferExportReport"];
-            /** @description `true` if Marfa leaves out the preview and the report because the credential that holds the transfer may no longer read what they show. Absent otherwise. */
+            /** @description `true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show, or may not read every type while the transfer names none. Absent otherwise. */
             withheld?: boolean;
             error?: components["schemas"]["TransferError"] & unknown;
         };
@@ -18706,7 +18706,7 @@ export interface operations {
             };
             /**
              * @description - `forbidden`: your credential can't read files.
-             *     - `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or the caller is the owner's browser session or the local control socket, which hold no write on any type. Start it with an API key or an app's access token.
+             *     - `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or you can't read the type the export names. Or the caller is the owner's browser session or the local control socket, which hold no write on any type. Start it with an API key or an app's access token.
              */
             403: {
                 headers: {
@@ -18721,7 +18721,7 @@ export interface operations {
             };
             /**
              * @description - `blob_not_found`: no file you uploaded or can read has this hash.
-             *     - `item_not_found`: the item whose table the import fills doesn't exist, or you can't read it.
+             *     - `item_not_found`: the item whose table the transfer fills or writes doesn't exist, or you can't read it.
              *     - `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.
              */
             404: {

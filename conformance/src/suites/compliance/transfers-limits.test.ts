@@ -163,6 +163,121 @@ describe("a start the caller may not write", () => {
   });
 });
 
+describe("an export the caller may not read", () => {
+  async function shelf(): Promise<{ type: string; item: string }> {
+    const type = `user.xfer-shelf-${randomUUID().slice(0, 8)}`;
+    const registered = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" } },
+      tables: { rows: { columns: { name: { type: "string" } } } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const made = await client.createItem({
+      type,
+      properties: { title: "Shelf" },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    return { type, item: made.data.item.id };
+  }
+
+  it("refuses an export of a type or a table the key may not read, and starts nothing", async ({
+    signal,
+  }) => {
+    const opened = closing();
+    const held = await shelf();
+    const reader = await writerOf(server, client, "xfer-note-reader");
+    const narrowed = await client.updateKey(reader.id, {
+      type_permissions: { "core.note": "read" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+
+    const typed = await reader.client.createExport({
+      type: held.type,
+      format: "csv",
+    });
+    expect(typed.status).toBe(403);
+    expect(typed.error?.error.code).toBe("type_not_permitted");
+    for (const item of [held.item, randomUUID()]) {
+      const rows = await reader.client.createExport({
+        item,
+        table: "rows",
+        format: "csv",
+      });
+      expect(rows.status, item).toBe(404);
+      expect(rows.error?.error.code, item).toBe("item_not_found");
+    }
+    expect(await listed(reader.client)).toEqual([]);
+
+    // The witness: a key that reads every type is taken for the same type and table.
+    const wide = await writerOf(server, client, "xfer-every-reader", "read");
+    for (const body of [
+      { type: held.type, format: "csv" as const },
+      { item: held.item, table: "rows", format: "csv" as const },
+    ]) {
+      const taken = await wide.client.createExport(body);
+      expect(taken.status, JSON.stringify(taken.error)).toBe(202);
+      opened.push(taken.data.id);
+      await settled(wide.client, taken.data.id, ENDED, signal);
+    }
+  });
+
+  it("answers an export's start sent again after its key lost read as it answers a new start", async ({
+    signal,
+  }) => {
+    const opened = closing();
+    const held = await shelf();
+    const reader = await writerOf(server, client, "xfer-loses-read", "read");
+    const bodies = [
+      { type: held.type, format: "csv" as const },
+      { item: held.item, table: "rows", format: "csv" as const },
+    ];
+    const keys = bodies.map(() => randomUUID());
+    const first: string[] = [];
+    for (const [at, body] of bodies.entries()) {
+      const made = await reader.client.createExport(body, {
+        idempotencyKey: keys[at],
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(202);
+      opened.push(made.data.id);
+      first.push(made.data.id);
+      await settled(reader.client, made.data.id, ENDED, signal);
+    }
+
+    const narrowed = await client.updateKey(reader.id, {
+      type_permissions: { "core.note": "read" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+    const answers: [number, string][] = [
+      [403, "type_not_permitted"],
+      [404, "item_not_found"],
+    ];
+    for (const [at, body] of bodies.entries()) {
+      const [status, code] = answers[at]!;
+      const replayed = await reader.client.createExport(body, {
+        idempotencyKey: keys[at],
+      });
+      expect(replayed.status, code).toBe(status);
+      expect(replayed.error?.error.code).toBe(code);
+      const fresh = await reader.client.createExport(body);
+      expect(fresh.status, code).toBe(status);
+      expect(fresh.error?.error.code).toBe(code);
+    }
+
+    // The witness: with read given back, each start answers its first transfer again.
+    const widened = await client.updateKey(reader.id, {
+      type_permissions: { "*": "read" },
+    });
+    expect(widened.ok, JSON.stringify(widened.error)).toBe(true);
+    for (const [at, body] of bodies.entries()) {
+      const again = await reader.client.createExport(body, {
+        idempotencyKey: keys[at],
+      });
+      expect(again.status, JSON.stringify(again.error)).toBe(202);
+      expect(again.data.id).toBe(first[at]);
+    }
+  });
+});
+
 describe("how many transfers one credential holds", () => {
   it("refuses a third open transfer of one key with 409 transfer_holder_limit_reached and admits another key's", async ({
     signal,

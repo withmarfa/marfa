@@ -72,6 +72,30 @@ When a start is sent again under the same `Idempotency-Key` after its credential
 
 **Tests:** `compliance/transfers-limits.test.ts › answers a start sent again after its key lost write as it answers a new start`.
 
+### `transfers/start-read-refused`
+
+If a credential starts an export whose `type` names a type the credential may not read, then the server MUST answer `403 type_not_permitted` and start no transfer.
+
+**Reason:** an export that may read nothing it names would hold an open transfer until it fails.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`.
+
+### `transfers/start-rows-unreadable`
+
+If a credential starts an export of the rows of an item's table, and the item does not exist or the credential may not read it, then the server MUST answer `404 item_not_found` and start no transfer.
+
+**Reason:** an item the credential may not read is answered as one that does not exist, so the answer does not tell it the item is there.
+
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`.
+
+### `transfers/start-read-replay`
+
+When an export's start is sent again under the same `Idempotency-Key` after its credential lost read of the type or the item the export names, the server MUST answer it as it answers a new start by that credential, and not with the first answer.
+
+**Reason:** the first answer names a transfer the credential may no longer start.
+
+**Tests:** `compliance/transfers-limits.test.ts › answers an export's start sent again after its key lost read as it answers a new start`.
+
 ### `transfers/encodings`
 
 When a file is Windows-1252 text or UTF-8 text that starts with a byte order mark, the server MUST read its text with every character intact.
@@ -808,11 +832,19 @@ When a credential holding `instance.maintain` cancels a transfer that neither it
 
 ### `transfers/records-withheld`
 
-If the key that started a transfer, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type the transfer writes or exports, or the item whose table it writes or exports, then the server MUST answer the transfer to that credential without its `preview` and `report`, and with `withheld` set to `true`.
+If the key that started a transfer, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type the transfer writes or exports, or the item whose table it writes or exports, then the server MUST answer the transfer to that credential without its `preview` and `report`, with only the `code` of its `error`, and with `withheld` set to `true`.
 
-**Reason:** a preview and a report show records Marfa holds, so they are shown only while the holder may still read them, as the file is (`transfers/file-readable`). The transfer's phase and progress stay readable, so its holder can still follow and cancel it.
+**Reason:** a preview and a report show records Marfa holds, so they are shown only while the holder may still read them, as the file is (`transfers/file-readable`). An error's message can quote the file or a record, so only its code is shown, as to a maintainer (`transfers/maintainer-cancel-status`). The transfer's phase and progress stay readable, so its holder can still follow and cancel it.
 
-**Tests:** `compliance/transfers-edges.test.ts › answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again`, `compliance/transfers-credential.test.ts › answers a token refreshed without the type no preview, nor after to a wider token of its chain`.
+**Tests:** `compliance/transfers-edges.test.ts › answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again`, `compliance/transfers-credential.test.ts › answers a token refreshed without the type no preview, nor after to a wider token of its chain`, `compliance/transfers-edges.test.ts › answers a withheld transfer's error with its code only, and with its message once the key reads the type again`.
+
+### `transfers/records-unnamed`
+
+If an export names no type, as an export of a view without `type` does until it completes, and the credential that holds it does not both hold `grants.manage` and read every type through `*`, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
+
+**Reason:** until an export names its type, Marfa can't tell whose records its error or report shows, so it shows them only to a credential that may read every item (`keys-and-oauth/grants-items-read`).
+
+**Tests:** `compliance/transfers-edges.test.ts › answers an export that names no type withheld to a key that may not read every type, and whole to one that may`.
 
 ### `transfers/chain-scopes`
 
