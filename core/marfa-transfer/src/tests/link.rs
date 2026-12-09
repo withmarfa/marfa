@@ -4,7 +4,8 @@ use serde_json::{Map, Value, json};
 
 use super::server::{Fault, Item, Server};
 use super::*;
-use crate::{Link, LinkAction, LinkBy, Method, Report};
+use crate::link::{LinkAction, LinkBy};
+use crate::{Link, Method, Report};
 
 const MARK: &str = "import:contact/crm";
 const WORKS_AT: &str = "works-at";
@@ -93,7 +94,7 @@ fn refusals(preview: &Preview) -> Vec<String> {
         .records
         .iter()
         .filter_map(|record| match &record.outcome {
-            crate::Outcome::Refused(reasons) => Some(reasons[0].to_string()),
+            crate::import::Outcome::Refused(reasons) => Some(reasons[0].to_string()),
             _ => None,
         })
         .collect()
@@ -342,7 +343,7 @@ fn a_refused_link_is_reported_and_the_record_stays_saved() {
     assert_eq!(report.created, 1, "{report:?}");
     assert_eq!(report.links_not_written.len(), 1, "{report:?}");
     assert!(!report.complete());
-    assert_eq!(report.total(), 1);
+    assert_eq!(total(&report), 1);
 }
 
 #[test]
@@ -383,7 +384,7 @@ fn a_link_changed_after_the_preview_is_left_as_it_is() {
         };
         assert_eq!(report.changed_since_preview.len(), 1, "{report:?}");
         assert_eq!(server.edges.len(), 1);
-        assert_eq!(report.total(), 1);
+        assert_eq!(total(&report), 1);
     }
 }
 
@@ -486,7 +487,7 @@ fn a_link_whose_item_went_to_the_bin_after_the_preview_is_not_counted_removed() 
     };
     assert_eq!(report.changed_since_preview.len(), 1, "{report:?}");
     assert_eq!(server.edges.len(), 1);
-    assert_eq!(report.total(), 1);
+    assert_eq!(total(&report), 1);
 }
 
 #[test]

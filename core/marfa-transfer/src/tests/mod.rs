@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 
 use crate::read::{Format, ReadOptions, read};
 use crate::stand_in as server;
-use crate::{Import, Machine, Options, Preview, Refusal, Sheet, Target};
+use crate::import::Preview;
+use crate::sheet::Sheet;
+use crate::{Import, Machine, Options, Refusal, Target};
 use server::{Counter, Server, drive};
 
 pub const CELLAR: &str = "01900000-0000-7000-8000-00000000c0de";
@@ -67,4 +69,16 @@ pub fn preview(import: Import, server: &mut Server) -> Preview {
 pub fn run(import: Import, server: &mut Server, from: u64) -> crate::Report {
     let mut machine = Machine::with_ids(import, true, Box::new(Counter(from)));
     drive(&mut machine, server)
+}
+
+/// Every place a record of the report is counted in.
+pub fn total(report: &crate::Report) -> usize {
+    report.created
+        + report.updated
+        + report.unchanged
+        + report.refused.len()
+        + report.changed_since_preview.len()
+        + report.failed.len()
+        + report.unsettled.len()
+        + report.not_attempted
 }

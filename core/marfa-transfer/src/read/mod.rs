@@ -10,7 +10,6 @@ use crate::error::Refusal;
 use crate::sheet::Sheet;
 
 pub(crate) use json::parse_json;
-pub use xlsx::sheet_names;
 
 /// A file format an import reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,18 +22,6 @@ pub enum Format {
 }
 
 impl Format {
-    /// The format a file name's extension names, in any case.
-    pub fn from_extension(extension: &str) -> Option<Format> {
-        match extension.to_ascii_lowercase().as_str() {
-            "csv" => Some(Format::Csv),
-            "tsv" => Some(Format::Tsv),
-            "json" => Some(Format::Json),
-            "jsonl" | "ndjson" => Some(Format::JsonLines),
-            "xlsx" => Some(Format::Xlsx),
-            _ => None,
-        }
-    }
-
     /// The format a word names: `csv`, `tsv`, `json`, `jsonl` or `xlsx`.
     pub fn from_name(name: &str) -> Option<Format> {
         match name.to_ascii_lowercase().as_str() {

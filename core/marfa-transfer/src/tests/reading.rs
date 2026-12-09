@@ -2,7 +2,8 @@ use serde_json::json;
 
 use super::workbook::{X, workbook, workbook_sharing, zeros};
 use crate::read::{Format, Limits, ReadOptions, read};
-use crate::{Cell, DateSystem, Position, Refusal, Sheet};
+use crate::Refusal;
+use crate::sheet::{Cell, DateSystem, Position, Sheet};
 
 fn open(bytes: &[u8], format: Format) -> Result<Sheet, Refusal> {
     read(bytes, format, &ReadOptions::default())
@@ -23,7 +24,7 @@ fn quoted_commas_and_line_breaks_stay_in_the_cell() {
     assert_eq!(sheet.records[0].cells[0], text("Rioja, Reserva"));
     assert_eq!(sheet.records[0].cells[1], text("two\nlines \"quoted\""));
     assert_eq!(sheet.records[1].position, Position::Line(4));
-    assert!(crate::is_blank(&sheet.records[1].cells[1]));
+    assert!(crate::sheet::is_blank(&sheet.records[1].cells[1]));
 }
 
 #[test]
@@ -90,7 +91,7 @@ fn bad_headers_are_refused_whole() {
 fn uneven_rows_are_padded_or_flagged() {
     let sheet = open(b"a,b\n1\n1,2,3\n", Format::Csv).unwrap();
     assert_eq!(sheet.records[0].cells[0], text("1"));
-    assert!(crate::is_blank(&sheet.records[0].cells[1]));
+    assert!(crate::sheet::is_blank(&sheet.records[0].cells[1]));
     assert_eq!(sheet.records[0].overflow, 0);
     assert_eq!(sheet.records[1].overflow, 1);
 }

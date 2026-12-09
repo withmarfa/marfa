@@ -6,7 +6,7 @@ use marfa_rules::catalog::{Lineage, lineage_of};
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value, json};
 
-use crate::{Link, LinkBy};
+use crate::link::{Link, LinkBy};
 
 const SHAPE: &str =
     "a link takes HEADER=EDGE_TYPE:TARGET, where TARGET is a type, TYPE/FIELD or import:TYPE/NAME";

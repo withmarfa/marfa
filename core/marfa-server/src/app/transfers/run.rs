@@ -469,7 +469,7 @@ async fn read_and_preview(
         return Err(Failure::new(READ_FAILED, stopped.clone()));
     }
     let preview = report.preview.clone().unwrap_or_default();
-    let shown = preview_json(&preview, &plan, Some(LISTED));
+    let shown = preview_json(&preview, &plan, LISTED);
     let records = i64::try_from(records).unwrap_or(i64::MAX);
     let phase = if ask.confirm {
         store::WRITING
@@ -787,7 +787,6 @@ async fn resolve(
             .collect(),
         clear: ask.clear,
         formats: Formats {
-            date_format: None,
             column_date_formats: ask
                 .date_formats
                 .iter()
@@ -889,8 +888,8 @@ pub(super) async fn finish_failed(
     machine: Option<Machine>,
 ) {
     let report = machine.map(|mut machine| {
-        let report = machine.interrupt_unsent(failure.message.clone());
-        report_json(&report, true, Some(LISTED))
+        let report = machine.interrupt(failure.message.clone());
+        report_json(&report, true, LISTED)
     });
     end(app, id, store::FAILED, report, Some(failure.json())).await;
 }
@@ -1011,7 +1010,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
     loop {
         let request = match step {
             Step::Done(report) => {
-                let value = report_json(&report, true, Some(LISTED));
+                let value = report_json(&report, true, LISTED);
                 let (phase, error) = match &report.stopped {
                     Some(stopped) => (
                         store::FAILED,
@@ -1038,7 +1037,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         let writing = is_write(&request);
         let caller = if writing {
             sent += 1;
-            let marked = report_json(&machine.progress(), true, Some(LISTED));
+            let marked = report_json(&machine.progress(), true, LISTED);
             match save(app, id, sent, &marked).await {
                 Ok(true) => {}
                 Ok(false) => return stopped_by(app, id, machine, Cut::Canceled, None).await,
@@ -1079,16 +1078,16 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
             let failure = revoked();
             let report = match step {
                 Step::Done(report) => *report,
-                Step::Send(_) => machine.interrupt_unsent(failure.message.clone()),
+                Step::Send(_) => machine.interrupt(failure.message.clone()),
             };
-            let value = report_json(&report, true, Some(LISTED));
+            let value = report_json(&report, true, LISTED);
             end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
             return Ran::Done;
         }
         if refused && let Step::Send(_) = &step {
             let message = "The credential that started this transfer was refused, so nothing further was sent.";
-            let report = machine.interrupt_unsent(message.into());
-            let value = report_json(&report, true, Some(LISTED));
+            let report = machine.interrupt(message.into());
+            let value = report_json(&report, true, LISTED);
             let failure = Failure::new("credential_refused", message);
             end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
             return Ran::Done;
@@ -1104,8 +1103,8 @@ async fn stopped_unsent(
     failure: &Failure,
     sent: Option<i64>,
 ) -> Ran {
-    let report = machine.interrupt_unsent(failure.message.clone());
-    let value = report_json(&report, true, Some(LISTED));
+    let report = machine.interrupt(failure.message.clone());
+    let value = report_json(&report, true, LISTED);
     end_sent(
         app,
         id,
@@ -1127,14 +1126,14 @@ async fn stopped_by(
 ) -> Ran {
     match cut {
         Cut::Canceled => {
-            let report = machine.interrupt_unsent(CANCELED_TEXT.into());
-            let value = report_json(&report, true, Some(LISTED));
+            let report = machine.interrupt(CANCELED_TEXT.into());
+            let value = report_json(&report, true, LISTED);
             end_sent(app, id, store::CANCELED, Some(value), None, sent).await;
             Ran::Done
         }
         Cut::Stopping => {
-            let report = machine.interrupt_unsent(SERVER_STOPPED.into());
-            let value = report_json(&report, true, Some(LISTED));
+            let report = machine.interrupt(SERVER_STOPPED.into());
+            let value = report_json(&report, true, LISTED);
             let failure = Failure::new("server_stopped", SERVER_STOPPED);
             end_sent(
                 app,
@@ -1153,11 +1152,11 @@ async fn stopped_by(
 /// A report for a transfer that ends before it sends anything: nothing was attempted, and what was held says why.
 pub(super) fn unsent_report(machine: Option<&mut Machine>, message: &str) -> Value {
     let report = match machine {
-        Some(machine) => machine.interrupt_unsent(message.into()),
+        Some(machine) => machine.interrupt(message.into()),
         None => marfa_transfer::Report {
             stopped: Some(message.into()),
             ..marfa_transfer::Report::default()
         },
     };
-    report_json(&report, false, Some(LISTED))
+    report_json(&report, false, LISTED)
 }

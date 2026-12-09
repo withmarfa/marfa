@@ -8,7 +8,7 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
 use crate::link::{LINK_MARK, holds};
-use crate::{Answer, IdSource, Machine, Method, Report, Request, Step};
+use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step};
 
 #[derive(Clone)]
 pub struct Row {

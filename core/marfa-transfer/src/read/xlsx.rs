@@ -78,15 +78,6 @@ fn worksheets(book: &Xlsx<Cursor<&[u8]>>) -> Vec<String> {
         .collect()
 }
 
-/// The names of a workbook's sheets, so a caller can ask which one to import.
-pub fn sheet_names(bytes: &[u8], limits: &Limits) -> Result<Vec<String>, Refusal> {
-    limits.check_size(bytes.len() as u64)?;
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        open(bytes, limits).map(|book| worksheets(&book))
-    }))
-    .unwrap_or(Err(Refusal::ReaderFault))
-}
-
 fn cell_of(value: &DataRef<'_>, system: DateSystem) -> Cell {
     match value {
         DataRef::String(text) => Cell::Text(text.clone()),

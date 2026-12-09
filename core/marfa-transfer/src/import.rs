@@ -1204,11 +1204,6 @@ impl Import {
         changes
     }
 
-    /// The header of the file's column that finds each record again, where there is one.
-    pub fn key_header(&self) -> Option<&str> {
-        self.key.map(|key| self.headers[key.header()].as_str())
-    }
-
     pub(crate) fn preview(&self, classes: &[Class], links: &[Vec<LinkChange>]) -> Preview {
         Preview {
             samples: self

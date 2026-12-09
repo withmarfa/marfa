@@ -228,17 +228,6 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn total(&self) -> usize {
-        self.created
-            + self.updated
-            + self.unchanged
-            + self.refused.len()
-            + self.changed_since_preview.len()
-            + self.failed.len()
-            + self.unsettled.len()
-            + self.not_attempted
-    }
-
     /// Whether every record was written or already held.
     pub fn complete(&self) -> bool {
         self.stopped.is_none()
@@ -883,9 +872,6 @@ pub struct Machine {
     asks: VecDeque<(usize, Ask)>,
     links: Vec<LinkOp>,
     removals_read: bool,
-    /// The request the last step handed out, until its answer is fed.
-    outstanding: Option<Request>,
-    started: bool,
     preview: Option<Preview>,
     table: Option<String>,
     maybe_table: Option<String>,
@@ -917,8 +903,6 @@ impl Machine {
             asks: VecDeque::new(),
             links: Vec::new(),
             removals_read: false,
-            outstanding: None,
-            started: false,
             preview: None,
             table: None,
             maybe_table: None,
@@ -929,29 +913,7 @@ impl Machine {
         }
     }
 
-    /// The first step. Called again, it returns the step already handed out, or the end, and mints no id and sends nothing new.
     pub fn start(&mut self) -> Step {
-        if self.started {
-            return match &self.outstanding {
-                Some(request) => Step::Send(request.clone()),
-                None => self.finish(),
-            };
-        }
-        self.started = true;
-        let step = self.begin();
-        self.handed(step)
-    }
-
-    /// Keeps the request a step hands out, so that a second `start` can return it.
-    fn handed(&mut self, step: Step) -> Step {
-        self.outstanding = match &step {
-            Step::Send(request) => Some(request.clone()),
-            Step::Done(_) => None,
-        };
-        step
-    }
-
-    fn begin(&mut self) -> Step {
         if matches!(self.import.target, Target::NewTable { .. }) {
             if !self.apply {
                 return self.plan(Existing::new());
@@ -976,76 +938,29 @@ impl Machine {
             return self.finish();
         }
         self.apply = true;
-        let step = if self.fresh {
-            self.begin()
+        if self.fresh {
+            self.start()
         } else {
             self.queue = self.batches().into();
             self.next_batch()
-        };
-        self.handed(step)
+        }
     }
 
-    /// Ends the import when the driver will send nothing more and the request of the last step may have been sent, as when a binding stops waiting for an answer: a write or a table made then stays unsettled, as does anything whose outcome is not known. What was answered stands, and what was never sent is not attempted. A driver that stops between requests, with the next one unsent, calls `interrupt_unsent`.
-    pub fn interrupt(&mut self, message: String) -> Report {
-        self.end(message, true)
-    }
-
-    /// As `interrupt`, for a driver that holds the request of the last step unsent, as when Ctrl-C or a cancel comes between two requests. A write or a table made is unsettled only where an earlier send with its key may still be saved.
-    pub fn interrupt_unsent(&mut self, message: String) -> Report {
-        self.end(message, false)
-    }
-
-    fn end(&mut self, message: String, sent: bool) -> Report {
-        self.outstanding = None;
-        let mut message = message;
-        self.pending = match std::mem::replace(&mut self.pending, Pending::Idle) {
-            keep @ Pending::SettleMake { .. } => {
-                if let Pending::SettleMake { id, .. } = &keep {
-                    message = format!("{message} The table with id {id} may or may not exist.");
-                    self.maybe_table = Some(id.clone());
-                }
-                keep
-            }
-            Pending::Make {
-                id,
-                key,
-                tries,
-                maybe,
-            } if sent || maybe => {
+    pub fn interrupt(&mut self, mut message: String) -> Report {
+        let held = match &self.pending {
+            Pending::SettleMake { id, .. } | Pending::Make { id, maybe: true, .. } => {
                 message = format!("{message} The table with id {id} may or may not exist.");
                 self.maybe_table = Some(id.clone());
-                Pending::Make {
-                    id,
-                    key,
-                    tries,
-                    maybe,
-                }
+                true
             }
-            Pending::Write {
-                batch,
-                tries,
-                maybe,
-            } if sent || maybe => Pending::Write {
-                batch,
-                tries,
-                maybe,
-            },
-            Pending::Add {
-                ops,
-                settles,
-                tries,
-                maybe,
-            } if sent || maybe => Pending::Add {
-                ops,
-                settles,
-                tries,
-                maybe,
-            },
-            Pending::Relink { op, tries, maybe } if sent || maybe => {
-                Pending::Relink { op, tries, maybe }
-            }
-            _ => Pending::Idle,
+            Pending::Write { maybe: true, .. }
+            | Pending::Add { maybe: true, .. }
+            | Pending::Relink { maybe: true, .. } => true,
+            _ => false,
         };
+        if !held {
+            self.pending = Pending::Idle;
+        }
         // What was sent and has no answer stays unsettled in every report after this one.
         for index in self.in_flight() {
             if self.fates[index] == Fate::Waiting {
@@ -1148,7 +1063,7 @@ impl Machine {
     }
 
     pub fn feed(&mut self, answer: Answer) -> Step {
-        let step = match std::mem::replace(&mut self.pending, Pending::Idle) {
+        match std::mem::replace(&mut self.pending, Pending::Idle) {
             Pending::Make {
                 id,
                 key,
@@ -1170,8 +1085,7 @@ impl Machine {
             } => self.added(answer, ops, settles, tries, maybe),
             Pending::Relink { op, tries, maybe } => self.relinked(answer, op, tries, maybe),
             Pending::Idle | Pending::Done => self.finish(),
-        };
-        self.handed(step)
+        }
     }
 
     fn made(&mut self, answer: Answer, id: String, key: String, tries: u8, maybe: bool) -> Step {

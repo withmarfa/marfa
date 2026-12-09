@@ -13,7 +13,6 @@ pub struct Exporter {
     /// The columns or fields, in the order they are written after the id.
     names: Vec<String>,
     items: bool,
-    bom: bool,
     started: bool,
     guard: bool,
     written: u64,
@@ -83,7 +82,6 @@ impl Exporter {
             format,
             names,
             items,
-            bom: false,
             started: false,
             guard: false,
             written: 0,
@@ -110,17 +108,6 @@ impl Exporter {
             formula_cells: self.formula_cells,
             guarded: self.guarded,
         }
-    }
-
-    /// Starts a delimited file with a UTF-8 byte order mark, which Excel needs to read accents. An import reads past it.
-    pub fn with_byte_order_mark(mut self) -> Result<Exporter, Refusal> {
-        if self.delimiter().is_none() {
-            return Err(Refusal::Export(
-                "A byte order mark is for CSV and TSV files, which a spreadsheet opens. JSON is written as it is.".into(),
-            ));
-        }
-        self.bom = true;
-        Ok(self)
     }
 
     fn headers(&self) -> Vec<&str> {
@@ -166,13 +153,7 @@ impl Exporter {
             Format::JsonLines => Ok(Vec::new()),
             _ => {
                 let cells: Vec<String> = self.headers().into_iter().map(str::to_string).collect();
-                let mut bytes = if self.bom {
-                    vec![0xEF, 0xBB, 0xBF]
-                } else {
-                    Vec::new()
-                };
-                bytes.extend(self.line(&cells)?);
-                Ok(bytes)
+                self.line(&cells)
             }
         }
     }

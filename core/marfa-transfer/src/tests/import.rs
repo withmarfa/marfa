@@ -3,7 +3,9 @@ use serde_json::json;
 use super::workbook::{X, workbook};
 use super::*;
 use crate::import::Key;
-use crate::{Formats, Outcome, Position};
+use crate::Formats;
+use crate::import::Outcome;
+use crate::sheet::Position;
 
 fn new_table(text: &str, options: Options) -> Result<Import, Refusal> {
     plan(
@@ -186,7 +188,7 @@ fn an_ambiguous_date_needs_a_format_and_then_follows_it() {
     for (format, expected) in [("DD/MM/YYYY", "2026-04-03"), ("MM/DD/YYYY", "2026-03-04")] {
         let options = Options {
             formats: Formats {
-                date_format: Some(format.into()),
+                column_date_formats: [("Opened".to_string(), format.to_string())].into(),
                 ..Formats::default()
             },
             ..Options::default()
@@ -664,16 +666,15 @@ fn a_preview_carries_the_values_of_its_first_five_new_records_only() {
         ]
     );
     assert_eq!(shown.samples[0].position, Position::Line(2));
-    assert_eq!(
-        new_table("Name\nA\n", keyed("Name")).unwrap().key_header(),
-        Some("Name")
-    );
 }
 
 fn time_options(zone: Option<&str>, layout: Option<&str>) -> Options {
     Options {
         formats: Formats {
-            date_format: layout.map(Into::into),
+            column_date_formats: layout
+                .map(|layout| ("occurred_at".to_string(), layout.to_string()))
+                .into_iter()
+                .collect(),
             time_zone: zone.map(Into::into),
             ..Formats::default()
         },
