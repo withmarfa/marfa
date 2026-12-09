@@ -510,6 +510,9 @@ impl Folder {
         {
             selection.name_pinned(self, pick, &catalog, &pinned)?;
         }
+        if planning.is_none() {
+            self.withdraw_kept_moves_of_copied_files()?;
+        }
         let withheld = self.withheld()?;
         let renaming = Renaming {
             reserved: self.placed_here()?,
@@ -578,7 +581,7 @@ impl Folder {
         if let (Some(selection), Some(pick), None) = (selection.as_deref(), &mut pick, &narrow) {
             selection.choose(self, pick, &settings, names)?;
         }
-        report.unplaced = withheld.len();
+        report.unplaced = withheld.values().filter(|held| held.refused()).count();
         let mut placing: Vec<Placing> = Vec::new();
         let mut unmatched_ids: Vec<String> = work
             .iter()

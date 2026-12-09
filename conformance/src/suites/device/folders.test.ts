@@ -6320,7 +6320,7 @@ describe("a folder whose server answers as another instance", () => {
     );
     expect(said).toContain("Delete each deleted file again");
     expect(said).toContain(
-      "A file listed as both moved and changed became a conflicted copy beside its item, and the folder wrote the item back at its old path",
+      "A file listed as both moved and changed stays at the path it moved to as a conflicted copy, and the folder wrote the item back at its old path",
     );
     expect(said).toContain(
       "Move each file listed only as moved from where the folder wrote it to the path it moved to. Never move a file onto another",
@@ -6329,7 +6329,7 @@ describe("a folder whose server answers as another instance", () => {
       "This keeps a change this folder sent whose delivery the new instance never confirmed",
     );
     expect(said).toContain(
-      "a file whose text the new instance never held becomes a conflicted copy beside its item",
+      "a file whose text the new instance never held becomes a conflicted copy to compare with its item: numbered beside the item where the file is at its item's path, and kept at its own path where the file was moved",
     );
     expect(said).toContain(
       `until \`marfa folders status ${harness.dir}\` shows nothing waiting`,

@@ -113,6 +113,50 @@ describe("conflicted copies of unproven files", () => {
     ]);
   });
 
+  it("moves a file it binds to a copy another directory made to the path the copy's placement names, and asks to place the copy nowhere", async () => {
+    const made = await restored(
+      "copy-two-directories-moved",
+      lined(2, "mine\n"),
+      {
+        placed: "Note.md",
+      },
+    );
+    const first = kept(made.harness);
+    await pushed(first);
+    await pushed(first);
+    const [copy] = copies(first);
+    expect(copy, "the first directory made no copy").toBeDefined();
+    const copyId = String(copy!.id);
+    const standing = (): string[] =>
+      [...made.edges.edges.values()]
+        .filter(
+          (edge) => edge.from_id === copyId && edge.edge_type === "in-folder",
+        )
+        .map((edge) => String(edge.properties?.path));
+    expect(standing(), "where the first directory placed the copy").toEqual([
+      "Note (2).md",
+    ]);
+    // Another Mac renames the copy's file once it is placed.
+    made.edges.relocate(copyId, first.settings.id, "Renamed.md");
+    const second = kept(
+      await anotherDirectory(first, "copy-two-directories-moved-b"),
+    );
+    serveHeld(first, made);
+    expect((await second.folder.hydrate()).ok).toBe(true);
+    put(second, "Note.md", lined(2, "mine\n"));
+    await pushed(second);
+    await pushed(second);
+    expect(
+      copies(first),
+      "the second directory asked for a second copy",
+    ).toHaveLength(1);
+    expect(filesIn(second), "the files in the second directory").toEqual({
+      "Renamed.md": { id: copyId, body: "mine\n" },
+      "Note.md": { id: ID, body: "three\n" },
+    });
+    expect(standing(), "the copy's placements").toEqual(["Renamed.md"]);
+  });
+
   it("makes a copy on each of two Macs whose files at one path differ, keeps every file's text, and asks for no third", async () => {
     const made = await restored("copy-two-macs", lined(2, "first mac\n"), {
       placed: "Note.md",

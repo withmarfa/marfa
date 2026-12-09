@@ -31,6 +31,9 @@ pub struct Bases {
     /// folder-files/unproven-copy-edges: the file's edge lines wait to be added to its copy once it lands.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub edges_due: bool,
+    /// folder-files/unproven-copy-placed-held: the copy's placement is not yet shown to name the file's path.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub placement_due: bool,
     /// folder-files/unproven-executable-baseline: the permission a file had on disk when it was bound with no record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<bool>,

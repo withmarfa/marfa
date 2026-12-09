@@ -274,10 +274,12 @@ impl Folder {
                 false => Ok(()),
             })
             // Before the pull writes a copy that just landed over its file.
-            .and_then(|()| match self.add_copy_edges()? {
-                true => self.drain_remaking(&one, &mut report),
-                false => Ok(()),
-            })
+            .and_then(
+                |()| match self.add_copy_edges()? | self.place_landed_copies()? {
+                    true => self.drain_remaking(&one, &mut report),
+                    false => Ok(()),
+                },
+            )
             .err();
         if let Some(drain_error) = ended {
             let error = self
@@ -298,6 +300,8 @@ impl Folder {
         let settled = (|| {
             self.make_edges_gone_before_their_move()?;
             let gave_way = self.settle_placements(&mut report, watched)?;
+            // After the refusals and give-ways that settle a copy's placement, before the pull.
+            self.place_landed_copies()?;
             self.keep_wait(&report)?;
             self.settle_generations()?;
             self.hold_refused()?;
