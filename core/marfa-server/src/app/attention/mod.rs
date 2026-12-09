@@ -360,14 +360,14 @@ fn signing_secret_to_set(held: &crate::app::inbound::HeldSecret) -> Concern {
         reference: format!("{plugin}/{name}"),
         title: format!("Set {name} of {plugin} again"),
         description: format!(
-            "{name} is the secret the connector of plugin {plugin} (source {source}) checks the \
-             signatures of its inbound deliveries with, and this server cannot read the value \
-             stored for it: the instance was restored from a backup or an archive, which never \
-             holds a secret, the settings key beside the database was lost or replaced, or the \
-             value is not text. Until it reads again, the server keeps each delivery to the \
-             connector's addresses but holds it from the connector; {count} held now. Set it \
-             again through `PATCH /plugins/{plugin}/connector/settings`, and the server checks \
-             each held delivery, offers those that verify and marks the rest rejected."
+            "This server can't read {name}, the secret the connector of plugin {plugin} \
+             (source {source}) checks inbound signatures with. A restore from a backup or an \
+             archive, or a lost or replaced settings key, causes this. Until it reads again, the \
+             server holds each delivery from the connector; {count} held now. If you have the \
+             same secret, set it again to check the held deliveries. If you don't, clear {name} \
+             first so the held deliveries are offered unchecked, then set the new secret. A new \
+             secret rejects every held delivery signed with the old one. Use `PATCH \
+             /plugins/{plugin}/connector/settings`."
         ),
     }
 }
@@ -1191,6 +1191,25 @@ mod tests {
     use super::super::blobs::disk::Place;
     use super::*;
     use crate::settings::{Environment, Settings};
+
+    #[test]
+    fn a_held_signing_secret_says_to_clear_it_before_setting_a_new_one() {
+        let concern = signing_secret_to_set(&crate::app::inbound::HeldSecret {
+            plugin: "demo".into(),
+            source: "demo-source".into(),
+            setting: "signing_secret".into(),
+            held: 2,
+        });
+        let text = concern.description;
+        let at = |words: &str| {
+            text.find(words)
+                .unwrap_or_else(|| panic!("{words}: {text}"))
+        };
+        assert!(text.contains("demo-source") && text.contains("2 deliveries are held now"));
+        assert!(at("same secret, set it again") < at("clear signing_secret first"));
+        assert!(at("clear signing_secret first") < at("then set the new secret"));
+        assert!(text.contains("rejects every held delivery signed with the old one"));
+    }
 
     async fn started() -> (tempfile::TempDir, Arc<App>) {
         let dir = tempfile::tempdir().unwrap();
