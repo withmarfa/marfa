@@ -173,7 +173,7 @@ describe("a transfer the server stops on", () => {
     const failed = await settled(client, writing.id, ["failed"], signal);
     await server.clearFault("fail:transfer:feed");
 
-    expect(failed.error?.code).toBeDefined();
+    expect(failed.error?.code).toBe("transfer_stopped");
     const report = failed.report!;
     expect(report.saved).toBe(true);
     expect(report.complete).toBe(false);

@@ -92,7 +92,6 @@ impl Caller {
         for held in shown {
             let readable = match held {
                 Shown::Type(type_id) => self.may_read_type(type_id),
-                Shown::OwnItems(type_id) => self.may_read_item(type_id, self.own_source()),
                 Shown::Item(id) => items::type_and_source_of(tx, id)?
                     .is_some_and(|(type_id, source)| self.may_read_item(&type_id, &source)),
                 Shown::OwnTable => self.may_read_item(OWN_TABLE_TYPE, self.own_source()),
@@ -108,7 +107,6 @@ impl Caller {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Type(String),
-    OwnItems(String),
     Item(String),
     OwnTable,
 }

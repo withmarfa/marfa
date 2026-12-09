@@ -846,14 +846,6 @@ If the key that started a transfer, or the refresh chain whose token started it 
 
 **Tests:** `compliance/transfers-edges.test.ts › answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again`, `compliance/transfers-credential.test.ts › answers a token refreshed without the type no preview, nor after to a wider token of its chain`, `compliance/transfers-edges.test.ts › answers a withheld transfer's error with its code only, and with its message once the key reads the type again`.
 
-### `transfers/records-own-source`
-
-When the key that started an export of items reads that type only through its connector's mapping, and the export read only items of the key's own source, the server MUST answer the transfer to that key with its `report` and without `withheld`.
-
-**Reason:** the preview and the report are judged by the items the export read, as its file is (`transfers/file-own-source`).
-
-**Tests:** `compliance/transfers-export.test.ts › answers a connector key the file of an export of its own items once it no longer reads the type, and no file once the export holds another source's items`.
-
 ### `transfers/records-unnamed`
 
 If an export names no type, and the credential that holds it may not read a type of an item the export has read, then the server MUST answer the transfer to that credential as `transfers/records-withheld` states.
@@ -1130,27 +1122,11 @@ If an export is canceled or fails, or the transfer is an import, or the export i
 
 ### `transfers/file-readable`
 
-If the key that started a completed export, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the items the file holds, or the item whose table the file holds, then the server MUST answer `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
+If the key that started a completed export, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type of the items the file holds, or the item whose table the file holds, then the server MUST answer `GET /transfers/{id}/file` with `404 transfer_file_not_found`.
 
 **Reason:** a file is a copy of records, so it is given only while its holder may still read them, and a token of the chain that asks for it with fewer scopes narrows what the transfer keeps, as a read does.
 
 **Tests:** `compliance/transfers-export.test.ts › answers the file only while the credential that started the export may still read what it holds`, `compliance/transfers-credential.test.ts › answers no file to a token refreshed without the type, nor after to a wider token of its chain`.
-
-### `transfers/file-own-source`
-
-When the key that started a completed export of items reads that type only through its connector's mapping, and the file holds only items of the key's own source, the server MUST answer `GET /transfers/{id}/file` with the bytes of the file.
-
-**Reason:** the export read the type as that key, so it holds only what the key reads, and the file is judged by the items it holds.
-
-**Tests:** `compliance/transfers-export.test.ts › answers a connector key the file of an export of its own items once it no longer reads the type, and no file once the export holds another source's items`.
-
-### `transfers/file-other-source`
-
-If a completed export of items holds an item of a source other than its key's own, and the key no longer may read that type as a whole, then the server MUST answer `GET /transfers/{id}/file` with `404 transfer_file_not_found`, also where the key still reads the items of its own source through its connector's mapping.
-
-**Reason:** a key that reads a type as a whole may have exported items another source wrote, which a mapping onto the type does not let it read.
-
-**Tests:** `compliance/transfers-export.test.ts › answers a connector key the file of an export of its own items once it no longer reads the type, and no file once the export holds another source's items`.
 
 ### `transfers/file-unreferenced`
 
@@ -1330,7 +1306,7 @@ When the server is killed while a transfer writes, the server MUST on its next s
 
 ### `transfers/killed-queued`
 
-When the server is killed while a confirmed import is queued behind another transfer, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved.
+When the server stops while a confirmed import is queued, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved.
 
 **Reason:** a confirmed import that never ran is not an `expired` preview, which `transfers/preview-expires` reserves for a preview nobody confirmed.
 
@@ -1352,7 +1328,7 @@ When the server stops while an import that was not yet read is queued, the serve
 
 ### `transfers/failed-writing`
 
-If an import fails while it writes for a reason the server did not expect, then the server MUST end it as `failed` with a report that sets `stopped`, sets `complete` to `false` and lists the records of the last write as unsettled.
+If an import fails while it writes for a reason the server did not expect, then the server MUST end it as `failed` with the error code `transfer_stopped` and a report that sets `stopped`, sets `complete` to `false` and lists the records of the last write as unsettled.
 
 **Reason:** the last write was sent and its answer was lost, so its records may or may not be saved.
 

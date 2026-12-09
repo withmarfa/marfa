@@ -49,6 +49,8 @@ impl Faults {
         false
     }
 
+    pub fn panic_at(&self, _point: &Point) {}
+
     pub fn resolve(&self, _host: &str) -> Option<Resolved> {
         None
     }

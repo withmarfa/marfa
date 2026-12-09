@@ -19,8 +19,8 @@ use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
-    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES,
-    HOLD_TRANSFER_CLAIMED, HOLD_TRANSFER_PROGRESS,
+    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, Faults,
+    HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED, HOLD_TRANSFER_PROGRESS, Point,
 };
 use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::{Code, Result};
@@ -39,6 +39,7 @@ const UNSAVED_RETRY: Duration = Duration::from_secs(30);
 pub(super) const CANCELED_TEXT: &str =
     "Canceled. What was saved before then stands, and the rest was not sent.";
 pub(super) const CANCELED_UNREAD: &str = "Canceled before it was confirmed. Nothing was saved.";
+const WRITE_LOST: &str = "The import could not continue while it was writing, so the records of its last write may or may not be saved.";
 pub(super) const STOPPED_UNREAD: &str =
     "The server stopped before this transfer was previewed. Nothing was saved.";
 pub(super) const STOPPED_UNWRITTEN: &str =
@@ -453,7 +454,9 @@ async fn read_and_preview(
                     return end_reading(app, id, Some(machine), cut).await;
                 }
                 let answer = acting.send(&request).await?;
-                let (next, stepped) = feed(machine, answer, false).await?;
+                let (next, stepped) = feed(machine, answer, None)
+                    .await
+                    .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))?;
                 machine = next;
                 step = stepped;
             }
@@ -601,16 +604,17 @@ fn plan_of(import: &Import, title: Option<&str>) -> Plan {
 async fn feed(
     machine: Machine,
     answer: Answer,
-    crash: bool,
-) -> std::result::Result<(Machine, Step), Failure> {
+    panic_at: Option<(Arc<Faults>, &'static Point)>,
+) -> std::result::Result<(Machine, Step), tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
-        assert!(!crash, "a fault made the machine panic");
+        if let Some((faults, point)) = panic_at {
+            faults.panic_at(point);
+        }
         let mut machine = machine;
         let step = machine.feed(answer);
         (machine, step)
     })
     .await
-    .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))
 }
 
 pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
@@ -892,19 +896,23 @@ pub(super) async fn finish_failed(
     end(app, id, store::FAILED, report, Some(failure.json())).await;
 }
 
-async fn finish_lost_machine(app: &App, id: &str, failure: &Failure) {
-    let saved = app
-        .db
-        .read({
-            let id = id.to_string();
-            move |tx| store::by_id(tx, &id)
+/// Ends a write whose machine was lost on the report last saved, or leaves it open for the next start when that report cannot be read.
+async fn finish_lost_machine(app: &App, id: &str) {
+    let failure = Failure::new("transfer_stopped", WRITE_LOST);
+    let ended = patiently(app, || {
+        let (id, error, at) = (id.to_string(), failure.json(), app.clock.stamp());
+        app.db.write(Write::own(), move |tx| {
+            store::end_lost(tx, &id, &at, &error, WRITE_LOST)
         })
-        .await
-        .ok()
-        .flatten()
-        .and_then(|held| held.report);
-    let report = store::stopped_report(saved, &failure.message);
-    end(app, id, store::FAILED, Some(report), Some(failure.json())).await;
+    })
+    .await;
+    if let Err(refusal) = ended {
+        tracing::error!(
+            code = refusal.code.wire(),
+            transfer = id,
+            "A transfer's end could not be saved after its machine was lost, so the next start ends it"
+        );
+    }
 }
 
 fn is_write(request: &Request) -> bool {
@@ -1053,11 +1061,11 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         };
         let answer = acting.door.send(caller, &request).await;
         let refused = refused_access(&answer);
-        let crash = writing && app.faults.fail(FAIL_TRANSFER_FEED, None);
-        let (next, stepped) = match feed(machine, answer, crash).await {
+        let panic_at = writing.then(|| (app.faults.clone(), FAIL_TRANSFER_FEED));
+        let (next, stepped) = match feed(machine, answer, panic_at).await {
             Ok(fed) => fed,
-            Err(failure) => {
-                finish_lost_machine(app, id, &failure).await;
+            Err(_) => {
+                finish_lost_machine(app, id).await;
                 return Ran::Done;
             }
         };

@@ -17,7 +17,6 @@ pub const CANCELED: &str = "canceled";
 pub const EXPIRED: &str = "expired";
 
 const TYPES_READ: &str = "types_read";
-const BEYOND_OWN: &str = "beyond_own";
 
 const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 
@@ -38,7 +37,6 @@ pub struct Transfer {
     pub touched_at: String,
     pub finished_at: Option<String>,
     pub types_read: Vec<String>,
-    pub beyond_own: Vec<String>,
 }
 
 impl Transfer {
@@ -79,17 +77,13 @@ fn holder_of(kind: &str, id: String, scopes: Option<String>) -> rusqlite::Result
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     let mut request: Value =
         serde_json::from_str(&row.get::<_, String>(1)?).map_err(|error| unreadable(1, error))?;
-    let mut take_types = |name: &str| -> rusqlite::Result<Vec<String>> {
-        Ok(request
-            .as_object_mut()
-            .and_then(|fields| fields.remove(name))
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|error| unreadable(1, error))?
-            .unwrap_or_default())
-    };
-    let types_read = take_types(TYPES_READ)?;
-    let beyond_own = take_types(BEYOND_OWN)?;
+    let types_read = request
+        .as_object_mut()
+        .and_then(|fields| fields.remove(TYPES_READ))
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| unreadable(1, error))?
+        .unwrap_or_default();
     let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
@@ -107,7 +101,6 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         finished_at: row.get(13)?,
         blob_hash: row.get(15)?,
         types_read,
-        beyond_own,
     })
 }
 
@@ -152,22 +145,12 @@ pub fn insert(
     Ok(())
 }
 
-pub fn note_types_read(
-    tx: &Transaction<'_>,
-    id: &str,
-    types: &[String],
-    beyond_own: &[String],
-) -> Result<()> {
-    let print = |types: &[String]| {
-        serde_json::to_string(types)
-            .map_err(|_| Refusal::internal("a transfer's types did not print"))
-    };
+pub fn note_types_read(tx: &Transaction<'_>, id: &str, types: &[String]) -> Result<()> {
+    let types = serde_json::to_string(types)
+        .map_err(|_| Refusal::internal("a transfer's types did not print"))?;
     tx.execute(
-        &format!(
-            "UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2), \
-             '$.{BEYOND_OWN}', json(?3)) WHERE id = ?1"
-        ),
-        params![id, print(types)?, print(beyond_own)?],
+        &format!("UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2)) WHERE id = ?1"),
+        params![id, types],
     )?;
     Ok(())
 }
@@ -486,6 +469,36 @@ pub fn stopped_report(saved: Option<Value>, reason: &str) -> Value {
         map.insert("complete".into(), Value::Bool(false));
     }
     report
+}
+
+/// Ends a transfer whose runner was lost while it wrote, as failed on its last saved report marked stopped. A report that cannot be read leaves the transfer as it is, for the next start to end.
+pub fn end_lost(
+    tx: &Transaction<'_>,
+    id: &str,
+    at: &str,
+    error: &Value,
+    reason: &str,
+) -> Result<()> {
+    let stored: Option<Option<String>> = tx
+        .query_row("SELECT report FROM transfers WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let Some(stored) = stored else {
+        return Ok(());
+    };
+    let saved = stored
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|_| Refusal::internal("a transfer's report did not read"))?;
+    end(
+        tx,
+        id,
+        FAILED,
+        at,
+        Some(&stopped_report(saved, reason)),
+        Some(error),
+    )
 }
 
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
@@ -837,6 +850,50 @@ mod tests {
         assert_eq!(none["saved"], false);
     }
 
+    #[test]
+    fn a_lost_write_ends_on_its_saved_report_and_stays_open_when_that_report_does_not_read() {
+        let mut conn = database();
+        row(&conn, "saved", "writing", REQUEST);
+        row(&conn, "damaged", "writing", REQUEST);
+        row(&conn, "blank", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "UPDATE transfers SET report = ?2 WHERE id = ?1",
+            params![
+                "saved",
+                r#"{"created":5000,"complete":false,"stopped":null,"unsettled":[{"row":5001}]}"#
+            ],
+        )
+        .unwrap();
+        tx.execute(
+            "UPDATE transfers SET report = '1e999' WHERE id = 'damaged'",
+            [],
+        )
+        .unwrap();
+        let error = serde_json::json!({"code": "transfer_stopped", "message": "why"});
+
+        end_lost(&tx, "saved", "later", &error, "why").unwrap();
+        let (phase, report, stored) = phase_of(&tx, "saved");
+        assert_eq!(phase, FAILED);
+        assert!(stored.unwrap().contains("transfer_stopped"));
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["created"], 5000);
+        assert_eq!(report["stopped"], "why");
+        assert_eq!(report["unsettled"][0]["row"], 5001);
+
+        assert!(end_lost(&tx, "damaged", "later", &error, "why").is_err());
+        let (phase, report, stored) = phase_of(&tx, "damaged");
+        assert_eq!(phase, WRITING);
+        assert_eq!(report.as_deref(), Some("1e999"));
+        assert!(stored.is_none());
+
+        end_lost(&tx, "blank", "later", &error, "why").unwrap();
+        let (phase, report, _) = phase_of(&tx, "blank");
+        assert_eq!(phase, FAILED);
+        let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+        assert_eq!(report["saved"], false);
+    }
+
     const EXPORT: &str = r#"{"kind":"export","format":"csv","selection":{"kind":"items","type_id":"t","filter":null},"guard_formulas":false}"#;
 
     #[test]
@@ -897,16 +954,9 @@ mod tests {
         let tx = conn.transaction().unwrap();
         assert!(by_id(&tx, "e").unwrap().unwrap().types_read.is_empty());
 
-        note_types_read(
-            &tx,
-            "e",
-            &["user.a".into(), "user.b".into()],
-            &["user.b".into()],
-        )
-        .unwrap();
+        note_types_read(&tx, "e", &["user.a".into(), "user.b".into()]).unwrap();
         let held = by_id(&tx, "e").unwrap().unwrap();
         assert_eq!(held.types_read, ["user.a", "user.b"]);
-        assert_eq!(held.beyond_own, ["user.b"]);
         assert!(matches!(held.job, Job::Export(_)));
     }
 }

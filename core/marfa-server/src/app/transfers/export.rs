@@ -337,28 +337,20 @@ struct Items<'a, 'b> {
     undeclared_records: u64,
     undeclared: BTreeSet<String>,
     read: BTreeSet<String>,
-    beyond_own: BTreeSet<String>,
-    own_source: String,
 }
 
 impl Items<'_, '_> {
     /// Kept before an error or report can name the type, so the transfer is withheld from a holder that may not read it.
-    async fn note_read(&mut self, type_id: &str, source: &str) -> std::result::Result<(), Failure> {
-        if type_id.is_empty() {
-            return Ok(());
-        }
-        let first = self.read.insert(type_id.to_string());
-        let beyond = source != self.own_source && self.beyond_own.insert(type_id.to_string());
-        if !first && !beyond {
+    async fn note_read(&mut self, type_id: &str) -> std::result::Result<(), Failure> {
+        if type_id.is_empty() || !self.read.insert(type_id.to_string()) {
             return Ok(());
         }
         let (app, id) = (self.acting.app, self.acting.held.id.as_str());
         let types: Vec<String> = self.read.iter().cloned().collect();
-        let beyond_own: Vec<String> = self.beyond_own.iter().cloned().collect();
         patiently(app, || {
-            let (id, types, beyond_own) = (id.to_string(), types.clone(), beyond_own.clone());
+            let (id, types) = (id.to_string(), types.clone());
             app.db.write(Write::own(), move |tx| {
-                store::note_types_read(tx, &id, &types, &beyond_own)
+                store::note_types_read(tx, &id, &types)
             })
         })
         .await
@@ -392,11 +384,7 @@ impl Items<'_, '_> {
             .and_then(Value::as_str)
             .ok_or_else(|| Failure::new(READ_FAILED, "An item came with no occurred_at."))?;
         let held_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
-        let source = item
-            .get("source")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        self.note_read(held_type, source).await?;
+        self.note_read(held_type).await?;
         let wanted = match &self.chosen {
             Some(chosen) => chosen.clone(),
             None => self
@@ -470,8 +458,6 @@ async fn items(
         undeclared_records: 0,
         undeclared: BTreeSet::new(),
         read: BTreeSet::new(),
-        beyond_own: BTreeSet::new(),
-        own_source: acting.caller().await?.own_source().to_string(),
     };
     if let Some(type_id) = &type_id {
         run.open(sink, type_id).await?;
