@@ -618,7 +618,11 @@ describe("the file of an export", () => {
       if (path.endsWith("/file")) {
         const body = files[Math.min(fetched, files.length - 1)]!;
         fetched += 1;
-        return { body };
+        // A real server names the length; openapi-fetch reads an empty body only by it.
+        return {
+          body,
+          headers: { "Content-Length": String(new Blob([body]).size) },
+        };
       }
       return {
         body: transfer("completed", {
@@ -654,6 +658,21 @@ describe("the file of an export", () => {
       code: "file_incomplete",
       transferId: id,
     });
+  });
+
+  it("is fetched again when it arrives empty, and returned once whole", async () => {
+    vi.useFakeTimers();
+    const { client, fetched } = exporting(8, ["", "a,b\n1,2\n"]);
+    const done = exportAndDownload(client, options);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await (await done).file.text()).toBe("a,b\n1,2\n");
+    expect(fetched()).toBe(2);
+  });
+
+  it("returns an empty file when the export wrote none", async () => {
+    const { client, fetched } = exporting(0, [""]);
+    expect((await exportAndDownload(client, options)).file.size).toBe(0);
+    expect(fetched()).toBe(1);
   });
 
   it("is not checked when the report holds no size", async () => {

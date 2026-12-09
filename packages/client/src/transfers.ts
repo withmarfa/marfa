@@ -435,7 +435,11 @@ export async function exportAndDownload(
         parseAs: "blob",
         signal: wait.signal,
       });
-      const blob = taken(downloaded, transfer.id);
+      // openapi-fetch 0.17 answers an empty 200 (Content-Length: 0) with no data.
+      const blob =
+        downloaded.response.ok && downloaded.data === undefined
+          ? new Blob()
+          : taken(downloaded, transfer.id);
       const expected = report?.size_bytes;
       if (typeof expected === "number" && blob.size !== expected) {
         throw new TransferRefusedError(
