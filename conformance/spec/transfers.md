@@ -2,7 +2,7 @@
 
 A transfer is the server's reading of a spreadsheet and its writing of what the file holds, as items or as the rows of a table. It runs on the server so that every app and agent reaches it the same way. A client that parsed the file itself would give no offline import, so Marfa has none: an import needs the server, and a large import replayed later from a queue would no longer match the preview its owner confirmed. A transfer is a resource of its own, started with `POST /transfers`, read with `GET /transfers/{id}`, confirmed with `POST /transfers/{id}/confirm` and canceled with `POST /transfers/{id}/cancel`.
 
-A transfer is an import, which reads a file and writes records, or an export, which reads records and writes a file. A transfer is in one phase: `queued`, `reading`, `previewed`, `writing`, `completed`, `failed`, `canceled` or `expired`. It carries its target, its progress, its preview once the file is read and its report once it ends. An export has no target or preview, and is never `previewed` or `writing`. A file problem or a stop ends it as `failed` with an `error` holding a `code` and a `message`.
+A transfer is an import, which reads a file and writes records, or an export, which reads records and writes a file. A transfer is in one phase: `queued`, `reading`, `previewed`, `writing`, `completed`, `failed`, `canceled` or `expired`. It carries its target, its progress, its preview once the file is read and its report once it ends. An export has no target or preview, and is never `previewed` or `writing`. A file problem or a stop ends it as `failed` with an `error` holding a `code` and a `message`. The server keeps a finished transfer, and the file of a completed export, for 7 days (`transfer-cleanup` in `housekeeping.md`), and then answers `404` for it.
 
 ## Starting a transfer
 
@@ -31,6 +31,22 @@ When a start sets `confirm` to true, the server MUST write the records as soon a
 If a start names no file, more than one file, or no target, then the server MUST answer `400` and start no transfer.
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 400 to a start that names no file, two files or no target`.
+
+### `transfers/start-content-encoding`
+
+If a start names both `content` and `encoding`, then the server MUST answer `400 validation_error` naming both fields and start no transfer.
+
+**Reason:** the text of `content` is always UTF-8, so an `encoding` sent with it would be ignored, and an agent that sent one would believe the file was read in it. `encoding` applies to a blob (`transfers/encoding-named`).
+
+**Tests:** `compliance/transfers-edges.test.ts › answers 400 to a start that sends content with an encoding, and starts a transfer when the encoding is left out`.
+
+### `transfers/start-format`
+
+If a start names an import `format` other than `csv`, `tsv`, `json`, `jsonl` or `xlsx`, then the server MUST answer `400 validation_error` and start no transfer.
+
+**Reason:** a format the server does not read would otherwise start a transfer that ends `failed` after the caller has waited for it, as an export's format is refused at the start (`transfers/export-invalid`).
+
+**Tests:** `compliance/transfers-edges.test.ts › answers 400 to an import whose format Marfa does not read, and starts a transfer when it names one`.
 
 ### `transfers/start-replay`
 
@@ -150,7 +166,7 @@ When an import names the format `csv`, `tsv`, `json`, `jsonl` or `xlsx`, the ser
 
 ### `transfers/encoding-named`
 
-When an import names an `encoding`, the server MUST read the file's text in that encoding.
+When an import that names a blob also names an `encoding`, the server MUST read the file's text in that encoding.
 
 **Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
 
@@ -814,7 +830,7 @@ When the caller cancels a transfer while the server reads its file, the server M
 
 Only the credentials the item API accepts, an API key or an app's access token, may hold a transfer. The owner's browser session and the local control socket cannot: the API refuses their item and row writes, so a transfer they started would fail.
 
-A key holds the transfers it starts. An app's access token holds a transfer for its refresh chain: the token that started it and every token a refresh issued from that token or from a later one. A refresh chain ends when it can present no unexpired access token and can refresh no further, which happens when its grant is withdrawn, its refresh token is revoked, a replay of its refresh token ends it, or its grant is narrowed below its scopes.
+A key holds the transfers it starts. An app's access token holds a transfer for its refresh chain: every access token of the chain holds it, whether it was issued before or after the token that started the transfer. A refresh chain ends when it can present no unexpired access token and can refresh no further, which happens when its grant is withdrawn, its refresh token is revoked, a replay of its refresh token ends it, or its grant is narrowed below its scopes.
 
 ### `transfers/starter-only`
 
@@ -1161,6 +1177,8 @@ When an export's file is not held by an item, the server MUST answer it through 
 ### `transfers/file-kept`
 
 While the transfer of a completed export is kept, the server MUST keep the file of the export.
+
+**Reason:** a transfer is kept for 7 days after it ends, so an agent that lost the answer of an export reads the file within that time, with `GET /transfers/{id}/file`.
 
 **Tests:** `compliance/transfers-export-lifecycle.test.ts › keeps the file while its transfer is kept and releases it when the transfer is removed`.
 

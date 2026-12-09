@@ -82,9 +82,9 @@ While a credential's type map grants no type, the server MUST NOT declare the `t
 
 ### `mcp/tools-for-schema`
 
-When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mcp` lists it, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, with `marfa_save_type` while it may register types or holds `schema.write`, `marfa_save_view` while its type map grants `write` on `system.view`, `marfa_move_items`, `marfa_bulk_save` and `marfa_import` while its type map grants `write` on at least one type, and `marfa_export` and `marfa_transfer` while its type map grants `read` or `write` on at least one type.
+When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mcp` lists it, `marfa_search_docs`, `marfa_sources` and `marfa_name_source`, with `marfa_save_type` while it may register types or holds `schema.write`, `marfa_save_view` while its type map grants `write` on `system.view`, `marfa_move_items`, `marfa_bulk_save` and `marfa_import` while its type map grants `write` on at least one type, `marfa_export` while its type map grants `read` or `write` on at least one type, and `marfa_transfer` while its type map grants `read` or `write` on at least one type or it holds `instance.maintain`.
 
-**Reason:** a tool the credential can never use costs the agent's context and invites calls that fail.
+**Reason:** a tool the credential can never use costs the agent's context and invites calls that fail. A credential that holds `instance.maintain` may list and cancel the transfers of other credentials (`mcp/transfer-maintainer-cancels`) whatever its type map reaches.
 
 **Tests:** `compliance/mcp.test.ts › lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`, `› lists only the read tools and the schema tools every credential gets at /mcp/schema to a credential that only reads`, `› lists each schema tool at /mcp/schema to a credential that holds only the one thing it needs`.
 
@@ -1904,6 +1904,14 @@ If a `marfa_import` call names `confirm`, then the server MUST refuse it with th
 
 **Tests:** `compliance/mcp-transfers.test.ts › refuses a call that names confirm`.
 
+### `mcp/import-content-encoding`
+
+If a `marfa_import` call names both `content` and `encoding`, then the server MUST refuse it with the tool error code `validation_error` naming both fields and start no transfer.
+
+**Reason:** this is the refusal of `transfers/start-content-encoding`, which an agent that has only MCP meets here.
+
+**Tests:** `compliance/mcp-transfers.test.ts › refuses a call that sends content with an encoding, and starts no transfer`.
+
 ### `mcp/transfer-confirm`
 
 When `marfa_transfer` is called with `action` `confirm` for a previewed import, the server MUST write what the preview showed.
@@ -1930,13 +1938,51 @@ When `marfa_transfer` is called with `action` `cancel` for a previewed import, t
 
 **Tests:** `compliance/mcp-transfers.test.ts › stops a previewed import when called with cancel`.
 
+### `mcp/transfer-cancel-says`
+
+When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `next` what the transfer saved, from the phase the cancel finds: that it is canceled and saved nothing or kept what it had saved, that it had already ended as `completed`, `failed` or `expired`, or that it is still stopping.
+
+**Reason:** an agent tells the person what is in their data, and a transfer that was writing keeps what it saved, whereas a preview saved nothing.
+
+**Tests:** `compliance/mcp-transfers.test.ts › says what a canceled transfer saved, and that a transfer that had ended was not stopped`.
+
+### `mcp/transfer-maintainer-cancels`
+
+When a credential that holds `instance.maintain` calls `marfa_transfer` with `action` `cancel` for a transfer another credential started, the server MUST cancel it and answer, as `transfer`, only its `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed.
+
+**Reason:** the tool reaches what the API does (`transfers/maintainer-cancels`, `transfers/maintainer-cancel-status`), and a maintainer who reaches no type is offered the tool for it (`mcp/tools-for-schema`).
+
+**Tests:** `compliance/mcp-transfers.test.ts › lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
+
+### `mcp/transfer-list`
+
+When `marfa_transfer` is called with `action` `list`, the server MUST answer, as `data`, the open transfers the credential may use, as `GET /transfers` answers them.
+
+**Reason:** an agent that lost the ID of a transfer it started finds it again here before it starts another, because an instance holds only a few open transfers.
+
+**Tests:** `compliance/mcp-transfers.test.ts › lists the transfers still open, and no longer a canceled one`.
+
+### `mcp/transfer-failed-error`
+
+When a transfer that `marfa_import`, `marfa_export` or `marfa_transfer` answers is `failed` or `expired`, the server MUST answer a tool error with the code `transfer_failed` or `transfer_expired` that carries the transfer and its ID.
+
+**Reason:** a tool that answers success for a transfer that ended in failure leaves an agent to read the phase to learn it. The ID in the error lets it read the report of what was saved.
+
+**Tests:** `compliance/mcp-transfers.test.ts › answers a tool error that carries the transfer for an import that fails`.
+
+### `mcp/transfer-counts-kept`
+
+When the server cuts the lists of a transfer's preview or report to fit an answer, the server MUST keep each value of the preview or report that is not a list, such as the `records` an export wrote.
+
+**Tests:** `compliance/mcp-transfers.test.ts › answers the number of records an export wrote`.
+
 ### `mcp/transfer-other-credential`
 
-If a credential that neither started a transfer nor holds an access token of the refresh chain that did, and that holds no `instance.maintain`, calls `marfa_transfer` to read, confirm or cancel it, then the server MUST refuse the call with the tool error code `transfer_not_found`.
+If a credential that neither started a transfer nor holds an access token of the refresh chain that did calls `marfa_transfer` to read or confirm it, or to cancel it while holding no `instance.maintain`, then the server MUST refuse the call with the tool error code `transfer_not_found`.
 
 **Reason:** a tool reaches no transfer the API would not (`transfers/starter-only`). A credential that holds `instance.maintain` may cancel a transfer another started (`transfers/maintainer-cancels`) and no more.
 
-**Tests:** `compliance/mcp-transfers.test.ts › answers transfer_not_found to a credential that did not start the transfer`.
+**Tests:** `compliance/mcp-transfers.test.ts › answers transfer_not_found to a credential that did not start the transfer`, `› lets a credential that maintains the instance and reaches no type list and cancel another's transfer, and read or confirm none`.
 
 ### `mcp/export-inline`
 
