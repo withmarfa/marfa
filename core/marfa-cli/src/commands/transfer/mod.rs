@@ -469,7 +469,6 @@ fn typed<T: serde::de::DeserializeOwned + Default>(value: Option<&Value>) -> T {
         .unwrap_or_default()
 }
 
-/// Why a transfer ended without what the command waited for, with the server's code and message.
 /// The server leaves out a transfer's preview and report once its holder may no longer read where it writes or what it exports.
 pub(super) fn withheld(transfer: &Value) -> bool {
     transfer.get("withheld").and_then(Value::as_bool) == Some(true)
@@ -481,6 +480,7 @@ pub(super) fn withheld_error(id: &str) -> CliError {
     ))
 }
 
+/// Why a transfer ended without what the command waited for, with the server's code and message.
 pub(super) fn ended_badly(transfer: &Value) -> CliError {
     let error = transfer.get("error");
     let text = |field: &str| {

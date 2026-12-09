@@ -18750,9 +18750,7 @@ export interface operations {
             };
             /**
              * @description - `transfer_holder_limit_reached`: your key or app has 2 transfers open.
-             *     - `transfer_limit_reached`: 4 transfers are open, or their files and this one would pass 128 MiB.
-             *
-             *     Confirm or cancel one, or wait for a preview to expire.
+             *     - `transfer_limit_reached`: 4 transfers are open, or their files and this one would pass 128 MiB. For either, confirm or cancel a transfer, or wait for a preview to expire.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
              */
             409: {
