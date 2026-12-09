@@ -1940,7 +1940,7 @@ When `marfa_transfer` is called with `action` `cancel` for a previewed import, t
 
 ### `mcp/transfer-cancel-says`
 
-When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `next` what the transfer saved, from the phase the cancel finds: that it is canceled and saved nothing or kept what it had saved, that it had already ended as `completed`, `failed` or `expired`, or that it is still stopping, and, for a transfer the credential did not start, that it is canceled and that this credential cannot see what the transfer saved.
+When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `next` what the transfer saved, from the phase the cancel finds: that it is canceled and saved nothing or kept what it had saved, or, where the credential did not start it, that it is canceled and that this credential cannot see what the transfer saved, that it had already ended as `completed`, `failed` or `expired`, or that it is still stopping.
 
 **Reason:** an agent tells the person what is in their data, and a transfer that was writing keeps what it saved, whereas a preview saved nothing.
 
@@ -1948,7 +1948,7 @@ When `marfa_transfer` is called with `action` `cancel`, the server MUST say in `
 
 ### `mcp/transfer-maintainer-cancels`
 
-When a credential that holds `instance.maintain` calls `marfa_transfer` with `action` `cancel` for a transfer another credential started, the server MUST ask the transfer to stop and answer, as `transfer`, only its `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed, as the phase it finds after waiting up to 15 seconds, where a transfer still `reading` or `writing` is answered as stopping.
+When a credential that holds `instance.maintain` calls `marfa_transfer` with `action` `cancel` for a transfer another credential started, the server MUST answer, as `transfer`, only its `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed, as the phase it finds, after asking a `reading` or `writing` transfer to stop and waiting up to 15 seconds.
 
 **Reason:** the tool reaches what the API does (`transfers/maintainer-cancels`, `transfers/maintainer-cancel-status`), and a maintainer who reaches no type is offered the tool for it (`mcp/tools-for-schema`).
 
