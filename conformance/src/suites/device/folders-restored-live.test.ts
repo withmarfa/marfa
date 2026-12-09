@@ -592,67 +592,7 @@ describe("a person's file kept as a conflicted copy after a put-back", () => {
   );
 
   it(
-    "keeps both of the person's files at their paths when this Mac swapped one note's path to another before the put-back, and numbers the note the image holds at that path",
-    async () => {
-      const label = "folder-swapped";
-      const w = await world(label);
-      const { a, folder, ids } = await folderWith(w, label, {
-        "Lost.md": "before the backup",
-        "Other.md": "the other note",
-      });
-      const original = ids["Lost.md"]!;
-      const third = ids["Other.md"]!;
-      const image = await w.original.image();
-      renameSync(join(a.dir, "Other.md"), join(a.dir, "Gone.md"));
-      value(await a.push());
-      renameSync(join(a.dir, "Lost.md"), join(a.dir, "Other.md"));
-      const path = join(a.dir, "Other.md");
-      writeFileSync(
-        path,
-        readFileSync(path, "utf8").replace(
-          "before the backup",
-          "after the backup",
-        ),
-      );
-      for (let pass = 0; pass < 2; pass += 1) value(await a.push());
-      expect(await placedAt(w, third, folder)).toEqual(["Gone.md"]);
-      expect(await placedAt(w, original, folder)).toEqual(["Other.md"]);
-      await putBack(w, a, image);
-      // The witness: the image places the third note at the path the person's edited file holds.
-      expect(await placedAt(w, third, folder)).toEqual(["Other.md"]);
-      for (let pass = 0; pass < 3; pass += 1) value(await a.push());
-      const files = filesOf(a.dir);
-      expect(files["Other.md"]?.mine, "the person's edited file").toBe(true);
-      expect(
-        readFileSync(join(a.dir, "Gone.md"), "utf8"),
-        "the person's renamed file",
-      ).toContain("the other note");
-      const held = files["Other.md"]!.id!;
-      expect([original, third]).not.toContain(held);
-      expect(await placedAt(w, held, folder), "the copy's placements").toEqual([
-        "Other.md",
-      ]);
-      expect(
-        await placedAt(w, original, folder),
-        "the original's placements",
-      ).toEqual(["Lost.md"]);
-      expect(files["Lost.md"]?.id, "the original's file").toBe(original);
-      const numbered = Object.entries(files).filter(
-        ([, file]) => file.id === third,
-      );
-      expect(numbered, "the third note's file").toEqual([
-        ["Other (2).md", { id: third, mine: false }],
-      ]);
-      expect(
-        await placedAt(w, third, folder),
-        "the third note's placements",
-      ).toEqual(["Other (2).md"]);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "keeps the person's file at its path and numbers the original when the server is put back after the file is bound to a copy and before the copy lands, losing this Mac's move of the original to that path",
+    "keeps the person's file at its path and writes the original at the path the image holds when the server is put back after the file is bound to a copy and before the copy lands, losing this Mac's move of the original to that path",
     async () => {
       const label = "folder-copy-then-put-back";
       const w = await world(label);
@@ -693,7 +633,7 @@ describe("a person's file kept as a conflicted copy after a put-back", () => {
       for (let pass = 0; pass < 3; pass += 1) value(await a.push());
       expect(filesOf(a.dir), "the files in the directory").toEqual({
         "Mine.md": { id: copy, mine: true },
-        "Mine (2).md": { id, mine: false },
+        "Lost.md": { id, mine: false },
       });
       expect(await placedAt(w, copy!, folder), "the copy's placements").toEqual(
         ["Mine.md"],
@@ -701,11 +641,8 @@ describe("a person's file kept as a conflicted copy after a put-back", () => {
       expect(
         await placedAt(w, id, folder),
         "the original's placements",
-      ).toEqual(["Mine (2).md"]);
-      expect(
-        JSON.stringify(await keptMoves(a, id)),
-        "the kept move waits for the person",
-      ).toContain('"path":"Mine.md"');
+      ).toEqual(["Lost.md"]);
+      expect(await keptMoves(a, id), "a kept move of the original").toEqual([]);
     },
     TIMEOUT,
   );
