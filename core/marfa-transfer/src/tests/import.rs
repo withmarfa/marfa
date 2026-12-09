@@ -604,14 +604,16 @@ fn a_missing_required_column_names_the_column() {
 }
 
 #[test]
-fn an_unmatched_id_says_how_to_match_on_the_columns_own_values() {
+fn an_unmatched_id_says_how_to_match_on_the_columns_own_values_in_the_imports_own_fields() {
     let text = format!("ID,Name\n{CELLAR},Rioja\n");
     let rows = refusals(&preview(
         plan(&text, cellar(), Options::default()).unwrap(),
         &mut Server::new(),
     ));
     assert!(
-        rows[0].contains("--match-key ID --map ID=<column>") && rows[0].contains("own values"),
+        rows[0].contains("set the import's `match_key` to \"ID\"")
+            && rows[0].contains("map \"ID\" to a column of the table in the import's `map`")
+            && rows[0].contains("own values"),
         "{rows:?}"
     );
     let books = refusals(&preview(
@@ -623,7 +625,13 @@ fn an_unmatched_id_says_how_to_match_on_the_columns_own_values() {
         .unwrap(),
         &mut Server::new(),
     ));
-    assert!(books[0].contains("--match-key ID --as <name>"), "{books:?}");
+    assert!(
+        books[0].contains("set the import's `match_key` to \"ID\" and give it a `name`"),
+        "{books:?}"
+    );
+    for shown in rows.iter().chain(&books) {
+        assert!(!shown.contains("--"), "{shown}");
+    }
 }
 
 #[test]

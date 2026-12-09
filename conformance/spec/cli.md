@@ -2986,7 +2986,15 @@ When `marfa rows import` or `marfa items import` starts a transfer, the CLI MUST
 
 **Reason:** the server reads the file and decides what each record does, so the command line's options are the import's own fields ("Transfers").
 
-**Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`, `› refuses a column that matches no column of the table until it is mapped or skipped, and names it`, `› makes each column of the kind its values fit, or the kind --kind names, and keeps a leading zero`, `cli/rows-transfer.test.ts › refuses a date that reads two ways, then reads it under a date format`, `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`, `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+**Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`, `› refuses a column that matches no column of the table until it is mapped or skipped, and names it`, `› makes each column of the kind its values fit, or the kind --kind names, and keeps a leading zero`, `cli/rows-transfer.test.ts › refuses a date that reads two ways, then reads it under a date format`, `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`, `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`, `cli/transfer-files.test.ts › sends blanks clear for --blanks clear, and no blanks field for --blanks skip or for neither`.
+
+### `cli/transfer-blanks-skip`
+
+When `marfa rows import` or `marfa items import` starts a transfer with `--blanks skip`, or with no `--blanks`, the CLI MUST send the import with no `blanks` field.
+
+**Reason:** the option's word `skip` is the API's `keep`, which is the default of `blanks`, so only `--blanks clear` is sent (`cli/transfer-options-sent`).
+
+**Tests:** `cli/transfer-files.test.ts › sends blanks clear for --blanks clear, and no blanks field for --blanks skip or for neither`, `› leaves a value a blank cell would clear as it is, unless --blanks clear says to clear it`.
 
 ### `cli/transfer-format-unnamed`
 
@@ -3528,7 +3536,7 @@ If Marfa refuses a link of a record whose item the import saved, then the CLI MU
 
 ## Transfers on the server
 
-`marfa transfers start`, `show`, `list`, `confirm`, `cancel` and `file` are the command line's reach to the server's transfers, whose contract is in "Transfers". Each but `file` prints the transfer as the API answers it.
+`marfa transfers start`, `show`, `list`, `confirm`, `cancel` and `file` are the command line's reach to the server's transfers, whose contract is in "Transfers". `start` takes an import or an export as the request body.
 
 ### `cli/transfers-start-confirm-report`
 
@@ -3549,6 +3557,32 @@ When a caller runs `marfa transfers list`, the CLI MUST send `GET /transfers` an
 When a caller runs `marfa transfers cancel` with the id of a previewed transfer, the CLI MUST send `POST /transfers/{id}/cancel` and print the transfer.
 
 **Tests:** `cli/transfers.test.ts › cancels a previewed import and saves nothing`.
+
+### `cli/transfers-json-answer`
+
+Where `--json` is given, when a caller runs `marfa transfers start`, `show`, `list`, `confirm` or `cancel`, the CLI MUST print the answer of the API as JSON.
+
+**Reason:** an app or an agent reads the transfer's phase, preview and report from the one answer the server gave.
+
+**Tests:** `cli/transfers.test.ts › starts an import with a body, shows its preview, confirms it and reads its report`, `› lists the open transfers, as a table and as JSON`, `› prints a transfer as a table of keys and values, and as the API answered it under --json`.
+
+### `cli/transfers-table-answer`
+
+Where `--json` is not given, when a caller runs `marfa transfers start`, `show`, `confirm` or `cancel`, the CLI MUST print the transfer as a table of keys and values, one line for each key, with a key inside another written as the outer key and the inner one joined by a dot.
+
+**Tests:** `cli/transfers.test.ts › prints a transfer as a table of keys and values, and as the API answered it under --json`.
+
+### `cli/transfers-list-table`
+
+Where `--json` is not given, when a caller runs `marfa transfers list` and a transfer is open, the CLI MUST print a table with the columns id, kind, phase, holder, yours, created and updated and a row for each open transfer.
+
+**Tests:** `cli/transfers.test.ts › lists the open transfers, as a table and as JSON`, `› says no transfers are open when none is, and prints a row for each one that is`.
+
+### `cli/transfers-list-none`
+
+Where `--json` is not given, when a caller runs `marfa transfers list` and no transfer is open, the CLI MUST print `no transfers are open`.
+
+**Tests:** `cli/transfers.test.ts › says no transfers are open when none is, and prints a row for each one that is`.
 
 ### `cli/transfers-file`
 
@@ -3571,5 +3605,25 @@ When `marfa transfers file` is given no `--output`, the CLI MUST write nothing t
 If the server refuses `GET /transfers/{id}/file`, then the CLI MUST leave no file at the path of `--output`.
 
 **Reason:** a file moved into place only when whole is never mistaken for an export.
+
+**Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.
+
+### `cli/transfers-file-stdout-only`
+
+When `marfa transfers file` is given no `--output`, the CLI MUST print nothing to standard output but the file's bytes, with or without `--json`.
+
+**Reason:** a report beside the bytes would corrupt the file a pipe reads.
+
+**Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.
+
+### `cli/transfers-file-path-json`
+
+Where `--json` is given, when `marfa transfers file` writes the file to the path of `--output`, the CLI MUST print an object with the transfer's `id`, the `path`, the file's `size_bytes` and its `mime_type`.
+
+**Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.
+
+### `cli/transfers-file-path-text`
+
+Where `--json` is not given, when `marfa transfers file` writes the file to the path of `--output`, the CLI MUST print one line with the byte count, the file's media type and the path.
 
 **Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.

@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use super::server::{Fault, Item, Server};
 use super::*;
 use crate::link::{LinkAction, LinkBy};
-use crate::{Link, Method, Report};
+use crate::{Link, Method, Registry, Report, link_specs, resolve_links};
 
 const MARK: &str = "import:contact/crm";
 const WORKS_AT: &str = "works-at";
@@ -553,5 +553,21 @@ fn a_link_edited_while_removals_run_is_not_removed() {
         (report.updated, report.changed_since_preview.len()),
         (1, 1),
         "{report:?}"
+    );
+}
+
+#[test]
+fn a_name_an_edge_type_goes_by_from_its_other_end_is_refused_in_the_apis_terms() {
+    let registry = Registry::new(
+        &[json!({ "id": "contact" })],
+        vec![json!({ "id": WORKS_AT, "reverse_name": "employs" })],
+    );
+    let specs = link_specs(&["Company=employs:company".into()]).unwrap();
+    let refused = resolve_links(&specs, "contact", &registry, &mut |_| Ok(Map::new())).unwrap_err();
+    assert!(
+        refused.contains("\"employs\" is the name the edge type works-at goes by")
+            && refused.contains("POST /edges/bulk")
+            && !refused.contains("marfa"),
+        "{refused}"
     );
 }

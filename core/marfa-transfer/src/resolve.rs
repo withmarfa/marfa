@@ -120,7 +120,7 @@ impl Registry {
             .and_then(|held| text(held, "id"))
         {
             Some(id) => Err(format!(
-                "\"{name}\" is the name the edge type {id} goes by from its other end, and an import links from each item to the one its cell names. Link with an edge type that reads that way, or write these edges with marfa edges bulk."
+                "\"{name}\" is the name the edge type {id} goes by from its other end, and an import links from each item to the one its cell names. Link with an edge type that reads that way, or write these edges with the bulk edge write, `POST /edges/bulk`."
             )),
             None => Err(format!("no edge type \"{name}\" is registered")),
         }

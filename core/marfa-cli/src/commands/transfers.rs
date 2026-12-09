@@ -12,26 +12,26 @@ use crate::remote::request::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum TransfersCommand {
-    /// Start a spreadsheet import on the server from the request body, an `import` object naming the file, its target and its options. Without `confirm: true` the transfer stops at `previewed` and saves nothing.
+    /// Start an import or an export on the server from the request body, an `import` or an `export` object. An import names the file, its target and its options, and without `confirm: true` stops at `previewed` and saves nothing. An export names what to write and its format, and its file is fetched with `marfa transfers file`.
     Start(BodySource),
-    /// A transfer's phase, progress, preview and report. Only the key that started it reads it.
+    /// A transfer's phase, progress, preview and report. Only the key that started it, or any access token of the refresh chain of the app that started it, reads it.
     Show {
         /// The transfer id.
         id: String,
     },
     /// The open transfers this key or app started, each as its phase and times, without its preview or report. A key that maintains the instance sees every open transfer.
     List,
-    /// Write a previewed transfer. Refused on any other phase.
+    /// Write a previewed import. Refused on any other phase.
     Confirm {
         /// The transfer id.
         id: String,
     },
-    /// Stop a transfer: nothing more is sent, what was saved stands and the report says what was not attempted.
+    /// Stop a transfer: nothing more is sent, what was saved stands and the report says what was not attempted. The key that started it, any access token of the refresh chain of the app that started it, or a key that maintains the instance may cancel it.
     Cancel {
         /// The transfer id.
         id: String,
     },
-    /// Fetch a finished export's file. Only the key that started it reads it.
+    /// Fetch a completed export's file, kept for 7 days. Only the key that started it, or any access token of the refresh chain of the app that started it, reads it.
     File {
         /// The transfer id.
         id: String,

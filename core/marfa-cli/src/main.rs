@@ -217,7 +217,7 @@ enum Command {
         #[command(subcommand)]
         command: edge_types::EdgeTypesCommand,
     },
-    /// Transfers: start a spreadsheet import on the server, read it, confirm what it previewed and cancel it.
+    /// Transfers: start an import or an export on the server, read one or list the open ones, confirm what an import previewed, cancel one, and fetch an export's file.
     Transfers {
         #[command(subcommand)]
         command: transfers::TransfersCommand,
