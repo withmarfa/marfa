@@ -34,7 +34,6 @@ pub use store::narrow_chain;
 pub const IDLE_MINUTES: i64 = 30;
 /// How many transfers may be open at once, queued ones included.
 pub const MOST_OPEN: i64 = 4;
-/// How many of those one key, or one app's refresh chain, may hold.
 pub const MOST_OPEN_HELD: i64 = 2;
 /// The most bytes of files open transfers may hold between them.
 pub const MOST_FILE_BYTES: i64 = 128 * 1024 * 1024;
@@ -356,7 +355,6 @@ fn progress(transfer: &store::Transfer) -> Value {
     })
 }
 
-/// What a maintainer that did not start a transfer sees of it: its summary, progress and error code.
 fn status(caller: &Caller, held: &store::Transfer) -> Value {
     let mut out = summary(caller, &store::Summary::of(held));
     if let Value::Object(fields) = &mut out {
@@ -368,7 +366,6 @@ fn status(caller: &Caller, held: &store::Transfer) -> Value {
     out
 }
 
-/// A transfer's whole answer, or with its preview and report left out when they are `withheld`.
 fn answer(transfer: &store::Transfer, withheld: bool) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(transfer.id));
@@ -429,7 +426,6 @@ fn summary(caller: &Caller, held: &store::Summary) -> Value {
     })
 }
 
-/// What a transfer's preview, report or file holds records of.
 fn shown_by(held: &store::Transfer) -> Vec<Shown> {
     let reported = |field: &str| {
         held.report
@@ -462,7 +458,6 @@ fn shown_by(held: &store::Transfer) -> Vec<Shown> {
     }
 }
 
-/// Whether the transfer's holder, as it stands now with `caller`, may still read what the transfer shows.
 fn readable(
     tx: &rusqlite::Transaction<'_>,
     caller: &Caller,
@@ -475,7 +470,6 @@ fn readable(
     }
 }
 
-/// The transfer as `caller` sees it now: its status to a maintainer that does not hold it, and to its holder without its records once it may no longer read them.
 fn seen(
     tx: &rusqlite::Transaction<'_>,
     caller: &Caller,
@@ -619,7 +613,6 @@ pub async fn queue(
     Ok((202, answered))
 }
 
-/// What a start asks of its caller: an import's write to its target, an export's read of what it names. A replay asks the same.
 fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Result<Vec<Need>> {
     let mut needs = Vec::new();
     if let Some(chain) = caller.chain_id() {
@@ -667,7 +660,6 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
     Ok(needs)
 }
 
-/// The open transfers the caller holds, or every open transfer for a caller that maintains the instance, with nothing of their files or records.
 pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
     expire_idle(app).await?;
     let (caller, clock) = (caller.clone(), app.clock.clone());
@@ -684,7 +676,6 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
         .await
 }
 
-/// Reads a transfer the caller started, or one it may cancel when `may_end_any`, as the caller sees it now.
 async fn find(
     app: &App,
     caller: &Caller,

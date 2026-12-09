@@ -183,7 +183,6 @@ pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     )?)
 }
 
-/// An open transfer as a list shows it: what it is and who holds it, nothing of what it holds.
 pub struct Summary {
     pub id: String,
     pub kind: String,
@@ -231,7 +230,6 @@ pub fn open_summaries(tx: &Transaction<'_>) -> Result<Vec<Summary>> {
     Ok(found)
 }
 
-/// The open transfers of one key, or of one app's refresh chain whatever its scopes.
 pub fn open_count_held(tx: &Transaction<'_>, holder: &Holder) -> Result<i64> {
     let (kind, id, _) = holder_columns(holder);
     Ok(tx.query_row(

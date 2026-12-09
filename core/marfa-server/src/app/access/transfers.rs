@@ -72,7 +72,6 @@ impl Caller {
         }
     }
 
-    /// The holder of a transfer this caller holds, as it stands now and within the narrowest scopes either has. None once it has ended.
     pub fn transfer_reader(
         &self,
         tx: &Transaction<'_>,
@@ -89,7 +88,6 @@ impl Caller {
         standing_transfer_holder(tx, &judged, at)
     }
 
-    /// Whether this caller may read every record a transfer's preview, report or file shows.
     pub fn may_read_shown(&self, tx: &Transaction<'_>, shown: &[Shown]) -> Result<bool> {
         for held in shown {
             let readable = match held {
@@ -106,12 +104,10 @@ impl Caller {
     }
 }
 
-/// What a transfer's preview, report or file holds records of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Type(String),
     Item(String),
-    /// A table made for the file, under the holder's own source.
     OwnTable,
 }
 
