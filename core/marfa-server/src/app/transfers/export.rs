@@ -549,7 +549,7 @@ async fn items(
             ("by".to_string(), "state".to_string()),
             ("state".to_string(), "trashed".to_string()),
         ];
-        if let Some(type_id) = &type_id {
+        if let Some(type_id) = &run.type_id {
             query.push(("type".into(), type_id.clone()));
         }
         if let Some(filter) = &filter {

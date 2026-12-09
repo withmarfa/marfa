@@ -998,6 +998,14 @@ When an export leaves out items in the bin, the server MUST count them in the re
 
 **Tests:** `compliance/transfers-export.test.ts › writes archived items, leaves the bin out and counts it, and leaves subtypes out and counts them`.
 
+### `transfers/export-bin-of-type`
+
+When an export selects items by a filter and names no type, the server MUST count in `in_bin` only items in the bin of the type the file holds.
+
+**Reason:** the file holds one type, so an item of another type in the bin was never one the export could write.
+
+**Tests:** `compliance/transfers-export.test.ts › counts in the bin only items of the type an export by filter writes`.
+
 ### `transfers/export-view-bin`
 
 When an export names a saved view, the server MUST write the items the view lists and report `in_bin` as `0`.
