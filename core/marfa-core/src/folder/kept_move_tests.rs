@@ -419,9 +419,25 @@ fn displacing(folder: &Folder, path: &str) -> serde_json::Value {
     folder.copy_placement(&conn, ORIGINAL, path).unwrap()["displacing"].clone()
 }
 
+/// The other note placed at `Mine.md` with no file of its own here, as a put-back leaves a note it places at the person's path.
+fn put_back_at_mine() -> (tempfile::TempDir, Folder) {
+    let (dir, folder) = pulled();
+    state::unbind(&folder.core.conn().unwrap(), "Mine.md").unwrap();
+    (dir, folder)
+}
+
+#[test]
+fn a_copy_lists_no_note_whose_own_file_the_directory_holds_at_its_path() {
+    let (_dir, folder) = pulled();
+    assert_eq!(displacing(&folder, "Mine.md"), json!([]));
+    // The witness: the same note with no file here is listed.
+    state::unbind(&folder.core.conn().unwrap(), "Mine.md").unwrap();
+    assert_eq!(displacing(&folder, "Mine.md").as_array().unwrap().len(), 1);
+}
+
 #[test]
 fn a_copy_lists_what_the_server_holds_at_its_path_beneath_this_devices_own_moves() {
-    let (_dir, folder) = pulled();
+    let (_dir, folder) = put_back_at_mine();
     let listed = json!([{ "edge_id": OTHER_EDGE, "version": 1 }]);
     assert_eq!(displacing(&folder, "Mine.md"), listed);
     assert_eq!(displacing(&folder, "./mine.md"), listed);
@@ -449,7 +465,7 @@ fn a_copy_lists_what_the_server_holds_at_its_path_beneath_this_devices_own_moves
 
 #[test]
 fn a_copy_lists_no_other_copy_of_its_original() {
-    let (_dir, folder) = pulled();
+    let (_dir, folder) = put_back_at_mine();
     // The witness: the other note is listed until it is a copy of the original.
     assert_eq!(displacing(&folder, "Mine.md").as_array().unwrap().len(), 1);
     {
