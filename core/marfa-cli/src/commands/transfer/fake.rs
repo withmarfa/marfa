@@ -31,6 +31,8 @@ pub struct Script {
     pub cut_file: usize,
     /// After the cut requests, the next this many are answered whole by their length but hold half the bytes.
     pub short_file: usize,
+    /// Each request for the file is answered `404`.
+    pub refuse_file: bool,
     /// The file's answer sends half its bytes, then raises the command's stop and stays silent with the connection open. Only for a test run in a process of its own.
     pub stall_file: bool,
     /// The read of the transfer, counted from 1, answered `503` with a `Retry-After` of an hour.
@@ -41,6 +43,10 @@ pub struct Script {
     pub cut_start: usize,
     /// After those, the next this many starts are answered `409 idempotency_key_in_flight` and make nothing.
     pub in_flight: usize,
+    /// The starts after the dropped and held ones are answered `500` and make nothing.
+    pub break_start: bool,
+    /// Each start is answered `429` with a `Retry-After` of an hour and makes nothing.
+    pub limit_start: bool,
     /// Reads of the transfer that answer `queued` before it reads.
     pub queued: usize,
     /// The confirm is made and its answer dropped.
@@ -49,6 +55,8 @@ pub struct Script {
     pub fail_reads_after_confirm: bool,
     /// Each cancel is answered `500`.
     pub refuse_cancel: bool,
+    /// Each cancel is dropped with no answer.
+    pub cut_cancel: bool,
     /// Each confirm is refused `400`.
     pub refuse_confirm: bool,
     /// Answers the transfer without its preview and report, as to a holder that may no longer read them.
@@ -69,15 +77,19 @@ impl Default for Script {
             file: Vec::new(),
             cut_file: 0,
             short_file: 0,
+            refuse_file: false,
             stall_file: false,
             limit_read: None,
             stop_at_read: None,
             cut_start: 0,
             in_flight: 0,
+            break_start: false,
+            limit_start: false,
             queued: 0,
             cut_confirm: false,
             fail_reads_after_confirm: false,
             refuse_cancel: false,
+            cut_cancel: false,
             refuse_confirm: false,
             withheld: false,
         }
@@ -433,6 +445,20 @@ impl State {
                         refusal("idempotency_key_in_flight", "The key is held."),
                     ));
                 }
+                if self.script.limit_start {
+                    let text = refusal("rate_limited", "Slow down.").to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 429 Slow\r\nContent-Type: application/json\r\nRetry-After: 3600\r\n{}: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                        marfa_core::http::CONTRACT_HEADER,
+                        marfa_core::contract::CONTRACT_VERSION,
+                        text.len(),
+                    );
+                    return None;
+                }
+                if self.script.break_start && asked > cut + self.script.in_flight {
+                    return Some((500, refusal("internal", "Broken.")));
+                }
                 let key = request.header("idempotency-key").unwrap_or_default();
                 if !self.keys.iter().any(|made| made.as_str() == key) {
                     self.keys.push(key.to_string());
@@ -493,6 +519,9 @@ impl State {
                 }
                 Some((202, self.transfer()))
             }
+            ("POST", held) if held == format!("{transfer}/cancel") && self.script.cut_cancel => {
+                None
+            }
             ("POST", held) if held == format!("{transfer}/cancel") && self.script.refuse_cancel => {
                 Some((500, refusal("internal", "Broken.")))
             }
@@ -505,6 +534,9 @@ impl State {
             }
             ("GET", held) if held == format!("{transfer}/file") => {
                 self.file_requests += 1;
+                if self.script.refuse_file {
+                    return Some((404, refusal("not_found", "The file is no longer kept.")));
+                }
                 let file = &self.script.file;
                 let cut = self.script.cut_file;
                 if self.file_requests <= cut {

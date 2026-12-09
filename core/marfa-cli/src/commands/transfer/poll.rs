@@ -53,6 +53,11 @@ fn retry_wait(error: &CliError, starting: bool) -> Option<Option<Duration>> {
     }
 }
 
+/// Whether a request that failed this way is sent again within the retry budget.
+pub(super) fn is_retried(error: &CliError) -> bool {
+    retry_wait(error, false).is_some()
+}
+
 fn held_by_first_send(error: &CliError) -> bool {
     matches!(error, CliError::Refused { status: 409, code, .. } if code == IN_FLIGHT)
 }
@@ -221,32 +226,44 @@ pub fn start(remote: &Remote, body: Value) -> Result<Value, CliError> {
     Ok(transfer)
 }
 
-/// Sends the start until it is answered. A start the server still holds for its first send is sent again, and once more when the budget ends, since that send may finish at last.
+/// Sends the start until it is answered. A start the server still holds for its first send is sent again, and once more when the budget ends, since that send may finish at last. Once an answer was lost, any final error says a transfer may have started.
 fn send_start(
     remote: &Remote,
     request: &crate::remote::request::Request,
 ) -> Result<Value, CliError> {
     let mut patience = Patience::starting();
+    let mut lost = false;
     loop {
         let error = match remote.json(request) {
             Ok(transfer) => return Ok(transfer),
             Err(error) => error,
         };
-        let sent_again = retry_wait(&error, true).is_some();
         let held = held_by_first_send(&error);
+        lost |= held || answer_lost(&error);
         match patience.wait(error) {
             Ok(wait) => {
                 pause(wait, false);
             }
-            Err(error) if !sent_again => return Err(error),
             Err(_) if held => {
                 return remote.json(request).inspect_err(|_| may_have_started());
             }
             Err(error) => {
-                may_have_started();
+                if lost {
+                    may_have_started();
+                }
                 return Err(error);
             }
         }
+    }
+}
+
+/// Whether the server may have acted on a request whose answer did not arrive whole.
+fn answer_lost(error: &CliError) -> bool {
+    match error {
+        CliError::Core(CoreError::Network(_) | CoreError::Decoding(_)) => true,
+        CliError::Core(CoreError::Server { status, .. } | CoreError::Unnamed { status, .. })
+        | CliError::Refused { status, .. } => matches!(status, 408 | 502 | 504),
+        _ => false,
     }
 }
 
@@ -340,14 +357,29 @@ pub fn read(remote: &Remote, id: &str) -> Result<Value, CliError> {
     patiently(remote, &show_request(id))
 }
 
-/// A confirm whose answer was lost is sent again only while the transfer still reads as previewed, so the write is never asked for twice.
+/// A confirm whose answer was lost is sent again only while the transfer still reads as previewed, so the write is never asked for twice. A failure says whether the import goes on in Marfa, when an answer was lost, or stays previewed.
 pub fn confirm(remote: &Remote, id: &str) -> Result<(), CliError> {
+    let mut lost = false;
+    confirm_sending(remote, id, &mut lost).inspect_err(|_| {
+        if lost {
+            goes_on("import", id);
+        } else {
+            let id = crate::hint::shell_word(id);
+            crate::errln!(
+                "The import was not confirmed, so nothing was saved; it stays previewed in Marfa until marfa transfers cancel {id} stops it or it expires."
+            );
+        }
+    })
+}
+
+fn confirm_sending(remote: &Remote, id: &str, lost: &mut bool) -> Result<(), CliError> {
     let mut patience = Patience::new();
     loop {
         let error = match remote.json(&confirm_request(id)) {
             Ok(_) => return Ok(()),
             Err(error) => error,
         };
+        *lost |= answer_lost(&error);
         pause(patience.wait(error)?, false);
         if phase(&read(remote, id)?) != "previewed" {
             return Ok(());
@@ -379,6 +411,13 @@ pub fn file_not_written(id: &str) {
 /// Cancels a transfer the command leaves, and names it when the cancel fails.
 pub fn cancel_or_name(remote: &Remote, id: &str, kind: &str) -> Result<(), CliError> {
     cancel(remote, id).inspect_err(|_| goes_on(kind, id))
+}
+
+/// Sends one cancel for a transfer left after a follow that used its retry budget, and names it when that fails. Its id is already printed, so no budget of its own holds the command up.
+pub fn cancel_once_or_name(remote: &Remote, id: &str, kind: &str) {
+    if remote.json(&cancel_request(id)).is_err() {
+        goes_on(kind, id);
+    }
 }
 
 /// Cancels after a Ctrl-C and reads the transfer until it ends. Its id is named first, since a second Ctrl-C ends the process at once.

@@ -109,17 +109,54 @@ afterAll(async () => {
 });
 
 describe("a transfer the command line starts", () => {
-  it("names the transfer on standard error as soon as the start answers, and never on standard output", async () => {
+  it("names the transfer on standard error as soon as the start answers, and never on standard output", async ({
+    signal,
+  }) => {
     const item = await ledger();
-    const out = await importing([
-      item,
-      "lines",
-      write("lines.csv", LINES),
-      "--match-key",
-      "Code",
-      "--yes",
-    ]);
-    expect(out.code).toBe(0);
+    let named!: () => void;
+    const printed = new Promise<void>((resolve) => {
+      named = resolve;
+    });
+    let held = 0;
+    const proxy = await k.front({
+      // The first read of the transfer waits for the line, so a command that names the transfer only after it has read, or after anything else it waits for, never gets its answer.
+      before: async (method, path) => {
+        if (method !== "GET" || !/^\/transfers\/[^/]+$/.test(path)) return;
+        held += 1;
+        if (held > 1) return;
+        await new Promise<void>((resolve, reject) => {
+          void printed.then(resolve);
+          signal.addEventListener(
+            "abort",
+            () => {
+              reject(
+                new Error("the command read the transfer before it named it"),
+              );
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+    const out = await k.importing(
+      "rows",
+      c.cli.at(proxy),
+      [
+        item,
+        "lines",
+        write("lines.csv", LINES),
+        "--match-key",
+        "Code",
+        "--yes",
+      ],
+      {
+        onStderr: (stderr) => {
+          if (STARTED.test(stderr)) named();
+        },
+      },
+    );
+    expect(out.code, out.stderr).toBe(0);
+    expect(held).toBeGreaterThan(0);
     const id = idIn(out.stderr);
     expect(JSON.stringify(out.run)).not.toContain("started: marfa transfers");
     expect((await show(id)).phase).toBe("completed");
@@ -218,6 +255,39 @@ describe("a transfer the command line starts", () => {
   });
 });
 
+describe("a start the server refuses", () => {
+  it("says nothing of a transfer that may have started when the start is refused and no answer was lost", async () => {
+    const item = await ledger();
+    const sent = seen();
+    const proxy = await k.front({
+      before: async (method, path) => {
+        sent.note(method, path);
+      },
+      reply: async (method, path) =>
+        method === "POST" && path === "/transfers"
+          ? {
+              status: 429,
+              headers: { "retry-after": "3600" },
+              body: {
+                error: { code: "rate_limited", message: "Slow down." },
+              },
+            }
+          : undefined,
+    });
+    const out = await k.importing("rows", c.cli.at(proxy), [
+      item,
+      "lines",
+      write("lines.csv", LINES),
+      "--match-key",
+      "Code",
+      "--yes",
+    ]);
+    expect(out.code).not.toBe(0);
+    expect(sent.count("POST", "/transfers")).toBe(1);
+    expect(out.stderr).not.toContain("may have started");
+  });
+});
+
 describe("a confirmed or canceled import", () => {
   it("names the transfer and its cancel when a confirm is refused, and cancels nothing itself", async () => {
     const item = await ledger();
@@ -245,6 +315,7 @@ describe("a confirmed or canceled import", () => {
     const id = idIn(out.stderr);
     expect(out.code).not.toBe(0);
     expect(sent.count("POST", "/transfers/{id}/cancel")).toBe(0);
+    expect(out.stderr).toContain("was not confirmed");
     expect(out.stderr).toContain(`marfa transfers cancel ${id}`);
     expect((await show(id)).phase).toBe("previewed");
     await c.cli.json(["transfers", "cancel", id]);
@@ -282,7 +353,11 @@ describe("a confirmed or canceled import", () => {
 
   it("names the transfer and its cancel when the cancel of a preview it leaves fails", async () => {
     const item = await ledger();
+    const sent = seen();
     const proxy = await k.front({
+      before: async (method, path) => {
+        sent.note(method, path);
+      },
       reply: async (method, path) =>
         method === "POST" && /^\/transfers\/[^/]+\/cancel$/.test(path)
           ? {
@@ -300,6 +375,9 @@ describe("a confirmed or canceled import", () => {
     ]);
     const id = idIn(out.stderr);
     expect(out.code).not.toBe(0);
+    expect(sent.count("POST", "/transfers/{id}/cancel")).toBeGreaterThanOrEqual(
+      1,
+    );
     expect(out.stderr).toContain(`marfa transfers show ${id}`);
     expect(out.stderr).toContain(`marfa transfers cancel ${id}`);
     await c.cli.json(["transfers", "cancel", id]);

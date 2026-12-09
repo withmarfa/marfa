@@ -1416,25 +1416,76 @@ mod driving {
     }
 
     #[test]
-    fn a_start_whose_answer_never_comes_says_a_transfer_may_have_started() {
-        let name = "a_start_whose_answer_never_comes_says_a_transfer_may_have_started";
-        let said = apart_with(name, &[(RETRY_BUDGET, "0")], || {
+    fn a_start_whose_answer_is_lost_every_time_says_a_transfer_may_have_started() {
+        let name = "a_start_whose_answer_is_lost_every_time_says_a_transfer_may_have_started";
+        let said = apart_with(name, &[(RETRY_BUDGET, "600")], || {
             let dir = folder();
             let fake = Fake::start(Script {
                 cut_start: usize::MAX,
                 ..Script::default()
             });
             assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert!(fake.said("POST", "/transfers") > 1);
+            assert_eq!(fake.made(), 1);
         });
         if let Some((_, said)) = said {
+            assert!(said.contains("may have started"), "{said}");
             assert!(said.contains("marfa transfers list"), "{said}");
             assert!(!said.contains("started: marfa transfers show"), "{said}");
         }
     }
 
     #[test]
-    fn a_confirm_that_is_refused_is_never_canceled_and_the_transfer_is_named() {
-        let name = "a_confirm_that_is_refused_is_never_canceled_and_the_transfer_is_named";
+    fn a_start_whose_answer_was_lost_and_then_refused_says_a_transfer_may_have_started() {
+        let name =
+            "a_start_whose_answer_was_lost_and_then_refused_says_a_transfer_may_have_started";
+        let said = apart_with(name, &[(RETRY_BUDGET, "600")], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                cut_start: 1,
+                break_start: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(fake.said("POST", "/transfers"), 2);
+            assert_eq!(fake.made(), 1);
+        });
+        if let Some((_, said)) = said {
+            assert!(said.contains("may have started"), "{said}");
+            assert!(said.contains("marfa transfers list"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_start_refused_with_no_answer_lost_says_nothing_of_a_transfer_that_may_have_started() {
+        let name =
+            "a_start_refused_with_no_answer_lost_says_nothing_of_a_transfer_that_may_have_started";
+        let said = apart_with(name, &[(RETRY_BUDGET, "600")], || {
+            let dir = folder();
+            let limited = Fake::start(Script {
+                limit_start: true,
+                ..Script::default()
+            });
+            assert!(import(&limited, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(limited.said("POST", "/transfers"), 1);
+            assert_eq!(limited.made(), 0);
+            let broken = Fake::start(Script {
+                break_start: true,
+                ..Script::default()
+            });
+            assert!(import(&broken, &csv(&dir), &["--yes"]).is_err());
+            assert_eq!(broken.said("POST", "/transfers"), 1);
+        });
+        if let Some((_, said)) = said {
+            assert!(!said.contains("may have started"), "{said}");
+            assert!(said.contains("3600 seconds"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_confirm_that_is_refused_is_never_canceled_and_the_import_is_said_to_stay_previewed() {
+        let name =
+            "a_confirm_that_is_refused_is_never_canceled_and_the_import_is_said_to_stay_previewed";
         let said = apart(name, || {
             let dir = folder();
             let fake = Fake::start(Script {
@@ -1447,11 +1498,15 @@ mod driving {
             assert_eq!(fake.phase(), "previewed");
         });
         if let Some(said) = said {
-            assert!(said.contains(&goes_on()), "{said}");
+            assert!(said.contains("was not confirmed"), "{said}");
             assert!(
-                said.contains(&format!("marfa transfers cancel {}", fake::ID)),
+                said.contains(&format!(
+                    "stays previewed in Marfa until marfa transfers cancel {} stops it or it expires",
+                    fake::ID
+                )),
                 "{said}"
             );
+            assert!(!said.contains("goes on in Marfa"), "{said}");
         }
     }
 
@@ -1473,6 +1528,7 @@ mod driving {
         });
         if let Some((_, said)) = said {
             assert!(said.contains(&goes_on()), "{said}");
+            assert!(!said.contains("was not confirmed"), "{said}");
         }
     }
 
@@ -1510,6 +1566,39 @@ mod driving {
             assert!(said.contains(&goes_on()), "{said}");
             assert!(said.contains("The export goes on"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_cancel_after_a_follow_that_used_its_budget_is_sent_once() {
+        let name = "a_cancel_after_a_follow_that_used_its_budget_is_sent_once";
+        let said = apart_with(name, &[(RETRY_BUDGET, "600")], || {
+            let fake = Fake::start(Script {
+                limit_read: Some(1),
+                cut_cancel: true,
+                ..export_script(FILE)
+            });
+            assert!(run(&fake, &["rows", "export", "it", "wines"]).is_err());
+            assert_eq!(fake.said("POST", "/cancel"), 1);
+        });
+        if let Some((_, said)) = said {
+            assert!(said.contains("The export goes on"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_preview_left_without_a_terminal_sends_its_cancel_again_while_the_answer_is_cut() {
+        let name =
+            "a_preview_left_without_a_terminal_sends_its_cancel_again_while_the_answer_is_cut";
+        apart_with(name, &[(RETRY_BUDGET, "600")], || {
+            let dir = folder();
+            let fake = Fake::start(Script {
+                preview: two_new(),
+                cut_cancel: true,
+                ..Script::default()
+            });
+            assert!(import(&fake, &csv(&dir), &[]).is_err());
+            assert!(fake.said("POST", "/cancel") > 1);
+        });
     }
 
     #[test]
@@ -1602,21 +1691,45 @@ mod driving {
                 file: FILE.to_vec(),
                 ..Script::default()
             });
+            let error = run(
+                &fake,
+                &["rows", "export", "it", "wines", "--output", &output],
+            )
+            .unwrap_err();
             assert!(
-                run(
-                    &fake,
-                    &["rows", "export", "it", "wines", "--output", &output]
-                )
-                .is_err()
+                error.to_string().contains("longer than the 4 bytes"),
+                "{error}"
             );
             assert_eq!(fake.said("GET", "/file"), 1);
             assert!(!path.exists());
         });
         if let Some(said) = said {
-            assert!(
-                said.contains(&format!("marfa transfers file {}", fake::ID)),
-                "{said}"
-            );
+            assert!(!said.contains("marfa transfers file"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_file_the_server_refuses_gives_the_error_alone() {
+        let name = "a_file_the_server_refuses_gives_the_error_alone";
+        let said = apart(name, || {
+            let dir = folder();
+            let path = dir.path().join("out.csv");
+            let output = path.display().to_string();
+            let fake = Fake::start(Script {
+                refuse_file: true,
+                ..export_script(FILE)
+            });
+            let error = run(
+                &fake,
+                &["rows", "export", "it", "wines", "--output", &output],
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("no longer kept"), "{error}");
+            assert_eq!(fake.said("GET", "/file"), 1);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        });
+        if let Some(said) = said {
+            assert!(!said.contains("marfa transfers file"), "{said}");
         }
     }
 

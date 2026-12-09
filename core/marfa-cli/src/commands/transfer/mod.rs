@@ -620,7 +620,7 @@ fn import(
             return Ok(Exit::Refused);
         }
         Err(error) => {
-            let _ = poll::cancel_or_name(remote, &id, "import");
+            poll::cancel_once_or_name(remote, &id, "import");
             return Err(error);
         }
     };
@@ -688,11 +688,7 @@ fn import(
         }
     }
 
-    if let Err(error) = poll::confirm(remote, &id) {
-        // A confirm that may have reached the server has an import writing, which only the person cancels.
-        poll::goes_on("import", &id);
-        return Err(error);
-    }
+    poll::confirm(remote, &id)?;
     let mut progress = Progress::new(out);
     let followed = poll::follow(remote, &id, |_| false, |transfer| progress.show(transfer));
     progress.end();

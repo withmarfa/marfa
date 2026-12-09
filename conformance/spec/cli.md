@@ -3416,11 +3416,19 @@ If the server answers the start of a transfer `409 idempotency_key_in_flight`, t
 
 ### `cli/transfer-start-unanswered`
 
-If the retry budget ends before a start was answered with a transfer, and the start was sent more than once, then the CLI MUST say on standard error that a transfer may have started and name `marfa transfers list`.
+If the answer to a send of a transfer's start was lost, and the start then ends in an error, then the CLI MUST say on standard error that a transfer may have started and name `marfa transfers list`.
 
-**Reason:** a start whose answer never came may still have made a transfer that holds one of the instance's open slots.
+**Reason:** a start whose answer never came may still have made a transfer that holds one of the instance's open slots. An answer is lost when the connection drops, the answer cannot be read, the server answers `408`, `502` or `504`, or the server answers `409 idempotency_key_in_flight`.
 
 **Tests:** `cli/transfer-failures.test.ts › says a transfer may have started when its start never gets an answer`.
+
+### `cli/transfer-start-refused-not-unanswered`
+
+If the server refuses the start of a transfer with `429` or `503` and no answer to a send of that start was lost, then the CLI MUST NOT say that a transfer may have started.
+
+**Reason:** a refusal shows nothing started, and a line that says one may have started sends the person looking for a transfer that does not exist.
+
+**Tests:** `cli/transfer-failures.test.ts › says nothing of a transfer that may have started when the start is refused and no answer was lost`.
 
 ### `cli/transfer-queued-notice`
 
@@ -3440,11 +3448,19 @@ If the CLI has sent the confirm of an import and Ctrl-C does not end the command
 
 ### `cli/transfer-confirm-failure-named`
 
-If the confirm of an import fails, or its answer is lost and the transfer cannot then be read, then the CLI MUST name the transfer on standard error with the commands `marfa transfers show` and `marfa transfers cancel` for its id.
+If the answer to a send of the confirm of an import was lost and the CLI then cannot read the transfer, then the CLI MUST name the transfer on standard error with the commands `marfa transfers show` and `marfa transfers cancel` for its id.
 
 **Reason:** the transfer goes on in Marfa, and its id is the only way to read how it ends or to stop it.
 
-**Tests:** `cli/transfer-failures.test.ts › names the transfer and its cancel when a confirm is refused, and cancels nothing itself`, `cli/transfer-failures.test.ts › names the transfer and cancels nothing when a confirm is sent and the transfer cannot be read again`.
+**Tests:** `cli/transfer-failures.test.ts › names the transfer and cancels nothing when a confirm is sent and the transfer cannot be read again`.
+
+### `cli/transfer-confirm-refused-named`
+
+If the server refuses the confirm of an import and no answer to a send of that confirm was lost, then the CLI MUST say on standard error that the import was not confirmed, and name the command `marfa transfers cancel` with its id.
+
+**Reason:** the transfer stays previewed and holds one of the instance's open slots until it is canceled or expires, and it does not go on writing.
+
+**Tests:** `cli/transfer-failures.test.ts › names the transfer and its cancel when a confirm is refused, and cancels nothing itself`.
 
 ### `cli/transfer-cancel-failed-named`
 
@@ -3472,7 +3488,7 @@ When the CLI fetches the file of an export, the CLI MUST write the file only onc
 
 ### `cli/transfer-file-failure-named`
 
-If the file of an export is not written after its transfer started, then the CLI MUST name the export on standard error with the command `marfa transfers file` and its id.
+If the CLI began to fetch the file of an export that completed and does not write it, because the connection or the retry budget ended the fetch, writing the file failed, or Ctrl-C stopped it, then the CLI MUST name the export on standard error with the command `marfa transfers file` and its id.
 
 **Reason:** the export is kept in Marfa, so the file can be fetched again without running the export a second time.
 

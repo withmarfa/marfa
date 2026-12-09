@@ -200,7 +200,7 @@ fn exported(
             return stopped();
         }
         Err(error) => {
-            let _ = poll::cancel_or_name(remote, &id, "export");
+            poll::cancel_once_or_name(remote, &id, "export");
             return Err(error);
         }
     };
