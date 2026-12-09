@@ -520,7 +520,7 @@ When a saved document carries the version line a pull last wrote the file's own-
 
 When a saved document carries no version line, a version line other than the one a pull last wrote the file's own-field lines under, or a version line under which the device does not hold every tag line a pull or a save wrote, a device MUST NOT remove a tag because the document lacks it.
 
-**Reason:** such a buffer may have been read before a pull wrote the tag, so its lack is not the person's choice. Two files of one item at an upgrade from a release with no edge record, two records joined (`folder-documents/answered-record-joined`) and an item the record does not cover yet are cases where the device does not hold every tag line written.
+**Reason:** such a buffer may have been read before a pull wrote the tag, so its lack is not the person's choice. Two files of one item at an upgrade from a release with no edge record, two records joined (`folder-documents/answered-record-joined`), an item the record does not cover yet and an older line the record has forgotten are cases where the device does not hold every tag line written.
 
 **Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-old-buffer-edges.test.ts › keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`.
 
@@ -566,7 +566,7 @@ When a saved document carries the version line a pull last wrote the file's edge
 
 When a saved document carries no version line, a version line other than the one a pull last wrote the file's edge lines under, or a version line under which the device does not hold every edge line a pull wrote, a device MUST NOT delete an edge because the document lacks its line.
 
-**Reason:** such a buffer may have been read before a pull wrote the line, so its lack is not the person's choice. The device does not hold every line written under a version line it carried before it kept a record of the item, nor under one it wrote so long ago that the record no longer holds it. Reloading the file does not help, since a buffer read before a pull and one read after it carry the same version line; changing the text moves the item to a new version.
+**Reason:** such a buffer may have been read before a pull wrote the line, so its lack is not the person's choice. The device does not hold every line written under a version line it carried before it kept a record of the item, nor under an older line its record has forgotten: the record keeps a bounded history, which for an item with many edge lines, pulled at versions apart, covers only its last few pulls. Reloading the file does not help, since a buffer read before a pull and one read after it carry the same version line; changing the text moves the item to a new version.
 
 **Tests:** `device/folders-old-buffer-edges.test.ts › sends no edge removal from a buffer behind the version line a pull wrote an edge under, and flags it behind`, `› keeps an edge another client added after its item came back from the bin, when a buffer read before the item left the folder is saved`, `› keeps an edge another client added after its item came back from the bin, when a buffer read before an upgrade from a release with no edge record is saved`, `› removes an edge whose line a buffer takes out after its item came back, once the item is past the version it came back at`, `› keeps an edge another client added before its item left the folder twice, when a buffer read before the edge was added is saved`, `› deletes no edge another client added under a version line after a judged save, when a buffer read at that line before the edge was added is saved`.
 
@@ -804,7 +804,7 @@ When an item advances to another version after a tag change was flagged as indis
 
 When saves of one document change its state more than once, a device MUST send the state changes it sends in save order.
 
-**Reason:** the last state the person saves is the one the item keeps. A save that undoes a state change made at the same version line is not sent (`folder-documents/old-buffer-state`), so a later change follows a change of the text that moved the item to a new version.
+**Reason:** sent out of order, an earlier state change would overwrite a later one. A save that undoes a state change made at the same version line is not sent (`folder-documents/old-buffer-state`), so the later change goes only after a change of the text moves the item to a new version.
 
 **Tests:** `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
