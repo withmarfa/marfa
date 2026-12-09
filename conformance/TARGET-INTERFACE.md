@@ -407,8 +407,9 @@ stays because that thing is what it checks.
   folder it names at the start, because the claim is about where the server
   keeps its data and no door names that directory or the blob folder.
 - `cli/folder.test.ts` reads the `folder_files` row of the folder's own device
-  store (`.marfa/core.sqlite`), read-only, before and after a pull, to show
-  the pull left the file's recorded hashes alone. It is the device's store, not
+  store (`.marfa/core.sqlite`), with the item's `folder_shown` record,
+  read-only, before and after a pull, to show the pull left the file's recorded
+  hashes and the item's record alone. It is the device's store, not
   the server's, and the command line does not print those columns.
 - `device/working-copy.test.ts` and `device/folders-refused-store-live.test.ts`
   set the release a store records in its meta, or remove it, and set its schema
