@@ -12,13 +12,17 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { codeOf, send, type RawAnswer } from "../../utils/inbound-sender.js";
+import { attentionOf } from "../../utils/backups.js";
 import {
   DAY_MS,
+  jobs,
   operatorOf,
   QUIET_SCHEDULE,
+  quiet,
   runJob,
   movedClock,
 } from "../../utils/moved-clock.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   connectorOn,
   type RegisteredConnector,
@@ -1329,89 +1333,196 @@ describe("a declined delivery and the retained bytes", () => {
   });
 });
 
+interface Holding {
+  server: FreshServer;
+  owner: () => MarfaClient;
+  connector: RegisteredConnector;
+  reader: () => MarfaClient;
+  deliver: (
+    body: string,
+    signature: string,
+    event?: string,
+    repeat?: string,
+  ) => Promise<RawAnswer>;
+  loseKey: () => Promise<void>;
+}
+
+// A server of its own: losing the settings key leaves every secret on it unreadable. The
+// clean-up job runs only when asked or brought forward, so a release shows what brought it on.
+async function holding(name: string, signal: AbortSignal): Promise<Holding> {
+  const server = await bootFreshServer(name, {
+    ...QUIET_SCHEDULE,
+    MARFA_RATE_LIMIT_ENABLED: "false",
+  });
+  const owner = () => local(server);
+  const part = randomUUID().replaceAll("-", "").slice(0, 8);
+  const issue = `ur${part}.issue`;
+  const connector = await connectorOn(server, "unread", {
+    types: [
+      {
+        id: issue,
+        description: "An issue.",
+        fields: { note: { type: "string" } },
+      },
+    ],
+    connector: {
+      kinds: [{ name: "issue", type: issue, direction: "in" }],
+      settings: [
+        {
+          name: "signing_secret",
+          label: "Secret",
+          kind: "text",
+          secret: true,
+          required: false,
+        },
+      ],
+      inbound: declared({ issue: ["issues"] }),
+    },
+  });
+  const set = await owner().setConnectorSettings(connector.plugin, {
+    signing_secret: SECRET,
+  });
+  expect(set.status, JSON.stringify(set.error)).toBe(200);
+  await setEnabled(owner(), connector.plugin, { issue: false }, { issue });
+  const made = await connector.client.createInboundEndpoint(connector.id, {
+    duplicate_header: "X-Delivery",
+  });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  await quiet(server, ["inbound-delivery-cleanup"], signal);
+  return {
+    server,
+    owner,
+    connector,
+    reader: () =>
+      new MarfaClient({ baseUrl: server.apiUrl, apiKey: connector.key }),
+    deliver: (body, signature, event = "issues", repeat) =>
+      send(server.apiUrl, made.data.path, body, [
+        "X-Event",
+        event,
+        "X-Signature",
+        signature,
+        ...(repeat === undefined ? [] : ["X-Delivery", repeat]),
+      ]),
+    loseKey: async () => {
+      const key = join(dirname(server.sqlitePath), "marfa.settings.key");
+      await server.restart(() => rmSync(key));
+      await quiet(server, ["inbound-delivery-cleanup"], signal);
+    },
+  };
+}
+
+async function pending(client: MarfaClient, id: string): Promise<string[]> {
+  const listed = await client.listInboundDeliveries(id, { state: "pending" });
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((row) => row.id);
+}
+
+async function defaultList(client: MarfaClient, id: string): Promise<string[]> {
+  const listed = await client.listInboundDeliveries(id);
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((row) => row.id);
+}
+
+function byId(listed: InboundDeliveryRow[], id: string): InboundDeliveryRow {
+  const row = listed.find((each) => each.id === id);
+  expect(row, id).toBeDefined();
+  return row as InboundDeliveryRow;
+}
+
+async function heldLines(
+  server: FreshServer,
+): Promise<Record<string, unknown>[]> {
+  return (await server.output())
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter(
+      (line) =>
+        typeof line.message === "string" &&
+        line.message.includes("signing secret does not read"),
+    );
+}
+
 describe("a signing secret that does not read", () => {
   it(
-    "stores every delivery and declines none when the signing secret does not read, and says so in the log",
+    "holds every delivery while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest",
     async () => {
-      // A server of its own: losing the settings key leaves every secret on it unreadable.
-      const server = await bootFreshServer("inbound-secret-unread", {
-        MARFA_RATE_LIMIT_ENABLED: "false",
-      });
+      const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
+      const at = await holding("inbound-secret-held", signal);
+      const { server, connector } = at;
       try {
-        const owner = () => local(server);
-        const part = randomUUID().replaceAll("-", "").slice(0, 8);
-        const issue = `ur${part}.issue`;
-        const connector = await connectorOn(server, "unread", {
-          types: [
-            {
-              id: issue,
-              description: "An issue.",
-              fields: { note: { type: "string" } },
-            },
-          ],
-          connector: {
-            kinds: [{ name: "issue", type: issue, direction: "in" }],
-            settings: [
-              {
-                name: "signing_secret",
-                label: "Secret",
-                kind: "text",
-                secret: true,
-                required: false,
-              },
-            ],
-            inbound: declared({ issue: ["issues"] }),
-          },
-        });
-        expect(
-          (
-            await owner().setConnectorSettings(connector.plugin, {
-              signing_secret: SECRET,
-            })
-          ).status,
-        ).toBe(200);
-        await setEnabled(
-          owner(),
-          connector.plugin,
-          { issue: false },
-          { issue },
-        );
-        const made = await connector.client.createInboundEndpoint(connector.id);
-        expect(made.status, JSON.stringify(made.error)).toBe(201);
-        const deliver = (body: string, signature: string) =>
-          send(server.apiUrl, made.data.path, body, [
-            "X-Event",
-            "issues",
-            "X-Signature",
-            signature,
-          ]);
-        // The witness: while the secret reads, the same deliveries are refused and declined.
-        expectInvalid(await deliver("reads-wrong", "sha256=00"));
-        expectDeclined(await deliver("reads-off", sign("reads-off")));
-
-        const key = join(dirname(server.sqlitePath), "marfa.settings.key");
-        await server.restart(() => rmSync(key));
-        const reader = new MarfaClient({
-          baseUrl: server.apiUrl,
-          apiKey: connector.key,
-        });
-        const kept = [
-          expectStored(await deliver("unread-wrong", "sha256=00")),
-          expectStored(await deliver("unread-off", sign("unread-off"))),
-        ];
-        expect((await rows(reader, connector.id)).map((row) => row.id)).toEqual(
-          kept,
-        );
-        const reported = (await server.output())
-          .split("\n")
-          .filter((line) => line.startsWith("{"))
-          .map((line) => JSON.parse(line) as Record<string, unknown>)
-          .filter(
-            (line) =>
-              typeof line.message === "string" &&
-              line.message.includes("signing secret does not read"),
+        const reference = `${connector.plugin}/signing_secret`;
+        const entries = async () =>
+          (await attentionOf(server)).filter(
+            (concern) => concern.reference === reference,
           );
-        expect(reported).toHaveLength(2);
+        // The witness: while the secret reads, the same deliveries are refused and declined, and one the declaration does not name is offered.
+        expectInvalid(await at.deliver("reads-wrong", "sha256=00"));
+        expectDeclined(await at.deliver("reads-off", sign("reads-off")));
+        const before = expectStored(
+          await at.deliver("reads-push", sign("reads-push"), "push"),
+        );
+        expect(await defaultList(at.reader(), connector.id)).toEqual([before]);
+        expect(await entries()).toEqual([]);
+
+        await at.loseKey();
+        const later = "a-secret-set-again";
+        const good = expectStored(
+          await at.deliver(
+            "held-good",
+            sign("held-good", later),
+            "issues",
+            "r1",
+          ),
+        );
+        const again = expectStored(
+          await at.deliver(
+            "held-again",
+            sign("held-again", later),
+            "issues",
+            "r1",
+          ),
+        );
+        const forged = expectStored(
+          await at.deliver("held-forged", "sha256=00", "issues", "f1"),
+        );
+        const reader = at.reader();
+        expect(await defaultList(reader, connector.id)).toEqual([before]);
+        expect(await pending(reader, connector.id)).toEqual([before]);
+        const held = await rows(reader, connector.id);
+        expect(held.map((row) => row.id)).toEqual([
+          before,
+          good,
+          again,
+          forged,
+        ]);
+        expect(byId(held, before).signature).toBeNull();
+        for (const id of [good, again, forged]) {
+          expect(byId(held, id)).toMatchObject({
+            signature: "held",
+            handled_at: null,
+            outcome: null,
+          });
+        }
+        expect(byId(held, again).duplicate_of).toBeNull();
+
+        const body = await reader.getInboundDeliveryBody(connector.id, good);
+        expect(body.status).toBe(409);
+        expect(
+          ((await body.json()) as { error: { code: string } }).error.code,
+        ).toBe("conflict");
+        const marked = await reader.markInboundDeliveriesHandled(connector.id, {
+          ids: [before, good],
+          outcome: "processed",
+        });
+        expect(marked.status, JSON.stringify(marked.data)).toBe(409);
+        expect(marked.error?.error.code).toBe("conflict");
+        expect(
+          byId(await rows(reader, connector.id), before).handled_at,
+        ).toBeNull();
+
+        const reported = await heldLines(server);
+        expect(reported).toHaveLength(3);
         for (const line of reported) {
           expect(line).toMatchObject({
             level: "error",
@@ -1419,11 +1530,120 @@ describe("a signing secret that does not read", () => {
             setting: "signing_secret",
           });
         }
+        const raised = await entries();
+        expect(raised).toHaveLength(1);
+        expect(raised[0]!.kind).toBe("setting");
+        expect(raised[0]!.description).toContain(connector.source);
+
+        const set = await at.owner().setConnectorSettings(connector.plugin, {
+          signing_secret: later,
+        });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+        await pollUntil(
+          "the held deliveries that verify to be offered",
+          async () =>
+            (await pending(reader, connector.id)).length === 3
+              ? true
+              : undefined,
+          signal,
+        );
+        expect(await pending(reader, connector.id)).toEqual([
+          before,
+          good,
+          again,
+        ]);
+        const checked = await rows(reader, connector.id);
+        expect(byId(checked, good).signature).toBeNull();
+        expect(byId(checked, again)).toMatchObject({
+          signature: null,
+          duplicate_of: { id: good, outcome: null },
+        });
+        expect(byId(checked, forged)).toMatchObject({
+          signature: "failed",
+          outcome: "rejected",
+          handled_at: expect.any(String),
+        });
+        const result = await pollUntil(
+          "the clean-up run to finish",
+          async () => {
+            const row = (await jobs(server))["inbound-delivery-cleanup"];
+            return row?.running_since === null ? row.last_result : undefined;
+          },
+          signal,
+        );
+        expect(result).toEqual({
+          deleted: 0,
+          remaining: false,
+          released: 2,
+          rejected: 1,
+        });
+
+        const read = await reader.getInboundDeliveryBody(connector.id, good);
+        expect(read.status).toBe(200);
+        expect(await read.text()).toBe("held-good");
+        const settled = await reader.markInboundDeliveriesHandled(
+          connector.id,
+          {
+            ids: [good],
+            outcome: "processed",
+          },
+        );
+        expect(settled.status, JSON.stringify(settled.error)).toBe(200);
+        expect(await pending(reader, connector.id)).toEqual([before, again]);
+
+        const real = expectStored(
+          await at.deliver("real-f1", sign("real-f1", later), "push", "f1"),
+        );
+        expect(
+          byId(await rows(reader, connector.id), real).duplicate_of,
+        ).toBeNull();
+        expect(await entries()).toEqual([]);
       } finally {
         await server.stop();
       }
     },
-    2 * FRESH_SERVER_TIMEOUT_MS,
+    4 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "offers every held delivery unchecked once the owner clears the signing secret",
+    async () => {
+      const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
+      const at = await holding("inbound-secret-cleared", signal);
+      const { server, connector } = at;
+      try {
+        await at.loseKey();
+        const held = expectStored(await at.deliver("held-wrong", "sha256=00"));
+        const reader = at.reader();
+        // The witness: the delivery is held, not offered, before the secret is cleared.
+        expect(await pending(reader, connector.id)).toEqual([]);
+        expect(byId(await rows(reader, connector.id), held).signature).toBe(
+          "held",
+        );
+
+        const cleared = await at
+          .owner()
+          .setConnectorSettings(connector.plugin, {
+            signing_secret: null,
+          });
+        expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+        await pollUntil(
+          "the held delivery to be offered",
+          async () =>
+            (await pending(reader, connector.id)).length === 1
+              ? true
+              : undefined,
+          signal,
+        );
+        expect(byId(await rows(reader, connector.id), held)).toMatchObject({
+          signature: null,
+          handled_at: null,
+        });
+      } finally {
+        await server.stop();
+      }
+    },
+    4 * FRESH_SERVER_TIMEOUT_MS,
   );
 });
 

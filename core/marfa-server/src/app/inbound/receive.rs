@@ -207,7 +207,7 @@ fn section_of(tx: &Transaction<'_>, source: &str) -> Result<Option<(String, Valu
         .map(|section| (plugin, section)))
 }
 
-enum Check {
+pub(super) enum Check {
     Open,
     Unreadable { plugin: String, setting: String },
     Signed(Gate),
@@ -246,11 +246,11 @@ fn report_unreadable_secret(plugin: &str, setting: &str) {
     tracing::error!(
         plugin,
         setting,
-        "A connector's signing secret does not read, so its deliveries are stored unchecked until it is set again"
+        "A connector's signing secret does not read, so its deliveries are held unchecked until it reads again"
     );
 }
 
-fn check(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Check> {
+pub(super) fn check(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Check> {
     let Some((plugin, section)) = section_of(tx, source)? else {
         return Ok(Check::Open);
     };
@@ -337,10 +337,21 @@ pub enum Receipt {
 }
 
 #[derive(Clone)]
-struct Gate {
-    inbound: Inbound,
-    secret: String,
+pub(super) struct Gate {
+    pub(super) inbound: Inbound,
+    pub(super) secret: String,
     enabled: BTreeSet<String>,
+}
+
+impl Gate {
+    pub(super) fn verifies(&self, body: &[u8], headers: &[(String, String)]) -> bool {
+        signature::verifies(&self.inbound.signature, &self.secret, body, headers)
+    }
+
+    pub(super) fn same_check(&self, other: &Gate) -> bool {
+        self.inbound.signature == other.inbound.signature
+            && signature::same_secret(&self.secret, &other.secret)
+    }
 }
 
 fn width(text: &str) -> i64 {
@@ -360,12 +371,10 @@ fn verified(
     body: &[u8],
     headers: &[(String, String)],
 ) -> bool {
-    if gate.inbound.signature == other.inbound.signature
-        && signature::same_secret(&gate.secret, &other.secret)
-    {
+    if gate.same_check(other) {
         return prechecked;
     }
-    signature::verifies(&gate.inbound.signature, &gate.secret, body, headers)
+    gate.verifies(body, headers)
 }
 
 pub async fn receive(
@@ -422,25 +431,20 @@ pub async fn receive(
                 return Err(not_found());
             }
             let target = bound.target;
-            let gate = match check(tx, &target.source, &sealer)? {
-                Check::Open => None,
+            let (gate, held) = match check(tx, &target.source, &sealer)? {
+                Check::Open => (None, false),
                 Check::Unreadable { plugin, setting } => {
                     report_unreadable_secret(&plugin, &setting);
-                    None
+                    (None, true)
                 }
-                Check::Signed(gate) => Some(gate),
+                Check::Signed(gate) => (Some(gate), false),
             };
             if let Some(gate) = gate {
                 let ok = match (&early, prechecked) {
                     (Some(before), Some(checked)) => {
                         verified(&gate, before, checked, &body, &sent_headers)
                     }
-                    _ => signature::verifies(
-                        &gate.inbound.signature,
-                        &gate.secret,
-                        &body,
-                        &sent_headers,
-                    ),
+                    _ => gate.verifies(&body, &sent_headers),
                 };
                 if !ok {
                     return Err(Refusal::new(
@@ -477,6 +481,7 @@ pub async fn receive(
                     sha256: &sha256,
                     dedupe_key,
                     charge,
+                    held,
                 },
             )?;
             if faults.fail(FAIL_INBOUND_RECEIPT, None) {

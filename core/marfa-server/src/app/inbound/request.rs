@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use super::super::connectors::{Fields, Stray, invalid, missing, required, text};
 use super::super::refusal::Result;
+use super::store::State;
 
 const ENDPOINT_FIELDS: [&str; 2] = ["label", "duplicate_header"];
 const MARK_FIELDS: [&str; 2] = ["ids", "outcome"];
@@ -95,11 +96,11 @@ impl Mark {
     }
 }
 
-pub fn state_of(named: Option<&str>) -> Result<Option<bool>> {
+pub fn state_of(named: Option<&str>) -> Result<State> {
     match named {
-        None | Some("pending") => Ok(Some(false)),
-        Some("handled") => Ok(Some(true)),
-        Some("any") => Ok(None),
+        None | Some("pending") => Ok(State::Pending),
+        Some("handled") => Ok(State::Handled),
+        Some("any") => Ok(State::Any),
         Some(_) => Err(invalid("state", "state is pending, handled or any.")),
     }
 }

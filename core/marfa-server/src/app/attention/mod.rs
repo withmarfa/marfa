@@ -315,25 +315,61 @@ async fn connector_secrets_to_set(app: &Arc<App>) -> Vec<Concern> {
         Ok(unreadable) => unreadable,
         Err(refused) => {
             tracing::warn!(error = %refused, "The plugin connectors' settings were not read");
-            return Vec::new();
+            Vec::new()
         }
     };
-    unreadable
-        .into_iter()
-        .map(|(plugin, name)| Concern {
-            kind: "setting",
-            failed_run: false,
-            reference: format!("{plugin}/{name}"),
-            title: format!("Set {name} of {plugin} again"),
-            description: format!(
-                "{name} is a secret setting of the connector of plugin {plugin}, and this server \
-                 cannot read the value stored for it: the instance was restored from a backup or \
-                 an archive, which never holds a secret, or the settings key beside the database \
-                 was lost or replaced. Until it is set again through `PATCH \
-                 /plugins/{plugin}/connector/settings`, the connector reads it as unset."
-            ),
-        })
-        .collect()
+    let signing = match crate::app::inbound::held_secrets(app).await {
+        Ok(signing) => signing,
+        Err(refused) => {
+            tracing::warn!(error = %refused, "The connectors' signing secrets were not read");
+            Vec::new()
+        }
+    };
+    let mut found: Vec<Concern> = signing.iter().map(signing_secret_to_set).collect();
+    found.extend(
+        unreadable
+            .into_iter()
+            .filter(|(plugin, name)| {
+                !signing
+                    .iter()
+                    .any(|held| held.plugin == *plugin && held.setting == *name)
+            })
+            .map(|(plugin, name)| Concern {
+                kind: "setting",
+                failed_run: false,
+                reference: format!("{plugin}/{name}"),
+                title: format!("Set {name} of {plugin} again"),
+                description: format!(
+                    "{name} is a secret setting of the connector of plugin {plugin}, and this server \
+                     cannot read the value stored for it: the instance was restored from a backup or \
+                     an archive, which never holds a secret, or the settings key beside the database \
+                     was lost or replaced. Until it is set again through `PATCH \
+                     /plugins/{plugin}/connector/settings`, the connector reads it as unset."
+                ),
+            }),
+    );
+    found
+}
+
+fn signing_secret_to_set(held: &crate::app::inbound::HeldSecret) -> Concern {
+    let (plugin, name, source) = (&held.plugin, &held.setting, &held.source);
+    let count = plural(held.held, "delivery is", "deliveries are");
+    Concern {
+        kind: "setting",
+        failed_run: false,
+        reference: format!("{plugin}/{name}"),
+        title: format!("Set {name} of {plugin} again"),
+        description: format!(
+            "{name} is the secret the connector of plugin {plugin} (source {source}) checks the \
+             signatures of its inbound deliveries with, and this server cannot read the value \
+             stored for it: the instance was restored from a backup or an archive, which never \
+             holds a secret, the settings key beside the database was lost or replaced, or the \
+             value is not text. Until it reads again, the server keeps each delivery to the \
+             connector's addresses but holds it from the connector; {count} held now. Set it \
+             again through `PATCH /plugins/{plugin}/connector/settings`, and the server checks \
+             each held delivery, offers those that verify and marks the rest rejected."
+        ),
+    }
 }
 
 /// A failed read lists none, so it never hides the other concerns.

@@ -422,6 +422,9 @@ pub async fn set(
         }
         if !written.is_empty() {
             unit.audit("plugin", &plugin, Some(json!({ "settings": written })))?;
+            if super::inbound::any_held(tx)? {
+                super::housekeeping::bring_forward(tx, super::inbound::CLEANUP_JOB, &unit.at)?;
+            }
         }
         Held {
             rows: rows(tx, &plugin)?,

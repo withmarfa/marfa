@@ -65,26 +65,17 @@ pub async fn list_deliveries(
     uri: Uri,
 ) -> Answer {
     let params = Params::read(&uri, &["state", "endpoint_id", "limit", "cursor"], false)?;
-    let handled = inbound::state_of(params.one("state")?)?;
+    let state = inbound::state_of(params.one("state")?)?;
     let limit = whole_limit(&params, PAGE, MOST)?;
     let endpoint_id = params.one("endpoint_id")?.map(str::to_string);
     let scope = format!(
         "inbound-deliveries:{id}:{}:{}",
-        handled.map_or("any", |handled| if handled { "handled" } else { "pending" }),
+        state.word(),
         endpoint_id.as_deref().unwrap_or("")
     );
     let window = Window::open(&app, scope, limit, params.one("cursor")?)?;
-    let page = inbound::list_deliveries(
-        &app,
-        &caller,
-        id,
-        Listing {
-            handled,
-            endpoint_id,
-        },
-        window,
-    )
-    .await?;
+    let page =
+        inbound::list_deliveries(&app, &caller, id, Listing { state, endpoint_id }, window).await?;
     Ok(json_answer(StatusCode::OK, &page))
 }
 
