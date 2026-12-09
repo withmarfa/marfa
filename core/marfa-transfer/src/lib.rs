@@ -19,7 +19,9 @@ mod target;
 pub use convert::Formats;
 pub use error::Refusal;
 pub use export::{Exporter, Written};
-pub use import::{Change, Counts, Import, Outcome, Preview, Previewed, Reason, SAMPLES, Sample};
+pub use import::{
+    Change, Counts, Import, Outcome, Preview, Previewed, Reason, Reasons, SAMPLES, Sample,
+};
 pub use link::{LINK_MARK, Link, LinkAction, LinkBy, LinkChange, LinkCounts};
 pub use resolve::{
     LinkSpec, Registry, item_type, link_specs, resolve_links, table_columns, type_fields,

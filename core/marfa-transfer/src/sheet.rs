@@ -1,8 +1,11 @@
 //! What a reader makes of a file: a header row and records of cells.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use serde_json::Value;
+
+use crate::read::MAX_HEADERS;
 
 /// How an Excel workbook counts its dates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,11 +90,15 @@ pub fn is_blank(cell: &Cell) -> bool {
 }
 
 pub(crate) fn check_headers(headers: &[String]) -> Result<(), crate::Refusal> {
+    if headers.len() > MAX_HEADERS {
+        return Err(crate::Refusal::TooManyColumns { limit: MAX_HEADERS });
+    }
+    let mut first = HashMap::with_capacity(headers.len());
     for (index, header) in headers.iter().enumerate() {
         if header.trim().is_empty() {
             return Err(crate::Refusal::EmptyHeader { column: index + 1 });
         }
-        if let Some(first) = headers[..index].iter().position(|held| held == header) {
+        if let Some(first) = first.insert(header.as_str(), index) {
             return Err(crate::Refusal::RepeatedHeader {
                 header: header.clone(),
                 first: first + 1,

@@ -336,9 +336,27 @@ struct Items<'a, 'b> {
     left_out: BTreeMap<String, u64>,
     undeclared_records: u64,
     undeclared: BTreeSet<String>,
+    read: BTreeSet<String>,
 }
 
 impl Items<'_, '_> {
+    /// Kept before an error or report can name the type, so the transfer is withheld from a holder that may not read it.
+    async fn note_read(&mut self, type_id: &str) -> std::result::Result<(), Failure> {
+        if type_id.is_empty() || !self.read.insert(type_id.to_string()) {
+            return Ok(());
+        }
+        let (app, id) = (self.acting.app, self.acting.held.id.as_str());
+        let types: Vec<String> = self.read.iter().cloned().collect();
+        patiently(app, || {
+            let (id, types) = (id.to_string(), types.clone());
+            app.db.write(Write::own(), move |tx| {
+                store::note_types_read(tx, &id, &types)
+            })
+        })
+        .await
+        .map_err(|refusal| not_saved(&refusal))
+    }
+
     async fn open(&mut self, sink: &mut Sink, type_id: &str) -> std::result::Result<(), Halt> {
         let held = definition(self.acting, type_id).await?;
         self.fields = type_fields(&held);
@@ -366,6 +384,7 @@ impl Items<'_, '_> {
             .and_then(Value::as_str)
             .ok_or_else(|| Failure::new(READ_FAILED, "An item came with no occurred_at."))?;
         let held_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
+        self.note_read(held_type).await?;
         let wanted = match &self.chosen {
             Some(chosen) => chosen.clone(),
             None => self
@@ -438,6 +457,7 @@ async fn items(
         left_out: BTreeMap::new(),
         undeclared_records: 0,
         undeclared: BTreeSet::new(),
+        read: BTreeSet::new(),
     };
     if let Some(type_id) = &type_id {
         run.open(sink, type_id).await?;
@@ -529,7 +549,7 @@ async fn items(
             ("by".to_string(), "state".to_string()),
             ("state".to_string(), "trashed".to_string()),
         ];
-        if let Some(type_id) = &type_id {
+        if let Some(type_id) = &run.type_id {
             query.push(("type".into(), type_id.clone()));
         }
         if let Some(filter) = &filter {

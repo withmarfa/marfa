@@ -792,6 +792,21 @@ export interface TransferImport {
   confirm?: boolean;
 }
 
+export interface TransferSummary {
+  id: string;
+  kind: "import" | "export";
+  phase: Transfer["phase"];
+  holder: "key" | "app";
+  yours: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TransferStatus extends TransferSummary {
+  progress: Transfer["progress"];
+  error?: { code: string };
+}
+
 export interface TransferExport {
   format: "csv" | "tsv" | "json" | "jsonl" | string;
   type?: string;
@@ -884,6 +899,7 @@ export interface ExportedTransfer {
   finished_at?: string;
   progress: Transfer["progress"];
   report?: TransferExportReport;
+  withheld?: true;
   error?: { code: string; message: string };
 }
 
@@ -915,6 +931,7 @@ export interface Transfer {
   };
   preview?: TransferPreview;
   report?: TransferReport;
+  withheld?: true;
   error?: { code: string; message: string };
 }
 

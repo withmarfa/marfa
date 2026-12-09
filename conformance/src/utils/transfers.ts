@@ -26,6 +26,26 @@ export function clientOf(server: FreshServer): MarfaClient {
   return new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
 }
 
+/** A client of a new key that writes every type, so each holds open transfers of its own. */
+export async function writerOf(
+  server: FreshServer,
+  client: MarfaClient,
+  label: string,
+  access: "write" | "read" = "write",
+): Promise<{ id: string; client: MarfaClient }> {
+  const made = await client.createKey({
+    label,
+    source: label,
+    permissions: [],
+    type_permissions: { "*": access },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  return {
+    id: made.data.id,
+    client: new MarfaClient({ baseUrl: server.apiUrl, apiKey: made.data.key }),
+  };
+}
+
 /** Registers a type of books with the three fields the transfer fixtures write and returns its id. */
 export async function bookType(
   client: MarfaClient,

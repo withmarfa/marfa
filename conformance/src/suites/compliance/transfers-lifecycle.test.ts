@@ -16,6 +16,7 @@ import {
   sourceOf,
   start,
   upload,
+  writerOf,
 } from "../../utils/transfers.js";
 
 // A server of its own: a restart, a held runner and a moved clock reach every transfer on the instance.
@@ -320,6 +321,8 @@ describe("the transfers a server holds", () => {
   it("runs one transfer at a time and leaves the rest queued, and refuses a fifth open transfer with 409 transfer_limit_reached", async ({
     signal,
   }) => {
+    // One key holds at most two open transfers, so the four are split between two keys.
+    const other = (await writerOf(server, client, name("queued-other"))).client;
     await server.setFault(HOLD.claimed);
     const first = await start(client, {
       ...items(name("q")),
@@ -332,22 +335,27 @@ describe("the transfers a server holds", () => {
       content: many(2),
       format: "csv",
     });
-    const third = await start(client, {
+    const third = await start(other, {
       ...items(name("q")),
       content: many(2),
       format: "csv",
     });
-    const fourth = await start(client, {
+    const fourth = await start(other, {
       ...items(name("q")),
       content: many(2),
       format: "csv",
     });
     expect((await client.getTransfer(first.id)).data.phase).toBe("reading");
-    for (const waiting of [second, third, fourth]) {
-      expect((await client.getTransfer(waiting.id)).data.phase).toBe("queued");
+    for (const [holder, waiting] of [
+      [client, second],
+      [other, third],
+      [other, fourth],
+    ] as const) {
+      expect((await holder.getTransfer(waiting.id)).data.phase).toBe("queued");
     }
 
-    const refused = await client.createTransfer({
+    const fifth = (await writerOf(server, client, name("queued-fifth"))).client;
+    const refused = await fifth.createTransfer({
       ...items(name("q")),
       content: many(2),
       format: "csv",
@@ -356,19 +364,24 @@ describe("the transfers a server holds", () => {
     expect(refused.error?.error.code).toBe("transfer_limit_reached");
 
     await server.clearFault(HOLD.claimed);
-    for (const open of [first, second, third, fourth]) {
-      await settled(client, open.id, ["previewed"], signal);
-      expect((await client.cancelTransfer(open.id)).data.phase).toBe(
+    for (const [holder, open] of [
+      [client, first],
+      [client, second],
+      [other, third],
+      [other, fourth],
+    ] as const) {
+      await settled(holder, open.id, ["previewed"], signal);
+      expect((await holder.cancelTransfer(open.id)).data.phase).toBe(
         "canceled",
       );
     }
-    const after = await client.createTransfer({
+    const after = await fifth.createTransfer({
       ...items(name("q")),
       content: many(2),
       format: "csv",
     });
     expect(after.status).toBe(202);
-    await client.cancelTransfer(after.data.id);
+    await fifth.cancelTransfer(after.data.id);
   });
 
   it("refuses a start that would take the files of open transfers past 128 MiB with 409 transfer_limit_reached", async () => {
@@ -379,36 +392,41 @@ describe("the transfers a server holds", () => {
         `ID,Title\n${line.repeat(Math.ceil(bytes / line.length))}`,
       );
     };
+    // One key holds at most two open transfers, so each start has a key of its own.
+    const holders: MarfaClient[] = [];
+    for (const tag of ["a", "b", "c", "d"])
+      holders.push((await writerOf(server, client, name(`cap-${tag}`))).client);
     await server.setFault(HOLD.claimed);
-    const open: string[] = [];
-    for (const tag of ["a", "b", "c"]) {
-      const blob = await upload(client, filled(tag, 40 * MIB));
-      const made = await start(client, {
+    const open: [MarfaClient, string][] = [];
+    for (const [at, tag] of ["a", "b", "c"].entries()) {
+      const holder = holders[at]!;
+      const blob = await upload(holder, filled(tag, 40 * MIB));
+      const made = await start(holder, {
         ...items(name("cap")),
         blob,
         format: "csv",
       });
-      open.push(made.id);
+      open.push([holder, made.id]);
     }
-    const last = await upload(client, filled("d", 16 * MIB));
-    const refused = await client.createTransfer({
+    const last = holders[3]!;
+    const refused = await last.createTransfer({
       ...items(name("cap")),
-      blob: last,
+      blob: await upload(last, filled("d", 16 * MIB)),
       format: "csv",
     });
     expect(refused.status).toBe(409);
     expect(refused.error?.error.code).toBe("transfer_limit_reached");
 
     // The witness: a smaller file still fits under the cap.
-    const small = await start(client, {
+    const small = await start(last, {
       ...items(name("cap")),
       content: many(2),
       format: "csv",
     });
-    open.push(small.id);
+    open.push([last, small.id]);
     await server.clearFault(HOLD.claimed);
-    for (const id of open) {
-      await client.cancelTransfer(id);
+    for (const [holder, id] of open) {
+      await holder.cancelTransfer(id);
     }
   });
 

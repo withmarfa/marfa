@@ -7081,7 +7081,7 @@
         ],
         "description": "An error response."
       },
-      "BlobNotFoundOrTransferNotFoundRefusal": {
+      "BlobNotFoundOrItemNotFoundOrTransferNotFoundRefusal": {
         "type": "object",
         "properties": {
           "error": {
@@ -7091,6 +7091,7 @@
                 "type": "string",
                 "enum": [
                   "blob_not_found",
+                  "item_not_found",
                   "transfer_not_found"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
@@ -18529,6 +18530,41 @@
         ],
         "description": "An error response."
       },
+      "TransferHolderLimitReachedRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "transfer_holder_limit_reached"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "TransferNotPreviewedRefusal": {
         "type": "object",
         "properties": {
@@ -19332,13 +19368,12 @@
           },
           "message": {
             "type": "string",
-            "description": "Why the transfer failed, for a person to read.",
+            "description": "Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.",
             "example": "The workbook has several sheets. Name one."
           }
         },
         "required": [
-          "code",
-          "message"
+          "code"
         ],
         "additionalProperties": false,
         "description": "Why a transfer failed. Present only when `phase` is `failed`."
@@ -19431,7 +19466,8 @@
               {
                 "description": "What the import would write. Present once Marfa has read the file. An export has none."
               }
-            ]
+            ],
+            "description": "What the import would write. Present once Marfa has read the file, unless `withheld` is `true`. An export has none."
           },
           "report": {
             "anyOf": [
@@ -19442,7 +19478,11 @@
                 "$ref": "#/components/schemas/TransferExportReport"
               }
             ],
-            "description": "What the transfer did. Present once the transfer has ended after it began. An import's is a `TransferReport` and an export's is a `TransferExportReport`."
+            "description": "What the transfer did. Present once the transfer has ended after it began, unless `withheld` is `true`. An import's is a `TransferReport` and an export's is a `TransferExportReport`."
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "`true` if Marfa leaves out the preview, the report and the error's message because the credential that holds the transfer may not read what they show: the type or item the transfer names, or a type of an item an export read. Absent otherwise."
           },
           "error": {
             "allOf": [
@@ -19465,6 +19505,170 @@
         ],
         "additionalProperties": false,
         "description": "A spreadsheet import or export Marfa runs. An import has a preview, progress and a report; an export has progress and a report, and its file is read with `GET /transfers/{id}/file`."
+      },
+      "TransferSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the transfer.",
+            "example": "01a10123-8ec2-756e-a756-a708a7aea702"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "import",
+              "export"
+            ],
+            "description": "`import` if the transfer reads a file and writes records, `export` if it reads records and writes a file."
+          },
+          "phase": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferPhase"
+              },
+              {
+                "description": "Where the transfer is."
+              }
+            ]
+          },
+          "holder": {
+            "type": "string",
+            "enum": [
+              "key",
+              "app"
+            ],
+            "description": "`key` if an API key started the transfer, `app` if an app's access token did."
+          },
+          "yours": {
+            "type": "boolean",
+            "description": "`true` if you started the transfer, or for an app, a token you were refreshed from or refreshed to did. Only `instance.maintain` lists transfers that are not yours."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the transfer was created, in UTC.",
+            "example": "2026-10-03T09:30:00.000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the transfer last changed or was last read while it held a preview, in UTC.",
+            "example": "2026-10-03T09:30:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "phase",
+          "holder",
+          "yours",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "description": "A transfer summary names a transfer and where it is, without its preview, report or file."
+      },
+      "TransferStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the transfer.",
+            "example": "01a10123-8ec2-756e-a756-a708a7aea702"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "import",
+              "export"
+            ],
+            "description": "`import` if the transfer reads a file and writes records, `export` if it reads records and writes a file."
+          },
+          "phase": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferPhase"
+              },
+              {
+                "description": "Where the transfer is."
+              }
+            ]
+          },
+          "holder": {
+            "type": "string",
+            "enum": [
+              "key",
+              "app"
+            ],
+            "description": "`key` if an API key started the transfer, `app` if an app's access token did."
+          },
+          "yours": {
+            "type": "boolean",
+            "description": "`true` if you started the transfer, or for an app, a token you were refreshed from or refreshed to did. Only `instance.maintain` lists transfers that are not yours."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the transfer was created, in UTC.",
+            "example": "2026-10-03T09:30:00.000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the transfer last changed or was last read while it held a preview, in UTC.",
+            "example": "2026-10-03T09:30:00.000Z"
+          },
+          "progress": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TransferProgress"
+              },
+              {
+                "description": "How far the transfer has got."
+              }
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "A machine-readable code for why the transfer failed, such as `file_too_large`, `credential_revoked` or `server_stopped`.",
+                "example": "credential_revoked"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false,
+            "description": "Why the transfer failed, as a code only. Present only when `phase` is `failed`."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "phase",
+          "holder",
+          "yours",
+          "created_at",
+          "updated_at",
+          "progress"
+        ],
+        "additionalProperties": false,
+        "description": "A transfer status names a transfer, where it is and how far it got, without its target, preview, report, error message or file."
+      },
+      "TransferSummaryPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferSummary"
+            },
+            "description": "The open transfers, oldest first."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "The open transfers you can see. Always one page."
       },
       "TransferImport": {
         "type": "object",
@@ -30833,7 +31037,7 @@
             }
           },
           "403": {
-            "description": "- `forbidden`: your credential can't read files.\n- `type_not_permitted`: the caller is the owner's browser session or the local control socket, which hold no write on any type, so the transfer would only fail. Start it with an API key or an app's access token.",
+            "description": "- `forbidden`: your credential can't read files.\n- `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or you can't read the type the export names. Or the caller is the owner's browser session or the local control socket, which hold no write on any type. Start it with an API key or an app's access token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30854,11 +31058,11 @@
             }
           },
           "404": {
-            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
+            "description": "- `blob_not_found`: no file you uploaded or can read has this hash.\n- `item_not_found`: the item or view the transfer names doesn't exist, or you can't read it.\n- `transfer_not_found`: the app started a transfer under this `Idempotency-Key` with a token of another refresh chain, one not refreshed from the token you sent or to it. Nothing is started. Send the start with a new key.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BlobNotFoundOrTransferNotFoundRefusal"
+                  "$ref": "#/components/schemas/BlobNotFoundOrItemNotFoundOrTransferNotFoundRefusal"
                 }
               }
             },
@@ -30878,11 +31082,14 @@
             }
           },
           "409": {
-            "description": "- `transfer_limit_reached`: 4 transfers are already open, or the files of the open transfers and this one would pass 128 MiB. Confirm or cancel one, or wait for a preview to expire.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
+            "description": "- `transfer_holder_limit_reached`: your key or app has 2 transfers open.\n- `transfer_limit_reached`: 4 transfers are open, or their files and this one would pass 128 MiB. For either, confirm or cancel a transfer, or wait for a preview to expire.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TransferHolderLimitReachedRefusal"
+                    },
                     {
                       "$ref": "#/components/schemas/TransferLimitReachedRefusal"
                     },
@@ -31102,6 +31309,206 @@
           }
         },
         "x-marfa-local-command": true
+      },
+      "get": {
+        "operationId": "listTransfers",
+        "tags": [
+          "Transfers"
+        ],
+        "summary": "List open transfers",
+        "description": "Returns the transfers you started that have not ended, each as a summary without its preview, report or file.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Returns the open transfers you started, oldest first: every transfer that has not completed, failed, been canceled or expired. With `instance.maintain`, returns every open transfer. Use `GET /transfers/{id}` for one's preview or report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSummaryPage"
+                },
+                "example": {
+                  "data": [
+                    {
+                      "id": "01a10123-8ec2-756e-a756-a708a7aea702",
+                      "kind": "import",
+                      "phase": "previewed",
+                      "holder": "key",
+                      "yours": true,
+                      "created_at": "2026-10-03T09:30:00.000Z",
+                      "updated_at": "2026-10-03T09:30:00.000Z"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "`write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        },
+        "x-marfa-local-command": true
       }
     },
     "/transfers/{id}": {
@@ -31131,7 +31538,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it.",
+            "description": "Returns the transfer, with its `preview` once Marfa has read the file and its `report` once it has ended, while the credential that holds it may still read what they show. Only the key that started it, or the app token that started it and the tokens refreshed from it, can read it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -32052,11 +32459,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands, and the report says what was not attempted.",
+            "description": "Returns the transfer: `canceled` if it was open, otherwise its final state unchanged. What was saved before the cancel stands. A credential with `instance.maintain` that did not start the transfer gets only its status.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Transfer"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Transfer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransferStatus"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "01a10123-8ec2-756e-a756-a708a7aea702",
@@ -42683,7 +43097,9 @@
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   },
-                  "held_sources": ["rss"]
+                  "held_sources": [
+                    "rss"
+                  ]
                 }
               }
             },
@@ -45859,7 +46275,9 @@
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   },
-                  "held_sources": ["rss"]
+                  "held_sources": [
+                    "rss"
+                  ]
                 }
               }
             },
@@ -46152,7 +46570,9 @@
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   },
-                  "held_sources": ["rss"]
+                  "held_sources": [
+                    "rss"
+                  ]
                 }
               }
             },
@@ -46445,7 +46865,9 @@
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   },
-                  "held_sources": ["rss"]
+                  "held_sources": [
+                    "rss"
+                  ]
                 }
               }
             },
@@ -46760,7 +47182,9 @@
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   },
-                  "held_sources": ["rss"]
+                  "held_sources": [
+                    "rss"
+                  ]
                 }
               }
             },
@@ -47051,7 +47475,9 @@
                     "mode": "off",
                     "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   },
-                  "held_sources": ["rss"]
+                  "held_sources": [
+                    "rss"
+                  ]
                 }
               }
             },
@@ -90738,6 +91164,7 @@
       "x-operation-order": [
         "createTransfer",
         "getTransfer",
+        "listTransfers",
         "getTransferFile",
         "confirmTransfer",
         "cancelTransfer"

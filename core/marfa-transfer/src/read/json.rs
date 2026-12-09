@@ -1,5 +1,6 @@
 //! JSON (a list of objects) and JSON Lines, with a repeated key in an object refused.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::Deserialize;
@@ -7,7 +8,7 @@ use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
 use crate::error::Refusal;
-use crate::read::{Budget, Limits};
+use crate::read::{Budget, Limits, MAX_HEADERS};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
 
 /// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
@@ -106,9 +107,13 @@ fn sheet(objects: Vec<(Position, Map<String, Value>)>, limits: &Limits) -> Resul
         });
     }
     let mut headers: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for (_, object) in &objects {
         for key in object.keys() {
-            if !headers.contains(key) {
+            if seen.insert(key.as_str()) {
+                if headers.len() == MAX_HEADERS {
+                    return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
+                }
                 headers.push(key.clone());
             }
         }

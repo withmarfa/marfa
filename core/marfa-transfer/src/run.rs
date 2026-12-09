@@ -7,7 +7,9 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value, json};
 
-use crate::import::{Change, Class, Existing, Held, Import, Key, Preview, Reason, same_time};
+use crate::import::{
+    Change, Class, Existing, Held, Import, Key, Preview, Reason, Reasons, same_time,
+};
 use crate::link::{
     self, Ask, Candidate, LINK_MARK, LinkAction, LinkBy, LinkChange, Resolved, held_edge,
 };
@@ -150,7 +152,7 @@ pub struct Mark {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rejected {
     pub position: Position,
-    pub reasons: Vec<Reason>,
+    pub reasons: Reasons,
 }
 
 /// An item an import changed, with its version before and after.
@@ -255,7 +257,7 @@ enum Fate {
     Created,
     Updated,
     Unchanged,
-    Refused(Vec<Reason>),
+    Refused(Reasons),
     /// Changed after the preview, with what to tell about it.
     Changed(&'static str),
     Failed(String),
@@ -1441,11 +1443,14 @@ impl Machine {
                 let size =
                     number::to_vec(&self.operation(index, &id)).map_or(0, |bytes| bytes.len());
                 if size > self.byte_limit() {
-                    self.fates[index] = Fate::Refused(vec![Reason {
-                        header: None,
-                        column: None,
-                        message: "The record is too large to send.".into(),
-                    }]);
+                    self.fates[index] = Fate::Refused(
+                        vec![Reason {
+                            header: None,
+                            column: None,
+                            message: "The record is too large to send.".into(),
+                        }]
+                        .into(),
+                    );
                 } else {
                     self.sends[index] = Some(Dispatch { id, size });
                 }

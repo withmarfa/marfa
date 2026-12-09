@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import type { TransferStatus } from "../../client/types.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
@@ -128,10 +129,11 @@ describe("an export while it reads", () => {
     expect(witness.phase).toBe("completed");
 
     // Nobody else may read the transfer, and the export has ended, so a maintainer's cancel changes nothing and answers it.
-    const ended = (await maintainer().cancelExport(made.id)).data;
+    const ended = (await maintainer().cancelExport<TransferStatus>(made.id))
+      .data;
     expect(ended.phase).toBe("failed");
     expect(ended.error?.code).toBe("credential_revoked");
-    expect(ended.report?.records).toBe(0);
+    expect(ended.progress.records).toBe(FIRST_PAGE);
     expect((await maintainer().getTransferFile(made.id)).status).toBe(404);
   });
 

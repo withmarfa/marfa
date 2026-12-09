@@ -446,6 +446,47 @@ describe("what an export leaves out", () => {
     });
   });
 
+  it("counts in the bin only items of the type an export by filter writes", async ({
+    signal,
+  }) => {
+    const kept = await typeOf("bin-kept");
+    const other = await typeOf("bin-other");
+    const [, keptBinned] = await put(kept, [
+      { title: "Kept", author: "A", year: 7341 },
+      { title: "Kept binned", author: "A", year: 7341 },
+    ]);
+    const others = await put(other, [
+      { title: "Other live", author: "B", year: 1 },
+      { title: "Other one", author: "B", year: 7341 },
+      { title: "Other two", author: "B", year: 7341 },
+      { title: "Other three", author: "B", year: 7341 },
+    ]);
+    const trashed = await client.trashItems([keptBinned!, ...others.slice(1)]);
+    expect(trashed.ok, JSON.stringify(trashed.error)).toBe(true);
+
+    // The witness: an export of the other type counts its three items in the bin.
+    const witness = await exported(
+      client,
+      { type: other, format: "jsonl" },
+      signal,
+    );
+    expect(witness.transfer.phase).toBe("completed");
+    expect(witness.transfer.report?.in_bin).toBe(3);
+
+    const { transfer, text } = await exported(
+      client,
+      { filter: "properties.year eq 7341", format: "jsonl" },
+      signal,
+    );
+    expect(transfer.phase, JSON.stringify(transfer.error)).toBe("completed");
+    expect(titles(text ?? "", "jsonl")).toEqual(["Kept"]);
+    expect(transfer.report).toMatchObject({
+      type: kept,
+      records: 1,
+      in_bin: 1,
+    });
+  });
+
   it("writes only a header, or an empty list, when nothing is selected", async ({
     signal,
   }) => {

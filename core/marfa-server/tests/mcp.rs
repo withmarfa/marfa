@@ -1475,6 +1475,67 @@ async fn unoffered(instance: &Instance, path: &str, token: &str, name: &str, arg
 }
 
 #[tokio::test]
+async fn a_preview_withheld_from_its_credential_is_to_be_canceled_not_confirmed() {
+    let instance = Instance::start(&[]).await;
+    instance
+        .app
+        .transfers
+        .attach(marfa_server::http::transfer_door(instance.app.clone()));
+    marfa_server::app::transfers::start(&instance.app);
+    let (token, id) = instance
+        .key_with_id(json!({
+            "type_permissions": { "core.note": "write", "core.bookmark": "read" },
+        }))
+        .await;
+    let started = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_import",
+            json!({
+                "content": "body\nhello\n",
+                "match_key": "body",
+                "format": "csv",
+                "type": "core.note",
+                "name": "withheld",
+            }),
+        )
+        .await;
+    let transfer = &started.payload()["transfer"];
+    assert_eq!(transfer["phase"], "previewed", "{transfer}");
+    // The witness: while the key may read the type, the agent is told to confirm.
+    assert!(
+        started.payload()["next"]
+            .as_str()
+            .unwrap()
+            .contains("action confirm")
+    );
+    let transfer_id = transfer["id"].as_str().unwrap().to_string();
+    let narrowed = instance
+        .local(
+            Method::PATCH,
+            &format!("/keys/{id}"),
+            Some(json!({ "type_permissions": { "core.bookmark": "read" } })),
+        )
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
+    let read = instance
+        .tool_at(
+            SCHEMA,
+            &token,
+            "marfa_transfer",
+            json!({ "id": transfer_id }),
+        )
+        .await;
+    let answer = read.payload();
+    assert_eq!(answer["transfer"]["withheld"], true, "{answer}");
+    assert!(answer["transfer"].get("preview").is_none());
+    let next = answer["next"].as_str().unwrap();
+    assert!(next.contains("action cancel"), "{next}");
+    assert!(!next.contains("action confirm"), "{next}");
+}
+
+#[tokio::test]
 async fn the_overview_is_offered_to_a_credential_that_reaches_a_type_and_tells_what_it_may_do() {
     let instance = Instance::start(&[]).await;
     let reader = instance

@@ -16,6 +16,8 @@ pub const FAILED: &str = "failed";
 pub const CANCELED: &str = "canceled";
 pub const EXPIRED: &str = "expired";
 
+const TYPES_READ: &str = "types_read";
+
 const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 
 #[derive(Clone, Debug)]
@@ -34,6 +36,7 @@ pub struct Transfer {
     pub created_at: String,
     pub touched_at: String,
     pub finished_at: Option<String>,
+    pub types_read: Vec<String>,
 }
 
 impl Transfer {
@@ -72,11 +75,19 @@ fn holder_of(kind: &str, id: String, scopes: Option<String>) -> rusqlite::Result
 }
 
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
-    let request: String = row.get(1)?;
+    let mut request: Value =
+        serde_json::from_str(&row.get::<_, String>(1)?).map_err(|error| unreadable(1, error))?;
+    let types_read = request
+        .as_object_mut()
+        .and_then(|fields| fields.remove(TYPES_READ))
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| unreadable(1, error))?
+        .unwrap_or_default();
     let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
-        job: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
+        job: serde_json::from_value(request).map_err(|error| unreadable(1, error))?,
         holder,
         phase: row.get(4)?,
         confirmed: row.get(5)?,
@@ -89,6 +100,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         touched_at: row.get(12)?,
         finished_at: row.get(13)?,
         blob_hash: row.get(15)?,
+        types_read,
     })
 }
 
@@ -130,6 +142,16 @@ pub fn insert(
     if let Some(hash) = blob_hash {
         crate::app::blobs::references::hold_for_transfer(tx, hash)?;
     }
+    Ok(())
+}
+
+pub fn note_types_read(tx: &Transaction<'_>, id: &str, types: &[String]) -> Result<()> {
+    let types = serde_json::to_string(types)
+        .map_err(|_| Refusal::internal("a transfer's types did not print"))?;
+    tx.execute(
+        &format!("UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2)) WHERE id = ?1"),
+        params![id, types],
+    )?;
     Ok(())
 }
 
@@ -179,6 +201,64 @@ pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         &format!("SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN}"),
         [],
+        |row| row.get(0),
+    )?)
+}
+
+pub struct Summary {
+    pub id: String,
+    pub kind: String,
+    pub phase: String,
+    pub holder: Holder,
+    pub created_at: String,
+    pub touched_at: String,
+}
+
+impl Summary {
+    pub fn of(held: &Transfer) -> Summary {
+        Summary {
+            id: held.id.clone(),
+            kind: match held.job {
+                Job::Import(_) => "import",
+                Job::Export(_) => "export",
+            }
+            .to_string(),
+            phase: held.phase.clone(),
+            holder: held.holder.clone(),
+            created_at: held.created_at.clone(),
+            touched_at: held.touched_at.clone(),
+        }
+    }
+}
+
+pub fn open_summaries(tx: &Transaction<'_>) -> Result<Vec<Summary>> {
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT id, json_extract(request, '$.kind'), phase, holder_kind, holder_id, \
+         holder_scopes, created_at, touched_at FROM transfers WHERE phase IN {OPEN} \
+         ORDER BY created_at, id"
+    ))?;
+    let found = statement
+        .query_map([], |row| {
+            Ok(Summary {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                phase: row.get(2)?,
+                holder: holder_of(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?,
+                created_at: row.get(6)?,
+                touched_at: row.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(found)
+}
+
+pub fn open_count_held(tx: &Transaction<'_>, holder: &Holder) -> Result<i64> {
+    let (kind, id, _) = holder_columns(holder);
+    Ok(tx.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN} AND holder_kind = ?1 AND holder_id = ?2"
+        ),
+        params![kind, id],
         |row| row.get(0),
     )?)
 }
@@ -700,5 +780,18 @@ mod tests {
             )
             .unwrap();
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn the_types_an_export_read_are_kept_with_its_request_and_read_back() {
+        let mut conn = database();
+        row(&conn, "e", "reading", EXPORT);
+        let tx = conn.transaction().unwrap();
+        assert!(by_id(&tx, "e").unwrap().unwrap().types_read.is_empty());
+
+        note_types_read(&tx, "e", &["user.a".into(), "user.b".into()]).unwrap();
+        let held = by_id(&tx, "e").unwrap().unwrap();
+        assert_eq!(held.types_read, ["user.a", "user.b"]);
+        assert!(matches!(held.job, Job::Export(_)));
     }
 }

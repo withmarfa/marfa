@@ -15,6 +15,7 @@ use super::access::{Caller, Level, Permission};
 use super::catalog::Snapshot;
 use super::connectors::{ReadOnly, read_only};
 use super::item_links::Links;
+use super::query::VIEW_TYPE;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use super::{edges, items};
@@ -36,6 +37,9 @@ pub enum Need {
     Reach,
     Purge,
     ItemRef {
+        id: String,
+    },
+    View {
         id: String,
     },
     Item {
@@ -92,7 +96,7 @@ impl Need {
     fn rank(&self) -> u8 {
         match self {
             Need::Chain { .. } | Need::Reach | Need::Purge => 0,
-            Need::ItemRef { .. } | Need::EdgeSource { .. } => 1,
+            Need::ItemRef { .. } | Need::View { .. } | Need::EdgeSource { .. } => 1,
             Need::Item { .. } | Need::BlockingEnd { .. } => 2,
             Need::Type { .. } => 3,
             Need::Extension { .. } => 4,
@@ -374,7 +378,7 @@ fn edge_gone() -> Refusal {
     Refusal::new(Code::EdgeNotFound, "Edge not found")
 }
 
-fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Result<()> {
+pub(crate) fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Result<()> {
     needs.sort_by_key(Need::rank);
     for need in needs {
         match need {
@@ -391,6 +395,15 @@ fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Res
             Need::ItemRef { id } => {
                 let readable = items::type_and_source_of(tx, &id)?
                     .is_some_and(|(type_id, source)| caller.may_read_item(&type_id, &source));
+                if !readable {
+                    return Err(may_not_read());
+                }
+            }
+            Need::View { id } => {
+                let readable =
+                    items::live_type_and_source_of(tx, &id)?.is_some_and(|(type_id, source)| {
+                        type_id == VIEW_TYPE && caller.may_read_item(&type_id, &source)
+                    });
                 if !readable {
                     return Err(may_not_read());
                 }

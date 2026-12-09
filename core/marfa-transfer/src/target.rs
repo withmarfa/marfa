@@ -1,6 +1,6 @@
 //! Where a file's columns go: the slots a target offers, and the choice of a slot for each header.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use marfa_rules::catalog::api_name;
 use marfa_rules::schema::{MAX_COLUMNS_PER_TABLE, judge_item_columns};
@@ -257,6 +257,23 @@ pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refus
     )))
 }
 
+/// The headers the import skips, once every header it skips or maps is found in the file.
+fn chosen_headers<'a>(
+    headers: &[String],
+    options: &'a Options,
+) -> Result<HashSet<&'a str>, Refusal> {
+    let held: HashSet<&str> = headers.iter().map(String::as_str).collect();
+    for header in options.skip.iter().chain(options.map.keys()) {
+        if !held.contains(header.as_str()) {
+            return Err(Refusal::Choice(format!(
+                "The file has no column \"{header}\". Its columns are: {}.",
+                listed(headers)
+            )));
+        }
+    }
+    Ok(options.skip.iter().map(String::as_str).collect())
+}
+
 /// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header and a linking header, with no mapping, go nowhere, because the key is read as the item's source id and a link as an edge. The `match_id` header, with no mapping, goes only to `id`.
 pub(crate) fn route(
     headers: &[String],
@@ -267,18 +284,11 @@ pub(crate) fn route(
     (key, match_id): (Option<usize>, Option<usize>),
     links: &[usize],
 ) -> Result<Vec<Option<usize>>, Refusal> {
-    for header in options.skip.iter().chain(options.map.keys()) {
-        if !headers.contains(header) {
-            return Err(Refusal::Choice(format!(
-                "The file has no column \"{header}\". Its columns are: {}.",
-                listed(headers)
-            )));
-        }
-    }
+    let skip = chosen_headers(headers, options)?;
     let mut routes = Vec::with_capacity(headers.len());
     let mut unmatched = Vec::new();
     for (index, header) in headers.iter().enumerate() {
-        if options.skip.contains(header) {
+        if skip.contains(header.as_str()) {
             routes.push(None);
             continue;
         }
@@ -346,9 +356,10 @@ pub(crate) fn route(
             listed(slots.iter().map(|slot| &slot.name))
         )));
     }
+    let mut first = HashMap::new();
     for (index, at) in routes.iter().enumerate() {
         let Some(at) = at else { continue };
-        if let Some(earlier) = routes[..index].iter().position(|held| held == &Some(*at)) {
+        if let Some(earlier) = first.insert(*at, index) {
             return Err(Refusal::Choice(format!(
                 "The file's columns \"{}\" and \"{}\" both go to \"{}\". Skip one, or send it somewhere else.",
                 headers[earlier], headers[index], slots[*at].name
@@ -382,22 +393,17 @@ pub(crate) fn propose(
 ) -> Result<Proposal, Refusal> {
     let headers = &sheet.headers;
     let ids = id_columns(sheet);
-    for header in options.skip.iter().chain(options.map.keys()) {
-        if !headers.contains(header) {
-            return Err(Refusal::Choice(format!(
-                "The file has no column \"{header}\". Its columns are: {}.",
-                listed(headers)
-            )));
-        }
-    }
-    let mut taken: Vec<String> = options.map.values().cloned().collect();
-    taken.push(ID.into());
+    let skip = chosen_headers(headers, options)?;
+    let mut taken: HashSet<String> = options.map.values().cloned().collect();
+    taken.insert(ID.into());
+    // The last count tried for each base name, so headers that clean to one name are numbered without starting again from 1.
+    let mut counts: HashMap<String, usize> = HashMap::new();
     let mut slots = vec![id_slot()];
     let mut routes = Vec::with_capacity(headers.len());
     let mut names: Vec<(usize, String)> = Vec::new();
     let mut id_header = None;
     for (index, header) in headers.iter().enumerate() {
-        if options.skip.contains(header) {
+        if skip.contains(header.as_str()) {
             routes.push(None);
             continue;
         }
@@ -421,15 +427,15 @@ pub(crate) fn propose(
             None => {
                 let base = fit_name(header);
                 let mut name = base.clone();
-                let mut count = 1;
+                let count = counts.entry(base.clone()).or_insert(1);
                 while taken.contains(&name) {
-                    count += 1;
+                    *count += 1;
                     let tail = format!("_{count}");
                     let mut head = base.clone();
                     head.truncate(64 - tail.len());
                     name = format!("{}{tail}", head.trim_end_matches('_'));
                 }
-                taken.push(name.clone());
+                taken.insert(name.clone());
                 name
             }
         };
@@ -446,7 +452,13 @@ pub(crate) fn propose(
         names.push((index, name));
         routes.push(Some(0));
     }
-    let kinds: std::collections::BTreeMap<String, String> = options
+    if names.len() > MAX_COLUMNS_PER_TABLE {
+        return Err(Refusal::Choice(format!(
+            "The file has {} columns, and a table holds at most {MAX_COLUMNS_PER_TABLE}. Skip some, or split the file.",
+            names.len()
+        )));
+    }
+    let kinds: BTreeMap<String, String> = options
         .kinds
         .iter()
         .map(|(given, kind)| {
@@ -519,12 +531,6 @@ pub(crate) fn propose(
         return Err(Refusal::Choice(
             "No column is left to import. Skip fewer columns.".into(),
         ));
-    }
-    if columns.len() > MAX_COLUMNS_PER_TABLE {
-        return Err(Refusal::Choice(format!(
-            "The file has {} columns, and a table holds at most {MAX_COLUMNS_PER_TABLE}. Skip some, or split the file.",
-            columns.len()
-        )));
     }
     if let Err(issues) = judge_item_columns(Some(&Value::Object(columns.clone())), None, &|_| false)
     {

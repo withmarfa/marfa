@@ -684,7 +684,7 @@ fn time_options(zone: Option<&str>, layout: Option<&str>) -> Options {
 fn own_time(text: &str, options: Options) -> Result<Option<String>, String> {
     let import = plan(text, shelf_books(), options).unwrap();
     let record = &import.records[0];
-    match record.reasons.as_slice() {
+    match &record.reasons[..] {
         [] => Ok(record.occurred_at.clone()),
         reasons => Err(reasons
             .iter()
@@ -945,5 +945,83 @@ fn a_workbook_date_cell_is_an_own_time_in_the_named_zone() {
         zoneless.records[0].reasons[0]
             .message
             .contains("no time zone")
+    );
+}
+
+#[test]
+fn a_key_in_every_record_is_refused_with_one_short_shared_message() {
+    const ROWS: usize = 100_000;
+    let mut text = String::from("Name,Vintage\n");
+    for _ in 0..ROWS {
+        text.push_str("Rioja,2019\n");
+    }
+    let preview = preview(
+        plan(&text, cellar(), keyed("name")).unwrap(),
+        &mut Server::new(),
+    );
+    assert_eq!(preview.counts().refused, ROWS);
+    let refused = |at: usize| match &preview.records[at].outcome {
+        Outcome::Refused(reasons) => reasons.clone(),
+        other => panic!("{other:?}"),
+    };
+    let (first, last) = (refused(0), refused(ROWS - 1));
+    assert_eq!(
+        first[0].message.as_ref(),
+        format!(
+            "The key \"Rioja\" appears in {ROWS} records: line 2, line 3, line 4, line 5, line 6, and {} more. Each record needs its own key.",
+            ROWS - 5
+        )
+    );
+    assert!(std::sync::Arc::ptr_eq(&first[0].message, &last[0].message));
+}
+
+/// Headers that differ only in letters a column name drops, so each cleans to `a`.
+fn alike(count: usize) -> Vec<String> {
+    (0..count)
+        .map(|mut n| {
+            let mut header = String::from("a");
+            loop {
+                header.push(char::from_u32(0x3B1 + (n % 24) as u32).unwrap());
+                n /= 24;
+                if n == 0 {
+                    break header;
+                }
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn headers_that_clean_to_one_name_are_named_apart_in_linear_time() {
+    let headers = alike(crate::read::MAX_HEADERS);
+    let text = format!(
+        "{}\n{}\n",
+        headers.join(","),
+        vec!["1"; headers.len()].join(",")
+    );
+    let started = std::time::Instant::now();
+    let refused = new_table(&text, Options::default()).unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "The file has {} columns, and a table holds at most 64. Skip some, or split the file.",
+            crate::read::MAX_HEADERS
+        )
+    );
+
+    let few = alike(3);
+    let import = new_table(&format!("{}\n1,2,3\n", few.join(",")), Options::default()).unwrap();
+    assert_eq!(
+        kinds(&import),
+        [
+            pair("a", "integer"),
+            pair("a_2", "integer"),
+            pair("a_3", "integer")
+        ]
     );
 }

@@ -2159,3 +2159,45 @@ fn a_property_set_after_the_preview_to_the_files_value_is_still_a_change_since_t
     assert_eq!(dune.version, 2);
     assert!(!report.complete(), "{report:?}");
 }
+
+#[test]
+fn a_key_that_matches_many_stored_rows_is_refused_with_a_short_message() {
+    const KEYS: u64 = 20;
+    const MATCHED: u64 = 100;
+    let mut server = Server::new();
+    let stored: Vec<(u64, Value)> = (0..KEYS * MATCHED)
+        .map(|n| (n + 1, json!({ "name": format!("k{}", n % KEYS) })))
+        .collect();
+    seed(&mut server, &stored);
+    let mut text = String::from("Name,Vintage\n");
+    for key in 0..KEYS {
+        text.push_str(&format!("k{key},2019\n"));
+    }
+    let preview = preview(plan(&text, cellar(), keyed("name")).unwrap(), &mut server);
+    assert_eq!(preview.counts().refused, KEYS as usize);
+    for record in &preview.records {
+        let crate::Outcome::Refused(reasons) = &record.outcome else {
+            panic!("{:?}", record.outcome);
+        };
+        let message = reasons[0].message.as_ref();
+        assert!(message.len() < 300, "{message}");
+        assert!(
+            message.ends_with(&format!(
+                ", and {} more. Match on something unique.",
+                MATCHED - 5
+            )),
+            "{message}"
+        );
+    }
+    let crate::Outcome::Refused(first) = &preview.records[0].outcome else {
+        unreachable!()
+    };
+    assert!(
+        first[0].message.starts_with(&format!(
+            "The key \"k0\" matches {MATCHED} rows or items: {}, ",
+            id(1)
+        )),
+        "{}",
+        first[0].message
+    );
+}
