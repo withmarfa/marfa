@@ -658,7 +658,7 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
             let type_id = match &pull.selection {
                 Selection::Items { type_id, .. } => type_id.as_ref(),
                 Selection::View { view, type_id } => {
-                    needs.push(Need::ItemRef { id: view.clone() });
+                    needs.push(Need::View { id: view.clone() });
                     type_id.as_ref()
                 }
                 Selection::Rows { item, .. } => {

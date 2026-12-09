@@ -90,7 +90,7 @@ If a credential starts an export of the rows of an item's table, and the item do
 
 ### `transfers/start-view-unreadable`
 
-If a credential starts an export of a saved view, and the view does not exist or the credential may not read it, then the server MUST answer `404 item_not_found` and start no transfer.
+If a credential starts an export of a saved view, and the ID it names is not a view or is a view the credential may not read, then the server MUST answer `404 item_not_found` and start no transfer.
 
 **Reason:** an export of a view reads the view's items through the view, and a view the credential may not read is answered as one that does not exist, as `transfers/start-rows-unreadable` answers an item.
 

@@ -250,11 +250,31 @@ describe("an export the caller may not read", () => {
     }
     expect(await listed(reader.client)).toEqual([]);
 
-    // The witness: once the key reads the view, the same export is taken.
     const widened = await client.updateKey(reader.id, {
       type_permissions: { [held.type]: "read", "system.view": "read" },
     });
     expect(widened.ok, JSON.stringify(widened.error)).toBe(true);
+    // An item that is not a view, answered alike when the start is sent again.
+    const notView = {
+      view: held.item,
+      type: held.type,
+      format: "csv" as const,
+    };
+    const notViewKey = randomUUID();
+    for (const options of [
+      {},
+      { idempotencyKey: notViewKey },
+      { idempotencyKey: notViewKey },
+    ]) {
+      const refused = await reader.client.createExport(notView, options);
+      expect(refused.status, JSON.stringify(options)).toBe(404);
+      expect(refused.error?.error.code, JSON.stringify(options)).toBe(
+        "item_not_found",
+      );
+    }
+    expect(await listed(reader.client)).toEqual([]);
+
+    // The witness: once the key reads the view, the same export is taken.
     const taken = await reader.client.createExport({
       view: view.data.item.id,
       type: held.type,
