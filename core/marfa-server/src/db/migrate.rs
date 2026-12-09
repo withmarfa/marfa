@@ -292,6 +292,15 @@ pub const MIGRATIONS: &[Migration] = &[
         ),
         fill: Some(crate::app::webhooks::fill_held),
     },
+    Migration {
+        version: 37,
+        sql: include_str!("migrations/0037_transfers_rowid.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'transfers' \
+             AND sql NOT LIKE '%WITHOUT ROWID%')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

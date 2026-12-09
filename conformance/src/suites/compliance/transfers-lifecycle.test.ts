@@ -29,6 +29,7 @@ const name = (label: string): string => `${label}-${String((counter += 1))}`;
 const ROWS = 40;
 // An item page holds up to 5000 records, so a second write needs more than that.
 const MORE_THAN_A_PAGE = 5200;
+const MORE_THAN_TWO_PAGES = 10200;
 
 function many(rows: number): string {
   const lines = ["ID,Title"];
@@ -61,10 +62,11 @@ describe("a transfer the server stops on", () => {
     });
     await settled(client, previewed.id, ["previewed"], signal);
 
-    await server.setFault(`${HOLD.betweenWrites}=2`);
+    // A write's progress is saved once, before it is sent and carrying the write before it, so a result is on record only once a later write has been marked.
+    await server.setFault(`${HOLD.betweenWrites}=3`);
     const writing = await start(client, {
       ...items(as),
-      content: many(MORE_THAN_A_PAGE),
+      content: many(MORE_THAN_TWO_PAGES),
       format: "csv",
       confirm: true,
     });

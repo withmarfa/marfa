@@ -288,6 +288,43 @@ describe("a transfer of a spreadsheet's items", () => {
     ).toBeNull();
   });
 
+  it("reads the cells a short row leaves out as blank, and refuses a row with more cells than the header names", async ({
+    signal,
+  }) => {
+    const as = name("uneven-rows");
+    const made = await start(client, {
+      ...items(as),
+      content:
+        "ID,Title,Author\n1,Dune,Frank Herbert\n2,Emma\n3,Persuasion,Jane Austen,extra\n",
+      format: "csv",
+      confirm: true,
+    });
+    const ended = await settled(client, made.id, ["completed"], signal);
+    expect(ended.report).toMatchObject({ created: 2, complete: false });
+    expect(ended.report?.refused).toHaveLength(1);
+    expect(ended.report?.refused?.[0]).toMatchObject({ position: "line 4" });
+    const saved = await itemsOf(client, book, sourceOf(book, as));
+    expect(saved.map((item) => item.properties.title).sort()).toEqual([
+      "Dune",
+      "Emma",
+    ]);
+    const emma = saved.find((item) => item.properties.title === "Emma");
+    expect(emma?.properties.author ?? null).toBeNull();
+
+    // The witness: a short row leaves a value the item holds as it is, as a blank cell does.
+    const again = await start(client, {
+      ...items(as),
+      content: "ID,Title,Author\n1,Dune\n",
+      format: "csv",
+      confirm: true,
+    });
+    await settled(client, again.id, ["completed"], signal);
+    const dune = (await itemsOf(client, book, sourceOf(book, as))).find(
+      (item) => item.properties.title === "Dune",
+    );
+    expect(dune?.properties.author).toBe("Frank Herbert");
+  });
+
   it("lists a record that cannot be written as refused and saves the rest", async ({
     signal,
   }) => {
