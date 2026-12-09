@@ -5,6 +5,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
+use marfa_rules::plugin_connector;
 use serde_json::json;
 
 use super::answer::{Answer, json_answer, refusal_answer};
@@ -21,8 +22,6 @@ use crate::settings::registry::{INBOUND_IN_FLIGHT_BYTES, INBOUND_MAX_BYTES};
 
 const PAGE: i64 = 50;
 const MOST: i64 = 200;
-/// What the proxy of a tailnet adds: who on it sent the request.
-const PROXY_IDENTITY: &str = "tailscale-";
 
 pub async fn create_endpoint(
     State(app): State<Arc<App>>,
@@ -148,7 +147,7 @@ fn declared_length(request: &Request) -> Option<u64> {
 }
 
 fn kept(name: &axum::http::HeaderName) -> bool {
-    !name.as_str().starts_with(PROXY_IDENTITY)
+    !plugin_connector::is_dropped_header(name.as_str())
 }
 
 fn head_of(request: &Request) -> i64 {

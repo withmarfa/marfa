@@ -192,6 +192,22 @@ If a bundle's `connector.inbound` names a kind the connector does not declare, o
 
 **Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration that names an unknown kind or a setting that is not secret, naming each path and installing nothing`.
 
+### `plugins/inbound-header-dropped`
+
+If a bundle's `connector.inbound` names as `event_header` or `signature.header` a header whose name begins with `Tailscale-`, in any case, then the server MUST answer `400 validation_error` with `details.errors` naming that path, and install nothing.
+
+**Reason:** the server drops such a header from every delivery (`inbound-webhooks/receipt-no-tailscale`), so a check that reads it would never see it.
+
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration whose event or signature header is one the server drops, or whose two headers are one, naming each path and installing nothing`.
+
+### `plugins/inbound-header-same`
+
+If a bundle's `connector.inbound` names the same header, in any case, as `event_header` and as `signature.header`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.inbound.signature.header`, and install nothing.
+
+**Reason:** a delivery's one header cannot carry both the event and the signature.
+
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration whose event or signature header is one the server drops, or whose two headers are one, naming each path and installing nothing`.
+
 ### `plugins/connector-interval`
 
 If a bundle's `connector.runs.every_minutes` is present and is not a whole number from 5 to 1440, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.runs.every_minutes`, and install nothing.

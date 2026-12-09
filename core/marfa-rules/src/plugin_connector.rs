@@ -106,6 +106,14 @@ pub fn is_source(source: &str) -> bool {
             .any(|prefix| lowered.starts_with(prefix))
 }
 
+/// What a tailnet's proxy adds to name who sent a request; the server drops such a header from a delivery.
+pub const DROPPED_HEADER_PREFIX: &str = "tailscale-";
+
+/// Whether the server drops a header of this name from a delivery, in any case.
+pub fn is_dropped_header(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with(DROPPED_HEADER_PREFIX)
+}
+
 /// An HTTP header name: a token of 1 to 100 characters.
 pub fn is_header_name(name: &str) -> bool {
     !name.is_empty()
@@ -501,6 +509,10 @@ impl Judge {
         let at = format!("{path}.{key}");
         match object.get(key) {
             None => self.missing(at),
+            Some(Value::String(name)) if is_dropped_header(name) => self.wrong(
+                at,
+                format!("{key} must not start with {DROPPED_HEADER_PREFIX}, which a delivery never keeps"),
+            ),
             Some(Value::String(name)) if is_header_name(name) => {}
             Some(_) => self.wrong(
                 at,
@@ -625,6 +637,19 @@ impl Judge {
         self.events(inbound, section);
         self.when_any(inbound);
         self.signature(inbound, settings);
+        let event = inbound.get("event_header").and_then(Value::as_str);
+        let signed = inbound
+            .get("signature")
+            .and_then(|signature| signature.get("header"))
+            .and_then(Value::as_str);
+        if let (Some(event), Some(signed)) = (event, signed)
+            && event.eq_ignore_ascii_case(signed)
+        {
+            self.wrong(
+                "connector.inbound.signature.header".into(),
+                "the signature header must differ from event_header",
+            );
+        }
     }
 
     fn runs(&mut self, section: &Obj) {
@@ -1054,7 +1079,7 @@ pub fn inbound(section: &Obj) -> Option<Option<Inbound>> {
         return None;
     }
     let event_header = held.get("event_header")?.as_str()?;
-    if !is_header_name(event_header) {
+    if !is_header_name(event_header) || is_dropped_header(event_header) {
         return None;
     }
     let events = held.get("events")?.as_object()?;
@@ -1075,7 +1100,10 @@ pub fn inbound(section: &Obj) -> Option<Option<Inbound>> {
         return None;
     }
     let header = signature.get("header")?.as_str()?;
-    if !is_header_name(header) {
+    if !is_header_name(header)
+        || is_dropped_header(header)
+        || header.eq_ignore_ascii_case(event_header)
+    {
         return None;
     }
     let prefix = signature.get("prefix")?.as_str()?;
@@ -1671,6 +1699,28 @@ mod tests {
                 "connector.inbound.signature.algorithm"
             ]
         );
+
+        let mut dropped = signed();
+        dropped["event_header"] = json!("Tailscale-Event");
+        dropped["signature"]["header"] = json!("tailscale-signature");
+        let refused = with_secret(dropped);
+        assert_eq!(
+            paths(refused.clone()),
+            [
+                "connector.inbound.event_header",
+                "connector.inbound.signature.header"
+            ]
+        );
+        assert_eq!(inbound(&section(refused)), None);
+
+        let mut same = signed();
+        same["signature"]["header"] = json!("x-event");
+        let refused = with_secret(same);
+        assert_eq!(
+            paths(refused.clone()),
+            ["connector.inbound.signature.header"]
+        );
+        assert_eq!(inbound(&section(refused)), None);
 
         let mut named = signed();
         named["events"] = json!({ "other": ["created"] });
