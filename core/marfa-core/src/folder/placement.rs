@@ -301,6 +301,36 @@ impl Folder {
         Ok(true)
     }
 
+    // folder-files/unproven-copy-kept-move: in the step that binds `path` to the copy, so the original never ranks ahead at it.
+    pub(super) fn withdraw_kept_moves(
+        &self,
+        tx: &rusqlite::Connection,
+        original: &str,
+        path: &str,
+    ) -> Result<()> {
+        let kept: Vec<String> = store::waiting_writes_for_item(tx, original)?
+            .into_iter()
+            .filter(|write| write.blocked_reason() == Some(BlockedReason::ServerRestored))
+            .map(|write| write.id)
+            .collect();
+        for id in kept.iter().rev() {
+            let Some(write) = store::queued_write(tx, id)? else {
+                continue;
+            };
+            if write.blocked_reason() != Some(BlockedReason::ServerRestored)
+                || !places_by(tx, &self.folder, &write)?
+                || !asked_path(&store::payload_of(tx, id)?)
+                    .is_some_and(|asked| marfa_rules::names::same(&asked, path))
+            {
+                continue;
+            }
+            store::restored::forget_recovery(tx, id)?;
+            let held = store::held_for(tx, id)?;
+            store::withdraw(tx, &write, &held)?;
+        }
+        Ok(())
+    }
+
     fn placement_unanswered(&self, conn: &rusqlite::Connection, copy: &str) -> Result<bool> {
         let rows = store::read_writes(
             conn,
@@ -932,6 +962,10 @@ mod tests {
     }
 
     fn moved_and_refused_as_stale(url: String) -> (tempfile::TempDir, Folder) {
+        moved_and_blocked(url, BlockedReason::ConflictUnresolved)
+    }
+
+    fn moved_and_blocked(url: String, reason: BlockedReason) -> (tempfile::TempDir, Folder) {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let db = dir.path().join(super::super::STATE_DIR).join("core.sqlite");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
@@ -966,7 +1000,7 @@ mod tests {
             },
         )
         .unwrap();
-        store::block_unanswered(&core.conn().unwrap(), BlockedReason::ConflictUnresolved).unwrap();
+        store::block_unanswered(&core.conn().unwrap(), reason).unwrap();
         drop(core);
         let folder = Folder::open(
             dir.path(),
@@ -977,6 +1011,32 @@ mod tests {
         )
         .unwrap();
         (dir, folder)
+    }
+
+    #[test]
+    fn a_kept_move_of_the_original_is_withdrawn_only_where_it_names_the_copys_path() {
+        for (path, withdrawn) in [("Second/Plan.md", true), ("Other.md", false)] {
+            let (_dir, folder) =
+                moved_and_blocked("http://127.0.0.1:9".into(), BlockedReason::ServerRestored);
+            assert_eq!(held_path(&folder).as_deref(), Some("Second/Plan.md"));
+            {
+                let mut conn = folder.core.conn().unwrap();
+                let tx = conn.transaction().unwrap();
+                folder.withdraw_kept_moves(&tx, "note", path).unwrap();
+                tx.commit().unwrap();
+            }
+            let kept = store::queued_writes(&folder.core.conn().unwrap())
+                .unwrap()
+                .into_iter()
+                .any(|row| row.edge_id.as_deref() == Some("placed"));
+            assert_eq!(kept, !withdrawn, "kept move with the file at {path}");
+            let shown = if withdrawn {
+                "Plan.md"
+            } else {
+                "Second/Plan.md"
+            };
+            assert_eq!(held_path(&folder).as_deref(), Some(shown), "{path}");
+        }
     }
 
     fn blocked(folder: &Folder) -> QueuedWrite {
