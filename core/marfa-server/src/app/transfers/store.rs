@@ -124,19 +124,11 @@ pub fn insert(
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
     let (kind, holder_id, scopes) = holder_columns(holder);
     tx.execute(
-        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+        "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, \
          blob_hash, file_bytes, created_at, touched_at) \
-         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?9, ?9)",
+         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?8)",
         params![
-            id,
-            kind,
-            holder_id,
-            scopes,
-            request,
-            job.confirm(),
-            blob_hash,
-            file_bytes,
-            at
+            id, kind, holder_id, scopes, request, blob_hash, file_bytes, at
         ],
     )?;
     if let Some(hash) = blob_hash {
@@ -302,12 +294,15 @@ pub fn confirm(tx: &Transaction<'_>, id: &str, at: &str) -> Result<bool> {
     Ok(changed > 0)
 }
 
-pub fn touch(tx: &Transaction<'_>, id: &str, at: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE transfers SET touched_at = ?2 WHERE id = ?1 AND phase = 'previewed'",
-        params![id, at],
-    )?;
-    Ok(())
+pub fn touch(tx: &Transaction<'_>, id: &str, at: &str, not_after: Option<&str>) -> Result<bool> {
+    let touched = tx
+        .prepare_cached(&format!(
+            "UPDATE transfers SET touched_at = ?2 WHERE id = ?1 AND phase = 'previewed' \
+             AND (?3 IS NULL OR touched_at < ?3 OR NOT {})",
+            readable("touched_at")
+        ))?
+        .execute(params![id, at, not_after])?;
+    Ok(touched > 0)
 }
 
 /// The file is read: what it holds, and the preview built of it. False when a cancel was asked while it was read, or the transfer ended.
@@ -389,6 +384,15 @@ pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -
     Ok(true)
 }
 
+pub fn idle_due(tx: &Transaction<'_>, before: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM transfers WHERE phase = 'previewed' AND {} AND touched_at < ?1)",
+            readable("touched_at")
+        ))?
+        .query_row([before], |row| row.get(0))?)
+}
+
 /// When the preview nobody has asked after longest was last asked after.
 pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx.query_row(
@@ -399,15 +403,6 @@ pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
         [],
         |row| row.get(0),
     )?)
-}
-
-/// What the import has done so far, saved after a write is answered.
-pub fn progress(tx: &Transaction<'_>, id: &str, sent: i64, report: &Value, at: &str) -> Result<()> {
-    tx.prepare_cached(
-        "UPDATE transfers SET sent = ?2, report = ?3, touched_at = ?4 WHERE id = ?1",
-    )?
-    .execute(params![id, sent, report.to_string(), at])?;
-    Ok(())
 }
 
 /// Marks a write as in flight, saving what the import has done so far. False when a cancel was recorded, so the write must not be sent.
@@ -620,13 +615,15 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../../db/migrations/0035_transfers.sql"))
             .unwrap();
+        conn.execute_batch(include_str!("../../db/migrations/0037_transfers_rowid.sql"))
+            .unwrap();
         conn
     }
 
     fn row(conn: &Connection, id: &str, phase: &str, request: &str) {
         conn.execute(
-            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
-             VALUES (?1, 'key', 'k', ?2, ?3, 0, 0, 't', 't')",
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, file_bytes, created_at, touched_at) \
+             VALUES (?1, 'key', 'k', ?2, ?3, 0, 't', 't')",
             params![id, phase, request],
         )
         .unwrap();
@@ -685,6 +682,144 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_is_due_to_expire_only_when_it_was_last_used_before_the_cutoff() {
+        let conn = database();
+        let stamped = |id: &str, phase: &str, at: &str| {
+            row(&conn, id, phase, REQUEST);
+            conn.execute(
+                "UPDATE transfers SET touched_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .unwrap();
+        };
+        let due = |before: &str| {
+            let tx = conn.unchecked_transaction().unwrap();
+            idle_due(&tx, before).unwrap()
+        };
+        assert!(!due("2026-01-01T00:30:00.000Z"));
+        stamped("fresh", PREVIEWED, "2026-01-01T00:40:00.000Z");
+        stamped("queued", QUEUED, "2026-01-01T00:00:00.000Z");
+        stamped("garbled", PREVIEWED, "yesterday");
+        assert!(!due("2026-01-01T00:30:00.000Z"));
+        stamped("stale", PREVIEWED, "2026-01-01T00:10:00.000Z");
+        assert!(due("2026-01-01T00:30:00.000Z"));
+    }
+
+    #[test]
+    fn a_read_is_counted_as_use_at_most_once_in_the_stretch_it_is_given() {
+        let conn = database();
+        row(&conn, "p", PREVIEWED, REQUEST);
+        row(&conn, "q", QUEUED, REQUEST);
+        let at = |id: &str| -> String {
+            conn.query_row(
+                "SELECT touched_at FROM transfers WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let stamp = |id: &str, to: &str| {
+            conn.execute(
+                "UPDATE transfers SET touched_at = ?2 WHERE id = ?1",
+                params![id, to],
+            )
+            .unwrap();
+        };
+        let tx = conn.unchecked_transaction().unwrap();
+        stamp("p", "2026-01-01T00:10:00.000Z");
+        let cutoff = Some("2026-01-01T00:09:00.000Z");
+        assert!(!touch(&tx, "p", "2026-01-01T00:10:30.000Z", cutoff).unwrap());
+        assert_eq!(at("p"), "2026-01-01T00:10:00.000Z");
+        let cutoff = Some("2026-01-01T00:10:01.000Z");
+        assert!(touch(&tx, "p", "2026-01-01T00:11:00.000Z", cutoff).unwrap());
+        assert_eq!(at("p"), "2026-01-01T00:11:00.000Z");
+        assert!(touch(&tx, "p", "2026-01-01T00:11:01.000Z", None).unwrap());
+        stamp("p", "garbled");
+        assert!(
+            touch(
+                &tx,
+                "p",
+                "2026-01-01T00:12:00.000Z",
+                Some("2026-01-01T00:00:00.000Z")
+            )
+            .unwrap()
+        );
+        assert!(!touch(&tx, "q", "2026-01-01T00:12:00.000Z", None).unwrap());
+    }
+
+    #[test]
+    fn the_table_made_again_keeps_each_transfer_and_the_indexes_on_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../db/migrations/0035_transfers.sql"))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, \
+             confirmed, cancel_asked, blob_hash, file_bytes, records, sent, preview, report, error, \
+             created_at, touched_at, finished_at) \
+             VALUES ('a', 'chain', 'c', 'core.note:write', 'previewed', ?1, 1, 1, 1, 'sha256:h', 7, 3, 2, \
+             '{\"p\":1}', '{\"r\":2}', '{\"e\":3}', 'c0', 't0', 'f0')",
+            [REQUEST],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, file_bytes, created_at, touched_at) \
+             VALUES ('b', 'key', 'k', 'queued', ?1, 0, 0, 't', 't')",
+            [REQUEST],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "CREATE INDEX transfers_chain ON transfers (holder_id) WHERE holder_kind = 'chain';",
+        )
+        .unwrap();
+        let before = |conn: &Connection| -> Vec<String> {
+            conn.prepare(
+                "SELECT id || '|' || holder_kind || '|' || holder_id || '|' || COALESCE(holder_scopes, '-') || '|' \
+                 || phase || '|' || request || '|' || confirmed || cancel_asked || '|' \
+                 || COALESCE(blob_hash, '-') || '|' || file_bytes || '|' || COALESCE(records, '-') || '|' || sent \
+                 || '|' || COALESCE(preview, '-') || COALESCE(report, '-') || COALESCE(error, '-') || '|' \
+                 || created_at || touched_at || COALESCE(finished_at, '-') FROM transfers ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let held = before(&conn);
+        assert_eq!(held.len(), 2);
+
+        conn.execute_batch(include_str!("../../db/migrations/0037_transfers_rowid.sql"))
+            .unwrap();
+
+        assert_eq!(before(&conn), held);
+        let made: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE name = 'transfers'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!made.contains("WITHOUT ROWID"));
+        let mut indexes: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'transfers' AND sql IS NOT NULL")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        indexes.sort();
+        assert_eq!(
+            indexes,
+            [
+                "transfers_blob",
+                "transfers_chain",
+                "transfers_finished",
+                "transfers_open"
+            ]
+        );
+    }
+
+    #[test]
     fn a_transfer_is_held_by_a_key_or_a_refresh_chain_whose_scopes_only_narrow() {
         let mut conn = database();
         let tx = conn.transaction().unwrap();
@@ -714,8 +849,8 @@ mod tests {
         // The witness: a chain row with its scopes is taken, and one without them is refused.
         let insert_raw = |id: &str, kind: &str, scopes: Option<&str>| {
             tx.execute(
-                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, confirm, file_bytes, created_at, touched_at) \
-                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 0, 't', 't')",
+                "INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, file_bytes, created_at, touched_at) \
+                 VALUES (?1, ?2, 'h', ?3, 'queued', '{}', 0, 't', 't')",
                 rusqlite::params![id, kind, scopes],
             )
         };

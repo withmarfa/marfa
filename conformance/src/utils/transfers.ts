@@ -105,6 +105,23 @@ export async function itemsOf(
   return found.data.data as never;
 }
 
+/** How many items a source holds, counted over every page. */
+export async function countItems(
+  client: MarfaClient,
+  type: string,
+  source: string,
+): Promise<number> {
+  let count = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await client.listItems({ type, source, limit: 200, cursor });
+    expect(page.status).toBe(200);
+    count += page.data.data.length;
+    cursor = page.data.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return count;
+}
+
 export const sourceOf = (type: string, name: string): string =>
   `import:${type}/${name}`;
 

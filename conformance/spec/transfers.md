@@ -408,6 +408,22 @@ When a cell of the file is blank and the import does not set `blanks` to `clear`
 
 **Tests:** `compliance/transfers.test.ts › keeps a value a blank cell holds unless the import clears blanks`, `cli/transfer-files.test.ts › leaves a value a blank cell would clear as it is, unless --blanks clear says to clear it`.
 
+### `transfers/short-row-blank`
+
+When a record of a delimited file has fewer cells than the header row has columns, the server MUST read each cell it leaves out as blank.
+
+**Reason:** programs that write a delimited file often drop the empty cells at the end of a row, and a blank cell already has a meaning (`transfers/blanks`).
+
+**Tests:** `compliance/transfers.test.ts › reads the cells a short row leaves out as blank, and refuses a row with more cells than the header names`.
+
+### `transfers/long-row-refused`
+
+If a record of a delimited file has more cells than the header row has columns, then the server MUST list the record as refused and save the others.
+
+**Reason:** a value with no column to go to would be lost without saying so.
+
+**Tests:** `compliance/transfers.test.ts › reads the cells a short row leaves out as blank, and refuses a row with more cells than the header names`.
+
 ### `transfers/refused-record`
 
 If a record holds a value its target cannot take, then the server MUST list the record as refused and save the others.
@@ -1234,7 +1250,9 @@ When a preview has been neither read nor confirmed for 30 minutes, the server MU
 
 ### `transfers/read-keeps-open`
 
-When a caller reads a previewed transfer, the server MUST count the read as use, so that the preview stays open for another 30 minutes.
+When a caller reads a previewed transfer, the server MUST count the read as use, so that the preview stays open for at least 29 minutes after that read.
+
+**Reason:** a read is counted as use at most once a minute, so that polling a preview writes nothing most of the time. A read inside that minute leaves the preview's end where the earlier read put it.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › keeps a preview open while it is read`.
 
@@ -1336,7 +1354,7 @@ If an import fails while it writes for a reason the server did not expect, then 
 
 ### `transfers/cancel-survives-restart`
 
-When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed and the rest as not attempted.
+When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed, any request that was in flight listed as unsettled, and the rest as not attempted.
 
 **Reason:** a caller whose cancel was answered or awaited was told the transfer would send no more.
 

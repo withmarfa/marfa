@@ -40,8 +40,8 @@ pub const MOST_FILE_BYTES: i64 = 128 * 1024 * 1024;
 const KEPT_DAYS: i64 = 7;
 const GC_BATCH: i64 = 500;
 const MINUTE_MS: i64 = 60_000;
+const TOUCH_MINUTES: i64 = 1;
 const CANCEL_WAIT: Duration = Duration::from_secs(15);
-const CANCEL_POLL: Duration = Duration::from_millis(25);
 const MIB: i64 = 1024 * 1024;
 /// Each list of records in a preview or report is cut here; its counts are whole.
 pub const LISTED: usize = 1000;
@@ -159,6 +159,7 @@ pub struct Transfers {
     expiry: Notify,
     stopping: AtomicBool,
     running: watch::Sender<bool>,
+    changed: watch::Sender<u64>,
     held: Arc<Mutex<HashMap<String, Held>>>,
     unsaved: Mutex<Option<run::Unsaved>>,
     door: RwLock<Option<Arc<dyn Door>>>,
@@ -177,6 +178,7 @@ impl Default for Transfers {
             expiry: Notify::new(),
             stopping: AtomicBool::new(false),
             running: watch::Sender::new(false),
+            changed: watch::Sender::new(0),
             held: Arc::new(Mutex::new(HashMap::new())),
             unsaved: Mutex::new(None),
             door: RwLock::new(None),
@@ -193,6 +195,17 @@ impl Transfers {
         self.stopping.store(true, Ordering::Release);
         self.wake.notify_one();
         self.expiry.notify_one();
+        self.announce();
+    }
+
+    pub(super) fn announce(&self) {
+        self.changed
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    // Subscribe before reading the state waited on, so a change in between is not missed.
+    pub(super) fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
     }
 
     fn stopping(&self) -> bool {
@@ -540,12 +553,19 @@ async fn expire_idle(app: &App) -> Result<usize> {
     let Some(before) = super::housekeeping::ago(app, IDLE_MINUTES, MINUTE_MS) else {
         return Ok(0);
     };
+    let asked = before.clone();
+    if !app.db.read(move |tx| store::idle_due(tx, &asked)).await? {
+        return Ok(0);
+    }
     let at = app.clock.stamp();
     let ended = app
         .db
         .write(Write::own(), move |tx| store::expire_idle(tx, &before, &at))
         .await?;
     app.transfers.forget_held(&ended);
+    if !ended.is_empty() {
+        app.transfers.announce();
+    }
     Ok(ended.len())
 }
 
@@ -812,36 +832,52 @@ fn narrow_to(
     }
 }
 
+fn touch_due(held: &store::Transfer, not_after: Option<&str>) -> bool {
+    held.phase == store::PREVIEWED
+        && not_after.is_none_or(|not_after| {
+            Stamp::parsed(&held.touched_at).is_none() || held.touched_at.as_str() < not_after
+        })
+}
+
 pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    // A chain token's read narrows the transfer, so the check and the save commit together.
-    if caller.chain_id().is_some() {
-        let (caller, clock) = (caller.clone(), app.clock.clone());
-        return app
-            .db
-            .write(Write::own(), move |tx| {
-                let at = clock.stamp();
-                let caller = caller.current(tx, &at)?;
-                let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-                if !caller.may_use_transfer(&held.holder, false) {
-                    return Err(not_found());
-                }
-                narrow_to(tx, &caller, &held)?;
-                if held.phase == store::PREVIEWED {
-                    store::touch(tx, &id, &at)?;
-                }
-                seen(tx, &caller, &held, &at)
-            })
-            .await;
+    let not_after = super::housekeeping::ago(app, TOUCH_MINUTES, MINUTE_MS);
+    let (viewer, clock) = (caller.clone(), app.clock.clone());
+    let (asked, recent) = (id.clone(), not_after.clone());
+    // A read writes only when it narrows a chain token's transfer or counts as use, so it commits with the check.
+    let (writes, shown) = app
+        .db
+        .read(move |tx| {
+            let at = clock.stamp();
+            let caller = viewer.current(tx, &at)?;
+            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
+            if !caller.may_use_transfer(&held.holder, false) {
+                return Err(not_found());
+            }
+            let writes = caller.narrows_transfer(&held.holder).is_some()
+                || touch_due(&held, recent.as_deref());
+            Ok((writes, seen(tx, &caller, &held, &at)?))
+        })
+        .await?;
+    if !writes {
+        return Ok(shown);
     }
-    let (held, shown) = find(app, caller, id.clone(), false).await?;
-    if held.phase == store::PREVIEWED {
-        let at = app.clock.stamp();
-        app.db
-            .write(Write::own(), move |tx| store::touch(tx, &id, &at))
-            .await?;
-    }
-    Ok(shown)
+    let (caller, clock) = (caller.clone(), app.clock.clone());
+    app.db
+        .write(Write::own(), move |tx| {
+            let at = clock.stamp();
+            let caller = caller.current(tx, &at)?;
+            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            if !caller.may_use_transfer(&held.holder, false) {
+                return Err(not_found());
+            }
+            narrow_to(tx, &caller, &held)?;
+            if held.phase == store::PREVIEWED {
+                store::touch(tx, &id, &at, not_after.as_deref())?;
+            }
+            seen(tx, &caller, &held, &at)
+        })
+        .await
 }
 
 pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
@@ -917,6 +953,7 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             return Err(refusal);
         }
     };
+    app.transfers.announce();
     if !decided.is_open() {
         app.transfers.take_held(&id);
         return Ok(shown);
@@ -925,10 +962,17 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
         return Ok(shown);
     }
     let until = tokio::time::Instant::now() + CANCEL_WAIT;
+    let mut changes = app.transfers.changes();
     loop {
-        tokio::time::sleep(CANCEL_POLL).await;
+        changes.borrow_and_update();
         let (now, shown) = find(app, caller, id.clone(), true).await?;
-        if !now.is_open() || tokio::time::Instant::now() >= until {
+        if !now.is_open() || app.transfers.stopping() {
+            return Ok(shown);
+        }
+        if !matches!(
+            tokio::time::timeout_at(until, changes.changed()).await,
+            Ok(Ok(()))
+        ) {
             return Ok(shown);
         }
     }
@@ -975,4 +1019,43 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
         again: !done,
         failure: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn woken(changes: &mut watch::Receiver<u64>) -> bool {
+        matches!(
+            tokio::time::timeout(Duration::from_secs(5), changes.changed()).await,
+            Ok(Ok(()))
+        )
+    }
+
+    #[tokio::test]
+    async fn an_announcement_made_after_subscribing_is_not_missed() {
+        let transfers = Transfers::default();
+        let mut changes = transfers.changes();
+        changes.borrow_and_update();
+        transfers.announce();
+        assert!(woken(&mut changes).await);
+    }
+
+    #[tokio::test]
+    async fn every_waiter_wakes_when_the_server_stops() {
+        let transfers = Arc::new(Transfers::default());
+        let mut waiters = Vec::new();
+        for _ in 0..8 {
+            let mut changes = transfers.changes();
+            changes.borrow_and_update();
+            waiters.push(tokio::spawn(async move { woken(&mut changes).await }));
+        }
+        tokio::task::yield_now().await;
+        assert!(waiters.iter().all(|waiter| !waiter.is_finished()));
+        transfers.stop();
+        for waiter in waiters {
+            assert!(waiter.await.unwrap());
+        }
+        assert!(transfers.stopping());
+    }
 }
