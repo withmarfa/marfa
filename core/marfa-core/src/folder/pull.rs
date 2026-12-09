@@ -581,7 +581,7 @@ impl Folder {
         if let (Some(selection), Some(pick), None) = (selection.as_deref(), &mut pick, &narrow) {
             selection.choose(self, pick, &settings, names)?;
         }
-        report.unplaced = withheld.values().filter(|held| held.refused()).count();
+        report.unplaced = withheld.len();
         let mut placing: Vec<Placing> = Vec::new();
         let mut unmatched_ids: Vec<String> = work
             .iter()

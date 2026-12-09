@@ -601,6 +601,7 @@ fn conflicted(copy: &str, strategy: &str) -> crate::wire::WireWriteAnswer {
             conflicted_copy_id: Some(copy.into()),
         }),
         acknowledged: false,
+        displaced: Vec::new(),
     }
 }
 

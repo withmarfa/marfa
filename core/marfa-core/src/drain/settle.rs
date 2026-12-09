@@ -778,6 +778,10 @@ pub(super) fn land_item_answer(
         store::adopt_answered_id(conn, local, &parsed.item.id)?;
         store::refollow(conn, &parsed.item.id, &row.id)?;
         take_answered_edges(conn, &parsed.item)?;
+        // device/conflicted-copy-displaced: with the copy, so no pull finds it beside a placement the server moved.
+        for edge in &parsed.displaced {
+            store::take_server_edge(conn, edge)?;
+        }
         create_edges::owe(conn, row, &parsed.item)?;
     }
     if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {

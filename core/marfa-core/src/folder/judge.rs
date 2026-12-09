@@ -22,7 +22,6 @@ pub const SAME_AS_COPY: &str =
 // folder-files/unproven-copy-moved
 fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
     let mut bases = moved.record.bases.clone();
-    bases.placement_due = true;
     for sent in bases.sent_writes() {
         bases.remove_sent(&sent);
     }
@@ -661,7 +660,7 @@ impl Folder {
             }
         }
         if self.placement(&item.id)?.is_none() {
-            queued |= self.place(&item.id, &file.key, &self.refused_placements()?)?;
+            queued |= self.place(&item.id, &file.key, &self.withheld()?)?;
         }
         let mut bases = Bases::fresh();
         bases.copy_of = copy_of;
@@ -678,7 +677,9 @@ impl Folder {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         if let Some(original) = bases.copy_of.clone() {
-            self.withdraw_kept_moves(&tx, &original)?;
+            let mut stood = bound.bases.stood.clone();
+            stood.push(file.key.clone());
+            self.withdraw_kept_moves(&tx, &original, &stood)?;
         }
         Self::withdraw_replaced(&tx, bound, carried)?;
         if bound.item_id != item.id {
@@ -859,14 +860,14 @@ impl Folder {
             .then(|| file.source.as_deref().map(crate::blob::name_of))
             .flatten();
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
-            self.withdraw_kept_moves(tx, &original)?;
+            let placement = self.copy_placement(tx, &original, &file.key)?;
+            crate::write::place_copy(tx, queued, placement)?;
             Self::withdraw_replaced(tx, bound, carried)?;
-            let (bases, content_hash) = match again {
+            let (mut bases, content_hash) = match again {
                 Some(moved) => moved_bases(moved, &queued.id),
                 None => {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());
-                    bases.placement_due = true;
                     bases.edges_due = !bytes_item;
                     bases.add_sent(
                         Generation {
@@ -879,6 +880,10 @@ impl Folder {
                     (bases, file.hash.clone())
                 }
             };
+            for path in bound.bases.stood.iter().chain([&file.key]) {
+                bases.stand_at(path);
+            }
+            self.withdraw_kept_moves(tx, &original, &bases.stood)?;
             state::journal_clear(tx, &bound.path, &bound.item_id)?;
             state::bind(
                 tx,
@@ -1021,7 +1026,7 @@ impl Folder {
     fn place_copies(&self) -> Result<bool> {
         let mut placed = false;
         let copies = state::bound_to_copies(&*self.core.conn()?)?;
-        let withheld = self.refused_placements()?;
+        let withheld = self.withheld()?;
         for bound in copies {
             if bound.held.is_none() && self.copy_withdrawn(&bound)? {
                 self.hold_withdrawn_copy(
@@ -1030,8 +1035,8 @@ impl Folder {
                 )?;
                 continue;
             }
-            // folder-files/unproven-copy-placed: placed by `place_landed_copies` once it lands.
-            if bound.bases.placement_due
+            // folder-files/unproven-copy-placed: an unanswered create names its placement.
+            if !self.landed(&bound.item_id)?
                 || bound.held.is_some()
                 || !crate::store::item_held(&*self.core.conn()?, &bound.item_id)?
                 || self.placement(&bound.item_id)?.is_some()

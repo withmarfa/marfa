@@ -1,4 +1,4 @@
-//! A restore found after a file is bound to a conflicted copy: the original's kept placement writes, withdrawn before a pull places it.
+//! A restore found after a file is bound to a conflicted copy: the original's kept placement writes, withdrawn before a pull places it where the last names a path the copy's file stood at.
 
 use serde_json::json;
 
@@ -94,34 +94,44 @@ fn pulled() -> (tempfile::TempDir, Folder) {
     (dir, folder)
 }
 
-fn bind_as_copy(folder: &Folder, path: &str, original: &str) {
+/// Binds the file at `path` to a copy of `original` whose create is unanswered, having stood at `stood` since its base was proven.
+fn bind_as_copy(folder: &Folder, path: &str, original: &str, stood: &[&str]) {
     let conn = folder.core.conn().unwrap();
     let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
     bound.bases.copy_of = Some(original.into());
+    for path in stood {
+        bound.bases.stand_at(path);
+    }
     state::bind(&conn, &bound).unwrap();
 }
 
-/// This device's move of the original to `to`, kept blocked by a restore that lost it.
-fn kept_move(folder: &Folder, to: &str) {
-    folder
-        .core
-        .update_edge(
-            ORIGINAL_EDGE,
-            &EdgeEdit {
-                properties: json!({ "path": to }).as_object().unwrap().clone(),
-                base_version: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+/// This device's moves of the original to each of `to` in turn, kept blocked by a restore that lost them.
+fn kept_moves(folder: &Folder, to: &[&str]) {
+    for path in to {
+        folder
+            .core
+            .update_edge(
+                ORIGINAL_EDGE,
+                &EdgeEdit {
+                    properties: json!({ "path": path }).as_object().unwrap().clone(),
+                    base_version: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
     store::block_unanswered(&folder.core.conn().unwrap(), BlockedReason::ServerRestored).unwrap();
-    assert_eq!(kept(folder, ORIGINAL).len(), 1);
+    assert_eq!(kept(folder, ORIGINAL).len(), to.len());
+}
+
+fn kept_move(folder: &Folder, to: &str) {
+    kept_moves(folder, &[to]);
 }
 
 /// The person's file at `Mine.md` is bound to a copy of the original, whose own file is gone from the directory, and this device's lost move of the original to `Mine.md` is kept.
 fn copied_and_kept() -> (tempfile::TempDir, Folder) {
     let (dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ORIGINAL);
+    bind_as_copy(&folder, "Mine.md", ORIGINAL, &["Mine.md"]);
     state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
     std::fs::remove_file(dir.path().join("Lost.md")).unwrap();
     kept_move(&folder, "Mine.md");
@@ -156,24 +166,69 @@ fn a_planned_pull_withdraws_nothing() {
 }
 
 #[test]
-fn an_original_with_a_file_of_its_own_keeps_its_kept_moves() {
-    let (_dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ORIGINAL);
-    kept_move(&folder, "Moved.md");
-    let before = kept(&folder, ORIGINAL);
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), before);
-    // The witness: once its file is gone, the same pull withdraws them.
-    state::unbind(&folder.core.conn().unwrap(), "Moved.md").unwrap();
+fn a_kept_move_to_a_path_the_copys_file_never_stood_at_stays() {
+    for (stood, withdrawn) in [
+        (&["Mine.md"][..], false),
+        // The witness: a file that stood at the path the move names takes it back.
+        (&["Mine.md", "moved.md"][..], true),
+    ] {
+        let (_dir, folder) = pulled();
+        bind_as_copy(&folder, "Mine.md", ORIGINAL, stood);
+        state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
+        kept_move(&folder, "Moved.md");
+        let before = kept(&folder, ORIGINAL);
+        folder.pull().unwrap();
+        let after = kept(&folder, ORIGINAL);
+        assert_eq!(after.is_empty(), withdrawn, "{stood:?}");
+        if !withdrawn {
+            assert_eq!(after, before);
+        }
+    }
+}
+
+#[test]
+fn a_kept_move_to_the_copys_path_is_withdrawn_though_the_original_has_a_file_here() {
+    let (dir, folder) = pulled();
+    bind_as_copy(&folder, "Mine.md", ORIGINAL, &["Mine.md"]);
+    kept_move(&folder, "Mine.md");
+    assert!(
+        state::bound_at(&folder.core.conn().unwrap(), "Lost.md")
+            .unwrap()
+            .is_some()
+    );
     folder.pull().unwrap();
     assert_eq!(kept(&folder, ORIGINAL), Vec::<String>::new());
+    assert_eq!(
+        files(dir.path()),
+        [at("Lost.md", ORIGINAL), at("Mine.md", OTHER)]
+    );
+}
+
+#[test]
+fn every_kept_move_of_a_chain_ending_at_the_copys_path_is_withdrawn() {
+    for (chain, withdrawn) in [
+        (&["Mine.md", "Mine (old).md", "Renamed.md"][..], true),
+        // The witness: the same chain ending at another path stays whole.
+        (&["Mine.md", "Renamed.md", "Elsewhere.md"][..], false),
+    ] {
+        let (_dir, folder) = pulled();
+        bind_as_copy(&folder, "Mine.md", ORIGINAL, &["Renamed.md"]);
+        state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
+        kept_moves(&folder, chain);
+        folder.pull().unwrap();
+        assert_eq!(
+            kept(&folder, ORIGINAL).len(),
+            if withdrawn { 0 } else { chain.len() },
+            "{chain:?}"
+        );
+    }
 }
 
 #[test]
 fn an_original_the_person_deleted_beside_an_old_copy_stays_deleted() {
     let (dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ORIGINAL);
-    kept_move(&folder, "Moved.md");
+    bind_as_copy(&folder, "Mine.md", ORIGINAL, &["Mine.md"]);
+    kept_move(&folder, "Mine.md");
     let deleted = folder.core.delete_item(ORIGINAL).unwrap();
     state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
     std::fs::remove_file(dir.path().join("Lost.md")).unwrap();
@@ -187,6 +242,34 @@ fn an_original_the_person_deleted_beside_an_old_copy_stays_deleted() {
     assert_eq!(delete.kind, WriteKind::DeleteItem);
     assert_eq!(delete.verdict, None::<Verdict>);
     assert_eq!(files(dir.path()), [at("Mine.md", OTHER)]);
+}
+
+#[test]
+fn a_files_path_record_is_kept_once_per_path_and_cleared_on_proof() {
+    let mut bases = super::bases::Bases::fresh();
+    for path in [
+        "Mine.md",
+        "./mine.md",
+        "Cafe\u{301}.md",
+        "Caf\u{e9}.md",
+        "Mine.md/",
+    ] {
+        bases.stand_at(path);
+    }
+    assert_eq!(bases.stood, ["Mine.md", "Cafe\u{301}.md"]);
+    bases.add_sent(
+        super::bases::Generation::sent("copy-create", 0, Some(1), false),
+        None,
+    );
+    assert_eq!(bases.stood.len(), 2, "a send proves nothing until answered");
+    assert!(bases.answer("copy-create", 1, None, None));
+    assert!(bases.stood.is_empty());
+    bases.stand_at("Renamed.md");
+    bases.add_written(
+        super::bases::Generation::written(2, None, Some(2)),
+        Default::default(),
+    );
+    assert!(bases.stood.is_empty());
 }
 
 #[test]
@@ -269,7 +352,7 @@ fn edge_moves(folder: &Folder) -> Vec<(String, String)> {
 #[test]
 fn another_notes_unanswered_move_onto_an_ordinary_copys_path_takes_it() {
     let (dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ELSEWHERE);
+    bind_as_copy(&folder, "Mine.md", ELSEWHERE, &[]);
     moved_onto_mine(&folder);
     folder.pull().unwrap();
     assert_eq!(
@@ -295,7 +378,7 @@ fn another_notes_unanswered_move_onto_an_ordinary_copys_path_takes_it() {
 #[test]
 fn another_writers_move_onto_a_settled_copys_path_keeps_the_ordinary_order() {
     let (dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ELSEWHERE);
+    bind_as_copy(&folder, "Mine.md", ELSEWHERE, &[]);
     {
         let conn = folder.core.conn().unwrap();
         let mut moved =

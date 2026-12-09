@@ -647,3 +647,114 @@ describe("a person's file kept as a conflicted copy after a put-back", () => {
     TIMEOUT,
   );
 });
+
+describe("a put-back that places another note at the person's path", () => {
+  it(
+    "keeps the person's file at its path and writes the note the put-back places there beside it when the person swapped two notes' names",
+    async () => {
+      const label = "folder-swapped-names";
+      const w = await world(label);
+      const { a, folder, ids } = await folderWith(w, label, {
+        "Lost.md": "before the backup",
+        "Other.md": "the other note",
+      });
+      const [lost, other] = [ids["Lost.md"]!, ids["Other.md"]!];
+      const image = await w.original.image();
+      renameSync(join(a.dir, "Other.md"), join(a.dir, "Gone.md"));
+      value(await a.push());
+      renameSync(join(a.dir, "Lost.md"), join(a.dir, "Other.md"));
+      const path = join(a.dir, "Other.md");
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace(
+          "before the backup",
+          "after the backup",
+        ),
+      );
+      for (let pass = 0; pass < 2; pass += 1) value(await a.push());
+      expect(await placedAt(w, lost, folder)).toEqual(["Other.md"]);
+      await putBack(w, a, image);
+      // The witness: the point put back places the other note at the person's path.
+      expect(await placedAt(w, other, folder)).toEqual(["Other.md"]);
+      for (let pass = 0; pass < 3; pass += 1) value(await a.push());
+      const files = filesOf(a.dir);
+      const copy = files["Other.md"]?.id;
+      expect(copy, "the file at the person's path").not.toBe(other);
+      expect(files, "the files in the directory").toEqual({
+        "Other.md": { id: copy, mine: true },
+        "Gone.md": { id: other, mine: false },
+        "Lost.md": { id: lost, mine: false },
+      });
+      expect(await placedAt(w, copy!, folder), "the copy's placements").toEqual(
+        ["Other.md"],
+      );
+      expect(
+        await placedAt(w, other, folder),
+        "the other note's placements",
+      ).toEqual(["Other (2).md"]);
+      expect(
+        await placedAt(w, lost, folder),
+        "the original's placements",
+      ).toEqual(["Lost.md"]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a placement delete a put-back keeps", () => {
+  it(
+    "asks no placement for a file whose placement delete a restore kept, and places it once the delete is withdrawn",
+    async () => {
+      const label = "folder-kept-delete";
+      const w = await world(label);
+      const { a, folder, ids } = await folderWith(w, label, {
+        "Note.md": "before the backup",
+      });
+      const id = ids["Note.md"]!;
+      const image = await w.original.image();
+      renameSync(join(a.dir, "Note.md"), join(a.dir, "Moved.md"));
+      value(await a.push());
+      expect(await placedAt(w, id, folder)).toEqual(["Moved.md"]);
+      const trashed = await w.client().deleteItem(id);
+      expect(trashed.ok, JSON.stringify(trashed.error)).toBe(true);
+      for (let pass = 0; pass < 2; pass += 1) value(await a.push());
+      expect(existsSync(join(a.dir, "Moved.md"))).toBe(false);
+      await putBack(w, a, image);
+      const kept = value(await a.device().queue()).filter(
+        (row) =>
+          row.kind === "delete_edge" &&
+          row.verdict === "blocked" &&
+          row.reason === "server_restored",
+      );
+      // The witness: the device keeps its own delete of the placement the point put back holds.
+      expect(kept, "the kept delete of the placement").toHaveLength(1);
+      expect(await placedAt(w, id, folder)).toEqual(["Note.md"]);
+      const creates = () =>
+        w.writes.filter(
+          (write) =>
+            write.line === "POST /edges" &&
+            write.body.from_id === id &&
+            write.body.edge_type === "in-folder",
+        ).length;
+      const before = creates();
+      for (let pass = 0; pass < 5; pass += 1) value(await a.push());
+      expect(
+        creates() - before,
+        "a placement asked for while its delete is kept",
+      ).toBe(0);
+      expect(
+        value(await a.device().queue()).filter(
+          (row) => row.id === kept[0]!.id && row.verdict === "blocked",
+        ),
+        "the kept delete",
+      ).toHaveLength(1);
+      value(await a.device().withdraw(kept[0]!.id));
+      for (let pass = 0; pass < 2; pass += 1) value(await a.push());
+      expect(creates() - before, "creates once the delete is withdrawn").toBe(
+        0,
+      );
+      expect(await placedAt(w, id, folder)).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+});

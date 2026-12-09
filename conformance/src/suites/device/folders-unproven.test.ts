@@ -698,20 +698,24 @@ async function restoreHoldCopy(
   waits: Waits,
   {
     restoredAt,
-    third = false,
+    third,
+    movingThird = false,
+    quietMoves = false,
     refusing,
-    stopping = false,
     crashing = false,
+    renamedBeforePull,
   }: {
     restoredAt: string;
-    third?: boolean;
-    stopping?: boolean;
+    /** The person renames the file here after hydration finds the put-back and before the next pass. */
+    renamedBeforePull?: string;
+    /** Where the point put back places a third note. */
+    third?: string;
+    /** Another writer moves the third note to the file's path after the device judged the file. */
+    movingThird?: boolean;
+    /** The stream does not carry the moves the copy's create makes, and the answer names them unless this is `"unnamed"`. */
+    quietMoves?: boolean | "unnamed";
     crashing?: boolean;
-    refusing?:
-      | "the move of its placement"
-      | "every change to its placement"
-      | "the copy's create"
-      | "its first move, then sees another Mac's move";
+    refusing?: "the copy's create";
   },
 ): Promise<{
   copy: string;
@@ -724,42 +728,6 @@ async function restoreHoldCopy(
   const tagging = waits === "a tag add from outside the file";
   const own = waits === "the file's own edit";
   const edges = new EdgeDoor();
-  const theCopy = (id: string) => id !== ID && id !== THIRD;
-  if (
-    refusing === "the move of its placement" ||
-    refusing === "every change to its placement"
-  ) {
-    edges.placing = (edge) => {
-      const held = edges.edges.get(edge.id);
-      return theCopy(edge.from_id) &&
-        held !== undefined &&
-        (refusing === "every change to its placement" ||
-          held.properties?.path !== edge.properties?.path)
-        ? refusal(403, "forbidden", "The fixture refuses the move")
-        : undefined;
-    };
-  }
-  if (refusing === "its first move, then sees another Mac's move") {
-    let tries = 0;
-    edges.placing = (edge) => {
-      const held = edges.edges.get(edge.id);
-      if (
-        !theCopy(edge.from_id) ||
-        held === undefined ||
-        held.properties?.path === edge.properties?.path
-      ) {
-        return undefined;
-      }
-      tries += 1;
-      if (tries === 1) {
-        return refusal(503, "unavailable", "The fixture's edges are down");
-      }
-      if (tries > 2) return undefined;
-      // Another Mac's move lands just before this one is sent again.
-      edges.relocate(edge.from_id, held.to_id, "Elsewhere (2).md");
-      return answers.edgeVersionConflict(wireEdge(edges.edges.get(edge.id)!));
-    };
-  }
   let copying = refusing !== "the copy's create";
   harness = await folderHarness(label, {
     items: {
@@ -780,6 +748,9 @@ async function restoreHoldCopy(
     door: (door) => door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
     creating: (answer, request) => {
       const sent = JSON.parse(request.body) as Record<string, unknown>;
+      if (movingThird && sent.conflicted_copy_of !== undefined) {
+        edges.relocate(THIRD, String(placed!.to_id), "Note.md");
+      }
       if (copying || sent.conflicted_copy_of === undefined) return answer;
       // The door writes the copy before this answer replaces its own, so the copy is taken back out.
       rows.delete(String(sent.id));
@@ -810,14 +781,14 @@ async function restoreHoldCopy(
   );
   // The point put back holds the original's placement as it was then.
   placed!.properties = { ...placed!.properties, path: restoredAt };
-  if (third) {
+  if (third !== undefined) {
     // Made before the original's placement, so it ranks ahead of the copy's.
     const thirdPlaced = {
       id: "01a00000-0000-7000-8000-0000000c0e03",
       from_id: THIRD,
       to_id: placed!.to_id,
       edge_type: "in-folder",
-      properties: { path: "Note.md" },
+      properties: { path: third },
       version: 1,
       created_at: "2026-09-01T00:00:00.000Z",
     };
@@ -846,15 +817,23 @@ async function restoreHoldCopy(
     "kept",
   );
   expect((await harness.folder.hydrate()).ok).toBe(true);
-  const pulled = await harness.folder.pull();
-  expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+  if (renamedBeforePull === undefined) {
+    const pulled = await harness.folder.pull();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+  } else {
+    renameSync(
+      join(harness.dir, "Note.md"),
+      join(harness.dir, renamedBeforePull),
+    );
+  }
   down = false;
   const h = harness;
-  if (stopping || crashing) {
-    // The pass stops after the copy lands and before it moves the copy's placement, or ends after the copy is bound and before its create is sent.
-    const cut = await withFault(
-      stopping ? "copy-placement-move-fails" : "crash-after-copy-bound=Note.md",
-      () => h.folder.push(),
+  edges.quietMoves = quietMoves !== false;
+  edges.answersDisplaced = quietMoves !== "unnamed";
+  if (crashing) {
+    // The pass ends after the copy is bound and before its create is sent.
+    const cut = await withFault("crash-after-copy-bound=Note.md", () =>
+      h.folder.push(),
     ).catch((error: unknown) => error);
     expect(
       cut instanceof Error || !(cut as { ok: boolean }).ok,
@@ -900,12 +879,6 @@ const RESTORE_ROWS = RESTORE_KINDS.flatMap(([kind, version]) =>
   WAITS.map((waits) => [kind, waits, version] as const),
 );
 
-const REFUSED_ROWS = RESTORE_KINDS.flatMap(([kind, version]) =>
-  (["the move of its placement", "every change to its placement"] as const).map(
-    (refused) => [kind, refused, version] as const,
-  ),
-);
-
 function rowLabel(name: string, version: number, waits: Waits): string {
   return `${name}-${version}-${waits === "nothing" ? "none" : waits === "the file's own edit" ? "own" : "tag"}`;
 }
@@ -949,37 +922,6 @@ describe("a conflicted copy a restore hold keeps", () => {
   );
 
   it.each(RESTORE_ROWS)(
-    "keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after the copy lands and before it moves the copy's placement",
-    async (_kind, waits, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        rowLabel("unproven-copy-stopped", restoredVersion, waits),
-        restoredVersion,
-        waits,
-        { restoredAt: "Elsewhere.md", stopping: true },
-      );
-      expect(onDisk[copy], "where the person's file is").toBe("Note.md");
-      expect(read(h, "Note.md")).toContain(
-        waits === "the file's own edit" ? "mine\n" : "three\n",
-      );
-      expect(existsSync(join(h.dir, "Elsewhere (2).md"))).toBe(false);
-      expect(onDisk[ID], "where the original is written").toBe("Elsewhere.md");
-      expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
-      expect(standing(ID), "the original's placements").toEqual([
-        "Elsewhere.md",
-      ]);
-      expect(
-        h.server.requests
-          .filter(
-            (request) =>
-              request.method === "PATCH" && request.body.includes('"path":'),
-          )
-          .map((request) => JSON.parse(request.body).properties.path),
-        "the moves of a placement the device sent",
-      ).toEqual(["Note.md"]);
-    },
-  );
-
-  it.each(RESTORE_ROWS)(
     "keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path while %s waits, and the device ends after binding the copy and before sending it",
     async (_kind, waits, restoredVersion) => {
       const { copy, onDisk, standing, h } = await restoreHoldCopy(
@@ -1006,33 +948,7 @@ describe("a conflicted copy a restore hold keeps", () => {
           )
           .map((request) => JSON.parse(request.body).properties.path),
         "the moves of a placement the device sent",
-      ).toEqual(["Note.md"]);
-    },
-  );
-
-  it.each(REFUSED_ROWS)(
-    "keeps the person's file at its path when the server is put back %s with the original placed at another path and refuses %s",
-    async (_kind, refused, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        `unproven-copy-refused-${restoredVersion}-${refused === "every change to its placement" ? "all" : "move"}`,
-        restoredVersion,
-        "nothing",
-        { restoredAt: "Elsewhere.md", refusing: refused },
-      );
-      const moves = h.server.requests.filter(
-        (request) =>
-          request.method === "PATCH" && request.body.includes('"path":'),
-      );
-      // The witness: the device asked once to move the copy's placement to the file's path.
-      expect(
-        moves.map((request) => JSON.parse(request.body).properties.path),
-      ).toEqual(["Note.md"]);
-      expect(onDisk[copy], "where the person's file is").toBe("Note.md");
-      expect(read(h, "Note.md")).toContain("three\n");
-      expect(standing(copy), "the copy's placements").toEqual(["Elsewhere.md"]);
-      expect(standing(ID), "the original's placements").toEqual([
-        "Elsewhere.md",
-      ]);
+      ).toEqual([]);
     },
   );
 
@@ -1090,44 +1006,92 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_KINDS)(
-    "keeps the person's file at its path and asks nothing more when the server is put back %s with the original placed at another path, the server is unavailable for the copy's first move, and another Mac moves the copy's placement before the move is sent again",
-    async (_kind, restoredVersion) => {
+  it.each([
+    ["the put-back places a third note at the file's path", false],
+    [
+      "the stream brings the third note's move only after the copy's answer",
+      true,
+    ],
+  ] as const)(
+    "keeps the person's file at its path and writes the note the put-back places there beside it when %s",
+    async (_case, quiet) => {
+      if (quiet) {
+        // The witness: an answer that names no moved placement leaves the device to number the copy for the third note's stale placement.
+        const unnamed = await restoreHoldCopy(
+          "unproven-copy-third-unnamed",
+          2,
+          "nothing",
+          {
+            restoredAt: "Elsewhere.md",
+            third: "Note.md",
+            quietMoves: "unnamed",
+          },
+        );
+        expect(unnamed.onDisk[unnamed.copy]).not.toBe("Note.md");
+      }
       const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        rowLabel("unproven-copy-move-down", restoredVersion, "nothing"),
-        restoredVersion,
+        `unproven-copy-third-${quiet ? "quiet" : "streamed"}`,
+        2,
         "nothing",
-        {
-          restoredAt: "Elsewhere.md",
-          refusing: "its first move, then sees another Mac's move",
-        },
+        { restoredAt: "Elsewhere.md", third: "Note.md", quietMoves: quiet },
       );
-      const moves = () =>
-        h.server.requests
-          .filter(
-            (request) =>
-              request.method === "PATCH" && request.body.includes('"path":'),
-          )
-          .map((request) => JSON.parse(request.body).properties.path);
-      // The witness: the device sent its move again once the server was back.
-      expect(moves()).toEqual(["Note.md", "Note.md"]);
       expect(onDisk[copy], "where the person's file is").toBe("Note.md");
       expect(read(h, "Note.md")).toContain("three\n");
-      expect(existsSync(join(h.dir, "Elsewhere (2).md"))).toBe(false);
-      expect(standing(copy), "the copy's placements").toEqual([
-        "Elsewhere (2).md",
+      expect(onDisk[THIRD], "where the third note is written").toBe(
+        "Note (2).md",
+      );
+      expect(onDisk[ID], "where the original is written").toBe("Elsewhere.md");
+      expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
+      expect(standing(THIRD), "the third note's placements").toEqual([
+        "Note (2).md",
       ]);
-      expect(standing(ID), "the original's placements").toEqual([
-        "Elsewhere.md",
-      ]);
-      for (let pass = 0; pass < 2; pass += 1) {
-        expect((await h.folder.push()).ok).toBe(true);
-      }
-      expect(moves(), "moves sent after the refusal").toEqual([
-        "Note.md",
-        "Note.md",
-      ]);
-      expect(read(h, "Note.md")).toContain(`marfa_id: ${copy}\n`);
+      expect(
+        h.server.requests.filter(
+          (request) =>
+            request.method === "PATCH" && request.body.includes('"path":'),
+        ),
+        "a move of a placement the device sent",
+      ).toEqual([]);
+    },
+  );
+
+  it("writes the copy and the person's file beside a note moved to the file's path after the device judged it", async () => {
+    const { copy, onDisk, standing, h } = await restoreHoldCopy(
+      "unproven-copy-live-claim",
+      2,
+      "nothing",
+      { restoredAt: "Elsewhere.md", third: "Third.md", movingThird: true },
+    );
+    expect(onDisk[THIRD], "where the note moved there is written").toBe(
+      "Note.md",
+    );
+    expect(onDisk[copy], "where the person's file is").toBe("Note (2).md");
+    expect(read(h, "Note (2).md")).toContain("three\n");
+    expect(standing(copy), "the copy's placements").toEqual(["Note (2).md"]);
+    expect(standing(THIRD), "the third note's placements").toEqual(["Note.md"]);
+  });
+
+  it.each(RESTORE_KINDS)(
+    "holds a file renamed after a put-back is found and before the pull, and places its copy at the new path, when the server is put back %s",
+    async (_kind, restoredVersion) => {
+      const { copy, onDisk, standing, h } = await restoreHoldCopy(
+        rowLabel("unproven-rename-held", restoredVersion, "nothing"),
+        restoredVersion,
+        "nothing",
+        { restoredAt: "Note.md", renamedBeforePull: "Other.md" },
+      );
+      expect(
+        h.server.requests.filter(
+          (request) =>
+            request.method === "PATCH" && request.body.includes("Other.md"),
+        ),
+        "a move of the original's placement to the new path",
+      ).toEqual([]);
+      expect(onDisk[copy], "where the person's file is").toBe("Other.md");
+      expect(read(h, "Other.md")).toContain("three\n");
+      expect(onDisk[ID], "where the original is written").toBe("Note.md");
+      expect(standing(copy), "the copy's placements").toEqual(["Other.md"]);
+      expect(standing(ID), "the original's placements").toEqual(["Note.md"]);
     },
   );
 

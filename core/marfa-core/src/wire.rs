@@ -223,6 +223,9 @@ pub struct WireWriteAnswer {
     pub conflict_resolution: Option<WireConflictResolution>,
     #[serde(default)]
     pub acknowledged: bool,
+    /// `versions/copy-asked-placement-answered`.
+    #[serde(default)]
+    pub displaced: Vec<WireEdge>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -2156,6 +2156,14 @@ When a device keeps content as a conflicted copy, a device MUST ask the server f
 
 **Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`, `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`.
 
+### `device/conflicted-copy-displaced`
+
+When the server answers a request for a conflicted copy with `displaced`, a device MUST take each edge it names in the step that takes the copy.
+
+**Reason:** the server moves a placement the request listed in the write that makes the copy (`versions/copy-asked-placement-displaced`), and its event may reach the device after the answer. A pull between the two would find the copy beside a placement the server has moved, and write the copy's file beside it.
+
+**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and writes the note the put-back places there beside it when %s`.
+
 ### `device/conflicted-copy-refused`
 
 If the server refuses a request `device/conflicted-copy-door` sends, other than for a reason a later send can clear, then a device MUST keep the content it would have copied as a blocked write.

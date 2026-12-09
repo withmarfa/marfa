@@ -130,6 +130,13 @@ pub(crate) fn as_copy(
     store::set_unsent_payload(tx, &queued.id, &Value::Object(body).to_string())
 }
 
+/// Names where the server places a conflicted copy a queued create asks for: `versions/copy-asked-placement`.
+pub(crate) fn place_copy(tx: &Connection, queued: &QueuedWrite, placement: Value) -> Result<()> {
+    let mut body: Value = serde_json::from_str(&store::payload_of(tx, &queued.id)?)?;
+    body["placement"] = placement;
+    store::set_unsent_payload(tx, &queued.id, &body.to_string())
+}
+
 pub(crate) fn queue_create(
     tx: &Connection,
     catalog: &marfa_rules::catalog::Catalog,

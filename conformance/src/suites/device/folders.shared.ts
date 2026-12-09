@@ -185,13 +185,27 @@ export function scriptFolderWrites(
   scriptWrites(harness.server, {
     create: [
       (request) => {
-        const asked = JSON.parse(request.body) as DoorCreate;
+        const asked = JSON.parse(request.body) as DoorCreate & {
+          placement?: AskedPlacement;
+        };
         const { answer } = door.create(asked);
         const sent = options.creating?.(answer, request) ?? answer;
+        const at =
+          asked.conflicted_copy_of !== undefined &&
+          asked.placement !== undefined &&
+          sent.kind === "json" &&
+          sent.status === 201
+            ? edges.makeRoom(asked.placement)
+            : undefined;
         edges.logItem("item.created", sent);
         return asked.conflicted_copy_of === undefined
           ? sent
-          : edges.copyEdges(asked.conflicted_copy_of, sent);
+          : edges.copyEdges(
+              asked.conflicted_copy_of,
+              sent,
+              asked.placement,
+              at,
+            );
       },
     ],
     update: [
@@ -293,6 +307,40 @@ function pageOf(answered: Answer[]): Answer {
   return { kind: "json", status: 200, body: { counts, results } };
 }
 
+/** A conflicted copy's place in a folder, as a request names it: `versions/copy-asked-placement`. */
+export interface AskedPlacement {
+  folder: string;
+  path: string;
+  displacing?: { edge_id: string; version: number }[];
+}
+
+const folded = (path: string) =>
+  path
+    .split("/")
+    .filter((name) => name !== "" && name !== ".")
+    .join("/")
+    .normalize("NFC")
+    .toLowerCase();
+
+const samePath = (one: string, other: string) => folded(one) === folded(other);
+
+/** The first numbered name beside `path` no path in `taken` names, as `folder-files/placement-collision-number` gives. */
+export function besidePath(path: string, taken: string[]): string {
+  const at = path.lastIndexOf("/");
+  const dir = at === -1 ? "" : path.slice(0, at + 1);
+  const name = path.slice(at + 1);
+  const dot = name.lastIndexOf(".");
+  const [stem, extension] =
+    dot > 0 && name.length - dot <= 32
+      ? [name.slice(0, dot), name.slice(dot)]
+      : [name, ""];
+  const bare = stem.replace(/ \(\d+\)$/, "");
+  for (let n = 2; ; n += 1) {
+    const candidate = `${dir}${bare} (${n})${extension}`;
+    if (!taken.some((held) => samePath(held, candidate))) return candidate;
+  }
+}
+
 export class EdgeDoor {
   readonly edges = new Map<string, WireEdgeOptions & { version: number }>();
   /** Every change as its event, ids counting on from the head read's `1`. */
@@ -306,6 +354,10 @@ export class EdgeDoor {
   /** Edges an item's listing serves as they were, once each: a read answered before a change the copy has since taken. */
   readonly behind = new Map<string, WireEdgeOptions & { version: number }>();
   holds: (id: string) => boolean = () => true;
+  /** The stream leaves out the moves a copy's create makes, as one that reaches the device after the answer does. */
+  quietMoves = false;
+  /** The answer to a copy's create names the placements it moved (`versions/copy-asked-placement-answered`). */
+  answersDisplaced = true;
   private minted = 0;
 
   hold(edge: WireEdgeOptions): this {
@@ -515,16 +567,77 @@ export class EdgeDoor {
     };
   }
 
-  /** Gives a copy the create answered each outbound edge of its original, in the answer and as events, as `versions/copy-edges-own` does for the edge types the fixtures use. */
-  copyEdges(original: string, answer: Answer): Answer {
-    if (answer.kind !== "json" || answer.status !== 201) return answer;
+  /** Moves the placements a copy's request lists at its path and answers the path the copy takes, as `versions/copy-asked-placement-displaced` and `-live-kept` do. */
+  makeRoom(asked: AskedPlacement): string {
+    const placed = [...this.edges.values()].filter(
+      (edge) => edge.edge_type === "in-folder" && edge.to_id === asked.folder,
+    );
+    const taken = placed.map((edge) => String(edge.properties?.path ?? ""));
+    const there = placed.filter((edge) =>
+      samePath(String(edge.properties?.path ?? ""), asked.path),
+    );
+    const listed = (edge: { id: string; version: number }) =>
+      (asked.displacing ?? []).some(
+        (entry) => entry.edge_id === edge.id && entry.version === edge.version,
+      );
+    if (!there.every(listed)) return besidePath(asked.path, taken);
+    for (const edge of there) {
+      const to = besidePath(String(edge.properties?.path), taken);
+      taken.push(to);
+      const moved = {
+        ...edge,
+        properties: { ...edge.properties, path: to },
+        version: edge.version + 1,
+        updated_at: this.stamp(),
+      };
+      this.edges.set(moved.id, moved);
+      if (!this.quietMoves) this.log("edge.updated", moved);
+    }
+    return asked.path;
+  }
+
+  /** Gives a copy the create answered each outbound edge of its original, in the answer and as events, as `versions/copy-edges-own` does for the edge types the fixtures use, and the placement its request names (`versions/copy-asked-placement`). */
+  copyEdges(
+    original: string,
+    answer: Answer,
+    asked?: AskedPlacement,
+    at?: string,
+  ): Answer {
+    if (answer.kind !== "json" || answer.status >= 300) return answer;
+    const displaced =
+      asked === undefined || !this.answersDisplaced
+        ? {}
+        : {
+            displaced: (asked.displacing ?? []).flatMap((entry) => {
+              const edge = this.edges.get(entry.edge_id);
+              return edge === undefined ? [] : [wireEdge(edge)];
+            }),
+          };
+    if (answer.status !== 201) {
+      return { ...answer, body: { ...(answer.body as object), ...displaced } };
+    }
     const body = answer.body as { item?: Record<string, unknown> };
     const copy = String(body.item?.id);
+    const placing =
+      asked === undefined || at === undefined
+        ? []
+        : [
+            {
+              id: randomUUID(),
+              from_id: original,
+              to_id: asked.folder,
+              edge_type: "in-folder",
+              properties: { path: at },
+            },
+          ];
     const given = [...this.edges.values()]
       .filter(
         (edge) =>
-          edge.from_id === original && edge.edge_type !== "derived-from",
+          edge.from_id === original &&
+          edge.edge_type !== "derived-from" &&
+          !(edge.edge_type === "in-folder" && edge.to_id === asked?.folder),
       )
+      .concat(placing as never[])
       .map((edge) => {
         const made = {
           ...edge,
@@ -537,7 +650,9 @@ export class EdgeDoor {
         this.log("edge.created", made);
         return made;
       });
-    if (given.length === 0) return answer;
+    if (given.length === 0) {
+      return { ...answer, body: { ...body, ...displaced } };
+    }
     const held = (body.item?.edges ?? {}) as Record<
       string,
       { data: unknown[]; next_cursor: null }
@@ -550,7 +665,10 @@ export class EdgeDoor {
         next_cursor: null,
       };
     }
-    return { ...answer, body: { ...body, item: { ...body.item, edges } } };
+    return {
+      ...answer,
+      body: { ...body, ...displaced, item: { ...body.item, edges } },
+    };
   }
 
   logItem(kind: string, answer: Answer): void {

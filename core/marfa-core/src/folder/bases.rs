@@ -31,9 +31,9 @@ pub struct Bases {
     /// folder-files/unproven-copy-edges: the file's edge lines wait to be added to its copy once it lands.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub edges_due: bool,
-    /// folder-files/unproven-copy-placed-held: the copy's placement is not yet shown to name the file's path.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub placement_due: bool,
+    /// folder-files/unproven-copy-kept-move: the paths the file has stood at since its base was last proven.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stood: Vec<String>,
     /// folder-files/unproven-executable-baseline: the permission a file had on disk when it was bound with no record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<bool>,
@@ -351,8 +351,20 @@ impl Bases {
         self.next
     }
 
+    /// folder-files/unproven-copy-kept-move: notes a path the file stands at while its base is unproven.
+    pub fn stand_at(&mut self, path: &str) {
+        if !self
+            .stood
+            .iter()
+            .any(|held| marfa_rules::names::same_path(held, path))
+        {
+            self.stood.push(path.to_string());
+        }
+    }
+
     /// Records a version the file was found or written as, with what that write changed in the file.
     pub fn add_written(&mut self, generation: Generation, since: Since) {
+        self.stood.clear();
         for earlier in &mut self.held {
             earlier.since = earlier.since.max(since);
             if since == Since::Content
@@ -450,6 +462,7 @@ impl Bases {
         generation.on = None;
         self.stamp(generation);
         self.bound();
+        self.stood.clear();
         true
     }
 

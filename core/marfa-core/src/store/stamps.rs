@@ -200,6 +200,26 @@ pub fn beneath_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreErr
     }
 }
 
+/// The server's edges to `to_id` as the copy last took them: an edge's row beneath its waiting writes, or the row it holds where none waits.
+pub fn server_edges_to(conn: &Connection, to_id: &str) -> Result<Vec<Edge>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT row FROM beneath WHERE subject = 'edge' AND json_extract(row, '$.to_id') = ?1",
+    )?;
+    let rows: Vec<String> = statement
+        .query_map([to_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut edges = Vec::with_capacity(rows.len());
+    for row in rows {
+        edges.push(serde_json::from_str::<Edge>(&row)?);
+    }
+    for edge in super::reads::edges_to(conn, to_id)? {
+        if edge.version > 0 && !edges.iter().any(|held| held.id == edge.id) {
+            edges.push(edge);
+        }
+    }
+    Ok(edges)
+}
+
 /// Keeps the row the copy holds as the one beneath its waiting writes, with `tags` where the copy's own may carry a waiting tag write, or lets it go where none waits. Call only while the copy holds the server's row as
 /// written, before anything is laid over it.
 pub(super) fn keep_beneath_item(

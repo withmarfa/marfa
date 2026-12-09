@@ -2,29 +2,7 @@ use std::collections::HashMap;
 
 use marfa_rules::names::folded;
 
-/// The longest name, in bytes of UTF-8, that APFS and ext4 take.
-const NAME_LIMIT: usize = 255;
-
-const EXTENSION_LIMIT: usize = 32;
-
-pub(crate) fn split_extension(name: &str) -> (&str, &str) {
-    match name.rfind('.') {
-        Some(at) if at > 0 && name.len() - at <= EXTENSION_LIMIT => name.split_at(at),
-        _ => (name, ""),
-    }
-}
-
-pub(crate) fn fitted(stem: &str, tail: &str) -> String {
-    let room = NAME_LIMIT.saturating_sub(tail.len());
-    if stem.len() <= room {
-        return format!("{stem}{tail}");
-    }
-    let mut end = room;
-    while !stem.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{tail}", stem[..end].trim_end())
-}
+pub(crate) use marfa_rules::names::{fitted, split_extension, unnumbered};
 
 pub(crate) fn title_stem(title: &str) -> String {
     let cleaned: String = title
@@ -41,17 +19,6 @@ pub(crate) fn title_stem(title: &str) -> String {
     } else {
         trimmed.into()
     }
-}
-
-pub(crate) fn unnumbered(stem: &str) -> (&str, Option<&str>) {
-    if let Some(open) = stem.rfind(" (")
-        && let Some(digits) = stem[open + 2..].strip_suffix(')')
-        && !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return (&stem[..open], Some(digits));
-    }
-    (stem, None)
 }
 
 pub(crate) fn in_step(name: &str, title: &str) -> bool {
@@ -108,7 +75,7 @@ mod tests {
         assert!(!in_step("untitled.md", "  "));
         let long = "\u{e9}".repeat(200);
         let made = renamed_for("x.md", &long);
-        assert!(made.len() <= NAME_LIMIT && made.ends_with(".md"));
+        assert!(made.len() <= marfa_rules::names::NAME_LIMIT && made.ends_with(".md"));
         assert!(in_step(&made, &long));
         let numbered = fitted(&title_stem(&long), " (2).md");
         assert!(in_step(&numbered, &long));

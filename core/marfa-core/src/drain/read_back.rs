@@ -417,6 +417,7 @@ pub(crate) fn withdraw_read_backs(
         item: item.clone(),
         conflict_resolution: None,
         acknowledged: false,
+        displaced: Vec::new(),
     };
     land_item_answer(conn, row, Verdict::Accepted, &answer, Some(1), &reads[0])?;
     store::withdraw_landed(conn, row)

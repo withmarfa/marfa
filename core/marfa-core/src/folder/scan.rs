@@ -1563,7 +1563,18 @@ impl Folder {
                     item_id,
                     bound: Some(bound),
                 }) => {
+                    // folder-files/unproven-rename-held: the pull that would hold it has not run yet.
+                    if let Some(item) = self.core.get(&item_id)?
+                        && self.disproven(&bound, &item)?
+                    {
+                        let mut held = bound;
+                        held.held = Some(super::judge::unproven_hold());
+                        self.follow_unproven(&held, file)?;
+                        report.renamed += 1;
+                        continue;
+                    }
                     let before = bound.clone();
+                    let copy_waits = self.unlanded_copy(&item_id)?;
                     if let Err(error) = self.core.refuse_removing(&item_id) {
                         self.keep_renamed_while_held(&before, file)?;
                         removal_waits.wait(&file.key, error.to_string(), report);
@@ -1655,6 +1666,7 @@ impl Folder {
                         self.keep_renamed_while_held(&before, file)?;
                         continue;
                     }
+                    self.note_renamed(&before, &file.key, copy_waits)?;
                     report.renamed += 1;
                 }
             }
@@ -3068,6 +3080,9 @@ impl Folder {
     /// Binds the file at its new path and keeps the path it left, sending nothing until the hold ends.
     /// folder-files/unproven-held: a held file's move is followed, and its title and place are not sent.
     fn follow_unproven(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+        let mut bases = bound.bases.clone();
+        bases.stand_at(&bound.path);
+        bases.stand_at(&file.key);
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
@@ -3076,11 +3091,36 @@ impl Folder {
             &state::Bound {
                 path: file.key.clone(),
                 identity: file.recorded_mark(),
+                bases,
                 ..bound.clone()
             },
         )?;
         state::journal_clear(&tx, &file.key, &bound.item_id)?;
         tx.commit()?;
+        Ok(())
+    }
+
+    // folder-files/unproven-copy-kept-move; with `copy_waits`, folder-files/unproven-copy-placed-moved, sent by `move_landed_copies` once the copy lands.
+    fn note_renamed(&self, before: &state::Bound, path: &str, copy_waits: bool) -> Result<()> {
+        let conn = self.core.conn()?;
+        if let Some(mut now) = state::bound_at(&conn, path)?
+            && now.item_id == before.item_id
+        {
+            for stood in before.bases.stood.iter().chain([&before.path]) {
+                now.bases.stand_at(stood);
+            }
+            now.bases.stand_at(path);
+            if copy_waits {
+                now.writes.renamed_from.get_or_insert_with(|| {
+                    before
+                        .writes
+                        .renamed_from
+                        .clone()
+                        .unwrap_or_else(|| before.path.clone())
+                });
+            }
+            state::bind(&conn, &now)?;
+        }
         Ok(())
     }
 
@@ -3120,6 +3160,7 @@ impl Folder {
         };
         if let Some(from) = bound.writes.renamed_from.clone()
             && !bound.unproven()
+            && !self.unlanded_copy(&item_id)?
         {
             if let Err(error) = self.core.refuse_removing(&item_id) {
                 return Ok(Err(error.to_string()));
