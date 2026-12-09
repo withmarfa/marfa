@@ -1,5 +1,3 @@
-//! Workbooks made for the tests, from cells.
-
 use std::io::{Cursor, Write};
 
 use zip::write::SimpleFileOptions;
@@ -10,15 +8,11 @@ pub enum X {
     Blank,
     T(&'static str),
     N(f64),
-    /// A number the sheet's date style shows as a date.
     D(f64),
     B(bool),
     E(&'static str),
-    /// A formula and the result the file saved, if any.
     F(&'static str, Option<f64>),
-    /// A cell that names a shared string by its place in the list.
     S(usize),
-    /// Text in a cell that gives no address, so its place follows the cell before it.
     Unaddressed(&'static str),
 }
 
@@ -64,7 +58,6 @@ pub fn workbook(sheets: &[(&str, Vec<Vec<X>>)], date1904: bool) -> Vec<u8> {
     workbook_sharing(sheets, date1904, &[])
 }
 
-/// A workbook whose cells may name strings held once in the shared list.
 pub fn workbook_sharing(
     sheets: &[(&str, Vec<Vec<X>>)],
     date1904: bool,
@@ -139,7 +132,7 @@ pub fn workbook_sharing(
     zip.finish().expect("the zip finishes").into_inner()
 }
 
-/// A zip of one part of zeros, which is small to store and large to open.
+// A zip of one part of zeros, which is small to store and large to open.
 pub fn zeros(inflated: usize, parts: usize) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

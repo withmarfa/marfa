@@ -1,6 +1,5 @@
-//! The import as steps: it says what to send and takes what came back, and does no I/O of its own.
-
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use marfa_rules::number;
 use marfa_rules::rows::MAX_OPERATIONS;
@@ -16,15 +15,13 @@ use crate::link::{
 use crate::sheet::Position;
 use crate::target::Target;
 
-/// The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
-pub const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
-/// The most entries and bytes an item page is sent in.
-pub const MAX_ITEM_PAGE: usize = 5000;
-pub const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
+// The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
+pub(crate) const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
+pub(crate) const MAX_ITEM_PAGE: usize = 5000;
+pub(crate) const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_EDGE_PAGE: usize = 5000;
 const MAX_EDGE_PAGE_BYTES: usize = MAX_ROW_BATCH_BYTES;
 const MAX_TRIES: u8 = 4;
-/// The longest the import waits because Marfa asked it to, in seconds.
 const MAX_WAIT_SECS: u64 = 300;
 const MAX_SETTLES: u8 = 3;
 
@@ -36,21 +33,18 @@ pub enum Method {
     Delete,
 }
 
-/// A request for the driver to send, to the instance's API.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     pub method: Method,
     pub path: String,
     pub query: Vec<(String, String)>,
     pub body: Option<Value>,
-    /// The `Idempotency-Key` header, where the endpoint honors one.
     pub idempotency_key: Option<String>,
-    /// Seconds to wait before sending, after a refusal that asked for time.
+    // Seconds to wait before sending, after a refusal that asked for time.
     pub delay_secs: u64,
 }
 
 impl Request {
-    /// Whether the request only asks, though it may send its question in a body.
     pub fn reads(&self) -> bool {
         self.method == Method::Get
             || (self.method == Method::Post
@@ -98,21 +92,19 @@ impl Request {
     }
 }
 
-/// What came of a request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
     Reply {
         status: u16,
         body: Value,
-        /// Seconds the `Retry-After` header named.
         retry_after: Option<u64>,
     },
-    /// The request got no answer: a dropped connection, a timeout. It may or may not have been done.
     Lost,
 }
 
+#[cfg(test)]
 impl Answer {
-    pub fn reply(status: u16, body: Value) -> Answer {
+    pub(crate) fn reply(status: u16, body: Value) -> Answer {
         Answer::Reply {
             status,
             body,
@@ -127,13 +119,11 @@ pub enum Step {
     Done(Box<Report>),
 }
 
-/// Where ids and idempotency keys come from. Each is a lowercase UUIDv7.
-pub trait IdSource: Send {
+pub(crate) trait IdSource: Send {
     fn next_id(&mut self) -> String;
 }
 
-/// UUIDv7 from the system clock.
-pub struct Uuids;
+pub(crate) struct Uuids;
 
 impl IdSource for Uuids {
     fn next_id(&mut self) -> String {
@@ -141,106 +131,81 @@ impl IdSource for Uuids {
     }
 }
 
-/// A record the import did not write, with why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
-    pub position: Position,
-    pub key: Option<String>,
-    pub note: String,
+    pub(crate) position: Position,
+    pub(crate) key: Option<String>,
+    pub(crate) note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rejected {
-    pub position: Position,
-    pub reasons: Reasons,
+    pub(crate) position: Position,
+    pub(crate) reasons: Reasons,
 }
 
-/// An item an import changed, with its version before and after.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemVersions {
-    pub id: String,
-    /// The version the import read and wrote over.
-    pub before: Option<u64>,
-    /// The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
-    pub after: Option<u64>,
+pub(crate) struct ItemVersions {
+    pub(crate) id: String,
+    pub(crate) before: Option<u64>,
+    // The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
+    pub(crate) after: Option<u64>,
 }
 
-/// What undoing an import needs, kept from the answers Marfa gave.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Undo {
-    /// The batch each answered write of rows made, in the order sent.
-    pub row_batches: Vec<String>,
-    /// The ids of the items the import created.
-    pub created_items: Vec<String>,
-    /// The items the import changed.
-    pub changed_items: Vec<ItemVersions>,
-    /// The ids of the edges the import added.
-    pub added_links: Vec<String>,
-    /// The edges the import moved to another item.
-    pub moved_links: Vec<MovedLink>,
-    /// The edges the import removed.
-    pub removed_links: Vec<RemovedLink>,
+    pub(crate) row_batches: Vec<String>,
+    pub(crate) created_items: Vec<String>,
+    pub(crate) changed_items: Vec<ItemVersions>,
+    pub(crate) added_links: Vec<String>,
+    pub(crate) moved_links: Vec<MovedLink>,
+    pub(crate) removed_links: Vec<RemovedLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MovedLink {
-    pub edge: String,
-    /// The item it linked to before.
-    pub from: String,
-    pub to: String,
+pub(crate) struct MovedLink {
+    pub(crate) edge: String,
+    pub(crate) from: String,
+    pub(crate) to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovedLink {
-    pub edge_type: String,
-    /// The item the edge started from.
-    pub item: String,
-    pub to: String,
+pub(crate) struct RemovedLink {
+    pub(crate) edge_type: String,
+    pub(crate) item: String,
+    pub(crate) to: String,
 }
 
-/// What an import did, true at any point it stopped: every record is in exactly one place.
+// What an import did, true at any point it stopped: every record is in exactly one place.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
-    pub created: usize,
-    pub updated: usize,
-    /// Records that already held what the file says.
-    pub unchanged: usize,
-    /// Records the file holds that cannot be written, with the reasons.
-    pub refused: Vec<Rejected>,
-    /// Records whose row or item changed after the preview, so they were left as they are.
-    pub changed_since_preview: Vec<Mark>,
-    /// Records Marfa refused when they were sent.
-    pub failed: Vec<Mark>,
-    /// Records sent whose outcome is not known, because no answer came and Marfa could not be read to find out.
-    pub unsettled: Vec<Mark>,
-    /// Links not written, or not known to be, of records counted as saved.
-    pub links_not_written: Vec<Mark>,
-    /// Records never sent, because the import stopped or only previewed.
-    pub not_attempted: usize,
-    /// Why the import stopped before the end.
+    pub(crate) created: usize,
+    pub(crate) updated: usize,
+    pub(crate) unchanged: usize,
+    pub(crate) refused: Vec<Rejected>,
+    pub(crate) changed_since_preview: Vec<Mark>,
+    pub(crate) failed: Vec<Mark>,
+    pub(crate) unsettled: Vec<Mark>,
+    pub(crate) links_not_written: Vec<Mark>,
+    pub(crate) not_attempted: usize,
     pub stopped: Option<String>,
-    /// The id of the table made for the file.
-    pub table: Option<String>,
-    /// The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
-    pub table_maybe: Option<String>,
+    pub(crate) table: Option<String>,
+    // The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
+    pub(crate) table_maybe: Option<String>,
     pub preview: Option<Preview>,
-    pub undo: Undo,
+    pub(crate) undo: Undo,
 }
 
 impl Report {
-    pub fn total(&self) -> usize {
-        self.created
-            + self.updated
-            + self.unchanged
-            + self.refused.len()
-            + self.changed_since_preview.len()
-            + self.failed.len()
-            + self.unsettled.len()
-            + self.not_attempted
+    pub fn unsent(stopped: &str, not_attempted: usize) -> Report {
+        Report {
+            stopped: Some(stopped.into()),
+            not_attempted,
+            ..Report::default()
+        }
     }
 
-    /// Whether every record was written or already held.
-    pub fn complete(&self) -> bool {
+    pub(crate) fn complete(&self) -> bool {
         self.stopped.is_none()
             && self.refused.is_empty()
             && self.changed_since_preview.is_empty()
@@ -258,7 +223,6 @@ enum Fate {
     Updated,
     Unchanged,
     Refused(Reasons),
-    /// Changed after the preview, with what to tell about it.
     Changed(&'static str),
     Failed(String),
     Unsettled(&'static str),
@@ -274,7 +238,7 @@ const IN_FLIGHT: &str = "The request that carried it had no answer yet when the 
 #[derive(Debug, Clone)]
 struct Dispatch {
     id: String,
-    /// The written size of the operation, which is built again whenever a request carries it.
+    // The written size of the operation, which is built again whenever a request carries it.
     size: usize,
 }
 
@@ -636,13 +600,10 @@ fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
 
 enum ReadFor {
     Plan,
-    /// The items the file's id cells name, read after the items the key finds.
     Named(Existing),
     Asked(Existing),
-    /// Which rows of a refused batch changed since they were read.
     Recheck(Batch),
     Removals,
-    /// The versions of the items the import changed.
     Versions,
 }
 
@@ -672,7 +633,7 @@ struct LinkOp {
 
 enum Pending {
     Idle,
-    /// `maybe` is true once an earlier send with this key may still be saved.
+    // `maybe` is true once an earlier send with this key may still be saved.
     Make {
         id: String,
         key: String,
@@ -688,7 +649,7 @@ enum Pending {
         reader: Box<Reader>,
         then: ReadFor,
     },
-    /// `maybe` is true once an earlier send with this key may still be saved.
+    // `maybe` is true once an earlier send with this key may still be saved.
     Write {
         batch: Batch,
         tries: u8,
@@ -784,15 +745,10 @@ fn says_nothing_of_the_first(status: u16, code: &str) -> bool {
 
 enum Verdict {
     Ok(Value),
-    /// Nothing was done; send it again after this many seconds.
     Again(u64),
-    /// Nothing was done, and Marfa asked for a wait longer than the import's most.
     Later(u64),
-    /// An earlier send with the same key is still running, so it may yet be saved; send it again after this many seconds.
     InFlight(u64),
-    /// As `InFlight`, with a wait longer than the import's most.
     InFlightLater(u64),
-    /// It may or may not have been done.
     Unknown,
     Refused {
         status: u16,
@@ -872,7 +828,6 @@ pub struct Machine {
     import: Import,
     apply: bool,
     ids: Box<dyn IdSource>,
-    /// Whether the table was made for this file, so its rows are all new.
     fresh: bool,
     classes: Vec<Class>,
     fates: Vec<Fate>,
@@ -883,9 +838,6 @@ pub struct Machine {
     asks: VecDeque<(usize, Ask)>,
     links: Vec<LinkOp>,
     removals_read: bool,
-    /// The request the last step handed out, until its answer is fed.
-    outstanding: Option<Request>,
-    started: bool,
     preview: Option<Preview>,
     table: Option<String>,
     maybe_table: Option<String>,
@@ -896,12 +848,11 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// An import to preview (`apply` false, nothing written) or to run.
     pub fn new(import: Import, apply: bool) -> Machine {
         Machine::with_ids(import, apply, Box::new(Uuids))
     }
 
-    pub fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
+    pub(crate) fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
         let count = import.len();
         Machine {
             fresh: matches!(import.target, Target::NewTable { .. }),
@@ -917,8 +868,6 @@ impl Machine {
             asks: VecDeque::new(),
             links: Vec::new(),
             removals_read: false,
-            outstanding: None,
-            started: false,
             preview: None,
             table: None,
             maybe_table: None,
@@ -929,29 +878,7 @@ impl Machine {
         }
     }
 
-    /// The first step. Called again, it returns the step already handed out, or the end, and mints no id and sends nothing new.
     pub fn start(&mut self) -> Step {
-        if self.started {
-            return match &self.outstanding {
-                Some(request) => Step::Send(request.clone()),
-                None => self.finish(),
-            };
-        }
-        self.started = true;
-        let step = self.begin();
-        self.handed(step)
-    }
-
-    /// Keeps the request a step hands out, so that a second `start` can return it.
-    fn handed(&mut self, step: Step) -> Step {
-        self.outstanding = match &step {
-            Step::Send(request) => Some(request.clone()),
-            Step::Done(_) => None,
-        };
-        step
-    }
-
-    fn begin(&mut self) -> Step {
         if matches!(self.import.target, Target::NewTable { .. }) {
             if !self.apply {
                 return self.plan(Existing::new());
@@ -970,82 +897,37 @@ impl Machine {
         self.begin_read()
     }
 
-    /// After a preview has finished, saves what it showed, on the state it read: a record that changed since is left as it is and reported. Does nothing when the import already saves or has not previewed.
     pub fn confirm(&mut self) -> Step {
         if self.apply || self.preview.is_none() || self.stopped.is_some() {
             return self.finish();
         }
         self.apply = true;
-        let step = if self.fresh {
-            self.begin()
+        if self.fresh {
+            self.start()
         } else {
             self.queue = self.batches().into();
             self.next_batch()
-        };
-        self.handed(step)
+        }
     }
 
-    /// Ends the import when the driver will send nothing more and the request of the last step may have been sent, as when a binding stops waiting for an answer: a write or a table made then stays unsettled, as does anything whose outcome is not known. What was answered stands, and what was never sent is not attempted. A driver that stops between requests, with the next one unsent, calls `interrupt_unsent`.
-    pub fn interrupt(&mut self, message: String) -> Report {
-        self.end(message, true)
-    }
-
-    /// As `interrupt`, for a driver that holds the request of the last step unsent, as when Ctrl-C or a cancel comes between two requests. A write or a table made is unsettled only where an earlier send with its key may still be saved.
-    pub fn interrupt_unsent(&mut self, message: String) -> Report {
-        self.end(message, false)
-    }
-
-    fn end(&mut self, message: String, sent: bool) -> Report {
-        self.outstanding = None;
-        let mut message = message;
-        self.pending = match std::mem::replace(&mut self.pending, Pending::Idle) {
-            keep @ Pending::SettleMake { .. } => {
-                if let Pending::SettleMake { id, .. } = &keep {
-                    message = format!("{message} The table with id {id} may or may not exist.");
-                    self.maybe_table = Some(id.clone());
-                }
-                keep
-            }
-            Pending::Make {
-                id,
-                key,
-                tries,
-                maybe,
-            } if sent || maybe => {
+    pub fn interrupt(&mut self, mut message: String) -> Report {
+        let held = match &self.pending {
+            Pending::SettleMake { id, .. }
+            | Pending::Make {
+                id, maybe: true, ..
+            } => {
                 message = format!("{message} The table with id {id} may or may not exist.");
                 self.maybe_table = Some(id.clone());
-                Pending::Make {
-                    id,
-                    key,
-                    tries,
-                    maybe,
-                }
+                true
             }
-            Pending::Write {
-                batch,
-                tries,
-                maybe,
-            } if sent || maybe => Pending::Write {
-                batch,
-                tries,
-                maybe,
-            },
-            Pending::Add {
-                ops,
-                settles,
-                tries,
-                maybe,
-            } if sent || maybe => Pending::Add {
-                ops,
-                settles,
-                tries,
-                maybe,
-            },
-            Pending::Relink { op, tries, maybe } if sent || maybe => {
-                Pending::Relink { op, tries, maybe }
-            }
-            _ => Pending::Idle,
+            Pending::Write { maybe: true, .. }
+            | Pending::Add { maybe: true, .. }
+            | Pending::Relink { maybe: true, .. } => true,
+            _ => false,
         };
+        if !held {
+            self.pending = Pending::Idle;
+        }
         // What was sent and has no answer stays unsettled in every report after this one.
         for index in self.in_flight() {
             if self.fates[index] == Fate::Waiting {
@@ -1148,7 +1030,7 @@ impl Machine {
     }
 
     pub fn feed(&mut self, answer: Answer) -> Step {
-        let step = match std::mem::replace(&mut self.pending, Pending::Idle) {
+        match std::mem::replace(&mut self.pending, Pending::Idle) {
             Pending::Make {
                 id,
                 key,
@@ -1170,8 +1052,7 @@ impl Machine {
             } => self.added(answer, ops, settles, tries, maybe),
             Pending::Relink { op, tries, maybe } => self.relinked(answer, op, tries, maybe),
             Pending::Idle | Pending::Done => self.finish(),
-        };
-        self.handed(step)
+        }
     }
 
     fn made(&mut self, answer: Answer, id: String, key: String, tries: u8, maybe: bool) -> Step {
@@ -1223,7 +1104,6 @@ impl Machine {
         }
     }
 
-    /// Ends the import with a table that may or may not have been made, and says so in the report.
     fn stop_unsure(&mut self, id: String, message: String) -> Step {
         self.maybe_table = Some(id.clone());
         self.stop(format!(
@@ -1354,7 +1234,7 @@ impl Machine {
                 for one in held {
                     existing.ids.insert(one.id.clone());
                     if let Some(key) = self.import.held_key(&one) {
-                        existing.by_key.entry(key).or_default().push(one);
+                        existing.by_key.entry(key).or_default().push(Arc::new(one));
                     }
                 }
                 let unseen = self.unseen_ids(&existing);
@@ -1401,7 +1281,6 @@ impl Machine {
         }
     }
 
-    /// The ids the file names that the read did not show, for items matched on a key: an item outside the import's source is only found by its id.
     fn unseen_ids(&self, existing: &Existing) -> Vec<String> {
         if !matches!(self.import.target, Target::Items { .. })
             || matches!(self.import.key, Some(Key::Id { .. }) | None)
@@ -1968,7 +1847,6 @@ impl Machine {
         self.next_link()
     }
 
-    /// Nothing more is sent: the items changed are read once more for the versions they now hold.
     fn drained(&mut self) -> Step {
         if matches!(self.import.target, Target::Items { .. }) {
             let ids: Vec<String> = self
@@ -2059,7 +1937,6 @@ impl Machine {
         }
     }
 
-    /// A batch was refused because a row changed: the table is read once, every row it would patch is checked, and the rest go again in one batch.
     fn begin_recheck(&mut self, batch: Batch) -> Step {
         if batch.settles >= MAX_SETTLES {
             for index in &batch.indices {
@@ -2240,7 +2117,6 @@ impl Machine {
         Step::Done(Box::new(self.report()))
     }
 
-    /// Ends the import early. The items it changed are still read for the versions they hold.
     fn stop(&mut self, message: String) -> Step {
         self.halt(message);
         self.drained()
@@ -2251,12 +2127,10 @@ impl Machine {
         self.queue.clear();
     }
 
-    /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.
-    pub fn report(&self) -> Report {
+    pub(crate) fn report(&self) -> Report {
         self.report_with(self.preview.clone())
     }
 
-    /// As `report`, without the preview, for a driver that saves it at every step and holds the preview elsewhere.
     pub fn progress(&self) -> Report {
         self.report_with(None)
     }

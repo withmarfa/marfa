@@ -1,5 +1,3 @@
-//! Exports: records are read in pages through the server's own API and written into a file as they come, and the file is held with the transfer.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -43,7 +41,6 @@ fn mime_of(format: Format) -> Option<&'static str> {
     }
 }
 
-/// The type of a file a stored format names, or none when Marfa writes no such file.
 pub fn mime_for(format: &str) -> Option<&'static str> {
     Format::from_name(format).and_then(mime_of)
 }
@@ -117,7 +114,6 @@ impl Sink {
     }
 }
 
-/// A cursor is kept as eight bytes, so a long export holds little more than it did.
 fn digest(cursor: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     cursor.hash(&mut hasher);
@@ -340,7 +336,7 @@ struct Items<'a, 'b> {
 }
 
 impl Items<'_, '_> {
-    /// Kept before an error or report can name the type, so the transfer is withheld from a holder that may not read it.
+    // Kept before an error or report can name the type, so the transfer is withheld from a holder that may not read it.
     async fn note_read(&mut self, type_id: &str) -> std::result::Result<(), Failure> {
         if type_id.is_empty() || !self.read.insert(type_id.to_string()) {
             return Ok(());

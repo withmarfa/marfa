@@ -43,6 +43,12 @@ impl Transfer {
     pub fn is_open(&self) -> bool {
         matches!(self.phase.as_str(), QUEUED | READING | PREVIEWED | WRITING)
     }
+
+    pub fn record_count(&self) -> usize {
+        self.records
+            .and_then(|records| usize::try_from(records).ok())
+            .unwrap_or(0)
+    }
 }
 
 const TRANSFER: &str = "SELECT id, request, holder_kind, holder_id, phase, confirmed, records, \
@@ -176,7 +182,6 @@ pub fn narrow_holder(tx: &Transaction<'_>, id: &str, scopes: &ScopeSet) -> Resul
     Ok(())
 }
 
-/// Narrows every transfer the chain holds to `scopes`, so a later token never widens one.
 pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> Result<()> {
     let held: Vec<String> = tx
         .prepare("SELECT id FROM transfers WHERE holder_kind = 'chain' AND holder_id = ?1")?
@@ -188,7 +193,6 @@ pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> 
     Ok(())
 }
 
-/// How many transfers hold memory or wait for it: the cap on them is on this.
 pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         &format!("SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN}"),
@@ -255,7 +259,6 @@ pub fn open_count_held(tx: &Transaction<'_>, holder: &Holder) -> Result<i64> {
     )?)
 }
 
-/// The files open transfers hold in memory, which the cap on them is on.
 pub fn open_bytes(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         &format!("SELECT COALESCE(SUM(file_bytes), 0) FROM transfers WHERE phase IN {OPEN}"),
@@ -264,7 +267,6 @@ pub fn open_bytes(tx: &Transaction<'_>) -> Result<i64> {
     )?)
 }
 
-/// The oldest transfer waiting for the worker, whether to read its file or to write what was confirmed.
 pub fn next_queued(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -275,7 +277,6 @@ pub fn next_queued(tx: &Transaction<'_>) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Takes a queued transfer: false when it was canceled or ended since.
 pub fn take(tx: &Transaction<'_>, id: &str, phase: &str, at: &str) -> Result<bool> {
     let taken = tx.execute(
         "UPDATE transfers SET phase = ?2, touched_at = ?3 WHERE id = ?1 AND phase = 'queued'",
@@ -284,7 +285,6 @@ pub fn take(tx: &Transaction<'_>, id: &str, phase: &str, at: &str) -> Result<boo
     Ok(taken > 0)
 }
 
-/// Asks for a previewed transfer to be written; false when it is no longer previewed.
 pub fn confirm(tx: &Transaction<'_>, id: &str, at: &str) -> Result<bool> {
     let changed = tx.execute(
         "UPDATE transfers SET phase = 'queued', confirmed = 1, touched_at = ?2 \
@@ -305,7 +305,6 @@ pub fn touch(tx: &Transaction<'_>, id: &str, at: &str, not_after: Option<&str>) 
     Ok(touched > 0)
 }
 
-/// The file is read: what it holds, and the preview built of it. False when a cancel was asked while it was read, or the transfer ended.
 pub fn previewed(
     tx: &Transaction<'_>,
     id: &str,
@@ -347,7 +346,6 @@ pub fn end_export(
     Ok(ended > 0)
 }
 
-/// Records a cancel of a transfer that is reading or writing, for its runner to end. False when it is in neither.
 pub fn ask_cancel(tx: &Transaction<'_>, id: &str) -> Result<bool> {
     let asked = tx.execute(
         "UPDATE transfers SET cancel_asked = 1 WHERE id = ?1 AND phase IN ('reading', 'writing')",
@@ -367,7 +365,6 @@ pub fn cancel_asked(tx: &Transaction<'_>, id: &str) -> Result<bool> {
         .unwrap_or(false))
 }
 
-/// Ends a transfer whose stored request does not read, which no runner could act on. False when the row reads.
 pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -> Result<bool> {
     let request: Option<String> = tx
         .query_row("SELECT request FROM transfers WHERE id = ?1", [id], |row| {
@@ -393,7 +390,6 @@ pub fn idle_due(tx: &Transaction<'_>, before: &str) -> Result<bool> {
         .query_row([before], |row| row.get(0))?)
 }
 
-/// When the preview nobody has asked after longest was last asked after.
 pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx.query_row(
         &format!(
@@ -405,7 +401,7 @@ pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
     )?)
 }
 
-/// Marks a write as in flight, saving what the import has done so far. False when a cancel was recorded, so the write must not be sent.
+// Marks a write as in flight, saving what the import has done so far. False when a cancel was recorded, so the write must not be sent.
 pub fn mark_in_flight(
     tx: &Transaction<'_>,
     id: &str,
@@ -430,7 +426,6 @@ pub fn unsent(tx: &Transaction<'_>, id: &str, sent: i64) -> Result<()> {
     Ok(())
 }
 
-/// Ends a transfer, frees its file for the usual clean-up and drops the text it carried.
 pub fn end(
     tx: &Transaction<'_>,
     id: &str,
@@ -455,8 +450,8 @@ pub fn end(
     Ok(())
 }
 
-pub fn stopped_report(saved: Option<Value>, reason: &str) -> Value {
-    let mut report = saved.unwrap_or_else(|| super::run::unsent_report(None, reason));
+pub fn stopped_report(saved: Option<Value>, records: usize, reason: &str) -> Value {
+    let mut report = saved.unwrap_or_else(|| super::run::unsent_report(None, records, reason));
     if let Some(map) = report.as_object_mut()
         && map.get("stopped").is_none_or(Value::is_null)
     {
@@ -473,12 +468,14 @@ pub fn end_lost(
     error: &Value,
     reason: &str,
 ) -> Result<()> {
-    let stored: Option<Option<String>> = tx
-        .query_row("SELECT report FROM transfers WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
+    let stored: Option<(Option<String>, i64)> = tx
+        .query_row(
+            "SELECT report, COALESCE(records, 0) FROM transfers WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .optional()?;
-    let Some(stored) = stored else {
+    let Some((stored, records)) = stored else {
         return Ok(());
     };
     let saved = stored
@@ -490,18 +487,23 @@ pub fn end_lost(
         id,
         FAILED,
         at,
-        Some(&stopped_report(saved, reason)),
+        Some(&stopped_report(
+            saved,
+            usize::try_from(records).unwrap_or(0),
+            reason,
+        )),
         Some(error),
     )
 }
 
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
-        "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0) \
+        "SELECT id, phase, report, cancel_asked, COALESCE(json_extract(request, '$.kind') = 'export', 0), \
+                COALESCE(records, 0) \
          FROM transfers \
          WHERE phase IN ('writing', 'previewed', 'reading') OR (phase = 'queued' AND confirmed = 1)",
     )?;
-    let rows: Vec<(String, String, Option<String>, bool, bool)> = statement
+    let rows: Vec<(String, String, Option<String>, bool, bool, i64)> = statement
         .query_map([], |row| {
             Ok((
                 row.get(0)?,
@@ -509,12 +511,14 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
     let mut ended = Vec::new();
-    for (id, phase, report, canceled, export) in rows {
+    for (id, phase, report, canceled, export, records) in rows {
+        let records = usize::try_from(records).unwrap_or(0);
         match (phase.as_str(), canceled) {
             (READING, true) if export => {
                 let report = super::export::unwritten_report(super::export::CANCELED_TEXT);
@@ -529,11 +533,11 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
             }
             (READING, true) => {
-                let report = super::run::unsent_report(None, super::run::CANCELED_UNREAD);
+                let report = super::run::unsent_report(None, 0, super::run::CANCELED_UNREAD);
                 end(tx, &id, CANCELED, at, Some(&report), None)?;
             }
             (READING, false) => {
-                let report = super::run::unsent_report(None, super::run::STOPPED_UNREAD);
+                let report = super::run::unsent_report(None, 0, super::run::STOPPED_UNREAD);
                 let error = serde_json::json!({
                     "code": "server_stopped",
                     "message": super::run::STOPPED_UNREAD
@@ -548,6 +552,7 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 };
                 let report = stopped_report(
                     report.and_then(|text| serde_json::from_str(&text).ok()),
+                    records,
                     reason,
                 );
                 if canceled {
@@ -558,7 +563,8 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 }
             }
             (QUEUED, _) => {
-                let report = super::run::unsent_report(None, super::run::STOPPED_UNWRITTEN);
+                let report =
+                    super::run::unsent_report(None, records, super::run::STOPPED_UNWRITTEN);
                 let error = serde_json::json!({
                     "code": "server_stopped",
                     "message": super::run::STOPPED_UNWRITTEN
@@ -572,7 +578,6 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
     Ok(ended)
 }
 
-/// Previews nobody touched since `before` are expired, which frees what they hold.
 pub fn expire_idle(tx: &Transaction<'_>, before: &str, at: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(&format!(
         "SELECT id FROM transfers WHERE phase = 'previewed' AND {} AND touched_at < ?1",
@@ -944,7 +949,7 @@ mod tests {
         row(&conn, "unread", "queued", REQUEST);
         let tx = conn.transaction().unwrap();
         tx.execute(
-            "UPDATE transfers SET confirmed = 1 WHERE id = 'confirmed'",
+            "UPDATE transfers SET confirmed = 1, records = 30 WHERE id = 'confirmed'",
             [],
         )
         .unwrap();
@@ -957,6 +962,7 @@ mod tests {
         let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
         assert_eq!(report["saved"], false);
         assert_eq!(report["complete"], false);
+        assert_eq!(report["not_attempted"], 30);
         assert!(report["stopped"].as_str().unwrap().contains("written"));
         assert_eq!(phase_of(&tx, "unread").0, QUEUED);
         assert_eq!(next_queued(&tx).unwrap().as_deref(), Some("unread"));
@@ -970,18 +976,19 @@ mod tests {
             "stopped": null,
             "unsettled": [{"row": 5001}]
         });
-        let report = stopped_report(Some(saved.clone()), "why");
+        let report = stopped_report(Some(saved.clone()), 9, "why");
         assert_eq!(report["stopped"], "why");
         assert_eq!(report["complete"], false);
         assert_eq!(report["created"], 5000);
         assert_eq!(report["unsettled"], saved["unsettled"]);
 
         let said = serde_json::json!({"stopped": "already", "complete": false});
-        assert_eq!(stopped_report(Some(said.clone()), "why"), said);
+        assert_eq!(stopped_report(Some(said.clone()), 9, "why"), said);
 
-        let none = stopped_report(None, "why");
+        let none = stopped_report(None, 9, "why");
         assert_eq!(none["stopped"], "why");
         assert_eq!(none["saved"], false);
+        assert_eq!(none["not_attempted"], 9);
     }
 
     #[test]

@@ -1,5 +1,3 @@
-//! CSV and TSV, read strictly: an unterminated quote or text after a closing quote is refused, not guessed.
-
 use crate::error::Refusal;
 use crate::read::{Budget, Limits, MAX_HEADERS};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers, is_blank};
@@ -12,7 +10,6 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// The next record, refused once it has more than `most` fields.
     fn next_record(&mut self, most: usize) -> Result<Option<(u64, Vec<String>)>, Refusal> {
         // Blank lines carry nothing.
         while let Some(&c) = self.chars.peek() {
