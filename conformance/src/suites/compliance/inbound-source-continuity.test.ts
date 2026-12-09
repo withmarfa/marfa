@@ -418,7 +418,7 @@ describe("source-owned inbound continuity", () => {
     );
   });
 
-  it("keeps source endpoint and retained capacity across registration replacement", async () => {
+  it("keeps source endpoint and retained capacity across registration replacement, and removes the handled delivery a successor finds to take a receipt", async () => {
     await server.restart({
       env: {
         MARFA_INBOUND_MAX_BYTES: "26214400",
@@ -466,14 +466,18 @@ describe("source-owned inbound continuity", () => {
         )
       ).status,
     ).toBe(200);
-    expect(
-      (await send(server.apiUrl, endpoint.path, "over retained")).status,
-    ).toBe(503);
+    const taken = idOf(
+      await send(server.apiUrl, endpoint.path, "over retained"),
+    );
     expect(
       (
         await listed(successor.id, successor.key, "deliveries?state=any")
       ).data.map((d) => d.id),
-    ).toEqual([receipt]);
+    ).toEqual([taken]);
+    // The witness: with the new delivery unhandled, the next receipt is refused.
+    expect(
+      (await send(server.apiUrl, endpoint.path, "still over")).status,
+    ).toBe(503);
   });
   // A failed try can leave a hold set and the clock moved, which the retry would start from.
   it.for(["revoked", "expired"])(

@@ -7,7 +7,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { codeOf, openBody } from "../../utils/inbound-sender.js";
+import { codeOf, idOf, openBody, send } from "../../utils/inbound-sender.js";
 import {
   cleanup,
   createTestContext,
@@ -189,5 +189,86 @@ describe("receipts that complete together on an instance that caps its backlog",
     }
     const stored = await client.listInboundDeliveries(id);
     expect(stored.data.data.map((row) => row.size)).toEqual([3]);
+  });
+});
+
+describe("receipts that complete together at a registration holding its retained count", () => {
+  let server: FreshServer;
+  let serial = 0;
+
+  beforeAll(async () => {
+    server = await bootFreshServer("inbound-race-retained", {
+      MARFA_INBOUND_RETAINED_DELIVERIES: "3",
+    });
+  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await server.stop();
+  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  async function holding(kept: { handled: number; pending: number }) {
+    serial += 1;
+    const connector = await connectorOn(server, `race-kept-${String(serial)}`);
+    const made = await connector.client.createInboundEndpoint(connector.id);
+    expect(made.status).toBe(201);
+    const path = made.data.path;
+    const ids: string[] = [];
+    for (let at = 0; at < kept.handled + kept.pending; at++) {
+      ids.push(idOf(await send(server.apiUrl, path, "x")));
+    }
+    const handled = ids.slice(0, kept.handled);
+    if (handled.length > 0) {
+      const marked = await connector.client.markInboundDeliveriesHandled(
+        connector.id,
+        { ids: handled, outcome: "processed" },
+      );
+      expect(marked.status).toBe(200);
+    }
+    return { client: connector.client, id: connector.id, path, ids, handled };
+  }
+
+  async function together(path: string, count: number) {
+    const open = Array.from({ length: count }, () =>
+      openBody(server.apiUrl, path, 1, ""),
+    );
+    for (const body of open) body.finish("x");
+    return Promise.all(open.map((body) => body.answer));
+  }
+
+  async function listed(client: MarfaClient, id: string): Promise<string[]> {
+    const rows = await client.listInboundDeliveries(id, { state: "any" });
+    expect(rows.status).toBe(200);
+    return rows.data.data.map((row) => row.id);
+  }
+
+  it("takes as many receipts as the unhandled deliveries leave room for and removes no unhandled delivery, when five complete together over three handled", async () => {
+    const own = await holding({ handled: 3, pending: 0 });
+    const answers = await together(own.path, 5);
+    expect(answers.map((a) => a.status).sort()).toEqual([
+      202, 202, 202, 503, 503,
+    ]);
+    for (const refused of answers.filter((a) => a.status === 503)) {
+      expect(codeOf(refused)).toBe("inbound_unavailable");
+    }
+    const taken = answers.filter((a) => a.status === 202).map(idOf);
+    expect((await listed(own.client, own.id)).sort()).toEqual(taken.sort());
+  });
+
+  it("keeps the unhandled delivery and takes two of three receipts that complete together over one unhandled and two handled", async () => {
+    const own = await holding({ handled: 2, pending: 1 });
+    const [, , pending] = own.ids as [string, string, string];
+    const answers = await together(own.path, 3);
+    expect(answers.map((a) => a.status).sort()).toEqual([202, 202, 503]);
+    const taken = answers.filter((a) => a.status === 202).map(idOf);
+    const left = await listed(own.client, own.id);
+    expect(left).toHaveLength(3);
+    expect(left.sort()).toEqual([pending, ...taken].sort());
+  });
+
+  it("refuses every receipt and removes nothing when three complete together over three unhandled deliveries", async () => {
+    const own = await holding({ handled: 0, pending: 3 });
+    const answers = await together(own.path, 3);
+    expect(answers.map((a) => a.status)).toEqual([503, 503, 503]);
+    expect(await listed(own.client, own.id)).toEqual(own.ids);
   });
 });

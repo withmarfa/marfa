@@ -1316,20 +1316,27 @@ describe("retained inbound capacity", () => {
     });
     return { client: held.client, id: held.id };
   }
-  it("bounds handled zero-body receipts across live and retired endpoints of a registration", async () => {
+  async function handle(owner: Connector, ids: string[]): Promise<void> {
+    const marked = await owner.client.markInboundDeliveriesHandled(owner.id, {
+      ids,
+      outcome: "processed",
+    });
+    expect(marked.status).toBe(200);
+  }
+  async function held(owner: Connector): Promise<string[]> {
+    const listed = await owner.client.listInboundDeliveries(owner.id, {
+      state: "any",
+    });
+    expect(listed.status).toBe(200);
+    return listed.data.data.map((row) => row.id);
+  }
+  it("refuses zero-body receipts at the retained count while every delivery is unhandled, across live and retired endpoints of a registration", async () => {
     const owner = await own("retained-rows");
     const first = await endpoint(owner);
     const second = await endpoint(owner);
+    const ids: string[] = [];
     for (const path of [first.path, first.path, second.path]) {
-      const id = idOf(await send(server!.apiUrl, path, ""));
-      expect(
-        (
-          await owner.client.markInboundDeliveriesHandled(owner.id, {
-            ids: [id],
-            outcome: "processed",
-          })
-        ).status,
-      ).toBe(200);
+      ids.push(idOf(await send(server!.apiUrl, path, "")));
     }
     expect(
       (await owner.client.retireInboundEndpoint(owner.id, first.id)).status,
@@ -1342,17 +1349,164 @@ describe("retained inbound capacity", () => {
       state: "any",
     });
     expect(rows.status).toBe(200);
-    expect(rows.data.data).toHaveLength(3);
+    expect(rows.data.data.map((row) => row.id)).toEqual(ids);
     expect(
       rows.data.data.every(
         (row) =>
-          row.size === 0 &&
-          row.outcome === "processed" &&
-          !("stored_bytes" in row),
+          row.size === 0 && row.outcome === null && !("stored_bytes" in row),
       ),
     ).toBe(true);
     const other = await own("retained-independent");
     idOf(await send(server!.apiUrl, (await endpoint(other)).path, ""));
+  });
+  it("takes a receipt at the retained count by removing the oldest handled delivery and keeping the rest", async () => {
+    const owner = await own("retained-evicts-oldest");
+    const made = await endpoint(owner);
+    const ids: string[] = [];
+    for (let at = 0; at < 3; at++) {
+      ids.push(
+        idOf(await send(server!.apiUrl, made.path, `body ${String(at)}`)),
+      );
+    }
+    // The witness: with the three still unhandled, the same receipt is refused.
+    const witness = await send(server!.apiUrl, made.path, "refused");
+    expect(witness.status).toBe(503);
+    expect(codeOf(witness)).toBe("inbound_unavailable");
+    expect(await held(owner)).toEqual(ids);
+
+    // The second delivery is handled first, so it is the oldest handled and not the oldest received.
+    await handle(owner, [ids[1]!]);
+    await server!.advanceClock(1000);
+    await handle(owner, [ids[0]!]);
+    const taken = idOf(await send(server!.apiUrl, made.path, "taken"));
+    expect(await held(owner)).toEqual([ids[0], ids[2], taken]);
+    const gone = await owner.client.getInboundDeliveryBody(owner.id, ids[1]!);
+    expect(gone.status).toBe(404);
+    await gone.body?.cancel();
+    expect(
+      await (
+        await owner.client.getInboundDeliveryBody(owner.id, ids[0]!)
+      ).text(),
+    ).toBe("body 0");
+
+    // The delivery handled next is the oldest handled now.
+    await server!.advanceClock(1000);
+    const again = idOf(await send(server!.apiUrl, made.path, "again"));
+    expect(await held(owner)).toEqual([ids[2], taken, again]);
+  });
+  it("removes handled deliveries of a registration across its live and retired endpoints", async () => {
+    const owner = await own("retained-evicts-retired");
+    const first = await endpoint(owner);
+    const second = await endpoint(owner);
+    const ids = [
+      idOf(await send(server!.apiUrl, first.path, "a")),
+      idOf(await send(server!.apiUrl, first.path, "b")),
+      idOf(await send(server!.apiUrl, second.path, "c")),
+    ];
+    expect(
+      (await owner.client.retireInboundEndpoint(owner.id, first.id)).status,
+    ).toBe(200);
+    await handle(owner, [ids[0]!]);
+    const taken = idOf(await send(server!.apiUrl, second.path, "d"));
+    expect(await held(owner)).toEqual([ids[1], ids[2], taken]);
+  });
+  it("refuses a receipt and removes nothing when every delivery is unhandled, and takes another registration's receipt", async () => {
+    const owner = await own("retained-all-pending");
+    const made = await endpoint(owner);
+    const ids: string[] = [];
+    for (let at = 0; at < 3; at++) {
+      ids.push(idOf(await send(server!.apiUrl, made.path, "")));
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await send(server!.apiUrl, made.path, "");
+      expect(refused.status).toBe(503);
+      expect(codeOf(refused)).toBe("inbound_unavailable");
+      expectRetryAfter(refused, "all unhandled at the retained count");
+      expect(await held(owner)).toEqual(ids);
+    }
+    const other = await own("retained-all-pending-other");
+    idOf(await send(server!.apiUrl, (await endpoint(other)).path, ""));
+    expect(await held(owner)).toEqual(ids);
+  });
+  it("marks a repeat against the earliest delivery that remains once the capacity removes the first of its value", async () => {
+    const owner = await own("retained-evicts-repeat");
+    const made = await endpoint(owner, { duplicate_header: "x-event-id" });
+    const sendValue = (value: string) =>
+      send(server!.apiUrl, made.path, "", ["X-Event-Id", value]);
+    const [a, b, c] = [
+      idOf(await sendValue("same")),
+      idOf(await sendValue("same")),
+      idOf(await sendValue("same")),
+    ];
+    const before = await owner.client.listInboundDeliveries(owner.id);
+    expect(before.data.data.map((row) => row.duplicate_of?.id ?? null)).toEqual(
+      [null, a, a],
+    );
+    await handle(owner, [a!]);
+    const taken = idOf(await sendValue("other"));
+    const rows = (
+      await owner.client.listInboundDeliveries(owner.id, { state: "any" })
+    ).data.data;
+    expect(rows.map((row) => row.id)).toEqual([b, c, taken]);
+    expect(rows.map((row) => row.duplicate_of?.id ?? null)).toEqual([
+      null,
+      b,
+      null,
+    ]);
+
+    await handle(owner, [b!]);
+    idOf(await sendValue("another"));
+    const last = (
+      await owner.client.listInboundDeliveries(owner.id, { state: "any" })
+    ).data.data;
+    expect(last[0]?.id).toBe(c);
+    expect(last[0]?.duplicate_of).toBeNull();
+  });
+  it("keeps a connector's pending and paged listings whole while capacity removes handled deliveries, and answers 404 for a removed one it marks", async () => {
+    const owner = await own("retained-reading");
+    const made = await endpoint(owner);
+    const wait = () => server!.advanceClock(1000);
+    const kept = async (body: string) =>
+      idOf(await send(server!.apiUrl, made.path, body));
+    const h1 = await kept("h1");
+    const p1 = await kept("p1");
+    const h2 = await kept("h2");
+    await handle(owner, [h1]);
+    await wait();
+    await handle(owner, [h2]);
+    expect(await held(owner)).toEqual([h1, p1, h2]);
+
+    const firstPage = await owner.client.listInboundDeliveries(owner.id, {
+      state: "any",
+      limit: 2,
+    });
+    expect(firstPage.data.data.map((row) => row.id)).toEqual([h1, p1]);
+    const cursor = firstPage.data.next_cursor;
+    expect(cursor).not.toBeNull();
+
+    // h1, which the first page read, goes first; h2, which the next page has not read, goes second.
+    const n1 = await kept("n1");
+    expect(await held(owner)).toEqual([p1, h2, n1]);
+    const n2 = await kept("n2");
+    expect(await held(owner)).toEqual([p1, n1, n2]);
+
+    const rest = await owner.client.listInboundDeliveries(owner.id, {
+      state: "any",
+      limit: 2,
+      cursor: cursor ?? undefined,
+    });
+    expect(rest.status).toBe(200);
+    expect(rest.data.data.map((row) => row.id)).toEqual([n1, n2]);
+    expect(rest.data.next_cursor).toBeNull();
+    expect((await pending(owner)).map((row) => row.id)).toEqual([p1, n1, n2]);
+
+    const marked = await owner.client.markInboundDeliveriesHandled(owner.id, {
+      ids: [p1, h1],
+      outcome: "processed",
+    });
+    expect(marked.status).toBe(404);
+    expect(marked.error?.error.code).toBe("delivery_not_found");
+    expect((await pending(owner)).map((row) => row.id)).toEqual([p1, n1, n2]);
   });
   it("counts query metadata when every retained body has zero bytes", async () => {
     const owner = await own("retained-metadata");

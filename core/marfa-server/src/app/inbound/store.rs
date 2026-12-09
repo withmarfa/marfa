@@ -39,8 +39,16 @@ pub struct Target {
 pub struct Tally {
     pub pending: i64,
     pub pending_bytes: i64,
+    pub pending_charge: i64,
     pub retained: i64,
     pub retained_bytes: i64,
+}
+
+/// What a receipt must free from the handled deliveries of its source to fit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Need {
+    pub count: i64,
+    pub bytes: i64,
 }
 
 pub struct Fresh<'a> {
@@ -257,6 +265,7 @@ pub fn tally(tx: &Transaction<'_>, source: &str) -> Result<Tally> {
         .prepare_cached(
             "SELECT COUNT(CASE WHEN handled_at IS NULL THEN 1 END), \
              COALESCE(SUM(CASE WHEN handled_at IS NULL THEN size END), 0), \
+             COALESCE(SUM(CASE WHEN handled_at IS NULL THEN charge END), 0), \
              COUNT(*), COALESCE(SUM(charge), 0) \
              FROM inbound_deliveries WHERE source = ?1",
         )?
@@ -264,10 +273,49 @@ pub fn tally(tx: &Transaction<'_>, source: &str) -> Result<Tally> {
             Ok(Tally {
                 pending: row.get(0)?,
                 pending_bytes: row.get(1)?,
-                retained: row.get(2)?,
-                retained_bytes: row.get(3)?,
+                pending_charge: row.get(2)?,
+                retained: row.get(3)?,
+                retained_bytes: row.get(4)?,
             })
         })?)
+}
+
+const OLDEST_HANDLED: &str = "SELECT seq, charge FROM inbound_deliveries \
+     WHERE source = ?1 AND handled_at IS NOT NULL ORDER BY handled_at, seq";
+
+/// The fewest oldest rows whose count and charge together cover `need`.
+fn covering(
+    rows: impl Iterator<Item = rusqlite::Result<(i64, i64)>>,
+    need: Need,
+) -> rusqlite::Result<Vec<i64>> {
+    let (mut count, mut bytes) = (0i64, 0i64);
+    let mut seqs = Vec::new();
+    for row in rows {
+        if count >= need.count && bytes >= need.bytes {
+            break;
+        }
+        let (seq, charge) = row?;
+        seqs.push(seq);
+        count = count.saturating_add(1);
+        bytes = bytes.saturating_add(charge);
+    }
+    Ok(seqs)
+}
+
+/// Removes the oldest handled deliveries of the source, by handling time, until `need` is met.
+pub fn evict_handled(tx: &Transaction<'_>, source: &str, need: Need) -> Result<()> {
+    if need == Need::default() {
+        return Ok(());
+    }
+    let seqs = {
+        let mut statement = tx.prepare_cached(OLDEST_HANDLED)?;
+        let rows = statement.query_map([source], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        covering(rows, need)?
+    };
+    for seq in seqs {
+        remove(tx, seq)?;
+    }
+    Ok(())
 }
 
 pub fn insert_delivery(tx: &Transaction<'_>, receipt: &Receipt<'_>) -> Result<i64> {
@@ -435,4 +483,123 @@ pub fn any_expired(
             received = readable("received_at"),
         ))?
         .query_row(params![handled_before, pending_before], |row| row.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        db.pragma_update(None, "foreign_keys", false).unwrap();
+        db
+    }
+
+    fn put(db: &Connection, source: &str, handled_at: Option<&str>, charge: i64) -> i64 {
+        db.query_row(
+            "INSERT INTO inbound_deliveries (id, endpoint_id, source, received_at, method, \
+                 query, headers, size, sha256, charge, handled_at, outcome) \
+                 VALUES (lower(hex(randomblob(8))), 'e', ?1, '2026-01-01T00:00:00.000Z', 'POST', \
+                 '', '[]', 0, ?2, ?3, ?4, ?5) RETURNING seq",
+            params![
+                source,
+                "0".repeat(64),
+                charge,
+                handled_at,
+                handled_at.map(|_| "processed")
+            ],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn kept(db: &Connection, source: &str) -> Vec<i64> {
+        let mut statement = db
+            .prepare("SELECT seq FROM inbound_deliveries WHERE source = ?1 ORDER BY seq")
+            .unwrap();
+        statement
+            .query_map([source], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn evict(db: &mut Connection, source: &str, need: Need) -> Vec<i64> {
+        let tx = db.transaction().unwrap();
+        evict_handled(&tx, source, need).unwrap();
+        tx.commit().unwrap();
+        kept(db, source)
+    }
+
+    const T1: &str = "2026-01-02T00:00:00.000Z";
+    const T2: &str = "2026-01-03T00:00:00.000Z";
+    const T3: &str = "2026-01-04T00:00:00.000Z";
+
+    #[test]
+    fn the_oldest_handled_go_first_by_handling_time_then_arrival() {
+        let mut db = database();
+        let late = put(&db, "a", Some(T2), 1);
+        put(&db, "a", Some(T1), 1);
+        let tied_first = put(&db, "a", Some(T3), 1);
+        let tied_second = put(&db, "a", Some(T3), 1);
+        let other = put(&db, "b", Some(T1), 1);
+        let need = |count| Need { count, bytes: 0 };
+        assert_eq!(
+            evict(&mut db, "a", need(1)),
+            [late, tied_first, tied_second]
+        );
+        assert_eq!(evict(&mut db, "a", need(2)), [tied_second]);
+        assert_eq!(kept(&db, "b"), [other]);
+    }
+
+    #[test]
+    fn an_unhandled_delivery_is_never_removed_and_a_short_supply_removes_what_there_is() {
+        let mut db = database();
+        let pending = put(&db, "a", None, 5);
+        put(&db, "a", Some(T1), 5);
+        let need = Need { count: 3, bytes: 0 };
+        assert_eq!(evict(&mut db, "a", need), [pending]);
+    }
+
+    #[test]
+    fn the_removal_stops_at_the_first_row_that_meets_both_the_count_and_the_bytes() {
+        let rows = |charges: &[i64]| {
+            charges
+                .iter()
+                .zip(1..)
+                .map(|(charge, seq)| Ok((seq, *charge)))
+                .collect::<Vec<rusqlite::Result<(i64, i64)>>>()
+        };
+        let take = |charges: &[i64], count, bytes| {
+            covering(rows(charges).into_iter(), Need { count, bytes }).unwrap()
+        };
+        assert_eq!(take(&[5, 5, 5], 1, 0), [1]);
+        assert_eq!(take(&[5, 5, 5], 1, 6), [1, 2]);
+        assert_eq!(take(&[5, 5, 5], 1, 10), [1, 2]);
+        assert_eq!(take(&[5, 5, 5], 3, 1), [1, 2, 3]);
+        assert_eq!(take(&[5, 5], 4, 0), [1, 2]);
+    }
+
+    #[test]
+    fn choosing_the_oldest_handled_searches_the_source_by_index() {
+        let db = database();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {OLDEST_HANDLED}"))
+            .unwrap()
+            .query_map(["a"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING COVERING INDEX") && step.contains("source=?")),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter().all(|step| !step.starts_with("SCAN")),
+            "{plan:?}"
+        );
+    }
 }

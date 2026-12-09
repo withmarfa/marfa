@@ -9979,14 +9979,14 @@
             "minimum": 1,
             "maximum": 1000000,
             "default": 10000,
-            "description": "The most deliveries one registration retains across its live and retired endpoints."
+            "description": "The most deliveries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room."
           },
           "inbound_retained_bytes": {
             "type": "integer",
             "minimum": 1,
             "maximum": 1099511627776,
             "default": 1073741824,
-            "description": "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints."
+            "description": "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room."
           },
           "cors_origins": {
             "type": "array",
@@ -83300,14 +83300,14 @@
                     "minimum": 1,
                     "maximum": 1000000,
                     "default": 10000,
-                    "description": "The most deliveries one registration retains across its live and retired endpoints. Absent: the server's default applies."
+                    "description": "The most deliveries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. Absent: the server's default applies."
                   },
                   "inbound_retained_bytes": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 1099511627776,
                     "default": 1073741824,
-                    "description": "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. Absent: the server's default applies."
+                    "description": "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. Absent: the server's default applies."
                   },
                   "cors_origins": {
                     "type": "array",
@@ -84368,7 +84368,7 @@
                     "minimum": 1,
                     "maximum": 1000000,
                     "default": 10000,
-                    "description": "The most deliveries one registration retains across its live and retired endpoints. `null` removes it, so the server's default applies."
+                    "description": "The most deliveries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. `null` removes it, so the server's default applies."
                   },
                   "inbound_retained_bytes": {
                     "type": [
@@ -84378,7 +84378,7 @@
                     "minimum": 1,
                     "maximum": 1099511627776,
                     "default": 1073741824,
-                    "description": "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. `null` removes it, so the server's default applies."
+                    "description": "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. `null` removes it, so the server's default applies."
                   },
                   "cors_origins": {
                     "type": [

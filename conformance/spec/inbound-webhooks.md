@@ -464,15 +464,15 @@ When three receipts of three bytes complete together at a registration whose bac
 
 When the server answers `503 inbound_unavailable`, the server MUST carry a `Retry-After` in seconds.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › refuses while the backlog is full, and takes again once it drains`, `compliance/inbound-bounds.test.ts › refuses a body that would pass the bytes in flight summed across bodies, takes one that fills them, and gives back what a body held when it ended or broke off`, `compliance/inbound-webhooks.test.ts › bounds handled zero-body receipts across live and retired endpoints of a registration`.
+**Tests:** `compliance/inbound-webhooks.test.ts › refuses while the backlog is full, and takes again once it drains`, `compliance/inbound-bounds.test.ts › refuses a body that would pass the bytes in flight summed across bodies, takes one that fills them, and gives back what a body held when it ended or broke off`, `compliance/inbound-webhooks.test.ts › refuses zero-body receipts at the retained count while every delivery is unhandled, across live and retired endpoints of a registration`.
 
 ### `inbound-webhooks/capacity-keeps-deliveries`
 
 If the server refuses a receipt for capacity, then the server MUST NOT remove a delivery it has stored.
 
-**Reason:** only age removes a delivery, as `inbound-webhooks/retention-pending` and `inbound-webhooks/retention-handled` say.
+**Reason:** a receipt the server does not store needs no room, so a refusal frees nothing. Only age (`inbound-webhooks/retention-pending`, `inbound-webhooks/retention-handled`) and a receipt it stores (`inbound-webhooks/retained-count`) remove a delivery.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › refuses while the backlog's bytes are full`, `› checks prospective bytes and accepts a zero body at exactly full pending bytes`, `› bounds handled zero-body receipts across live and retired endpoints of a registration`.
+**Tests:** `compliance/inbound-webhooks.test.ts › refuses while the backlog's bytes are full`, `› checks prospective bytes and accepts a zero body at exactly full pending bytes`, `› refuses zero-body receipts at the retained count while every delivery is unhandled, across live and retired endpoints of a registration`, `› refuses a receipt and removes nothing when every delivery is unhandled, and takes another registration's receipt`, `compliance/inbound-eviction.test.ts › refuses a receipt and removes nothing when the unhandled deliveries leave too few bytes, and takes a smaller one by removing the handled ones`.
 
 ### `inbound-webhooks/in-flight-limit`
 
@@ -522,15 +522,53 @@ If the key of an endpoint's registration is revoked while a body is arriving at 
 
 ### `inbound-webhooks/retained-count`
 
-If a receipt would take the deliveries a registration retains, handled or unhandled, across its live and retired endpoints, past `inbound_retained_deliveries`, 10000 unless named, then the server MUST answer `503 inbound_unavailable`.
+If a receipt would take the deliveries a registration retains, handled or unhandled, across its live and retired endpoints, past `inbound_retained_deliveries`, 10000 unless named, and removing handled deliveries makes room for it, then the server MUST remove handled deliveries of the registration and answer `202`.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › bounds handled zero-body receipts across live and retired endpoints of a registration`.
+**Reason:** a handled delivery is finished work, so the connector that handles a busy sender's deliveries stays inside the limit without clearing them itself.
+
+**Tests:** `compliance/inbound-webhooks.test.ts › takes a receipt at the retained count by removing the oldest handled delivery and keeping the rest`, `› removes handled deliveries of a registration across its live and retired endpoints`, `compliance/inbound-source-continuity.test.ts › keeps source endpoint and retained capacity across registration replacement, and removes the handled delivery a successor finds to take a receipt`, `compliance/connector-races.test.ts › takes as many receipts as the unhandled deliveries leave room for and removes no unhandled delivery, when five complete together over three handled`, `compliance/connector-races.test.ts › keeps the unhandled delivery and takes two of three receipts that complete together over one unhandled and two handled`.
 
 ### `inbound-webhooks/retained-bytes`
 
-If a receipt's charge would take the bytes a registration retains past `inbound_retained_bytes`, 1073741824 unless named, then the server MUST answer `503 inbound_unavailable`.
+If a receipt's charge would take the bytes a registration retains past `inbound_retained_bytes`, 1073741824 unless named, and removing handled deliveries makes room for it, then the server MUST remove handled deliveries of the registration and answer `202`.
 
-**Tests:** `compliance/inbound-bounds.test.ts › takes a second receipt at exactly twice the charge of the first and refuses it one byte under`, `compliance/inbound-webhooks.test.ts › counts query metadata when every retained body has zero bytes`.
+**Tests:** `compliance/inbound-bounds.test.ts › takes a second receipt at exactly twice the charge of the first and refuses it one byte under`, `compliance/inbound-eviction.test.ts › removes only as many of the oldest handled deliveries as a receipt's bytes need, in the order they were handled`, `compliance/inbound-eviction.test.ts › refuses a receipt and removes nothing when the unhandled deliveries leave too few bytes, and takes a smaller one by removing the handled ones`.
+
+### `inbound-webhooks/retained-oldest-handled-first`
+
+When the server removes handled deliveries of a registration to make room for a receipt, the server MUST remove them in the order they were handled, the order they arrived breaking a tie, and no more of them than the receipt needs, with their bodies.
+
+**Reason:** the oldest handled delivery is the one a connector is least likely to read again, and a delivery removed without need is a loss.
+
+**Tests:** `compliance/inbound-webhooks.test.ts › takes a receipt at the retained count by removing the oldest handled delivery and keeping the rest`, `compliance/inbound-eviction.test.ts › removes only as many of the oldest handled deliveries as a receipt's bytes need, in the order they were handled`.
+
+### `inbound-webhooks/retained-unhandled-kept`
+
+When the server makes room for a receipt, the server MUST NOT remove an unhandled delivery.
+
+**Reason:** an unhandled delivery is work the connector has yet to do, and `inbound_backlog_deliveries` and `inbound_backlog_bytes` bound it.
+
+**Tests:** `compliance/inbound-webhooks.test.ts › refuses a receipt and removes nothing when every delivery is unhandled, and takes another registration's receipt`, `compliance/inbound-eviction.test.ts › refuses a receipt and removes nothing when the unhandled deliveries leave too few bytes, and takes a smaller one by removing the handled ones`, `compliance/connector-races.test.ts › keeps the unhandled delivery and takes two of three receipts that complete together over one unhandled and two handled`, `compliance/connector-races.test.ts › refuses every receipt and removes nothing when three complete together over three unhandled deliveries`.
+
+### `inbound-webhooks/retained-unavailable`
+
+If a receipt would pass a retained limit even with every handled delivery of its registration removed, then the server MUST answer `503 inbound_unavailable` and remove no delivery.
+
+**Reason:** the unhandled deliveries alone hold the room, so removing handled ones would lose them and still leave the receipt out.
+
+**Tests:** `compliance/inbound-webhooks.test.ts › refuses zero-body receipts at the retained count while every delivery is unhandled, across live and retired endpoints of a registration`, `› refuses a receipt and removes nothing when every delivery is unhandled, and takes another registration's receipt`, `compliance/inbound-eviction.test.ts › refuses a receipt and removes nothing when the unhandled deliveries leave too few bytes, and takes a smaller one by removing the handled ones`, `compliance/inbound-eviction.test.ts › refuses a receipt whose own charge passes the retained bytes, and removes nothing`, `compliance/connector-races.test.ts › refuses every receipt and removes nothing when three complete together over three unhandled deliveries`.
+
+### `inbound-webhooks/retained-concurrent`
+
+When receipts complete together at a registration that retains its limit, the server MUST take no more of them than the room the unhandled deliveries leave.
+
+**Tests:** `compliance/connector-races.test.ts › takes as many receipts as the unhandled deliveries leave room for and removes no unhandled delivery, when five complete together over three handled`, `compliance/connector-races.test.ts › keeps the unhandled delivery and takes two of three receipts that complete together over one unhandled and two handled`, `compliance/connector-races.test.ts › refuses every receipt and removes nothing when three complete together over three unhandled deliveries`.
+
+### `inbound-webhooks/retained-reads-whole`
+
+While the server removes handled deliveries to make room, the server MUST list each delivery that remains whole, and answer `404 delivery_not_found` to a mark that names a removed delivery.
+
+**Tests:** `compliance/inbound-webhooks.test.ts › keeps a connector's pending and paged listings whole while capacity removes handled deliveries, and answers 404 for a removed one it marks`.
 
 ### `inbound-webhooks/retained-charge`
 
@@ -542,27 +580,29 @@ When the server charges a receipt against the bytes a source retains, the server
 
 ### `inbound-webhooks/retained-handling-no-free`
 
-When a delivery is marked handled, the server MUST NOT stop counting it toward the deliveries and bytes its registration retains.
+When a delivery is marked handled, the server MUST keep counting it toward the deliveries and bytes its registration retains until it removes it.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › bounds handled zero-body receipts across live and retired endpoints of a registration`.
+**Reason:** handling changes none of a delivery's stored fields, so it frees nothing until a removal does, by age or to make room.
+
+**Tests:** `compliance/inbound-webhooks.test.ts › takes a receipt at the retained count by removing the oldest handled delivery and keeping the rest`, `compliance/inbound-eviction.test.ts › removes only as many of the oldest handled deliveries as a receipt's bytes need, in the order they were handled`.
 
 ### `inbound-webhooks/retained-registrations-apart`
 
 When a registration has reached a retained limit, the server MUST take receipts for another registration.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › bounds handled zero-body receipts across live and retired endpoints of a registration`.
+**Tests:** `compliance/inbound-webhooks.test.ts › refuses a receipt and removes nothing when every delivery is unhandled, and takes another registration's receipt`.
 
 ### `inbound-webhooks/retained-limit-holds-without-expiry`
 
-Where both retentions are 0, the server MUST still answer `503 inbound_unavailable` to a receipt that would pass a retained limit.
+Where both retentions are 0, the server MUST still apply a retained limit to a receipt, as `inbound-webhooks/retained-count`, `inbound-webhooks/retained-bytes` and `inbound-webhooks/retained-unavailable` say.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › bounds handled zero-body receipts across live and retired endpoints of a registration`, `› counts query metadata when every retained body has zero bytes`.
+**Tests:** `compliance/inbound-webhooks.test.ts › takes a receipt at the retained count by removing the oldest handled delivery and keeping the rest`, `› refuses zero-body receipts at the retained count while every delivery is unhandled, across live and retired endpoints of a registration`, `› counts query metadata when every retained body has zero bytes`.
 
 ### `inbound-webhooks/retained-charge-hidden`
 
 When the server lists deliveries, the server MUST NOT give a delivery's charge.
 
-**Tests:** `compliance/inbound-webhooks.test.ts › bounds handled zero-body receipts across live and retired endpoints of a registration`.
+**Tests:** `compliance/inbound-webhooks.test.ts › refuses zero-body receipts at the retained count while every delivery is unhandled, across live and retired endpoints of a registration`.
 
 ## Reading deliveries
 
@@ -798,9 +838,9 @@ When a delivery carries a value that only another endpoint of the registration c
 
 ### `inbound-webhooks/duplicate-earliest-remaining`
 
-When the earliest delivery that carried a value was removed by age, the server MUST give the `duplicate_of` of a later repeat as the earliest delivery that remains.
+When the earliest delivery that carried a value was removed, whether by age or to make room for a receipt, the server MUST give the `duplicate_of` of a later repeat as the earliest delivery that remains.
 
-**Tests:** `compliance/inbound-retention.test.ts › marks a repeat against the earliest delivery that remains once the first of its value is removed`.
+**Tests:** `compliance/inbound-retention.test.ts › marks a repeat against the earliest delivery that remains once the first of its value is removed`, `compliance/inbound-webhooks.test.ts › marks a repeat against the earliest delivery that remains once the capacity removes the first of its value`.
 
 ## What the instance says of itself
 
@@ -1084,4 +1124,4 @@ If the registration binding changes while an inbound body arrives, then the serv
 
 When a source's registration changes, the server MUST keep its endpoint rate windows, source capacity accounting, stored receipt charges and retention ages unchanged.
 
-**Tests:** `compliance/inbound-rate-limit.test.ts › keeps the endpoint's window when a successor key takes its source over`, `compliance/inbound-source-continuity.test.ts › keeps source endpoint and retained capacity across registration replacement`.
+**Tests:** `compliance/inbound-rate-limit.test.ts › keeps the endpoint's window when a successor key takes its source over`, `compliance/inbound-source-continuity.test.ts › keeps source endpoint and retained capacity across registration replacement, and removes the handled delivery a successor finds to take a receipt`.

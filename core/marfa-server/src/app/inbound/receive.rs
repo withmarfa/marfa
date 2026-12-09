@@ -136,22 +136,36 @@ fn backlog_room(tally: &store::Tally, live: &Snapshot) -> Result<()> {
     Ok(())
 }
 
-fn room_for(tally: &store::Tally, size: i64, charge: i64, live: &Snapshot) -> Result<()> {
+fn excess(held: i64, more: i64, limit: u64) -> i64 {
+    held.saturating_add(more)
+        .saturating_sub(i64::try_from(limit).unwrap_or(i64::MAX))
+        .max(0)
+}
+
+/// Refuses a receipt that would not fit with every handled delivery removed, and says what it must remove to fit.
+fn room_for(tally: &store::Tally, size: i64, charge: i64, live: &Snapshot) -> Result<store::Need> {
     if over(tally.pending_bytes, size, live.get(INBOUND_BACKLOG_BYTES)) {
         return Err(unavailable("The connector's backlog of bytes is full."));
     }
-    if over(tally.retained, 1, live.get(INBOUND_RETAINED_DELIVERIES))
+    if over(tally.pending, 1, live.get(INBOUND_RETAINED_DELIVERIES))
         || over(
-            tally.retained_bytes,
+            tally.pending_charge,
             charge,
             live.get(INBOUND_RETAINED_BYTES),
         )
     {
         return Err(unavailable(
-            "The connector holds as many deliveries as it may keep.",
+            "The connector holds as many unhandled deliveries as it may keep.",
         ));
     }
-    Ok(())
+    Ok(store::Need {
+        count: excess(tally.retained, 1, live.get(INBOUND_RETAINED_DELIVERIES)),
+        bytes: excess(
+            tally.retained_bytes,
+            charge,
+            live.get(INBOUND_RETAINED_BYTES),
+        ),
+    })
 }
 
 /// Every request to a live address spends its endpoint's window, whatever it is answered.
@@ -274,7 +288,7 @@ pub async fn receive(
             }
             let tally = store::tally(tx, &target.source)?;
             backlog_room(&tally, &live)?;
-            room_for(&tally, size, charge, &live)?;
+            let need = room_for(&tally, size, charge, &live)?;
             let dedupe_key = target.duplicate_header.as_deref().and_then(|wanted| {
                 sent_headers
                     .iter()
@@ -284,6 +298,7 @@ pub async fn receive(
             if faults.fail(FAIL_INBOUND_RECEIPT, None) {
                 return Err(io_refusal());
             }
+            store::evict_handled(tx, &target.source, need)?;
             let seq = store::insert_delivery(
                 tx,
                 &store::Receipt {

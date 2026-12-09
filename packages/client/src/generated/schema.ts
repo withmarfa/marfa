@@ -7775,12 +7775,12 @@ export interface components {
              */
             webhook_backlog_bytes: number;
             /**
-             * @description The most deliveries one registration retains across its live and retired endpoints.
+             * @description The most deliveries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room.
              * @default 10000
              */
             inbound_retained_deliveries: number;
             /**
-             * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints.
+             * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room.
              * @default 1073741824
              */
             inbound_retained_bytes: number;
@@ -49021,12 +49021,12 @@ export interface operations {
                      */
                     webhook_backlog_bytes?: number;
                     /**
-                     * @description The most deliveries one registration retains across its live and retired endpoints. Absent: the server's default applies.
+                     * @description The most deliveries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. Absent: the server's default applies.
                      * @default 10000
                      */
                     inbound_retained_deliveries?: number;
                     /**
-                     * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. Absent: the server's default applies.
+                     * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. Absent: the server's default applies.
                      * @default 1073741824
                      */
                     inbound_retained_bytes?: number;
@@ -49577,12 +49577,12 @@ export interface operations {
                      */
                     webhook_backlog_bytes?: number | null;
                     /**
-                     * @description The most deliveries one registration retains across its live and retired endpoints. `null` removes it, so the server's default applies.
+                     * @description The most deliveries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. `null` removes it, so the server's default applies.
                      * @default 10000
                      */
                     inbound_retained_deliveries?: number | null;
                     /**
-                     * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. `null` removes it, so the server's default applies.
+                     * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints. At the limit, the server makes room for a receipt by removing the oldest handled deliveries, and refuses it with 503 only when the unhandled deliveries leave no room. `null` removes it, so the server's default applies.
                      * @default 1073741824
                      */
                     inbound_retained_bytes?: number | null;

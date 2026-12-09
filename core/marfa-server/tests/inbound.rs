@@ -137,6 +137,50 @@ impl Instance {
             .map(|response| response.unwrap().status())
     }
 
+    fn database(&self) -> Connection {
+        Connection::open(self.dir.path().join("marfa.db")).unwrap()
+    }
+
+    fn handle(&self, body: &str, at: &str) {
+        let changed = self
+            .database()
+            .execute(
+                "UPDATE inbound_deliveries SET handled_at = ?2, outcome = 'processed' \
+                 WHERE seq = (SELECT delivery_seq FROM inbound_bodies WHERE body = CAST(?1 AS BLOB))",
+                rusqlite::params![body, at],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    /// The bodies of the deliveries kept, oldest first, and the bodies stored.
+    fn kept(&self) -> (Vec<String>, i64) {
+        let db = self.database();
+        let bodies = db
+            .prepare(
+                "SELECT CAST(b.body AS TEXT) FROM inbound_deliveries d \
+                 JOIN inbound_bodies b ON b.delivery_seq = d.seq ORDER BY d.received_at, d.seq",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let stored = db
+            .query_row("SELECT COUNT(*) FROM inbound_bodies", [], |row| row.get(0))
+            .unwrap();
+        (bodies, stored)
+    }
+
+    async fn receipt_status(&self, body: &'static str) -> StatusCode {
+        self.public
+            .clone()
+            .oneshot(self.receipt(body))
+            .await
+            .unwrap()
+            .status()
+    }
+
     fn deliveries(&self) -> i64 {
         Connection::open(self.dir.path().join("marfa.db"))
             .unwrap()
@@ -314,4 +358,55 @@ async fn one_source_may_hold_half_the_bytes_in_flight_and_no_more() {
     );
     assert!(!held.is_finished(), "the stalled delivery was answered");
     held.abort();
+}
+
+#[tokio::test]
+async fn a_full_retained_count_makes_room_from_the_oldest_handled_and_never_from_an_unhandled_one()
+{
+    let instance = Instance::start(&[("MARFA_INBOUND_RETAINED_DELIVERIES", "2")]).await;
+    assert_eq!(instance.receipt_status("a").await, StatusCode::ACCEPTED);
+    assert_eq!(instance.receipt_status("b").await, StatusCode::ACCEPTED);
+
+    // The witness: with both unhandled, the receipt is refused and nothing is removed.
+    assert_eq!(
+        instance.receipt_status("c").await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(instance.kept(), (vec!["a".into(), "b".into()], 2));
+
+    instance.handle("b", "2026-01-02T00:00:00.000Z");
+    instance.handle("a", "2026-01-03T00:00:00.000Z");
+    assert_eq!(instance.receipt_status("c").await, StatusCode::ACCEPTED);
+    // The delivery handled first goes, with its body, though it arrived second.
+    assert_eq!(instance.kept(), (vec!["a".into(), "c".into()], 2));
+
+    assert_eq!(instance.receipt_status("d").await, StatusCode::ACCEPTED);
+    assert_eq!(instance.kept(), (vec!["c".into(), "d".into()], 2));
+    assert_eq!(
+        instance.receipt_status("e").await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(instance.kept(), (vec!["c".into(), "d".into()], 2));
+}
+
+#[tokio::test]
+async fn a_handled_delivery_counts_as_room_before_the_body_is_read_and_is_removed_only_when_the_receipt_is_stored()
+ {
+    let instance = Instance::start(&[("MARFA_INBOUND_RETAINED_DELIVERIES", "1")]).await;
+    assert_eq!(instance.receipt_status("a").await, StatusCode::ACCEPTED);
+    let stalled = || {
+        let mut request = Instance::post(&instance.address, Body::new(Stalled(None, None)));
+        request
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, "1".parse().unwrap());
+        request
+    };
+    assert_eq!(
+        instance.answered(stalled()).await,
+        Some(StatusCode::SERVICE_UNAVAILABLE)
+    );
+
+    instance.handle("a", "2026-01-02T00:00:00.000Z");
+    assert_eq!(instance.answered(stalled()).await, None);
+    assert_eq!(instance.kept(), (vec!["a".into()], 1));
 }
