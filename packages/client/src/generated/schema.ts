@@ -18706,7 +18706,8 @@ export interface operations {
             };
             /**
              * @description - `forbidden`: your credential can't read files.
-             *     - `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or you can't read the type the export names. The owner's browser session and the local control socket hold no write on any type and get `401`: start with an API key or an app's access token.
+             *     - `type_not_permitted`: you can't write where the import writes: the type, the item whose table it fills, or a new table. Or you can't read the type the export names.
+             *     The owner's browser session and the local control socket are answered `401 unauthorized`. Start with an API key or an app's access token.
              */
             403: {
                 headers: {
