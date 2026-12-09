@@ -1,5 +1,3 @@
-//! The signature a plugin's inbound declaration names, checked on the raw body.
-
 use std::collections::BTreeSet;
 
 use base64::Engine;
@@ -10,7 +8,7 @@ use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use subtle::ConstantTimeEq;
 
-/// Compared as text, so a digest with junk after it does not verify.
+// Compared as text, so a digest with junk after it does not verify.
 pub fn verifies(
     signature: &InboundSignature,
     secret: &str,
@@ -71,9 +69,16 @@ pub fn declines(
     headers: &[(String, String)],
     enabled: &BTreeSet<String>,
 ) -> bool {
-    let Some(event) = header(headers, &inbound.event_header) else {
+    let mut named = headers
+        .iter()
+        .filter(|(key, _)| key == &inbound.event_header);
+    let Some((_, value)) = named.next() else {
         return false;
     };
+    if named.next().is_some() {
+        return false;
+    }
+    let event = value.as_str();
     if inbound.when_any_kind.iter().any(|value| value == event) {
         return enabled.is_empty();
     }

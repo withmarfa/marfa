@@ -152,16 +152,16 @@ pub struct Bound {
     pub expires_at: Option<String>,
 }
 
-// Retired endpoints are excluded. A revoked bound key stays visible so another live key on the source can accept.
+// Retired endpoints are excluded. A missing or revoked key stays visible so another live key on the source can accept.
 pub fn bound(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<Bound>> {
     Ok(tx
         .prepare_cached(
             "SELECT e.id, e.source, e.duplicate_header, s.connector_id, \
-             k.revoked_at IS NOT NULL AS revoked, k.expires_at \
+             (k.id IS NULL OR k.revoked_at IS NOT NULL) AS revoked, k.expires_at \
              FROM inbound_endpoints e \
              JOIN inbound_sources s ON s.source = e.source \
              JOIN connectors c ON c.id = s.connector_id \
-             JOIN api_keys k ON k.id = c.key_id \
+             LEFT JOIN api_keys k ON k.id = c.key_id \
              WHERE e.token_hash = ?1 AND e.retired_at IS NULL",
         )?
         .query_row([token_hash], |row| {

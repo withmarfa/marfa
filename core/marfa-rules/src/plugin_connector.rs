@@ -34,11 +34,11 @@ const INBOUND_KEYS: [&str; 4] = ["event_header", "events", "when_any_kind", "sig
 const SIGNATURE_KEYS: [&str; 5] = ["header", "algorithm", "encoding", "prefix", "secret"];
 const HMAC_ALGORITHMS: [&str; 3] = ["sha256", "sha1", "sha512"];
 const HMAC_ENCODINGS: [&str; 2] = ["hex", "base64"];
-/// The longest header name, as an endpoint's duplicate header is held.
+// The longest header name, as an endpoint's duplicate header is held.
 const HEADER_CAP: usize = 100;
-/// The longest event value a declaration lists.
+// The longest event value a declaration lists.
 const EVENT_CAP: usize = 200;
-/// The longest text a signature's prefix holds.
+// The longest text a signature's prefix holds.
 const PREFIX_CAP: usize = 100;
 const KIND_KEYS: [&str; 6] = [
     "name",

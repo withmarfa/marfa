@@ -23,7 +23,7 @@ use crate::settings::registry::{
     INBOUND_BACKLOG_BYTES, INBOUND_BACKLOG_DELIVERIES, INBOUND_MAX_BYTES, INBOUND_RETAINED_BYTES,
     INBOUND_RETAINED_DELIVERIES, RATE_LIMIT_ENABLED, RATE_LIMIT_INBOUND_REQUESTS,
 };
-use crate::settings::sealed::Sealer;
+use crate::settings::sealed::{Sealer, Secret};
 
 const RETRY_AFTER_SECONDS: i64 = 60;
 
@@ -222,6 +222,13 @@ fn declares_inbound(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     }
 }
 
+fn secret_text(plugin: &str, opened: Option<Secret>) -> Result<String> {
+    match opened {
+        None => Ok(String::new()),
+        Some(opened) => connector_settings::string_of(plugin, &opened),
+    }
+}
+
 fn gate(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Option<Gate>> {
     let Some((plugin, section)) = section_of(tx, source)? else {
         return Ok(None);
@@ -243,10 +250,10 @@ fn gate(tx: &Transaction<'_>, source: &str, sealer: &Sealer) -> Result<Option<Ga
         Refusal::unread(&format!("the connector of plugin {plugin} does not read"))
     })?;
     let enabled = mapping::enabled_kinds(tx, &plugin, &connector)?;
-    let secret = connector_settings::open_secret(tx, &plugin, &inbound.signature.secret, sealer)?
-        .and_then(|secret| serde_json::from_str::<Value>(secret.expose()).ok())
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_default();
+    let secret = secret_text(
+        &plugin,
+        connector_settings::open_secret(tx, &plugin, &inbound.signature.secret, sealer)?,
+    )?;
     Ok(Some(Gate {
         inbound,
         secret,
@@ -394,6 +401,7 @@ pub async fn receive(
     .map_err(|_| Refusal::internal("a body did not hash"))?;
     app.db
         .write(Write::caller("inbound.receive"), move |tx| {
+            // Bound for the whole write, so the body's bytes stay reserved until it commits.
             let _held = reservation;
             let at = clock.stamp();
             let bound = store::bound(tx, &place.token_hash)?.ok_or_else(not_found)?;
@@ -487,6 +495,33 @@ mod tests {
         assert_eq!(second.take(2, 8), Err(Full::Source));
         assert_eq!(second.take(1, 8), Ok(()));
         assert_eq!(flight.reservation("b").take(4, 8), Ok(()));
+    }
+
+    #[test]
+    fn an_unreadable_signing_secret_is_refused_as_the_settings_read_refuses_it() {
+        use crate::settings::sealed::Secret;
+
+        let plugin = "demo";
+        for raw in ["not-a-json-string", "1", "null", "{"] {
+            let secret = Secret::new(raw.to_string());
+            let gate = secret_text(plugin, Some(secret.clone())).unwrap_err();
+            let settings = connector_settings::string_of(plugin, &secret).unwrap_err();
+            assert!(gate.unread, "{raw}");
+            assert_eq!(
+                gate.fault.as_ref().map(|fault| fault.message.clone()),
+                settings.fault.as_ref().map(|fault| fault.message.clone()),
+            );
+            let message = &gate.fault.as_ref().unwrap().message;
+            assert!(message.contains(plugin), "{message}");
+            assert!(!message.contains(raw), "{message}");
+        }
+        assert_eq!(secret_text(plugin, None).unwrap(), "");
+        let opened = Secret::new("\"kept\"".into());
+        assert_eq!(secret_text(plugin, Some(opened.clone())).unwrap(), "kept");
+        assert_eq!(
+            connector_settings::string_of(plugin, &opened).unwrap(),
+            "kept"
+        );
     }
 
     #[test]

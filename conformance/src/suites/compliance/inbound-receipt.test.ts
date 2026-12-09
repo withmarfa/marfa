@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { InboundDeliveryRow } from "../../client/types.js";
@@ -9,6 +10,13 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { codeOf, send, type RawAnswer } from "../../utils/inbound-sender.js";
+import {
+  DAY_MS,
+  operatorOf,
+  QUIET_SCHEDULE,
+  runJob,
+  movedClock,
+} from "../../utils/moved-clock.js";
 import {
   connectorOn,
   type RegisteredConnector,
@@ -213,16 +221,15 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
 
   it("declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged", async () => {
     await setEnabled(owner, connector.plugin, { issue: false, note: true }, targets);
-    // The witness: a kind that is on stores, so an empty list afterwards is this decline.
+    // The witness: a kind that is on stores, so the list afterwards is that delivery and nothing this decline added.
+    const already = (await rows(connector.client, connector.id)).map((row) => row.id);
     const kept = expectStored(
       await post("kept", "notes", sign("kept")),
     );
-    const before = await rows(connector.client, connector.id);
-    expect(before.map((row) => row.id)).toEqual([kept]);
+    const before = (await rows(connector.client, connector.id)).map((row) => row.id);
+    expect(before).toEqual([...already, kept]);
     expectDeclined(await post("dropped", "issues", sign("dropped")));
-    expect((await rows(connector.client, connector.id)).map((row) => row.id)).toEqual([
-      kept,
-    ]);
+    expect((await rows(connector.client, connector.id)).map((row) => row.id)).toEqual(before);
   });
 
   it("stores a verified delivery whose event a kind that is on reads", async () => {
@@ -250,6 +257,62 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     const body = "other-value";
     const id = expectStored(await post(body, "nope", sign(body)));
     expect((await rows(connector.client, connector.id)).some((row) => row.id === id)).toBe(true);
+  });
+
+  it("stores a verified delivery that carries the same off-kind event twice", async () => {
+    await setEnabled(owner, connector.plugin, { issue: false, note: true }, targets);
+    const before = (await rows(connector.client, connector.id)).map((row) => row.id);
+    const body = "twice-off";
+    const id = expectStored(
+      await send(server.apiUrl, path, body, [
+        "X-Event",
+        "issues",
+        "X-Event",
+        "issues",
+        "X-Signature",
+        sign(body),
+      ]),
+    );
+    expect((await rows(connector.client, connector.id)).map((row) => row.id)).toEqual([
+      ...before,
+      id,
+    ]);
+  });
+
+  it("stores a verified delivery whose event header arrives twice when one value is a kind that is on", async () => {
+    await setEnabled(owner, connector.plugin, { issue: false, note: true }, targets);
+    const before = (await rows(connector.client, connector.id)).map((row) => row.id);
+    const body = "mixed-events";
+    const id = expectStored(
+      await send(server.apiUrl, path, body, [
+        "X-Event",
+        "issues",
+        "X-Event",
+        "notes",
+        "X-Signature",
+        sign(body),
+      ]),
+    );
+    expect((await rows(connector.client, connector.id)).map((row) => row.id)).toEqual([
+      ...before,
+      id,
+    ]);
+  });
+
+  it("answers signature_invalid, not 202, for a wrong signature when the event header arrives twice, and stores nothing", async () => {
+    await setEnabled(owner, connector.plugin, { issue: false, note: true }, targets);
+    const before = (await rows(connector.client, connector.id)).map((row) => row.id);
+    const answer = await send(server.apiUrl, path, "twice-wrong", [
+      "X-Event",
+      "issues",
+      "X-Event",
+      "notes",
+      "X-Signature",
+      "sha256=00",
+    ]);
+    expectInvalid(answer);
+    expect(answer.status).not.toBe(202);
+    expect((await rows(connector.client, connector.id)).map((row) => row.id)).toEqual(before);
   });
 
   it("answers signature_invalid for a missing signature, a wrong signature, trailing junk and an empty secret, and stores nothing", async () => {
@@ -380,16 +443,32 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     const id = expectStored(answer);
     const row = (await rows(connector.client, connector.id)).find((item) => item.id === id);
     expect(row?.duplicate_of).toBeNull();
+    const later = await send(server.apiUrl, made.data.path, "dup-again", [
+      "X-Event",
+      "issues",
+      "X-Signature",
+      sign("dup-again"),
+      "X-Delivery",
+      "same",
+    ]);
+    const again = expectStored(later);
+    const named = (await rows(connector.client, connector.id)).find((item) => item.id === again);
+    expect(named?.duplicate_of).toEqual({ id, outcome: null });
   });
 
   it("stores and declines an empty body that verifies by the same rules as any other body", async () => {
     await setEnabled(owner, connector.plugin, { issue: true }, targets);
+    const before = await rows(connector.client, connector.id);
     const stored = expectStored(await post("", "issues", sign("")));
     await setEnabled(owner, connector.plugin, { issue: false }, targets);
     expectDeclined(await post("", "issues", sign("")));
     const listed = await rows(connector.client, connector.id);
     expect(listed.filter((row) => row.id === stored)).toHaveLength(1);
-    expect(listed.filter((row) => row.size === 0)).toHaveLength(1);
+    const zerosBefore = before.filter((row) => row.size === 0).map((row) => row.id);
+    expect(listed.filter((row) => row.size === 0).map((row) => row.id)).toEqual([
+      ...zerosBefore,
+      stored,
+    ]);
   });
 
   it("stores a delivery while the successor key is minted and not yet registered, and that registration lists it once", async () => {
@@ -755,4 +834,148 @@ describe("a declined delivery and the address rate limit", () => {
       ]),
     );
   });
+});
+
+describe("two copies of the same off-kind event", () => {
+  let server: FreshServer;
+  let owner: MarfaClient;
+
+  beforeAll(async () => {
+    server = await bootFreshServer("inbound-repeat-retained", {
+      MARFA_RATE_LIMIT_ENABLED: "false",
+      MARFA_INBOUND_BACKLOG_DELIVERIES: "10",
+      MARFA_INBOUND_RETAINED_DELIVERIES: "2",
+    });
+    owner = local(server);
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await server?.stop();
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  it("stores two copies of the same off-kind event and the next is refused once they fill the retained limit", async () => {
+    const part = randomUUID().replaceAll("-", "").slice(0, 8);
+    const issue = `rep${part}.issue`;
+    const connector = await connectorOn(server, "repeat-limit", {
+      types: [
+        {
+          id: issue,
+          description: "An issue.",
+          fields: { note: { type: "string" } },
+        },
+      ],
+      connector: {
+        kinds: [{ name: "issue", type: issue, direction: "in" }],
+        settings: [
+          {
+            name: "signing_secret",
+            label: "Secret",
+            kind: "text",
+            secret: true,
+            required: false,
+          },
+        ],
+        inbound: declared({ issue: ["issues"] }),
+      },
+    });
+    expect(
+      (
+        await owner.setConnectorSettings(connector.plugin, {
+          signing_secret: SECRET,
+        })
+      ).status,
+    ).toBe(200);
+    await setEnabled(owner, connector.plugin, { issue: false }, { issue });
+    const made = await connector.client.createInboundEndpoint(connector.id);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const post = (body: string) =>
+      send(server.apiUrl, made.data.path, body, [
+        "X-Event",
+        "issues",
+        "X-Event",
+        "issues",
+        "X-Signature",
+        sign(body),
+      ]);
+    const first = expectStored(await post("copy-one"));
+    const second = expectStored(await post("copy-two"));
+    const third = await post("copy-three");
+    expect(third.status).toBe(503);
+    expect(codeOf(third)).toBe("inbound_unavailable");
+    expect((await rows(connector.client, connector.id)).map((row) => row.id)).toEqual([
+      first,
+      second,
+    ]);
+  });
+});
+
+function keyRows(sqlitePath: string, id: string): number {
+  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  try {
+    const row = db
+      .prepare("SELECT count(*) AS n FROM api_keys WHERE id = ?")
+      .get(id) as { n: number | bigint };
+    return Number(row.n);
+  } finally {
+    db.close();
+  }
+}
+
+describe("an address whose registration key has been purged", () => {
+  it(
+    "stores a delivery after the registration's key is purged while a successor holds the source, and answers 404 with nothing stored when none does",
+    async ({ signal }) => {
+      const server = await bootFreshServer("inbound-key-purged", {
+        ...QUIET_SCHEDULE,
+        MARFA_RATE_LIMIT_ENABLED: "false",
+      });
+      try {
+        const clock = movedClock(server);
+        const operator = operatorOf(server);
+        const opened = async (label: string) => {
+          const current = await connectorOn(server, label);
+          const made = await current.client.createInboundEndpoint(current.id);
+          expect(made.status, JSON.stringify(made.error)).toBe(201);
+          return { current, path: made.data.path };
+        };
+        const open = await opened("purged-open");
+        const closed = await opened("purged-closed");
+        expect((await operator.revokeKey(open.current.keyId)).status).toBe(200);
+        expect((await operator.revokeKey(closed.current.keyId)).status).toBe(200);
+
+        await clock.advance(2 * DAY_MS);
+        expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
+          "succeeded",
+        );
+        expect(keyRows(server.sqlitePath, open.current.keyId)).toBe(1);
+        expect(keyRows(server.sqlitePath, closed.current.keyId)).toBe(1);
+
+        await clock.advance(29 * DAY_MS);
+        expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
+          "succeeded",
+        );
+        expect(keyRows(server.sqlitePath, open.current.keyId)).toBe(0);
+        expect(keyRows(server.sqlitePath, closed.current.keyId)).toBe(0);
+
+        const next = await open.current.remint();
+        const id = expectStored(await send(server.apiUrl, open.path, "after-purge"));
+        const registered = await next.client.registerConnector({ name: "Successor" });
+        expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+        expect(
+          (await rows(next.client, registered.data.id)).map((row) => row.id),
+        ).toEqual([id]);
+
+        const missing = await send(server.apiUrl, closed.path, "no-successor");
+        expect(missing.status).toBe(404);
+        expect(codeOf(missing)).toBe("not_found");
+        const later = await closed.current.remint();
+        const none = await later.client.registerConnector({ name: "None" });
+        expect(none.status, JSON.stringify(none.error)).toBe(201);
+        expect(await rows(later.client, none.data.id)).toEqual([]);
+      } finally {
+        await server.stop();
+      }
+    },
+    4 * FRESH_SERVER_TIMEOUT_MS,
+  );
 });

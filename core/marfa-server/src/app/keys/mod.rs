@@ -561,7 +561,6 @@ pub(crate) fn live_of_host(tx: &Transaction<'_>, host: &str, at: &str) -> Result
         .collect())
 }
 
-/// Whether a live unexpired key holds `source` as its own.
 pub(crate) fn own_source_stands(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
     Ok(!live_rows(
         tx,

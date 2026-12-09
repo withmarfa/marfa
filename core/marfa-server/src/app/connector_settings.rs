@@ -95,6 +95,14 @@ fn held_of(tx: &Transaction<'_>, record: &Record) -> Result<Held> {
     })
 }
 
+pub(crate) fn string_of(plugin: &str, secret: &Secret) -> Result<String> {
+    serde_json::from_str(secret.expose()).map_err(|_| {
+        Refusal::unread(&format!(
+            "an opened secret of plugin {plugin} does not read"
+        ))
+    })
+}
+
 pub(crate) fn open_secret(
     tx: &Transaction<'_>,
     plugin: &str,
@@ -214,12 +222,7 @@ impl Held {
             let value = match &now {
                 Now::Plain(value) => value.clone(),
                 Now::Opened(_) if withheld => Value::Null,
-                Now::Opened(secret) => serde_json::from_str(secret.expose()).map_err(|_| {
-                    Refusal::internal(&format!(
-                        "an opened secret of plugin {} does not read",
-                        self.plugin
-                    ))
-                })?,
+                Now::Opened(secret) => Value::String(string_of(&self.plugin, secret)?),
                 Now::Unset if !setting.secret => setting.default.clone().unwrap_or(Value::Null),
                 Now::Unset | Now::Unreadable => Value::Null,
             };
@@ -301,17 +304,11 @@ impl ForSignIn {
         let Some(setting) = self.held.declared.iter().find(|held| held.name == name) else {
             return Ok(None);
         };
-        let value = match self.held.now(setting, sealer)? {
-            Now::Plain(value) => value,
-            Now::Opened(secret) => serde_json::from_str(secret.expose()).map_err(|_| {
-                Refusal::internal(&format!(
-                    "an opened secret of plugin {} does not read",
-                    self.held.plugin
-                ))
-            })?,
-            Now::Unset | Now::Unreadable => return Ok(None),
-        };
-        Ok(value.as_str().map(str::to_string))
+        match self.held.now(setting, sealer)? {
+            Now::Plain(value) => Ok(value.as_str().map(str::to_string)),
+            Now::Opened(secret) => string_of(&self.held.plugin, &secret).map(Some),
+            Now::Unset | Now::Unreadable => Ok(None),
+        }
     }
 
     pub(crate) fn store_secret(
