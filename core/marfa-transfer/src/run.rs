@@ -957,7 +957,10 @@ impl Machine {
 
     pub fn interrupt(&mut self, mut message: String) -> Report {
         let held = match &self.pending {
-            Pending::SettleMake { id, .. } | Pending::Make { id, maybe: true, .. } => {
+            Pending::SettleMake { id, .. }
+            | Pending::Make {
+                id, maybe: true, ..
+            } => {
                 message = format!("{message} The table with id {id} may or may not exist.");
                 self.maybe_table = Some(id.clone());
                 true

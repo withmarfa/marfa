@@ -523,7 +523,7 @@ async fn end_reading(
     } else {
         STOPPED_UNREAD
     };
-    let value = unsent_report(machine.as_mut(), text);
+    let value = unsent_report(machine.as_mut(), 0, text);
     let phase = if canceled {
         store::CANCELED
     } else {
@@ -1150,13 +1150,10 @@ async fn stopped_by(
 }
 
 /// A report for a transfer that ends before it sends anything: nothing was attempted, and what was held says why.
-pub(super) fn unsent_report(machine: Option<&mut Machine>, message: &str) -> Value {
+pub(super) fn unsent_report(machine: Option<&mut Machine>, records: usize, message: &str) -> Value {
     let report = match machine {
         Some(machine) => machine.interrupt(message.into()),
-        None => marfa_transfer::Report {
-            stopped: Some(message.into()),
-            ..marfa_transfer::Report::default()
-        },
+        None => marfa_transfer::Report::unsent(message, records),
     };
     report_json(&report, false, LISTED)
 }

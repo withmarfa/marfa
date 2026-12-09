@@ -19,7 +19,9 @@ pub use error::Refusal;
 pub use export::{Exporter, Written};
 pub use import::Import;
 pub use link::Link;
-pub use resolve::{LinkSpec, Registry, item_type, link_specs, resolve_links, table_columns, type_fields};
+pub use resolve::{
+    LinkSpec, Registry, item_type, link_specs, resolve_links, table_columns, type_fields,
+};
 pub use run::{Answer, Machine, Method, Report, Request, Step};
 pub use target::{Options, Target};
 

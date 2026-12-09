@@ -23,7 +23,11 @@ fn rows() -> Vec<Row> {
 
 fn written(format: Format, rows: &[Row], bom: bool) -> Vec<u8> {
     let mut out = Exporter::rows(format, &columns()).unwrap();
-    let mut bytes = if bom { vec![0xEF, 0xBB, 0xBF] } else { Vec::new() };
+    let mut bytes = if bom {
+        vec![0xEF, 0xBB, 0xBF]
+    } else {
+        Vec::new()
+    };
     bytes.extend(out.start().unwrap());
     for row in rows {
         bytes.extend(out.row(&row.id, &row.values).unwrap());

@@ -744,9 +744,17 @@ mod tests {
         let date = serde_json::json!({ "type": "date" });
         let refused = in_dates(&convert(None, None), &text("03/04/2026"), &date);
         assert!(refused.is_err_and(|why| why.contains("name its date format")));
-        let read = in_dates(&convert(Some("DD/MM/YYYY"), None), &text("03/04/2026"), &date);
+        let read = in_dates(
+            &convert(Some("DD/MM/YYYY"), None),
+            &text("03/04/2026"),
+            &date,
+        );
         assert_eq!(read, Ok(Value::String("2026-04-03".into())));
-        let read = in_dates(&convert(Some("MM/DD/YYYY"), None), &text("03/04/2026"), &date);
+        let read = in_dates(
+            &convert(Some("MM/DD/YYYY"), None),
+            &text("03/04/2026"),
+            &date,
+        );
         assert_eq!(read, Ok(Value::String("2026-03-04".into())));
     }
 

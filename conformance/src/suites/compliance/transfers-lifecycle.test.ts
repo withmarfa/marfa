@@ -107,7 +107,8 @@ describe("a transfer the server stops on", () => {
       content: many(ROWS),
       format: "csv",
     });
-    await settled(client, previewed.id, ["previewed"], signal);
+    const listed = await settled(client, previewed.id, ["previewed"], signal);
+    expect(listed.preview?.records_total).toBe(ROWS);
 
     await server.setFault(HOLD.claimed);
     const ahead = await start(client, {
@@ -128,6 +129,7 @@ describe("a transfer the server stops on", () => {
     expect(failed.error?.code).toBe("server_stopped");
     expect(failed.report?.saved).toBe(false);
     expect(failed.report?.complete).toBe(false);
+    expect(failed.report?.not_attempted).toBe(ROWS);
     expect(failed.report?.stopped).toEqual(expect.any(String));
     expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
   });

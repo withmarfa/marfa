@@ -145,13 +145,13 @@ fn holds(held: &HeldMachines, id: &str) -> bool {
 }
 
 /// The report of a transfer that ends before it sends anything, built of the machine held for it.
-fn unsent_report(held: &HeldMachines, id: &str, message: &str) -> Value {
+fn unsent_report(held: &HeldMachines, id: &str, records: usize, message: &str) -> Value {
     let mut held = held.lock().ok();
     let machine = held
         .as_mut()
         .and_then(|held| held.get_mut(id))
         .map(|held| &mut held.machine);
-    run::unsent_report(machine, message)
+    run::unsent_report(machine, records, message)
 }
 
 pub struct Transfers {
@@ -929,7 +929,9 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
                     marked.store(true, Ordering::Release);
                     let report = match held.job {
                         Job::Export(_) => export::unwritten_report(message),
-                        Job::Import(_) => unsent_report(&machines, &asked, message),
+                        Job::Import(_) => {
+                            unsent_report(&machines, &asked, held.record_count(), message)
+                        }
                     };
                     store::end(tx, &asked, store::CANCELED, &unit.at, Some(&report), None)?;
                 }

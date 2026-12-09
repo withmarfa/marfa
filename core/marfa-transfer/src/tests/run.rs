@@ -949,7 +949,10 @@ fn a_file_id_that_is_not_the_matched_rows_id_refuses_the_record() {
     let positions: Vec<_> = report.refused.iter().map(|one| one.position).collect();
     assert_eq!(
         positions,
-        [crate::sheet::Position::Line(3), crate::sheet::Position::Line(5)]
+        [
+            crate::sheet::Position::Line(3),
+            crate::sheet::Position::Line(5)
+        ]
     );
     assert_eq!(price_of(&server, "Fino"), json!(2), "left alone");
     assert_eq!(server.rows[&rows_key()].len(), 3, "no row for Cava");

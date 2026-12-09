@@ -1324,7 +1324,7 @@ When the server is killed while a transfer writes, the server MUST on its next s
 
 ### `transfers/killed-queued`
 
-When the server stops while a confirmed import is queued, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved.
+When the server stops while a confirmed import is queued, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved and counts every record of the import as not attempted.
 
 **Reason:** a confirmed import that never ran is not an `expired` preview, which `transfers/preview-expires` reserves for a preview nobody confirmed.
 
