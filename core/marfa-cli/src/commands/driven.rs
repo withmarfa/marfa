@@ -785,6 +785,9 @@ impl Document {
 }
 
 const MISSED: &[&str] = &[
+    // `transfers file` reads the transfer first, for the size it checks the file against.
+    // Driven by the export walk below.
+    "getTransferFile",
     // `plugins sign-in --wait` reads the sign-in only once the start answers.
     "getPluginConnectorSignIn",
     // `plugins mapping preview --wait` reads the preview the answer names, and the walk's

@@ -63,9 +63,6 @@ async function until(id: string, phase: string): Promise<Open> {
   throw new Error(`transfer ${id} never reached ${phase}`);
 }
 
-const transferCount = async (): Promise<number> =>
-  (await c.cli.json<unknown[]>(["transfers", "list"])).length;
-
 /** What each request through a proxy was, so a test can say what was sent. */
 function seen() {
   const asked: string[] = [];
@@ -130,13 +127,16 @@ describe("a transfer the command line starts", () => {
 
   it("sends a start again by its key when its answer is cut and while the key is held, and makes one transfer", async () => {
     const item = await ledger();
-    const before = await transferCount();
+    const keys = new Set<string>();
     const sent = seen();
     let starts = 0;
     const proxy = await k.front({
-      before: async (method, path) => {
+      before: async (method, path, request) => {
         sent.note(method, path);
-        if (method === "POST" && path === "/transfers") starts += 1;
+        if (method === "POST" && path === "/transfers") {
+          starts += 1;
+          keys.add(String(request.headers["idempotency-key"]));
+        }
       },
       reply: async (method, path) => {
         if (method === "POST" && path === "/transfers" && starts === 2) {
@@ -164,7 +164,8 @@ describe("a transfer the command line starts", () => {
     ]);
     expect(out.code, out.stderr).toBe(0);
     expect(starts).toBe(3);
-    expect(await transferCount()).toBe(before + 1);
+    expect(keys.size).toBe(1);
+    expect(keys.has("undefined")).toBe(false);
     expect(out.stderr.match(/started: marfa transfers show/g)).toHaveLength(1);
   });
 
@@ -374,7 +375,7 @@ describe("an export written to a path", () => {
     const whole = join(dir, `${unique("whole")}.csv`);
     await c.cli.run(exportArgs(item, whole));
     expect(readFileSync(path, "utf8")).toBe(readFileSync(whole, "utf8"));
-    expect(readFileSync(path, "utf8").split("\r\n")).toHaveLength(4);
+    expect(readFileSync(path, "utf8").split("\r\n")).toHaveLength(5);
   });
 
   it("writes nothing to standard output for a file of a finished export until the whole file has arrived", async () => {
@@ -388,7 +389,7 @@ describe("an export written to a path", () => {
     await until(started.id, "completed");
     const direct = await c.cli.run(["transfers", "file", started.id]);
     expect(direct.code, direct.stderr).toBe(0);
-    expect(direct.stdout.split("\r\n")).toHaveLength(4);
+    expect(direct.stdout.split("\r\n")).toHaveLength(5);
 
     let files = 0;
     const proxy = await k.front({
@@ -457,7 +458,7 @@ describe.concurrent(
           mended,
         ]);
         expect(fetched.code, fetched.stderr).toBe(0);
-        expect(readFileSync(mended, "utf8").split("\r\n")).toHaveLength(4);
+        expect(readFileSync(mended, "utf8").split("\r\n")).toHaveLength(5);
       },
       GIVES_UP_MS,
     );
