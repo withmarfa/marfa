@@ -33,7 +33,7 @@ export class TransferEndedError extends Error {
   constructor(readonly transfer: Transfer) {
     super(
       transfer.error
-        ? `The transfer ${transfer.phase}: ${transfer.error.message}`
+        ? `The transfer ${transfer.phase}: ${transfer.error.message ?? transfer.error.code}`
         : `The transfer ended ${transfer.phase}.`,
     );
     this.name = "TransferEndedError";

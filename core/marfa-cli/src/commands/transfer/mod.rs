@@ -495,6 +495,8 @@ pub(super) fn ended_badly(transfer: &Value) -> CliError {
     let id = poll::id(transfer);
     if code.is_empty() {
         CliError::Invalid(format!("the transfer {id} ended {phase}"))
+    } else if message.is_empty() {
+        CliError::Invalid(format!("the transfer {id} ended {phase} ({code})"))
     } else {
         CliError::Invalid(format!(
             "the transfer {id} ended {phase} ({code}): {message}"
