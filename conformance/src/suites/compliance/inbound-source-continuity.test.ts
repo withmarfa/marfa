@@ -160,9 +160,9 @@ describe("source-owned inbound continuity", () => {
         (await call("/keys/current", "GET", undefined, successorKey.key))
           .status,
       ).toBe(200);
-      expect(
-        (await send(server.apiUrl, endpoint.path, "before binding")).status,
-      ).toBe(404);
+      const gap = idOf(
+        await send(server.apiUrl, endpoint.path, "before binding"),
+      );
       await server.setFault("hold:write=connector.register");
       let completed = false;
       const blocked = call(
@@ -230,7 +230,11 @@ describe("source-owned inbound continuity", () => {
         successor.key,
         "deliveries?state=any",
       );
-      expect(deliveries.data.map((d) => d.id)).toEqual([original, pending]);
+      expect(deliveries.data.map((d) => d.id)).toEqual([
+        original,
+        pending,
+        gap,
+      ]);
       expect(deliveries.data[1]?.duplicate_of).toEqual({
         id: original,
         outcome: "processed",
@@ -346,7 +350,7 @@ describe("source-owned inbound continuity", () => {
     expect((await send(server.apiUrl, endpoint.path, "new")).status).toBe(202);
     expect((await listed(old.id, server.managementKey)).data).toEqual([]);
   });
-  it("preserves retired endpoints and retained bodies after key expiry without serving before registration", async () => {
+  it("preserves retired endpoints and retained bodies after key expiry, and stores once a successor key is minted", async () => {
     await server.restart({
       env: {
         MARFA_INBOUND_MAX_BYTES: "26214400",
@@ -390,9 +394,9 @@ describe("source-owned inbound continuity", () => {
     });
     expect(revocations.ok, JSON.stringify(revocations.error)).toBe(true);
     expect(revocations.data.data).toHaveLength(1);
-    expect(
-      (await send(server.apiUrl, endpoint.path, "unregistered")).status,
-    ).toBe(404);
+    const gap = idOf(
+      await send(server.apiUrl, endpoint.path, "unregistered"),
+    );
     const successor = await register(next.key);
     expect(successor.status).toBe(201);
     const inherited = (await listed(successor.id, successor.key)).data;
@@ -413,6 +417,12 @@ describe("source-owned inbound continuity", () => {
     );
     expect(body.status).toBe(200);
     expect(await body.text()).toBe("retained");
+    const kept = await listed(
+      successor.id,
+      successor.key,
+      "deliveries?state=any",
+    );
+    expect(kept.data.map((delivery) => delivery.id)).toEqual([receipt, gap]);
     expect((await send(server.apiUrl, endpoint.path, "active")).status).toBe(
       202,
     );

@@ -10480,8 +10480,54 @@ export interface components {
              */
             size: number;
         };
+        /** @description The signature Marfa checks on a delivery's raw body before it stores or declines it. */
+        PluginConnectorInboundSignature: {
+            /**
+             * @description The header that carries the signature. Marfa compares the name without regard to case.
+             * @example X-Hub-Signature-256
+             */
+            header: string;
+            /**
+             * @description The HMAC algorithm.
+             * @example sha256
+             * @enum {string}
+             */
+            algorithm: "sha256" | "sha1" | "sha512";
+            /**
+             * @description How the digest is written.
+             * @example hex
+             * @enum {string}
+             */
+            encoding: "hex" | "base64";
+            /**
+             * @description Text before the digest. It may be empty.
+             * @example sha256=
+             */
+            prefix: string;
+            /**
+             * @description The name of the connector's secret setting that holds the signing secret.
+             * @example webhook_secret
+             */
+            secret: string;
+        };
+        /** @description Which deliveries Marfa keeps for this connector, and the signature it checks before it stores or declines one. */
+        PluginConnectorInbound: {
+            /**
+             * @description The header whose value names the event. Marfa compares the name without regard to case.
+             * @example X-GitHub-Event
+             */
+            event_header: string;
+            /** @description The events each kind reads, by the kind's name. A delivery is stored when a kind that lists its event is on. */
+            events: {
+                [key: string]: string[];
+            };
+            /** @description Events stored while at least one kind is on, and declined when every kind is off. */
+            when_any_kind: string[];
+            /** @description The check on the raw body. A delivery that does not verify is answered 400 signature_invalid and nothing is stored. */
+            signature: components["schemas"]["PluginConnectorInboundSignature"];
+        };
         /**
-         * @description A plugin's connector: the source it writes under, the kinds it brings, the settings it reads, its sign-in, where it runs and where its code is.
+         * @description A plugin's connector: the source it writes under, the kinds it brings, the settings it reads, its sign-in, where it runs, where its code is and how it checks inbound deliveries.
          * @example {
          *       "source": "rss",
          *       "source_name": "RSS",
@@ -10544,6 +10590,8 @@ export interface components {
             runs: components["schemas"]["PluginConnectorRuns"];
             /** @description Where the connector's code is, so a connector host can fetch and check it. A later version of the plugin may change it. Present only when the bundle gives it. */
             code?: components["schemas"]["PluginConnectorCode"];
+            /** @description Which deliveries Marfa keeps, and the signature it checks. Absent: Marfa stores every delivery and checks no signature. */
+            inbound?: components["schemas"]["PluginConnectorInbound"];
         };
         /**
          * @description A connector host is one machine that runs connectors, linked to the instance once.

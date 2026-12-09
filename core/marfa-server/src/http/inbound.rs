@@ -320,7 +320,8 @@ pub async fn receive(
     )
     .await;
     match landed {
-        Ok(inbound::Landed(id)) => json_answer(StatusCode::ACCEPTED, &json!({ "id": id })),
+        Ok(inbound::Receipt::Stored(id)) => json_answer(StatusCode::ACCEPTED, &json!({ "id": id })),
+        Ok(inbound::Receipt::Declined) => json_answer(StatusCode::ACCEPTED, &json!({})),
         Err(refusal) => refusal_answer(&refusal),
     }
 }

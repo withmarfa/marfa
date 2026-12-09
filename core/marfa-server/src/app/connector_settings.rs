@@ -95,6 +95,29 @@ fn held_of(tx: &Transaction<'_>, record: &Record) -> Result<Held> {
     })
 }
 
+pub(crate) fn open_secret(
+    tx: &Transaction<'_>,
+    plugin: &str,
+    setting: &str,
+    sealer: &Sealer,
+) -> Result<Option<Secret>> {
+    let Some(record) = connector_hosts::record(tx, plugin)? else {
+        return Ok(None);
+    };
+    let held = held_of(tx, &record)?;
+    let Some(declared) = held
+        .declared
+        .iter()
+        .find(|item| item.name == setting && item.secret)
+    else {
+        return Ok(None);
+    };
+    match held.now(declared, sealer)? {
+        Now::Opened(secret) if !secret.expose().is_empty() => Ok(Some(secret)),
+        _ => Ok(None),
+    }
+}
+
 fn held(tx: &Transaction<'_>, plugin: &str) -> Result<Held> {
     if plugins::installed(tx, plugin)?.is_none() {
         return Err(plugin_not_found(plugin));

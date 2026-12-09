@@ -146,27 +146,35 @@ pub fn holds(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<b
         .exists(params![source, connector_id])?)
 }
 
-/// Excludes retired endpoints and revoked keys; the caller checks expiry.
-pub fn target(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<(Target, Option<String>)>> {
+pub struct Bound {
+    pub target: Target,
+    pub revoked: bool,
+    pub expires_at: Option<String>,
+}
+
+// Retired endpoints are excluded. A revoked bound key stays visible so another live key on the source can accept.
+pub fn bound(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<Bound>> {
     Ok(tx
         .prepare_cached(
-            "SELECT e.id, e.source, e.duplicate_header, s.connector_id, k.expires_at \
+            "SELECT e.id, e.source, e.duplicate_header, s.connector_id, \
+             k.revoked_at IS NOT NULL AS revoked, k.expires_at \
              FROM inbound_endpoints e \
              JOIN inbound_sources s ON s.source = e.source \
              JOIN connectors c ON c.id = s.connector_id \
              JOIN api_keys k ON k.id = c.key_id \
-             WHERE e.token_hash = ?1 AND e.retired_at IS NULL AND k.revoked_at IS NULL",
+             WHERE e.token_hash = ?1 AND e.retired_at IS NULL",
         )?
         .query_row([token_hash], |row| {
-            Ok((
-                Target {
+            Ok(Bound {
+                target: Target {
                     endpoint_id: row.get("id")?,
                     connector_id: row.get("connector_id")?,
                     source: row.get("source")?,
                     duplicate_header: row.get("duplicate_header")?,
                 },
-                optional_moment(row, "expires_at")?,
-            ))
+                revoked: row.get("revoked")?,
+                expires_at: optional_moment(row, "expires_at")?,
+            })
         })
         .optional()?)
 }

@@ -15788,6 +15788,93 @@
         "additionalProperties": false,
         "description": "Where a connector's code is: the address of its code file, the file's SHA-256 and its size."
       },
+      "PluginConnectorInboundSignature": {
+        "type": "object",
+        "properties": {
+          "header": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The header that carries the signature. Marfa compares the name without regard to case.",
+            "example": "X-Hub-Signature-256"
+          },
+          "algorithm": {
+            "type": "string",
+            "enum": ["sha256", "sha1", "sha512"],
+            "description": "The HMAC algorithm.",
+            "example": "sha256"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": ["hex", "base64"],
+            "description": "How the digest is written.",
+            "example": "hex"
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Text before the digest. It may be empty.",
+            "example": "sha256="
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The name of the connector's secret setting that holds the signing secret.",
+            "example": "webhook_secret"
+          }
+        },
+        "required": ["header", "algorithm", "encoding", "prefix", "secret"],
+        "additionalProperties": false,
+        "description": "The signature Marfa checks on a delivery's raw body before it stores or declines it."
+      },
+      "PluginConnectorInbound": {
+        "type": "object",
+        "properties": {
+          "event_header": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The header whose value names the event. Marfa compares the name without regard to case.",
+            "example": "X-GitHub-Event"
+          },
+          "events": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "description": "The events each kind reads, by the kind's name. A delivery is stored when a kind that lists its event is on."
+          },
+          "when_any_kind": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Events stored while at least one kind is on, and declined when every kind is off."
+          },
+          "signature": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PluginConnectorInboundSignature"
+              }
+            ],
+            "description": "The check on the raw body. A delivery that does not verify is answered 400 signature_invalid and nothing is stored."
+          }
+        },
+        "required": ["event_header", "events", "when_any_kind", "signature"],
+        "additionalProperties": false,
+        "description": "Which deliveries Marfa keeps for this connector, and the signature it checks before it stores or declines one."
+      },
       "PluginConnector": {
         "type": "object",
         "properties": {
@@ -15859,6 +15946,14 @@
               }
             ],
             "description": "Where the connector's code is, so a connector host can fetch and check it. A later version of the plugin may change it. Present only when the bundle gives it."
+          },
+          "inbound": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PluginConnectorInbound"
+              }
+            ],
+            "description": "Which deliveries Marfa keeps, and the signature it checks. Absent: Marfa stores every delivery and checks no signature."
           }
         },
         "required": [
@@ -15868,7 +15963,7 @@
           "runs"
         ],
         "additionalProperties": false,
-        "description": "A plugin's connector: the source it writes under, the kinds it brings, the settings it reads, its sign-in, where it runs and where its code is.",
+        "description": "A plugin's connector: the source it writes under, the kinds it brings, the settings it reads, its sign-in, where it runs, where its code is and how it checks inbound deliveries.",
         "example": {
           "source": "rss",
           "source_name": "RSS",

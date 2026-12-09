@@ -1,6 +1,7 @@
 mod cleanup;
 mod receive;
 mod request;
+mod signature;
 mod store;
 
 use base64::Engine;
@@ -19,7 +20,7 @@ use super::unit::Unit;
 use crate::app::clock::Stamp;
 pub use cleanup::delivery_cleanup;
 pub use receive::{
-    Arrival, Full, InFlight, Landed, Place, Reservation, Sent, admit, head_charge, receive,
+    Arrival, Full, InFlight, Place, Receipt, Reservation, Sent, admit, head_charge, receive,
 };
 pub use request::{Mark, NewEndpoint, state_of};
 use store::{Delivery, Endpoint};

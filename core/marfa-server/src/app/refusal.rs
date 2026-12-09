@@ -53,6 +53,7 @@ codes! {
     InvalidTransition = "invalid_transition", 400;
     MissingRequiredField = "missing_required_field", 400;
     PropertyShadowsField = "property_shadows_field", 400;
+    SignatureInvalid = "signature_invalid", 400;
     UnknownType = "unknown_type", 400;
     ValidationError = "validation_error", 400;
     SetupProofInvalid = "setup_proof_invalid", 401;

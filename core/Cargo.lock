@@ -2983,6 +2983,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "sigstore-verify",
  "subtle",

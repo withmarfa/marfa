@@ -221,6 +221,20 @@ fn answered(
     }))
 }
 
+pub(crate) fn enabled_kinds(
+    tx: &Transaction<'_>,
+    plugin: &str,
+    connector: &Connector,
+) -> Result<BTreeSet<String>> {
+    let held = saved(tx, plugin)?;
+    let kinds = connector::in_force(held.as_ref().map(|held| &held.kinds), connector, None);
+    Ok(kinds
+        .into_iter()
+        .filter(|(_, entry)| entry.enabled)
+        .map(|(name, _)| name)
+        .collect())
+}
+
 pub(crate) fn standing(tx: &Transaction<'_>, plugin: &str) -> Result<(i64, i64)> {
     let version: Option<i64> = tx
         .prepare_cached("SELECT version FROM connector_mappings WHERE plugin = ?1")?
