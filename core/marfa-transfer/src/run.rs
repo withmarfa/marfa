@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use marfa_rules::number;
 use marfa_rules::rows::MAX_OPERATIONS;
@@ -1233,7 +1234,7 @@ impl Machine {
                 for one in held {
                     existing.ids.insert(one.id.clone());
                     if let Some(key) = self.import.held_key(&one) {
-                        existing.by_key.entry(key).or_default().push(one);
+                        existing.by_key.entry(key).or_default().push(Arc::new(one));
                     }
                 }
                 let unseen = self.unseen_ids(&existing);

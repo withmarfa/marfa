@@ -148,14 +148,14 @@ pub(crate) struct Held {
 #[derive(Debug, Clone)]
 pub(crate) enum Class {
     New,
-    Changed(Box<Held>, Vec<Change>),
+    Changed(Arc<Held>, Vec<Change>),
     Unchanged,
     Refused(Reasons),
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Existing {
-    pub(crate) by_key: HashMap<String, Vec<Held>>,
+    pub(crate) by_key: HashMap<String, Vec<Arc<Held>>>,
     pub(crate) ids: HashSet<String>,
 }
 
@@ -440,7 +440,7 @@ impl Import {
             link_headers,
         };
         let mut reasons = Vec::with_capacity(sheet.records.len());
-        for record in &sheet.records {
+        for record in sheet.records {
             let (prepared, found) =
                 import.prepare(record.position, &record.cells, record.overflow, &convert);
             import.records.push(prepared);
@@ -929,7 +929,7 @@ impl Import {
         }
         let class = match (class, held) {
             (Class::Unchanged, Some(held)) if !changes.is_empty() => {
-                Class::Changed(Box::new(held.clone()), Vec::new())
+                Class::Changed(Arc::clone(held), Vec::new())
             }
             (class, _) => class,
         };
@@ -999,7 +999,7 @@ impl Import {
                 if changes.is_empty() {
                     Class::Unchanged
                 } else {
-                    Class::Changed(Box::new(held.clone()), changes)
+                    Class::Changed(Arc::clone(held), changes)
                 }
             }
             several => Class::Refused(

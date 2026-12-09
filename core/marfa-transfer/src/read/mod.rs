@@ -2,6 +2,7 @@ mod delimited;
 mod json;
 mod xlsx;
 
+use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::error::Refusal;
@@ -133,7 +134,7 @@ pub fn read(bytes: &[u8], format: Format, options: &ReadOptions) -> Result<Sheet
     .unwrap_or(Err(Refusal::ReaderFault))
 }
 
-fn text(bytes: &[u8], options: &ReadOptions) -> Result<String, Refusal> {
+fn text<'a>(bytes: &'a [u8], options: &ReadOptions) -> Result<Cow<'a, str>, Refusal> {
     let (marked, skip) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         (Some(encoding_rs::UTF_8), 3)
     } else if bytes.starts_with(&[0xFF, 0xFE]) {
@@ -161,7 +162,7 @@ fn text(bytes: &[u8], options: &ReadOptions) -> Result<String, Refusal> {
     let body = &bytes[skip..];
     if encoding == encoding_rs::UTF_8 {
         return match std::str::from_utf8(body) {
-            Ok(text) => Ok(text.to_string()),
+            Ok(text) => Ok(Cow::Borrowed(text)),
             Err(error) => {
                 let line = body[..error.valid_up_to()]
                     .iter()
@@ -177,7 +178,6 @@ fn text(bytes: &[u8], options: &ReadOptions) -> Result<String, Refusal> {
     }
     encoding
         .decode_without_bom_handling_and_without_replacement(body)
-        .map(|text| text.into_owned())
         .ok_or_else(|| Refusal::InvalidText {
             encoding: encoding.name().to_string(),
             at: String::new(),

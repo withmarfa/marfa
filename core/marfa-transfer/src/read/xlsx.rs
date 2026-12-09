@@ -189,19 +189,19 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
     // A held cell is already counted, so only the padding that makes every row as wide as the header is added.
     budget.cells(rows.len().saturating_mul(width).saturating_sub(held))?;
     let records = rows
-        .iter()
+        .into_iter()
         .skip(1)
         .map(|(row, cells)| {
             let mut record = vec![Cell::Empty; width];
             let mut overflow = 0;
             for (column, cell) in cells {
                 match record.get_mut((column - origin) as usize) {
-                    Some(slot) => *slot = cell.clone(),
+                    Some(slot) => *slot = cell,
                     None => overflow += 1,
                 }
             }
             Record {
-                position: Position::Row(u64::from(*row) + 1),
+                position: Position::Row(u64::from(row) + 1),
                 cells: record,
                 overflow,
             }

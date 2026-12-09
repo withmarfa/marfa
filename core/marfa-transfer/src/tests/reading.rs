@@ -142,6 +142,36 @@ fn json_keeps_nested_values_and_first_seen_order() {
 }
 
 #[test]
+fn a_json_list_is_refused_for_the_first_fault_that_a_whole_read_finds() {
+    let named = |bytes: &[u8]| match open(bytes, Format::Json) {
+        Err(Refusal::NotRecords(message)) => message,
+        other => panic!("expected a refusal naming the records, got {other:?}"),
+    };
+    assert_eq!(named(b"[]"), "The list is empty.");
+    assert_eq!(
+        named(br#"[{"a":1},2,{"a":3},"x"]"#),
+        "The record 2 is not an object."
+    );
+
+    for bytes in [
+        &br#"[{"a":1},2,{"a":"#[..],
+        br#"[{"a":1},2,{"a":3,"a":4}]"#,
+        br#"[{"a":1}] trailing"#,
+        br#"[{"a":1}"#,
+    ] {
+        assert!(
+            matches!(open(bytes, Format::Json), Err(Refusal::Malformed(_))),
+            "{}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+    assert!(matches!(
+        open(br#"  {"a":1,"a":2}"#, Format::Json),
+        Err(Refusal::Malformed(_))
+    ));
+}
+
+#[test]
 fn json_lines_read_one_object_a_line() {
     let sheet = open(b"{\"a\":1}\n\n{\"a\":2,\"b\":true}\n", Format::JsonLines).unwrap();
     assert_eq!(sheet.headers, ["a", "b"]);

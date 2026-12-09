@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 
 use serde::Deserialize;
-use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserializer as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
 use crate::error::Refusal;
@@ -98,78 +98,151 @@ fn cell(value: Value) -> Cell {
     }
 }
 
-fn sheet(objects: Vec<(Position, Map<String, Value>)>, limits: &Limits) -> Result<Sheet, Refusal> {
-    if objects.len() > limits.max_records {
-        return Err(Refusal::TooManyRecords {
-            limit: limits.max_records,
-        });
-    }
-    let mut headers: Vec<String> = Vec::new();
-    let mut seen = HashSet::new();
-    for (_, object) in &objects {
-        for key in object.keys() {
-            if seen.insert(key.as_str()) {
-                if headers.len() == MAX_HEADERS {
-                    return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
-                }
-                headers.push(key.clone());
-            }
+struct Rows<'a> {
+    limits: &'a Limits,
+    headers: Vec<String>,
+    columns: HashMap<String, usize>,
+    rows: Vec<(Position, Vec<(usize, Cell)>)>,
+    count: usize,
+    too_wide: bool,
+    not_an_object: Option<Refusal>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(limits: &'a Limits) -> Rows<'a> {
+        Rows {
+            limits,
+            headers: Vec::new(),
+            columns: HashMap::new(),
+            rows: Vec::new(),
+            count: 0,
+            too_wide: false,
+            not_an_object: None,
         }
     }
-    let cells = objects
-        .len()
-        .checked_mul(headers.len())
-        .ok_or(Refusal::TooManyCells {
-            limit: limits.max_cells,
+
+    // Past a limit a record is only counted, so the refusal waits for the whole file to read as it always did and the memory held stays within the limit.
+    fn push(&mut self, position: Position, object: Map<String, Value>) {
+        self.count += 1;
+        if self.count > self.limits.max_records || self.too_wide {
+            self.rows = Vec::new();
+            return;
+        }
+        let mut row = Vec::with_capacity(object.len());
+        for (key, value) in object {
+            let at = match self.columns.get(&key) {
+                Some(at) => *at,
+                None if self.headers.len() == MAX_HEADERS => {
+                    self.too_wide = true;
+                    self.rows = Vec::new();
+                    return;
+                }
+                None => {
+                    let at = self.headers.len();
+                    self.headers.push(key.clone());
+                    self.columns.insert(key, at);
+                    at
+                }
+            };
+            row.push((at, cell(value)));
+        }
+        self.rows.push((position, row));
+    }
+
+    fn not_an_object(&mut self, position: Position) {
+        self.not_an_object.get_or_insert_with(|| {
+            Refusal::NotRecords(format!("The {position} is not an object."))
+        });
+    }
+
+    fn finish(self) -> Result<Sheet, Refusal> {
+        if let Some(refusal) = self.not_an_object {
+            return Err(refusal);
+        }
+        if self.count > self.limits.max_records {
+            return Err(Refusal::TooManyRecords {
+                limit: self.limits.max_records,
+            });
+        }
+        if self.too_wide {
+            return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
+        }
+        let width = self.headers.len();
+        let cells = self.count.checked_mul(width).ok_or(Refusal::TooManyCells {
+            limit: self.limits.max_cells,
         })?;
-    Budget::new(limits).cells(cells)?;
-    check_headers(&headers)?;
-    let records = objects
-        .into_iter()
-        .map(|(position, mut object)| Record {
-            position,
-            cells: headers
-                .iter()
-                .map(|key| object.remove(key).map_or(Cell::Empty, cell))
-                .collect(),
-            overflow: 0,
+        Budget::new(self.limits).cells(cells)?;
+        check_headers(&self.headers)?;
+        let records = self
+            .rows
+            .into_iter()
+            .map(|(position, row)| {
+                let mut cells = vec![Cell::Empty; width];
+                for (at, cell) in row {
+                    cells[at] = cell;
+                }
+                Record {
+                    position,
+                    cells,
+                    overflow: 0,
+                }
+            })
+            .collect();
+        Ok(Sheet {
+            name: None,
+            headers: self.headers,
+            records,
         })
-        .collect();
-    Ok(Sheet {
-        name: None,
-        headers,
-        records,
-    })
+    }
+}
+
+struct Entries<'r, 'a>(&'r mut Rows<'a>);
+
+impl<'de> Visitor<'de> for Entries<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        let mut index = 0_u64;
+        while let Some(Strict(entry)) = seq.next_element()? {
+            index += 1;
+            let position = Position::Record(index);
+            match entry {
+                Value::Object(object) if self.0.not_an_object.is_none() => {
+                    self.0.push(position, object);
+                }
+                Value::Object(_) => {}
+                _ => self.0.not_an_object(position),
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn read_array(text: &str, limits: &Limits) -> Result<Sheet, Refusal> {
-    let Strict(value) = parse(text)
-        .map_err(|error| Refusal::Malformed(format!("The file is not valid JSON: {error}.")))?;
-    let Value::Array(list) = value else {
+    let malformed =
+        |error: String| Refusal::Malformed(format!("The file is not valid JSON: {error}."));
+    if !text.trim_start().starts_with('[') {
+        parse::<Strict>(text).map_err(malformed)?;
         return Err(Refusal::NotRecords(
             "This file holds one value that is not a list. Wrap the objects in [ ].".into(),
         ));
-    };
-    if list.is_empty() {
+    }
+    let mut rows = Rows::new(limits);
+    let mut reader = serde_json::Deserializer::from_str(text);
+    reader
+        .deserialize_seq(Entries(&mut rows))
+        .and_then(|()| reader.end())
+        .map_err(|error| malformed(error.to_string()))?;
+    if rows.count == 0 && rows.not_an_object.is_none() {
         return Err(Refusal::NotRecords("The list is empty.".into()));
     }
-    let mut objects = Vec::with_capacity(list.len());
-    for (index, entry) in list.into_iter().enumerate() {
-        let position = Position::Record(index as u64 + 1);
-        match entry {
-            Value::Object(object) => objects.push((position, object)),
-            _ => {
-                return Err(Refusal::NotRecords(format!(
-                    "The {position} is not an object."
-                )));
-            }
-        }
-    }
-    sheet(objects, limits)
+    rows.finish()
 }
 
 pub(super) fn read_lines(text: &str, limits: &Limits) -> Result<Sheet, Refusal> {
-    let mut objects = Vec::new();
+    let mut rows = Rows::new(limits);
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -177,19 +250,19 @@ pub(super) fn read_lines(text: &str, limits: &Limits) -> Result<Sheet, Refusal> 
         let position = Position::Line(index as u64 + 1);
         let Strict(value) = parse(line).map_err(|error| Refusal::at(position, error))?;
         match value {
-            Value::Object(object) => objects.push((position, object)),
+            Value::Object(object) => rows.push(position, object),
             _ => {
                 return Err(Refusal::NotRecords(format!(
                     "The {position} is not an object."
                 )));
             }
         }
-        if objects.len() > limits.max_records {
+        if rows.count > limits.max_records {
             break;
         }
     }
-    if objects.is_empty() {
+    if rows.count == 0 {
         return Err(Refusal::NotRecords("The file holds no records.".into()));
     }
-    sheet(objects, limits)
+    rows.finish()
 }
