@@ -204,13 +204,13 @@ describe("a directory whose server is now another instance", () => {
       `1. Move ${dir} aside, make an empty directory at ${dir}, and copy every file of the moved directory but its .marfa folder back into it, each at its own path.`,
     );
     expect(removed.stdout).toContain(
-      "Nothing is overwritten: each file copied back is judged by its text, so a file that holds its item's text, or an earlier version of it, is bound to the item, and a file whose text the new instance never held becomes a conflicted copy beside its item, to compare there.",
+      "Nothing is overwritten: each file copied back is judged by its text, so a file that holds its item's text, or an earlier version of it, is bound to the item, and a file whose text the new instance never held becomes a conflicted copy to compare with its item: numbered beside the item where the file is at its item's path, and kept at its own path where the file was moved.",
     );
     expect(removed.stdout).toContain(
       "A file whose item is in the bin on the new instance comes back as a new item.",
     );
     expect(removed.stdout).toContain(
-      "3. Delete each deleted file again. A file listed as both moved and changed became a conflicted copy beside its item, and the folder wrote the item back at its old path: compare the two, delete the one you do not want, and move the other where you want it. Move each file listed only as moved from where the folder wrote it to the path it moved to. Never move a file onto another: where a file is already at the path, first move that one to a name no file has.",
+      "3. Delete each deleted file again. A file listed as both moved and changed stays at the path it moved to as a conflicted copy, and the folder wrote the item back at its old path: compare the two, delete the one you do not want, and move the other where you want it. Move each file listed only as moved from where the folder wrote it to the path it moved to. Never move a file onto another: where a file is already at the path, first move that one to a name no file has.",
     );
     expect(removed.stdout).not.toContain("Compare the moved directory");
     expect(removed.stdout).toContain(
@@ -247,9 +247,10 @@ describe("a directory whose server is now another instance", () => {
     expect(existsSync(join(dir, "Trips", "Route.md"))).toBe(false);
     mkdirSync(join(dir, "Trips"), { recursive: true });
     renameSync(join(dir, "Route.md"), join(dir, "Trips", "Route.md"));
-    // The file moved and changed is a conflicted copy beside its item, which the folder wrote back at its old path; the person keeps both, and nothing goes over either.
-    expect(existsSync(join(dir, "Recipe moved.md"))).toBe(false);
-    expect(read(dir, "Recipe (2).md")).toContain("sugar");
+    // The file moved and changed stays at the path it moved to as a conflicted copy, and the folder wrote the item back at its old path; the person keeps both, and nothing goes over either.
+    expect(existsSync(join(dir, "Recipe (2).md"))).toBe(false);
+    expect(read(dir, "Recipe moved.md")).toContain("sugar");
+    expect(read(dir, "Recipe moved.md")).toContain("conflicted-copy");
     expect(read(dir, "Recipe.md")).toContain("flour");
     expect(read(dir, "Recipe.md")).not.toContain("sugar");
     // Step 4. The witness: one push leaves the deletion waiting out the
@@ -281,7 +282,7 @@ describe("a directory whose server is now another instance", () => {
         .filter((item) => item.properties.title === title)
         .map((item) => String(item.properties.body))
         .sort();
-    // Nothing is overwritten: the new instance keeps every text it held, the late note's text from another writer among them, and each file whose text it never held is a conflicted copy beside its item.
+    // Nothing is overwritten: the new instance keeps every text it held, the late note's text from another writer among them, and each file whose text it never held is kept as a conflicted copy of its item.
     expect(bodies(items, "Packing list")).toEqual([
       "socks\n",
       "socks\nboots\n",
@@ -309,12 +310,12 @@ describe("a directory whose server is now another instance", () => {
       "Packing list.md",
       "Plan (2).md",
       "Plan.md",
-      "Recipe (2).md",
+      "Recipe moved.md",
       "Recipe.md",
       "Trips",
       "Unchanged.md",
     ]);
-    expect(read(dir, "Recipe (2).md")).toContain("sugar");
+    expect(read(dir, "Recipe moved.md")).toContain("sugar");
     expect(read(dir, "Recipe.md")).not.toContain("sugar");
     expect(readdirSync(join(dir, "Trips"))).toEqual(["Route.md"]);
     expect(read(dir, "Trips/Route.md")).toContain("north");
