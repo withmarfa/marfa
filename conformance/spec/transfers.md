@@ -1304,6 +1304,36 @@ When the server is killed while a transfer writes, the server MUST on its next s
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › is failed with its in-flight records unsettled when the server is killed while it writes, and a previewed one is expired`.
 
+### `transfers/killed-queued`
+
+When the server stops while a confirmed import is queued, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved.
+
+**Reason:** a confirmed import that never ran is not an `expired` preview, which `transfers/preview-expires` reserves for a preview nobody confirmed.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › is failed with server_stopped and nothing saved when the server is killed while it is confirmed and queued`.
+
+### `transfers/killed-reading`
+
+When the server is killed while an import reads its file, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved.
+
+**Reason:** an import ended `failed` is not read again, and a file that ran the server out of memory would otherwise do it again at every start.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › is failed with server_stopped and not read again when the server is killed while it reads, and an import not yet read goes on`.
+
+### `transfers/queued-unread-restart`
+
+When the server stops while an import that was not yet read is queued, the server MUST on its next start read that import.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › is failed with server_stopped and not read again when the server is killed while it reads, and an import not yet read goes on`.
+
+### `transfers/failed-writing`
+
+If an import fails while it writes for a reason the server did not expect, then the server MUST end it as `failed` with the error code `transfer_stopped` and a report that sets `stopped`, sets `complete` to `false` and lists the records of the last write as unsettled.
+
+**Reason:** the last write was sent and its answer was lost, so its records may or may not be saved.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › ends a transfer failed with its last write unsettled when the server fails while it writes`.
+
 ### `transfers/cancel-survives-restart`
 
 When the server stops after a cancel was recorded for a reading or writing transfer, the server MUST on its next start end the transfer as `canceled` without running it again, with what was saved listed and the rest as not attempted.

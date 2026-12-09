@@ -764,6 +764,10 @@ impl Faults {
         self.fail_named(&format!("{JOB_POINT}{job}"), None)
     }
 
+    pub fn panic_at(&self, point: &Point) {
+        assert!(!self.fail(point, None), "a fault made {} panic", point.name);
+    }
+
     fn fail_named(&self, point: &str, action: Option<&str>) -> bool {
         let name = format!("fail:{point}");
         let mut armed = self.armed();
