@@ -326,6 +326,12 @@ impl Folder {
         Ok(())
     }
 
+    pub(super) fn kept_by_restore(tx: &rusqlite::Connection, item: &str) -> Result<bool> {
+        Ok(store::waiting_writes_for_item(tx, item)?
+            .iter()
+            .any(|write| write.blocked_reason() == Some(BlockedReason::ServerRestored)))
+    }
+
     // folder-files/unproven-copy-path-unsent: the placement the server holds, beneath the writes this device has not had answered.
     pub(super) fn served_at(&self, edge: &Edge, path: &str) -> Result<bool> {
         let conn = self.core.conn()?;

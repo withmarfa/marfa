@@ -909,7 +909,7 @@ impl Folder {
 
     // folder-files/unproven-copy-path-kept and folder-files/unproven-copy-path-unsent.
     fn yield_to_copies(&self, placing: &mut [Placing<'_>]) -> Result<()> {
-        let mut standing: HashMap<String, (String, String)> = HashMap::new();
+        let mut standing: HashMap<String, (String, String, bool)> = HashMap::new();
         let copies = state::bound_to_copies(&*self.core.conn()?)?;
         for bound in copies {
             let Some(original) = bound.bases.copy_of.clone() else {
@@ -928,7 +928,7 @@ impl Folder {
             if !moving && placed_there {
                 standing.insert(
                     marfa_rules::names::folded(&bound.path),
-                    (bound.item_id, original),
+                    (bound.item_id, original, bound.bases.restored),
                 );
             }
         }
@@ -936,7 +936,8 @@ impl Folder {
             return Ok(());
         }
         for entry in placing.iter_mut() {
-            let Some((copy, original)) = standing.get(&marfa_rules::names::folded(&entry.want))
+            let Some((copy, original, restored)) =
+                standing.get(&marfa_rules::names::folded(&entry.want))
             else {
                 continue;
             };
@@ -949,7 +950,7 @@ impl Folder {
             };
             match &entry.bound {
                 Some(bound) if !served => entry.want = bound.path.clone(),
-                None if !served || entry.item.id != *original => entry.yields = true,
+                None if !served || *restored && entry.item.id != *original => entry.yields = true,
                 _ => {}
             }
         }
