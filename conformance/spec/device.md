@@ -4560,13 +4560,13 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.142, the first that places a conflicted copy at the path its request names (`versions/copy-asked-placement`), after version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`) in 0.0.130; a server older than that refuses the `placement` a folder sends with a conflicted copy, so a file whose text a restore lost would stay held with no copy, and a server older than 0.0.130 answers no fingerprint for a device to name or compare, refuses `conflicted_copy_of`, and refuses a `version` on a row `put` or `patch`. The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.142, the first that places a conflicted copy at the path its request names (`versions/copy-asked-placement`). A server older than 0.0.142 refuses the `placement` a folder sends with a conflicted copy, so a file whose text a restore lost would stay held with no copy. A server older than 0.0.130 also serves no version fingerprints (`versions/fingerprint-item`), refuses `conflicted_copy_of` (`versions/copy-asked`) and refuses a `version` on a row `put` or `patch` (`tables/rows-write-version`). The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
 If the root of a server names a release older than the oldest a device works with, 0.0.142, the first that places a conflicted copy at the path its request names, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
 
-**Reason:** a server that old answers the copy's requests in shapes the device does not read, so a copy would fail partway with an error that names nothing the owner can fix.
+**Reason:** a server that old refuses the copy's requests or answers them in shapes the device does not read, so a copy would fail partway with an error that names nothing the owner can fix.
 
 **Tests:** `device/oldest-server.test.ts › refuses a hydration at the root, holding nothing and sending nothing else`, `› refuses a catch-up at the root, leaving the cursor where it was`, `› refuses a drain at the root, leaving the write queued and unsent`, `device/oldest-server.test.ts › names in the contract the oldest release the core holds`.
 
