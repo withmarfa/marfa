@@ -422,9 +422,9 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 
 When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals a conflicted copy of its item that the copy holds and no other file in the directory is bound to, a device MUST bind the file to that copy, asking for no other copy.
 
-**Reason:** two directories or devices holding the same text the item never held then make one copy, not one each. The device catches up with the server before it judges, so it finds a copy another directory made since its last pass.
+**Reason:** two directories or devices holding the same text the item never held then make one copy, not one each. The device catches up with the server before it judges, so it finds a copy another directory made since its last pass. The file follows the copy's placement as any item's file does, since the request that made the copy named it.
 
-**Tests:** `device/folders-unproven-copies.test.ts › makes one copy where two directories hold the same differing text`, `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
+**Tests:** `device/folders-unproven-copies.test.ts › makes one copy where two directories hold the same differing text`, `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`, `device/folders-unproven-copies.test.ts › moves a file it binds to a copy another directory made to the path the copy's placement names, and asks to place the copy nowhere`.
 
 ### `folder-files/unproven-copy-taken`
 
