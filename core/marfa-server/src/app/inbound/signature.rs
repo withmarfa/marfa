@@ -14,30 +14,43 @@ pub fn verifies(
     body: &[u8],
     headers: &[(String, String)],
 ) -> bool {
-    headers
-        .iter()
-        .filter(|(name, _)| *name == signature.header)
-        .any(|(_, presented)| verifies_one(signature, secret, body, presented))
+    verifies_against(signature, headers, || {
+        mac_bytes(signature.algorithm, secret.as_bytes(), body)
+    })
 }
 
-// Compared as text, so a digest with junk after it does not verify.
-fn verifies_one(signature: &InboundSignature, secret: &str, body: &[u8], presented: &str) -> bool {
-    if !presented.starts_with(&signature.prefix) {
+fn verifies_against(
+    signature: &InboundSignature,
+    headers: &[(String, String)],
+    mac: impl FnOnce() -> Option<Vec<u8>>,
+) -> bool {
+    let mut presented = headers
+        .iter()
+        .filter(|(name, _)| *name == signature.header)
+        .peekable();
+    if presented.peek().is_none() {
         return false;
     }
-    let digest = &presented[signature.prefix.len()..];
-    let given = match signature.encoding {
-        HmacEncoding::Hex => digest.to_ascii_lowercase(),
-        HmacEncoding::Base64 => digest.to_string(),
-    };
-    let Some(mac) = mac_bytes(signature.algorithm, secret.as_bytes(), body) else {
+    let Some(mac) = mac() else {
         return false;
     };
     let expected = match signature.encoding {
         HmacEncoding::Hex => hex::encode(mac),
         HmacEncoding::Base64 => STANDARD.encode(mac),
     };
-    let (given, expected) = (given.as_bytes(), expected.as_bytes());
+    presented.any(|(_, value)| same_digest(signature, expected.as_bytes(), value))
+}
+
+// Compared as text, so a digest with junk after it does not verify.
+fn same_digest(signature: &InboundSignature, expected: &[u8], presented: &str) -> bool {
+    let Some(digest) = presented.strip_prefix(&signature.prefix) else {
+        return false;
+    };
+    let given = match signature.encoding {
+        HmacEncoding::Hex => digest.to_ascii_lowercase(),
+        HmacEncoding::Base64 => digest.to_string(),
+    };
+    let given = given.as_bytes();
     given.len() == expected.len() && bool::from(given.ct_eq(expected))
 }
 
@@ -129,5 +142,25 @@ mod tests {
         assert!(!check(&[&format!("{good}zz")]));
         let other = vec![("x-other".to_string(), good.clone())];
         assert!(!verifies(&signature(), "secret", b"body", &other));
+    }
+
+    #[test]
+    fn the_mac_is_computed_once_however_many_values_the_header_carries() {
+        let good = signed(b"body");
+        let values = headers(&["sha256=00", "sha256=11", "sha256=22", &good]);
+        let computed = std::cell::Cell::new(0);
+        let counted = || {
+            computed.set(computed.get() + 1);
+            mac_bytes(HmacAlgorithm::Sha256, b"secret", b"body")
+        };
+        assert!(verifies_against(&signature(), &values, counted));
+        assert_eq!(computed.get(), 1);
+        let forged = headers(&["sha256=00", "sha256=11", "sha256=22"]);
+        let counted = || {
+            computed.set(computed.get() + 1);
+            mac_bytes(HmacAlgorithm::Sha256, b"secret", b"body")
+        };
+        assert!(!verifies_against(&signature(), &forged, counted));
+        assert_eq!(computed.get(), 2);
     }
 }
