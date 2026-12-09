@@ -111,6 +111,7 @@ struct Placing<'a> {
     want: String,
     rank: placement::Rank,
     claim: placement::Rank,
+    yields: bool,
 }
 
 #[derive(Debug, Default)]
@@ -728,18 +729,22 @@ impl Folder {
                 want,
                 rank,
                 claim,
+                yields: false,
             });
         }
         if narrow.is_some() && self.wants_a_path_held_elsewhere(&placing)? {
             return Ok(false);
         }
+        self.yield_to_copies(&mut placing)?;
         let wanted: HashSet<String> = placing
             .iter()
             .map(|entry| marfa_rules::names::folded(&entry.want))
             .collect();
         let mut taken: HashSet<String> = HashSet::new();
         let mut claiming: Vec<usize> = (0..placing.len()).collect();
-        claiming.sort_by(|&a, &b| placing[a].claim.cmp(&placing[b].claim));
+        claiming.sort_by(|&a, &b| {
+            (placing[a].yields, &placing[a].claim).cmp(&(placing[b].yields, &placing[b].claim))
+        });
         for index in claiming {
             let entry = &mut placing[index];
             if taken.contains(&marfa_rules::names::folded(&entry.want)) {
@@ -900,6 +905,55 @@ impl Folder {
             }
         }
         Ok(true)
+    }
+
+    // folder-files/unproven-copy-path-kept and folder-files/unproven-copy-path-unsent.
+    fn yield_to_copies(&self, placing: &mut [Placing<'_>]) -> Result<()> {
+        let mut standing: HashMap<String, (String, String)> = HashMap::new();
+        let copies = state::bound_to_copies(&*self.core.conn()?)?;
+        for bound in copies {
+            let Some(original) = bound.bases.copy_of.clone() else {
+                continue;
+            };
+            let moving = placing.iter().any(|entry| {
+                entry.item.id == bound.item_id
+                    && !marfa_rules::names::same(&entry.want, &bound.path)
+            });
+            let placed_there = bound.bases.placement_due
+                || self
+                    .placement(&bound.item_id)?
+                    .as_ref()
+                    .and_then(path_of)
+                    .is_some_and(|at| placement::same_path(at, &bound.path));
+            if !moving && placed_there {
+                standing.insert(
+                    marfa_rules::names::folded(&bound.path),
+                    (bound.item_id, original),
+                );
+            }
+        }
+        if standing.is_empty() {
+            return Ok(());
+        }
+        for entry in placing.iter_mut() {
+            let Some((copy, original)) = standing.get(&marfa_rules::names::folded(&entry.want))
+            else {
+                continue;
+            };
+            if *copy == entry.item.id {
+                continue;
+            }
+            let served = match self.placement(&entry.item.id)? {
+                Some(edge) => self.served_at(&edge, &entry.want)?,
+                None => true,
+            };
+            match &entry.bound {
+                Some(bound) if !served => entry.want = bound.path.clone(),
+                None if !served || entry.item.id != *original => entry.yields = true,
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn wants_a_path_held_elsewhere(&self, placing: &[Placing<'_>]) -> Result<bool> {
@@ -2875,6 +2929,7 @@ mod tests {
                 want: "fixture.bin".into(),
                 rank: placement::unplaced_rank(true),
                 claim: placement::unplaced_rank(true),
+                yields: false,
             };
             let mut report = PullReport::default();
             let outcome =
@@ -3028,6 +3083,7 @@ mod tests {
                 want: "a.md".into(),
                 rank: placement::unplaced_rank(false),
                 claim: placement::unplaced_rank(false),
+                yields: false,
             };
             let mut report = PullReport::default();
             folder

@@ -51,7 +51,7 @@ impl Held {
     }
 
     fn keeps(&self, path: &str) -> bool {
-        self.path == path || self.hold == Hold::Copy { landed: false }
+        same_path(&self.path, path) || self.hold == Hold::Copy { landed: false }
     }
 }
 
@@ -253,7 +253,7 @@ impl Folder {
                 continue;
             }
             let at_file = self.placement(&bound.item_id)?.is_some_and(|edge| {
-                path_of(&edge).is_some_and(|path| marfa_rules::names::same(path, &bound.path))
+                path_of(&edge).is_some_and(|path| same_path(path, &bound.path))
             });
             if at_file || self.placement_unanswered(&*self.core.conn()?, &bound.item_id)? {
                 continue;
@@ -288,9 +288,7 @@ impl Folder {
             .filter(|edge| edge.edge_type == PLACEMENT_EDGE && edge.to_id == self.folder)
             .min_by_key(rank_of)
             .is_some_and(|edge| {
-                edge.version > 0
-                    && path_of(&edge)
-                        .is_some_and(|path| marfa_rules::names::same(path, &bound.path))
+                edge.version > 0 && path_of(&edge).is_some_and(|path| same_path(path, &bound.path))
             });
         if !refused && !(read_back && !self.placement_unanswered(&tx, copy)?) {
             return Ok(false);
@@ -301,12 +299,11 @@ impl Folder {
         Ok(true)
     }
 
-    // folder-files/unproven-copy-kept-move: in the step that binds `path` to the copy, so the original never ranks ahead at it.
+    // folder-files/unproven-copy-kept-move: in the step that binds the file to the copy, so the original never ranks ahead at its path.
     pub(super) fn withdraw_kept_moves(
         &self,
         tx: &rusqlite::Connection,
         original: &str,
-        path: &str,
     ) -> Result<()> {
         let kept: Vec<String> = store::waiting_writes_for_item(tx, original)?
             .into_iter()
@@ -319,8 +316,6 @@ impl Folder {
             };
             if write.blocked_reason() != Some(BlockedReason::ServerRestored)
                 || !places_by(tx, &self.folder, &write)?
-                || !asked_path(&store::payload_of(tx, id)?)
-                    .is_some_and(|asked| marfa_rules::names::same(&asked, path))
             {
                 continue;
             }
@@ -329,6 +324,16 @@ impl Folder {
             store::withdraw(tx, &write, &held)?;
         }
         Ok(())
+    }
+
+    // folder-files/unproven-copy-path-unsent: the placement the server holds, beneath the writes this device has not had answered.
+    pub(super) fn served_at(&self, edge: &Edge, path: &str) -> Result<bool> {
+        let conn = self.core.conn()?;
+        if !store::untaken_create_for_edge(&conn, &edge.id)?.is_empty() {
+            return Ok(false);
+        }
+        let server = store::beneath_edge(&conn, &edge.id)?;
+        Ok(path_of(server.as_ref().unwrap_or(edge)).is_some_and(|at| same_path(at, path)))
     }
 
     fn placement_unanswered(&self, conn: &rusqlite::Connection, copy: &str) -> Result<bool> {
@@ -403,7 +408,7 @@ impl Folder {
             || matches!(
                 (&current, &held.at, &held.from),
                 (Some(edge), Some((id, _)), Some(from))
-                    if edge.id == *id && path_of(edge) == Some(from.as_str())
+                    if edge.id == *id && path_of(edge).is_some_and(|at| same_path(at, from))
             ))
     }
 
@@ -540,7 +545,7 @@ impl Folder {
                         .into_iter()
                         .find(|edge| edge.id == *id)
                         .and_then(|edge| path_of(&edge).map(str::to_string))
-                        .filter(|from| *from != path),
+                        .filter(|from| !same_path(from, &path)),
                     None => None,
                 };
                 refused.push((
@@ -735,8 +740,7 @@ impl Folder {
         let Some(edge) = current else {
             return Ok(());
         };
-        let Some(from) = path_of(&edge).filter(|from| !marfa_rules::names::same(from, &bound.path))
-        else {
+        let Some(from) = path_of(&edge).filter(|from| !same_path(from, &bound.path)) else {
             return Ok(());
         };
         record.placements.insert(
@@ -901,6 +905,11 @@ pub(super) fn cleaned(path: &str) -> Option<String> {
     Some(names.join("/"))
 }
 
+// As the pull claims paths: `./Note.md`, `Note.md/` and `Note.md` are one path.
+pub(super) fn same_path(one: &str, other: &str) -> bool {
+    matches!((cleaned(one), cleaned(other)), (Some(one), Some(other)) if marfa_rules::names::same(&one, &other))
+}
+
 pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> String {
     let (dir, name) = match path.rsplit_once('/') {
         Some((dir, name)) => (format!("{dir}/"), name),
@@ -962,10 +971,14 @@ mod tests {
     }
 
     fn moved_and_refused_as_stale(url: String) -> (tempfile::TempDir, Folder) {
-        moved_and_blocked(url, BlockedReason::ConflictUnresolved)
+        moved_and_blocked(url, BlockedReason::ConflictUnresolved, "Second/Plan.md")
     }
 
-    fn moved_and_blocked(url: String, reason: BlockedReason) -> (tempfile::TempDir, Folder) {
+    fn moved_and_blocked(
+        url: String,
+        reason: BlockedReason,
+        to: &str,
+    ) -> (tempfile::TempDir, Folder) {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let db = dir.path().join(super::super::STATE_DIR).join("core.sqlite");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
@@ -991,10 +1004,7 @@ mod tests {
         core.update_edge(
             "placed",
             &EdgeEdit {
-                properties: json!({ "path": "Second/Plan.md" })
-                    .as_object()
-                    .unwrap()
-                    .clone(),
+                properties: json!({ "path": to }).as_object().unwrap().clone(),
                 base_version: Some(1),
                 ..Default::default()
             },
@@ -1014,28 +1024,56 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_move_of_the_original_is_withdrawn_only_where_it_names_the_copys_path() {
-        for (path, withdrawn) in [("Second/Plan.md", true), ("Other.md", false)] {
-            let (_dir, folder) =
-                moved_and_blocked("http://127.0.0.1:9".into(), BlockedReason::ServerRestored);
-            assert_eq!(held_path(&folder).as_deref(), Some("Second/Plan.md"));
-            {
-                let mut conn = folder.core.conn().unwrap();
-                let tx = conn.transaction().unwrap();
-                folder.withdraw_kept_moves(&tx, "note", path).unwrap();
-                tx.commit().unwrap();
+    fn every_kept_move_of_the_original_is_withdrawn_whatever_path_it_names() {
+        let moves = [
+            "Second/Plan.md",
+            "Other.md",
+            "./Second/Plan.md",
+            "Second/Plan.md/",
+            "Second//Plan.md",
+        ];
+        for (reason, withdrawn) in [
+            (BlockedReason::ServerRestored, true),
+            // The witness: a write the restore did not keep stays for the person.
+            (BlockedReason::ConflictUnresolved, false),
+        ] {
+            for to in moves {
+                let (_dir, folder) = moved_and_blocked("http://127.0.0.1:9".into(), reason, to);
+                assert_eq!(held_path(&folder).as_deref(), Some(to));
+                {
+                    let mut conn = folder.core.conn().unwrap();
+                    let tx = conn.transaction().unwrap();
+                    folder.withdraw_kept_moves(&tx, "note").unwrap();
+                    tx.commit().unwrap();
+                }
+                let kept = store::queued_writes(&folder.core.conn().unwrap())
+                    .unwrap()
+                    .into_iter()
+                    .any(|row| row.edge_id.as_deref() == Some("placed"));
+                assert_eq!(kept, !withdrawn, "{reason:?} move to {to}");
+                let shown = if withdrawn { "Plan.md" } else { to };
+                assert_eq!(held_path(&folder).as_deref(), Some(shown), "{to}");
             }
-            let kept = store::queued_writes(&folder.core.conn().unwrap())
-                .unwrap()
-                .into_iter()
-                .any(|row| row.edge_id.as_deref() == Some("placed"));
-            assert_eq!(kept, !withdrawn, "kept move with the file at {path}");
-            let shown = if withdrawn {
-                "Plan.md"
-            } else {
-                "Second/Plan.md"
-            };
-            assert_eq!(held_path(&folder).as_deref(), Some(shown), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_kept_move_whose_path_only_cleans_to_a_path_is_not_where_the_server_places_the_item() {
+        for to in [
+            "Second/Plan.md",
+            "./Second/Plan.md",
+            "Second/Plan.md/",
+            "Second//Plan.md",
+        ] {
+            let (_dir, folder) = moved_and_blocked(
+                "http://127.0.0.1:9".into(),
+                BlockedReason::ServerRestored,
+                to,
+            );
+            let shown = folder.placement("note").unwrap().unwrap();
+            assert!(!folder.served_at(&shown, "Second/Plan.md").unwrap(), "{to}");
+            assert!(folder.served_at(&shown, "./Plan.md").unwrap(), "{to}");
+            assert!(same_path(to, "second/plan.md"), "{to}");
         }
     }
 

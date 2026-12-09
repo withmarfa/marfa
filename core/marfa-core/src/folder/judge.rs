@@ -679,7 +679,7 @@ impl Folder {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         if let Some(original) = bases.copy_of.as_deref() {
-            self.withdraw_kept_moves(&tx, original, &file.key)?;
+            self.withdraw_kept_moves(&tx, original)?;
         }
         Self::withdraw_replaced(&tx, bound, carried)?;
         if bound.item_id != item.id {
@@ -860,7 +860,7 @@ impl Folder {
             .then(|| file.source.as_deref().map(crate::blob::name_of))
             .flatten();
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
-            self.withdraw_kept_moves(tx, &original, &file.key)?;
+            self.withdraw_kept_moves(tx, &original)?;
             Self::withdraw_replaced(tx, bound, carried)?;
             let (bases, content_hash) = match again {
                 Some(moved) => moved_bases(moved, &queued.id),
