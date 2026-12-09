@@ -1,8 +1,9 @@
 mod args;
+pub(super) mod download;
 mod export;
 #[cfg(test)]
 pub(crate) mod fake;
-mod poll;
+pub(super) mod poll;
 mod show;
 #[cfg(test)]
 mod tests;
@@ -480,6 +481,38 @@ pub(super) fn withheld_error(id: &str) -> CliError {
     ))
 }
 
+/// The `size_bytes` the file of a transfer must come to, or why the transfer has no file to fetch.
+pub(super) fn exportable(transfer: &Value) -> Result<u64, CliError> {
+    let id = poll::id(transfer);
+    if transfer.get("kind").and_then(Value::as_str) == Some("import") {
+        return Err(CliError::Invalid(format!(
+            "the transfer {id} is an import, which has no file"
+        )));
+    }
+    let phase = poll::phase(transfer);
+    if phase != "completed" {
+        return Err(if poll::ended(transfer) {
+            ended_badly(transfer)
+        } else {
+            CliError::Invalid(format!(
+                "the transfer {id} is {phase}, so its file is not ready"
+            ))
+        });
+    }
+    if withheld(transfer) {
+        return Err(withheld_error(id));
+    }
+    transfer
+        .get("report")
+        .and_then(|report| report.get("size_bytes"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "the report of the export {id} holds no size_bytes, so its file cannot be checked"
+            ))
+        })
+}
+
 /// Why a transfer ended without what the command waited for, with the server's code and message.
 pub(super) fn ended_badly(transfer: &Value) -> CliError {
     let error = transfer.get("error");
@@ -587,7 +620,7 @@ fn import(
             return Ok(Exit::Refused);
         }
         Err(error) => {
-            poll::leave(remote, &id);
+            poll::cancel_once_or_name(remote, &id, "import");
             return Err(error);
         }
     };
@@ -622,7 +655,7 @@ fn import(
     }
     if writes && !flags.yes {
         if !at_terminal(out) {
-            poll::leave(remote, &id);
+            let _ = poll::cancel_or_name(remote, &id, "import");
             if out.json {
                 out.value(&document(Some(&preview_value), None, false, None))?;
             }
@@ -655,11 +688,7 @@ fn import(
         }
     }
 
-    if let Err(error) = poll::confirm(remote, &id) {
-        // The confirm may have reached the server, so a cancel that fails leaves the id named.
-        let _ = poll::cancel_or_name(remote, &id, "import");
-        return Err(error);
-    }
+    poll::confirm(remote, &id)?;
     let mut progress = Progress::new(out);
     let followed = poll::follow(remote, &id, |_| false, |transfer| progress.show(transfer));
     progress.end();

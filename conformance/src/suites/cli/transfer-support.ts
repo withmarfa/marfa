@@ -264,8 +264,9 @@ export function transferKit(c: KitTarget, dir: string) {
       kind: "rows" | "items",
       cli: Cli,
       args: string[],
+      options: { onStderr?: (stderr: string) => void } = {},
     ): Promise<{ code: number; run: Run; stderr: string }> {
-      const out = await cli.run(["--json", kind, "import", ...args]);
+      const out = await cli.run(["--json", kind, "import", ...args], options);
       const run = (
         out.stdout.trim() === "" ? {} : JSON.parse(out.stdout)
       ) as Run;

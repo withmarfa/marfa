@@ -1,96 +1,17 @@
-use std::fs::{File, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::super::transfers::file_request;
 use super::args::{ExportOptions, ItemsExportArgs, RowsExportArgs, export_format, path_piece};
+use super::download::{Sink, download};
 use super::poll::{self, Sent};
 use super::show::counted;
-use crate::commands::owner_file::Partial;
 use crate::error::CliError;
 use crate::interrupt;
 use crate::output::{Printer, printable};
 use crate::remote::Remote;
-
-const CHUNK: usize = 64 * 1024;
-
-enum Sink {
-    Beside(Partial),
-    Anonymous(File),
-}
-
-impl Sink {
-    fn open(output: Option<&Path>) -> Result<Sink, CliError> {
-        if let Some(path) = output {
-            return Ok(Sink::Beside(Partial::beside(path)?));
-        }
-        let cannot = |error: std::io::Error| {
-            CliError::Invalid(format!("cannot make a file to hold the export: {error}"))
-        };
-        let mut attempt = 0u32;
-        loop {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.subsec_nanos());
-            let path = std::env::temp_dir().join(format!(
-                "marfa-export-{}-{nanos}-{attempt}",
-                std::process::id()
-            ));
-            match OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)
-            {
-                Ok(file) => {
-                    std::fs::remove_file(&path).map_err(cannot)?;
-                    return Ok(Sink::Anonymous(file));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 8 => {
-                    attempt += 1;
-                }
-                Err(error) => return Err(cannot(error)),
-            }
-        }
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> Result<(), CliError> {
-        let file = match self {
-            Sink::Beside(partial) => partial.writer(),
-            Sink::Anonymous(file) => file,
-        };
-        file.write_all(bytes)
-            .map_err(|error| CliError::Invalid(format!("cannot write the export: {error}")))
-    }
-
-    fn discard(self) {
-        if let Sink::Beside(partial) = self {
-            partial.discard();
-        }
-    }
-
-    /// Puts the file where it was asked for. Nothing is there before this.
-    fn publish(self) -> Result<(), CliError> {
-        match self {
-            Sink::Beside(mut partial) => {
-                partial.writer().sync_all()?;
-                partial.publish()
-            }
-            Sink::Anonymous(mut file) => {
-                file.seek(SeekFrom::Start(0))?;
-                let mut out = crate::output::stdout_bytes();
-                std::io::copy(&mut file, &mut out)?;
-                out.flush()?;
-                Ok(())
-            }
-        }
-    }
-}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -269,6 +190,7 @@ fn exported(
     output: Option<&Path>,
 ) -> Result<Option<Value>, CliError> {
     interrupt::stop_on_interrupt();
+    let mut sink = Sink::open(output)?;
     let transfer = poll::start(remote, json!({ "export": export }))?;
     let id = poll::id(&transfer).to_string();
     let transfer = match poll::follow(remote, &id, |_| false, |_| {}) {
@@ -278,51 +200,19 @@ fn exported(
             return stopped();
         }
         Err(error) => {
-            poll::leave(remote, &id);
+            poll::cancel_once_or_name(remote, &id, "export");
             return Err(error);
         }
     };
-    if poll::phase(&transfer) != "completed" {
-        return Err(super::ended_badly(&transfer));
-    }
-    if super::withheld(&transfer) {
-        return Err(super::withheld_error(&id));
-    }
+    let size = super::exportable(&transfer)?;
     let report = transfer.get("report").cloned().unwrap_or(Value::Null);
-    let mut sink = Sink::open(output)?;
-    match download(remote, &id, &mut sink) {
-        Ok(true) => {}
-        Ok(false) => {
-            sink.discard();
-            return stopped();
-        }
-        Err(error) => {
-            sink.discard();
-            return Err(error);
-        }
+    if download(remote, &id, size, &mut sink)?.is_none() {
+        poll::file_not_written(&id);
+        return stopped();
     }
-    sink.publish()?;
+    sink.publish()
+        .inspect_err(|_| poll::file_not_written(&id))?;
     Ok(Some(report))
-}
-
-/// Answers false when a Ctrl-C stopped the download, at once even while the server is silent.
-fn download(remote: &Remote, id: &str, sink: &mut Sink) -> Result<bool, CliError> {
-    let mut reader = remote.watched(&file_request(id))?;
-    let mut buffer = vec![0u8; CHUNK];
-    loop {
-        let read = match reader.read_watching(&mut buffer, interrupt::stop()) {
-            Ok(None) => return Ok(false),
-            Ok(Some(0)) => return Ok(true),
-            Ok(Some(read)) => read,
-            Err(error) => {
-                return Err(CliError::Invalid(format!(
-                    "the export's file stopped arriving ({error}); nothing was written, and marfa transfers file {} fetches it again",
-                    crate::hint::shell_word(id)
-                )));
-            }
-        };
-        sink.write(&buffer[..read])?;
-    }
 }
 
 fn written(report: &Value) -> Written {

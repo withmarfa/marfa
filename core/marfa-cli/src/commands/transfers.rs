@@ -4,6 +4,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use super::BodySource;
+use super::transfer::{self, download::Sink};
 use crate::error::CliError;
 use crate::output::{self, Printer};
 use crate::remote::Remote;
@@ -100,22 +101,7 @@ pub fn file_request(id: &str) -> Request {
 
 pub fn run(command: TransfersCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     if let TransfersCommand::File { id, output } = &command {
-        let (content_type, mut reader) = remote.stream(&file_request(id))?;
-        let written = super::blobs::save(&mut reader, output.as_deref(), None)?;
-        // Bytes to stdout are the answer; a report there would corrupt it.
-        if let Some(path) = output {
-            out.report(
-                &json!({ "id": id, "path": path, "size_bytes": written, "mime_type": content_type }),
-                |_| {
-                    format!(
-                        "{written} byte(s) of {} into {}",
-                        crate::output::printable(&content_type),
-                        path.display()
-                    )
-                },
-            )?;
-        }
-        return Ok(());
+        return file(id, output.as_deref(), remote, out);
     }
     if let TransfersCommand::List = &command {
         return out.report(&remote.json(&list_request())?, list_text);
@@ -130,4 +116,38 @@ pub fn run(command: TransfersCommand, remote: &Remote, out: &Printer) -> Result<
         }
     };
     out.value(&remote.json(&request)?)
+}
+
+fn file(
+    id: &str,
+    output: Option<&std::path::Path>,
+    remote: &Remote,
+    out: &Printer,
+) -> Result<(), CliError> {
+    crate::interrupt::stop_on_interrupt();
+    let mut sink = Sink::open(output)?;
+    let transfer = transfer::poll::read(remote, id)?;
+    let size = transfer::exportable(&transfer)?;
+    let Some(content_type) = transfer::download::download(remote, id, size, &mut sink)? else {
+        transfer::poll::file_not_written(id);
+        crate::errln!("Stopped by Ctrl-C. Nothing was written.");
+        crate::interrupt::ended_by_interrupt();
+        return Ok(());
+    };
+    sink.publish()
+        .inspect_err(|_| transfer::poll::file_not_written(id))?;
+    // Bytes to stdout are the answer; a report there would corrupt it.
+    if let Some(path) = output {
+        out.report(
+            &json!({ "id": id, "path": path, "size_bytes": size, "mime_type": content_type }),
+            |_| {
+                format!(
+                    "{size} byte(s) of {} into {}",
+                    crate::output::printable(&content_type),
+                    path.display()
+                )
+            },
+        )?;
+    }
+    Ok(())
 }

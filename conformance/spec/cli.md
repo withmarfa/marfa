@@ -3396,7 +3396,103 @@ If an export's file stops arriving, or Ctrl-C ends the export, before the whole 
 
 **Reason:** a half-written export that replaced a good one would look whole.
 
-**Tests:** `cli/rows-transfer.test.ts › leaves the file it was asked to write as it was when the export stops arriving partway`, `cli/transfer-stops.test.ts › cancels the export at Ctrl-C, leaves the file it was asked to write as it was and exits 130`.
+**Tests:** `cli/rows-transfer.test.ts › leaves the file it was asked to write as it was until the whole export has arrived, fetching it again when it stops partway`, `cli/transfer-stops.test.ts › cancels the export at Ctrl-C, leaves the file it was asked to write as it was and exits 130`.
+
+### `cli/transfer-id-named`
+
+When the server answers the start of an import or an export, the CLI MUST write one line to standard error, before it waits for anything else, that names the transfer's id and the command `marfa transfers show` with it.
+
+**Reason:** a command that is killed, or whose connection drops, leaves a transfer in Marfa that only its id can find, and standard output holds only what a script reads, so the line never goes there.
+
+**Tests:** `cli/transfer-failures.test.ts › names the transfer on standard error as soon as the start answers, and never on standard output`.
+
+### `cli/transfer-start-key-held`
+
+If the server answers the start of a transfer `409 idempotency_key_in_flight`, then the CLI MUST send the start again with the same `Idempotency-Key` until the retry budget of 120 seconds ends, and once more when it ends.
+
+**Reason:** a first send that was cut off may still be making the transfer, and a send by the same key answers that transfer instead of making a second.
+
+**Tests:** `cli/transfer-failures.test.ts › sends a start again by its key when its answer is cut and while the key is held, and makes one transfer`.
+
+### `cli/transfer-start-unanswered`
+
+If the answer to a send of a transfer's start was lost, and the start then ends in an error, then the CLI MUST say on standard error that a transfer may have started and name `marfa transfers list`.
+
+**Reason:** a start whose answer never came may still have made a transfer that holds one of the instance's open slots. An answer is lost when the connection drops, the answer cannot be read, the server answers `408`, `502` or `504`, or the server answers `409 idempotency_key_in_flight`.
+
+**Tests:** `cli/transfer-failures.test.ts › says a transfer may have started when its start never gets an answer`.
+
+### `cli/transfer-start-refused-not-unanswered`
+
+If the server refuses the start of a transfer with `429` or `503` and no answer to a send of that start was lost, then the CLI MUST NOT say that a transfer may have started.
+
+**Reason:** a refusal shows nothing started, and a line that says one may have started sends the person looking for a transfer that does not exist.
+
+**Tests:** `cli/transfer-failures.test.ts › says nothing of a transfer that may have started when the start is refused and no answer was lost`.
+
+### `cli/transfer-queued-notice`
+
+If a transfer the CLI follows still reads `queued` 2 seconds after its start, then the CLI MUST say once on standard error that the transfer waits for another transfer in Marfa.
+
+**Reason:** an instance runs one transfer at a time, and a command that says nothing looks stuck.
+
+**Tests:** `cli/transfer-failures.test.ts › says once that the transfer waits for another when it still reads queued after two seconds`.
+
+### `cli/transfer-confirm-never-canceled`
+
+If the CLI has sent the confirm of an import and Ctrl-C does not end the command, then the CLI MUST NOT cancel the transfer.
+
+**Reason:** a confirm whose answer was lost may have started the write, and a cancel after some of it was saved leaves the file half imported.
+
+**Tests:** `cli/transfer-failures.test.ts › names the transfer and its cancel when a confirm is refused, and cancels nothing itself`, `cli/transfer-failures.test.ts › does not send a confirm again when its answer is cut, and the import finishes`, `cli/transfer-failures.test.ts › names the transfer and cancels nothing when a confirm is sent and the transfer cannot be read again`.
+
+### `cli/transfer-confirm-failure-named`
+
+If the answer to a send of the confirm of an import was lost and the CLI then cannot read the transfer, then the CLI MUST name the transfer on standard error with the commands `marfa transfers show` and `marfa transfers cancel` for its id.
+
+**Reason:** the transfer goes on in Marfa, and its id is the only way to read how it ends or to stop it.
+
+**Tests:** `cli/transfer-failures.test.ts › names the transfer and cancels nothing when a confirm is sent and the transfer cannot be read again`.
+
+### `cli/transfer-confirm-refused-named`
+
+If the server refuses the confirm of an import and no answer to a send of that confirm was lost, then the CLI MUST say on standard error that the import was not confirmed, and name the command `marfa transfers cancel` with its id.
+
+**Reason:** the transfer stays previewed and holds one of the instance's open slots until it is canceled or expires, and it does not go on writing.
+
+**Tests:** `cli/transfer-failures.test.ts › names the transfer and its cancel when a confirm is refused, and cancels nothing itself`.
+
+### `cli/transfer-cancel-failed-named`
+
+If the CLI cancels a transfer it leaves and the cancel fails, then the CLI MUST name the transfer on standard error with the commands `marfa transfers show` and `marfa transfers cancel` for its id.
+
+**Reason:** a preview left open holds one of the instance's open slots until it expires.
+
+**Tests:** `cli/transfer-failures.test.ts › names the transfer and its cancel when the cancel of a preview it leaves fails`.
+
+### `cli/transfer-output-first`
+
+If the path `--output` names cannot be written, then the CLI MUST exit with an error before it sends the start of the export.
+
+**Reason:** an export started for a file that cannot be written is kept in Marfa for nothing.
+
+**Tests:** `cli/transfer-failures.test.ts › sends no start when the path cannot be written`.
+
+### `cli/transfer-file-whole`
+
+When the CLI fetches the file of an export, the CLI MUST write the file only once it holds exactly the export's `size_bytes`, fetching it again from the start while the connection drops, the server answers `408`, `429`, `502`, `503` or `504`, or the file ends short, until the retry budget ends.
+
+**Reason:** a file that is cut short and kept would pass for the whole export.
+
+**Tests:** `cli/transfer-failures.test.ts › fetches the file again from the start when it stops arriving, and writes it only whole`, `cli/transfer-failures.test.ts › writes nothing to standard output for a file of a finished export until the whole file has arrived`.
+
+### `cli/transfer-file-failure-named`
+
+If the CLI began to fetch the file of an export that completed and does not write it, because the connection or the retry budget ended the fetch, writing the file failed, or Ctrl-C stopped it, then the CLI MUST name the export on standard error with the command `marfa transfers file` and its id.
+
+**Reason:** the export is kept in Marfa, so the file can be fetched again without running the export a second time.
+
+**Tests:** `cli/transfer-failures.test.ts › names the export and the command that fetches its file again when the file keeps stopping short`.
 
 ### `cli/transfer-export-no-workbook-name`
 
@@ -3461,6 +3557,14 @@ When a caller runs `marfa transfers file` with the id of a completed export, the
 **Reason:** an export's file is served through its transfer, so the command line reaches it by the transfer's id.
 
 **Tests:** `cli/transfers.test.ts › starts an export, then writes its file to a path, or to standard output, and leaves no file for a refusal`.
+
+### `cli/transfers-file-stdout-whole`
+
+When `marfa transfers file` is given no `--output`, the CLI MUST write nothing to standard output until the whole file has arrived and holds exactly the export's `size_bytes`.
+
+**Reason:** standard output cannot be taken back, so a pipe would read half an export as the whole.
+
+**Tests:** `cli/transfer-failures.test.ts › writes nothing to standard output for a file of a finished export until the whole file has arrived`.
 
 ### `cli/transfers-file-refused`
 
