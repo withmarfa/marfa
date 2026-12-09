@@ -103,7 +103,9 @@ describe("marfa transfers", () => {
     );
     const table = await cli.run(["transfers", "list"]);
     expect(table.code).toBe(0);
-    expect(table.stdout).toMatch(/^id\s+kind\s+phase/m);
+    expect(table.stdout).toMatch(
+      /^id\s+kind\s+phase\s+holder\s+yours\s+created\s+updated$/m,
+    );
     expect(table.stdout).toContain(started.id);
 
     await cli.json<Transfer>(["transfers", "cancel", started.id]);
@@ -113,6 +115,83 @@ describe("marfa transfers", () => {
       "list",
     ]);
     expect(after.data.map((open) => open.id)).not.toContain(started.id);
+  });
+
+  it("prints a transfer as a table of keys and values, and as the API answered it under --json", async ({
+    signal,
+  }) => {
+    const text = async (args: string[]) => {
+      const out = await cli.run(args);
+      expect(out.code, out.stderr).toBe(0);
+      return out.stdout;
+    };
+    const started = await text(["transfers", "start", "--body", body("shown")]);
+    const id = /^id\s+([0-9a-f-]{36})$/m.exec(started)?.[1];
+    expect(id, started).toBeDefined();
+    expect(() => JSON.parse(started)).toThrow();
+    expect(started).toMatch(/^phase\s+\S+$/m);
+
+    const previewed = await settled(id!, ["previewed"], signal);
+    const shown = await text(["transfers", "show", id!]);
+    expect(shown).toMatch(/^phase\s+previewed$/m);
+    expect(shown).toMatch(
+      new RegExp(
+        `^preview\\.counts\\.new\\s+${String(previewed.preview?.counts.new)}$`,
+        "m",
+      ),
+    );
+    expect(shown).not.toContain("{");
+
+    expect(await text(["transfers", "confirm", id!])).toMatch(
+      new RegExp(`^id\\s+${id!}$`, "m"),
+    );
+    await settled(id!, ["completed"], signal);
+
+    const second = await cli.json<Transfer>([
+      "transfers",
+      "start",
+      "--body",
+      body("shown-again"),
+    ]);
+    await settled(second.id, ["previewed"], signal);
+    expect(await text(["transfers", "cancel", second.id])).toMatch(
+      new RegExp(`^id\\s+${second.id}$`, "m"),
+    );
+    await settled(second.id, ["canceled"], signal);
+    expect(await cli.json<Transfer>(["transfers", "show", id!])).toEqual(
+      expect.objectContaining({ id, phase: "completed" }),
+    );
+  });
+
+  it("says no transfers are open when none is, and prints a row for each one that is", async ({
+    signal,
+  }) => {
+    const open = await cli.json<{ data: { id: string }[] }>([
+      "transfers",
+      "list",
+    ]);
+    for (const transfer of open.data) {
+      await cli.json(["transfers", "cancel", transfer.id]);
+      await settled(transfer.id, ["canceled", "completed"], signal);
+    }
+    const empty = await cli.run(["transfers", "list"]);
+    expect(empty.code).toBe(0);
+    expect(empty.stdout.trim()).toBe("no transfers are open");
+
+    const started = await cli.json<Transfer>([
+      "transfers",
+      "start",
+      "--body",
+      body("listed-alone"),
+    ]);
+    await settled(started.id, ["previewed"], signal);
+    const one = await cli.run(["transfers", "list"]);
+    expect(one.stdout).not.toContain("no transfers are open");
+    expect(
+      one.stdout.split("\n").filter((line) => line.includes(started.id)),
+    ).toHaveLength(1);
+    await cli.json(["transfers", "cancel", started.id]);
+    await settled(started.id, ["canceled"], signal);
   });
 
   it("cancels a previewed import and saves nothing", async ({ signal }) => {
@@ -144,13 +223,12 @@ describe("marfa transfers", () => {
 
     const folder = tempFolder("marfa-transfer-file-");
     const path = join(folder, "books.csv");
-    const written = await cli.json<{ size_bytes: number; path: string }>([
-      "transfers",
-      "file",
-      started.id,
-      "--output",
-      path,
-    ]);
+    const written = await cli.json<{
+      id: string;
+      size_bytes: number;
+      path: string;
+      mime_type: string;
+    }>(["transfers", "file", started.id, "--output", path]);
     const bytes = readFileSync(path, "utf8");
     expect(bytes.split("\n")[0]).toContain("title");
     expect(written.size_bytes).toBe(Buffer.byteLength(bytes));
@@ -158,6 +236,28 @@ describe("marfa transfers", () => {
     const streamed = await cli.run(["transfers", "file", started.id]);
     expect(streamed.code).toBe(0);
     expect(streamed.stdout).toBe(bytes);
+    expect(written).toMatchObject({
+      id: started.id,
+      path,
+      mime_type: expect.stringMatching(/^text\/csv/) as unknown,
+    });
+    const told = await cli.run([
+      "transfers",
+      "file",
+      started.id,
+      "--output",
+      path,
+    ]);
+    expect(told.stdout.trim()).toBe(
+      `${String(Buffer.byteLength(bytes))} byte(s) of ${String(written.mime_type)} into ${path}`,
+    );
+    const streamedJson = await cli.run([
+      "--json",
+      "transfers",
+      "file",
+      started.id,
+    ]);
+    expect(streamedJson.stdout).toBe(bytes);
 
     const missing = join(folder, "missing.csv");
     const refused = await cli.refused([

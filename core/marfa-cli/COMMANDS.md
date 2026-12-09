@@ -1573,7 +1573,7 @@ marfa edge-types delete [OPTIONS] <ID>
 
 ## transfers
 
-Transfers: start a spreadsheet import on the server, read it, confirm what it previewed and cancel it.
+Transfers: start an import or an export on the server, read one or list the open ones, confirm what an import previewed, cancel one, and fetch an export's file.
 
 ### marfa transfers
 
@@ -1583,7 +1583,7 @@ marfa transfers [OPTIONS] <COMMAND>
 
 ### marfa transfers start
 
-Start a spreadsheet import on the server from the request body, an `import` object naming the file, its target and its options. Without `confirm: true` the transfer stops at `previewed` and saves nothing.
+Start an import or an export on the server from the request body, an `import` or an `export` object. An import names the file, its target and its options, and without `confirm: true` stops at `previewed` and saves nothing. An export names what to write and its format, and its file is fetched with `marfa transfers file`.
 
 ```text
 marfa transfers start [OPTIONS]
@@ -1596,7 +1596,7 @@ marfa transfers start [OPTIONS]
 
 ### marfa transfers show
 
-A transfer's phase, progress, preview and report. Only the key that started it reads it.
+A transfer's phase, progress, preview and report. Only the key that started it, or any access token of the refresh chain of the app that started it, reads it.
 
 ```text
 marfa transfers show [OPTIONS] <ID>
@@ -1616,7 +1616,7 @@ marfa transfers list [OPTIONS]
 
 ### marfa transfers confirm
 
-Write a previewed transfer. Refused on any other phase.
+Write a previewed import. Refused on any other phase.
 
 ```text
 marfa transfers confirm [OPTIONS] <ID>
@@ -1628,7 +1628,7 @@ marfa transfers confirm [OPTIONS] <ID>
 
 ### marfa transfers cancel
 
-Stop a transfer: nothing more is sent, what was saved stands and the report says what was not attempted.
+Stop a transfer: nothing more is sent, what was saved stands and the report says what was not attempted. The key that started it, any access token of the refresh chain of the app that started it, or a key that maintains the instance may cancel it.
 
 ```text
 marfa transfers cancel [OPTIONS] <ID>
@@ -1640,7 +1640,7 @@ marfa transfers cancel [OPTIONS] <ID>
 
 ### marfa transfers file
 
-Fetch a finished export's file. Only the key that started it reads it.
+Fetch a completed export's file, kept for 7 days. Only the key that started it, or any access token of the refresh chain of the app that started it, reads it.
 
 ```text
 marfa transfers file [OPTIONS] <ID>

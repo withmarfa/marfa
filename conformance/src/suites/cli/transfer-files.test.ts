@@ -379,6 +379,36 @@ describe("rows import reads a file", () => {
     expect(cleared.run.report).toMatchObject({ updated: 1 });
     expect(await rowsOf(item)).toEqual([{ code: "B1", name: "Kept" }]);
   });
+
+  it("sends blanks clear for --blanks clear, and no blanks field for --blanks skip or for neither", async () => {
+    const item = await ledger();
+    const starts: Record<string, unknown>[] = [];
+    const proxy = await k.front({
+      before: async (method, path, sent) => {
+        if (method === "POST" && path === "/transfers") {
+          starts.push(
+            (JSON.parse(sent.body) as { import: Record<string, unknown> })
+              .import,
+          );
+        }
+      },
+    });
+    const file = write("blanks.csv", "Code,Name,Note\nB1,Kept,\n");
+    const options = [item, "lines", file, "--match-key", "Code", "--preview"];
+    for (const extra of [["--blanks", "clear"], ["--blanks", "skip"], []]) {
+      const run = await k.importing("rows", c.cli.at(proxy), [
+        ...options,
+        ...extra,
+      ]);
+      expect(run.code, run.stderr).toBe(0);
+    }
+    expect(starts.map((start) => start.blanks)).toEqual([
+      "clear",
+      undefined,
+      undefined,
+    ]);
+    expect(starts.every((start) => start.match_key === "Code")).toBe(true);
+  });
 });
 
 describe("rows import into a new table", () => {

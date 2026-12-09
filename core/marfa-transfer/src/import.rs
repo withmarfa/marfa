@@ -196,18 +196,6 @@ pub(crate) fn key_text(value: &Value) -> String {
     }
 }
 
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
-    if plain {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
-    }
-}
-
 pub(crate) fn same_time(a: &str, b: &str) -> bool {
     match (
         marfa_rules::time::epoch_ms(a),
@@ -1051,23 +1039,19 @@ impl Import {
         };
         if let (Some(what), Some(key)) = (what, self.key) {
             let header = &self.headers[key.header()];
-            let word = shell_word(header);
             let by_values = match &self.target {
                 Target::Items { .. } => {
-                    format!(
-                        "--match-key {word} --as <name> matches records by that column's own values"
-                    )
+                    format!("set the import's `match_key` to \"{header}\" and give it a `name`")
                 }
                 _ => format!(
-                    "--match-key {word} --map {}=<column> matches records by that column's own values",
-                    shell_word(header)
+                    "set the import's `match_key` to \"{header}\" and map \"{header}\" to a column of the table in the import's `map`"
                 ),
             };
             return Class::Refused(vec![Reason {
                 header: Some(header.clone()),
                 column: Some(ID.into()),
                 message: format!(
-                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column; {by_values}.",
+                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column. To match records by that column's own values instead, {by_values}, and send no `match_id`.",
                     record.key.as_deref().unwrap_or_default()
                 ).into(),
             }].into());
