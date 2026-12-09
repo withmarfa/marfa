@@ -802,6 +802,11 @@ export interface TransferSummary {
   updated_at: string;
 }
 
+export interface TransferStatus extends TransferSummary {
+  progress: Transfer["progress"];
+  error?: { code: string };
+}
+
 export interface TransferExport {
   format: "csv" | "tsv" | "json" | "jsonl" | string;
   type?: string;
@@ -894,6 +899,7 @@ export interface ExportedTransfer {
   finished_at?: string;
   progress: Transfer["progress"];
   report?: TransferExportReport;
+  withheld?: true;
   error?: { code: string; message: string };
 }
 
@@ -925,6 +931,7 @@ export interface Transfer {
   };
   preview?: TransferPreview;
   report?: TransferReport;
+  withheld?: true;
   error?: { code: string; message: string };
 }
 

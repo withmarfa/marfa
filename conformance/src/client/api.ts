@@ -56,6 +56,7 @@ import type {
   Transfer,
   TransferExport,
   TransferImport,
+  TransferStatus,
   TransferSummary,
   TypeMoveDryRun,
   BulkActionResponse,
@@ -1163,11 +1164,12 @@ export class MarfaClient {
     );
   }
 
-  async cancelExport(id: string): Promise<ApiResponse<ExportedTransfer>> {
-    return this.request<ExportedTransfer>(
-      `/transfers/${encodeURIComponent(id)}/cancel`,
-      { method: "POST" },
-    );
+  async cancelExport<
+    T extends ExportedTransfer | TransferStatus = ExportedTransfer,
+  >(id: string): Promise<ApiResponse<T>> {
+    return this.request<T>(`/transfers/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    });
   }
 
   async getTransferFile(id: string): Promise<ApiResponse<ArrayBuffer>> {
@@ -1189,11 +1191,13 @@ export class MarfaClient {
     );
   }
 
-  async cancelTransfer(id: string): Promise<ApiResponse<Transfer>> {
-    return this.request<Transfer>(
-      `/transfers/${encodeURIComponent(id)}/cancel`,
-      { method: "POST" },
-    );
+  /** A credential that maintains the instance and does not hold the transfer reads a `TransferStatus`. */
+  async cancelTransfer<T extends Transfer | TransferStatus = Transfer>(
+    id: string,
+  ): Promise<ApiResponse<T>> {
+    return this.request<T>(`/transfers/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    });
   }
 
   async pollTransferUntil(

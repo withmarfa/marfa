@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import type { TransferStatus } from "../../client/types.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
@@ -7,15 +8,19 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { workbook, XLSX_MIME } from "../../utils/office-documents.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bookType,
   clientOf,
+  endedExport,
   HOLD,
   itemsOf,
   settled,
   sourceOf,
   start,
+  startExport,
   upload,
+  writerOf,
 } from "../../utils/transfers.js";
 
 // A server of its own: the held runner and the open-transfer cap reach every transfer on the instance.
@@ -67,6 +72,131 @@ describe("who may use a transfer", () => {
     const canceled = await operator.cancelTransfer(made.id);
     expect(canceled.status).toBe(200);
     expect((await client.getTransfer(made.id)).data.phase).toBe("canceled");
+  });
+
+  it("answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again", async ({
+    signal,
+  }) => {
+    const holder = await writerOf(server, client, "xfer-narrowed");
+    const as = name("narrowed");
+    const written = await start(holder.client, {
+      ...items(as),
+      content: BOOKS,
+      format: "csv",
+      confirm: true,
+    });
+    await settled(holder.client, written.id, ["completed"], signal);
+    const previewed = await start(holder.client, {
+      ...items(as),
+      content: BOOKS.replace("Dune", "Arrakis"),
+      format: "csv",
+    });
+    await settled(holder.client, previewed.id, ["previewed"], signal);
+    const exported = await startExport(holder.client, {
+      type: book,
+      format: "csv",
+    });
+    await endedExport(holder.client, exported.id, signal);
+
+    // The witness: before the key is narrowed, each answer holds what Marfa holds.
+    const before = await holder.client.getTransfer(previewed.id);
+    expect(before.data.withheld).toBeUndefined();
+    expect(
+      before.data.preview?.records.flatMap((record) => record.changes ?? []),
+    ).toContainEqual(expect.objectContaining({ in_marfa: "Dune" }));
+    expect((await holder.client.getTransfer(written.id)).data.report).toEqual(
+      expect.objectContaining({ created: 2 }),
+    );
+    expect((await holder.client.getExport(exported.id)).data.report?.type).toBe(
+      book,
+    );
+
+    const narrowed = await client.updateKey(holder.id, {
+      type_permissions: { "core.note": "read" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+    for (const id of [previewed.id, written.id, exported.id]) {
+      const read = await holder.client.getTransfer(id);
+      expect(read.status, JSON.stringify(read.error)).toBe(200);
+      await expectMatchesSchema("GET", "/transfers/{id}", 200, read.data);
+      expect(read.data.withheld).toBe(true);
+      expect(read.data.preview).toBeUndefined();
+      expect(read.data.report).toBeUndefined();
+      expect(JSON.stringify(read.data)).not.toContain("Dune");
+    }
+    const canceled = await holder.client.cancelTransfer(previewed.id);
+    expect(canceled.data).toMatchObject({ phase: "canceled", withheld: true });
+    expect(canceled.data.report).toBeUndefined();
+
+    const widened = await client.updateKey(holder.id, {
+      type_permissions: { "*": "write" },
+    });
+    expect(widened.ok, JSON.stringify(widened.error)).toBe(true);
+    const again = await holder.client.getTransfer(previewed.id);
+    expect(again.data.withheld).toBeUndefined();
+    expect(again.data.report?.stopped).toBeTruthy();
+  });
+
+  it("answers a maintainer's cancel of a transfer it did not start with its status only, also once it has ended", async ({
+    signal,
+  }) => {
+    const made = await start(client, {
+      ...items(name("maintained")),
+      content: BOOKS,
+      format: "csv",
+    });
+    await settled(client, made.id, ["previewed"], signal);
+    // The witness: the transfer, read by the key that started it, holds the file's values and its target.
+    const whole = JSON.stringify((await client.getTransfer(made.id)).data);
+    for (const held of ["Dune", '"preview"', '"target"'])
+      expect(whole).toContain(held);
+
+    const status = [
+      "created_at",
+      "holder",
+      "id",
+      "kind",
+      "phase",
+      "progress",
+      "updated_at",
+      "yours",
+    ];
+    for (const time of ["open", "ended"]) {
+      const canceled = await operator.cancelTransfer<TransferStatus>(made.id);
+      expect(canceled.status, time).toBe(200);
+      await expectMatchesSchema(
+        "POST",
+        "/transfers/{id}/cancel",
+        200,
+        canceled.data,
+      );
+      expect(Object.keys(canceled.data).sort(), time).toEqual(status);
+      expect(canceled.data, time).toMatchObject({
+        id: made.id,
+        kind: "import",
+        phase: "canceled",
+        yours: false,
+      });
+    }
+    // The witness for the ended transfer: its holder reads its report.
+    const ended = await client.getTransfer(made.id);
+    expect(ended.data.report?.stopped).toBeTruthy();
+
+    // The witness: a failed transfer's message, read by its holder, quotes what the file named.
+    const failing = await start(client, {
+      ...items(name("maintained-failed")),
+      content: "ID,Title,Sequel\n1,Dune,Dune Messiah\n",
+      format: "csv",
+      links: ["Sequel=about:user.nonesuch"],
+      confirm: true,
+    });
+    const failed = await settled(client, failing.id, ["failed"], signal);
+    expect(failed.error?.message).toContain("user.nonesuch");
+    const seen = await operator.cancelTransfer<TransferStatus>(failing.id);
+    expect(seen.status).toBe(200);
+    await expectMatchesSchema("POST", "/transfers/{id}/cancel", 200, seen.data);
+    expect(seen.data.error).toEqual({ code: "invalid_import" });
+    expect(JSON.stringify(seen.data)).not.toContain("user.nonesuch");
   });
 
   it("starts at once with a file the starting key uploaded and no item holds, and answers 404 blob_not_found to a key that neither uploaded it nor may read it", async ({

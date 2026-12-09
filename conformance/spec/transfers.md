@@ -798,6 +798,22 @@ Where a credential holds `instance.maintain`, the server MUST let it cancel a tr
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
 
+### `transfers/maintainer-cancel-status`
+
+When a credential holding `instance.maintain` cancels a transfer that neither it nor another access token of its refresh chain started, the server MUST answer with only the transfer's `id`, `kind`, `phase`, `holder`, `yours`, `created_at`, `updated_at` and `progress`, and the `code` of its `error` when it failed, whether or not the transfer had ended.
+
+**Reason:** a maintainer stops a transfer without seeing the records of a file another credential could read, as the list shows it (`transfers/list-summary`). An error's message can quote the file, so only its code is shown. The counts and the code are how a maintainer learns why a transfer it stopped, or found ended, ended.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers a maintainer's cancel of a transfer it did not start with its status only, also once it has ended`.
+
+### `transfers/records-withheld`
+
+If the key that started a transfer, or the refresh chain whose token started it within the scopes `transfers/chain-scopes` keeps, no longer may read the type the transfer writes or exports, or the item whose table it writes or exports, then the server MUST answer the transfer to that credential without its `preview` and `report`, and with `withheld` set to `true`.
+
+**Reason:** a preview and a report show records Marfa holds, so they are shown only while the holder may still read them, as the file is (`transfers/file-readable`). The transfer's phase and progress stay readable, so its holder can still follow and cancel it.
+
+**Tests:** `compliance/transfers-edges.test.ts › answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again`, `compliance/transfers-credential.test.ts › answers a token refreshed without the type no preview, nor after to a wider token of its chain`.
+
 ### `transfers/chain-scopes`
 
 Where an app's access token started a transfer, the server MUST NOT send a request for the transfer that reaches beyond the scopes of the starting token, of any access token of its refresh chain that has read, confirmed or canceled the transfer or asked for its file, or of the chain's newest access token when the request is sent.

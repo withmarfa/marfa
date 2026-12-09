@@ -8,7 +8,7 @@ import {
   onTestFinished,
 } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { Transfer, TransferImport } from "../../client/types.js";
+import type { TransferImport, TransferStatus } from "../../client/types.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
@@ -163,11 +163,14 @@ async function mintedKey(label: string): Promise<{ id: string; key: string }> {
 }
 
 // The runner takes one transfer at a time, so a later transfer reaching previewed shows the earlier one ended. A cancel of an ended transfer answers it unchanged, which is how a transfer whose credential is gone is read.
-async function waitEnded(id: string, signal: AbortSignal): Promise<Transfer> {
+async function waitEnded(
+  id: string,
+  signal: AbortSignal,
+): Promise<TransferStatus> {
   const sentinel = await start(client, previewing(name("sentinel")));
   await settled(client, sentinel.id, ["previewed"], signal);
   expect((await client.cancelTransfer(sentinel.id)).status).toBe(200);
-  const answer = await maintainer().cancelTransfer(id);
+  const answer = await maintainer().cancelTransfer<TransferStatus>(id);
   expect(answer.status).toBe(200);
   expect(ENDED).toContain(answer.data.phase);
   return answer.data;
@@ -320,6 +323,40 @@ describe("a transfer an app's access token starts", () => {
     expect(ended.progress.created).toBe(0);
     expect(ended.progress.failed).toBe(ROWS);
     expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("answers a token refreshed without the type no preview, nor after to a wider token of its chain", async ({
+    signal,
+  }) => {
+    const shelf = await bookType(client, `xfer-cred-shelf-${randomUUID()}`);
+    const held = await approved(`${book}:write ${shelf}:read offline_access`);
+    const as = name("narrowed-read");
+    const written = await start(asToken(held.accessToken), writing(as));
+    await settled(asToken(held.accessToken), written.id, ["completed"], signal);
+    const made = await start(asToken(held.accessToken), {
+      ...previewing(as),
+      content: "ID,Title\n1,Changed\n",
+    });
+    await settled(asToken(held.accessToken), made.id, ["previewed"], signal);
+    // The witness: the chain with the type reads the value Marfa holds in the preview.
+    const whole = await asToken(held.accessToken).getTransfer(made.id);
+    expect(
+      whole.data.preview?.records.flatMap((record) => record.changes ?? []),
+    ).toContainEqual(expect.objectContaining({ in_marfa: "Book 1" }));
+
+    const narrowed = await refreshed(held, `${shelf}:read offline_access`);
+    // A refresh that names no scope takes the scopes the chain started with, but the transfer keeps the narrowest it has seen.
+    const widened = await refreshed(narrowed);
+    for (const reader of [narrowed, widened]) {
+      const read = await asToken(reader.accessToken).getTransfer(made.id);
+      expect(read.status, JSON.stringify(read.error)).toBe(200);
+      expect(read.data).toMatchObject({ phase: "previewed", withheld: true });
+      expect(read.data.preview).toBeUndefined();
+      expect(JSON.stringify(read.data)).not.toContain("Book 1");
+    }
+    const canceled = await asToken(widened.accessToken).cancelTransfer(made.id);
+    expect(canceled.data).toMatchObject({ phase: "canceled", withheld: true });
+    expect(canceled.data.report).toBeUndefined();
   });
 
   it("answers 404 to a token of another refresh chain of the same app that reads, confirms or cancels it", async ({
@@ -735,7 +772,15 @@ describe("a transfer whose key is refused while it writes", () => {
     const ended = await waitEnded(made, signal);
     expect(ended.phase).toBe("failed");
     expect(ended.error?.code).toBe("credential_refused");
-    expect(ended.report?.complete).toBe(false);
+    // A maintainer is not shown the report, so the key reads it once it may read the type again.
+    const widened = await controlRequest(
+      server.controlSocket,
+      `/keys/${held.id}`,
+      { method: "PATCH", body: { type_permissions: { [book]: "write" } } },
+    );
+    expect(widened.status, JSON.stringify(widened.body)).toBe(200);
+    const reported = await held.own.getTransfer(made);
+    expect(reported.data.report?.complete).toBe(false);
     // The changes went in the first write; the refused second write was the links, and nothing followed it.
     const titles = (await itemsOf(client, book, sourceOf(book, as)))
       .map((item) => item.properties.title)
@@ -898,16 +943,14 @@ describe("an export an app's access token starts", () => {
       format: "csv",
     });
     await server.waitForHold(HOLD.betweenPages, signal);
+    const reading = await asToken(held.accessToken).getExport(made.id);
+    expect(reading.data.phase).toBe("reading");
     expect((await withdraw(grant.id)).status).toBe(200);
     await server.clearFault(HOLD.betweenPages);
     const ended = await waitEnded(made.id, signal);
     expect(ended.phase).toBe("failed");
     expect(ended.error?.code).toBe("credential_revoked");
-    const read = await maintainer().cancelExport(made.id);
-    expect(read.status).toBe(200);
-    expect(read.data.report?.records).toBe(0);
-    expect(read.data.report?.size_bytes ?? null).toBeNull();
-    expect(read.data.report?.file_name).toBeUndefined();
+    expect(ended.progress.records).toBe(reading.data.progress.records);
     expect((await maintainer().getTransferFile(made.id)).status).toBe(404);
   });
 
