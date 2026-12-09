@@ -157,14 +157,22 @@ fn room_for(tally: &store::Tally, size: i64, charge: i64, live: &Snapshot) -> Re
             "The connector holds as many unhandled deliveries as it may keep.",
         ));
     }
-    Ok(store::Need {
+    let need = store::Need {
         count: excess(tally.retained, 1, live.get(INBOUND_RETAINED_DELIVERIES)),
         bytes: excess(
             tally.retained_bytes,
             charge,
             live.get(INBOUND_RETAINED_BYTES),
         ),
-    })
+    };
+    if need.count > store::BATCH {
+        return Err(too_many_to_clear());
+    }
+    Ok(need)
+}
+
+fn too_many_to_clear() -> Refusal {
+    unavailable("The connector holds more handled deliveries than one receipt may clear.")
 }
 
 /// Every request to a live address spends its endpoint's window, whatever it is answered.
@@ -297,7 +305,9 @@ pub async fn receive(
             if faults.fail(FAIL_INBOUND_RECEIPT, None) {
                 return Err(io_refusal());
             }
-            store::evict_handled(tx, &target.source, need)?;
+            if !store::evict_handled(tx, &target.source, need)? {
+                return Err(too_many_to_clear());
+            }
             let seq = store::insert_delivery(
                 tx,
                 &store::Receipt {

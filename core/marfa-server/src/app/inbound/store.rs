@@ -282,37 +282,95 @@ pub fn tally(tx: &Transaction<'_>, source: &str) -> Result<Tally> {
 const OLDEST_HANDLED: &str = "SELECT seq, charge FROM inbound_deliveries \
      WHERE source = ?1 AND handled_at IS NOT NULL ORDER BY handled_at, seq";
 
+/// Most deliveries one receipt or one run of the cleanup job removes.
+pub const BATCH: i64 = 500;
+
+pub struct Covered {
+    pub seqs: Vec<i64>,
+    pub met: bool,
+}
+
 fn covering(
     rows: impl Iterator<Item = rusqlite::Result<(i64, i64)>>,
     need: Need,
-) -> rusqlite::Result<Vec<i64>> {
+    mut admit: impl FnMut(i64) -> bool,
+) -> rusqlite::Result<Covered> {
     let (mut count, mut bytes) = (0i64, 0i64);
     let mut seqs = Vec::new();
+    let met = |count: i64, bytes: i64| count >= need.count && bytes >= need.bytes;
     for row in rows {
-        if count >= need.count && bytes >= need.bytes {
+        if met(count, bytes) {
             break;
         }
         let (seq, charge) = row?;
+        if !admit(charge) {
+            return Ok(Covered { seqs, met: false });
+        }
         seqs.push(seq);
         count = count.saturating_add(1);
         bytes = bytes.saturating_add(charge);
     }
-    Ok(seqs)
+    Ok(Covered {
+        met: met(count, bytes),
+        seqs,
+    })
 }
 
-pub fn evict_handled(tx: &Transaction<'_>, source: &str, need: Need) -> Result<()> {
+/// The oldest handled deliveries of `source` that cover `need`, stopping short when `admit` refuses one.
+pub fn handled_covering(
+    tx: &Transaction<'_>,
+    source: &str,
+    need: Need,
+    admit: impl FnMut(i64) -> bool,
+) -> Result<Covered> {
+    let mut statement = tx.prepare_cached(OLDEST_HANDLED)?;
+    let rows = statement.query_map([source], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(covering(rows, need, admit)?)
+}
+
+/// Removes the oldest handled deliveries that cover `need`, or none when more than `BATCH` would be needed.
+pub fn evict_handled(tx: &Transaction<'_>, source: &str, need: Need) -> Result<bool> {
     if need == Need::default() {
-        return Ok(());
+        return Ok(true);
     }
-    let seqs = {
-        let mut statement = tx.prepare_cached(OLDEST_HANDLED)?;
-        let rows = statement.query_map([source], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        covering(rows, need)?
-    };
-    for seq in seqs {
+    let mut left = BATCH;
+    let covered = handled_covering(tx, source, need, |_| {
+        left -= 1;
+        left >= 0
+    })?;
+    if !covered.met {
+        return Ok(false);
+    }
+    for seq in covered.seqs {
         remove(tx, seq)?;
     }
-    Ok(())
+    Ok(true)
+}
+
+pub struct Over {
+    pub source: String,
+    pub need: Need,
+}
+
+const OVER_LIMIT: &str = "SELECT source, COUNT(*), COALESCE(SUM(charge), 0) \
+     FROM inbound_deliveries GROUP BY source \
+     HAVING COUNT(handled_at) > 0 AND (COUNT(*) > ?1 OR COALESCE(SUM(charge), 0) > ?2) \
+     ORDER BY source";
+
+/// The sources with a handled delivery that retain more deliveries or bytes than the limits allow.
+pub fn over_limit(tx: &Transaction<'_>, count_limit: i64, bytes_limit: i64) -> Result<Vec<Over>> {
+    let mut statement = tx.prepare_cached(OVER_LIMIT)?;
+    let rows = statement.query_map(params![count_limit, bytes_limit], |row| {
+        let (count, bytes): (i64, i64) = (row.get(1)?, row.get(2)?);
+        Ok(Over {
+            source: row.get(0)?,
+            need: Need {
+                count: count.saturating_sub(count_limit).max(0),
+                bytes: bytes.saturating_sub(bytes_limit).max(0),
+            },
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn insert_delivery(tx: &Transaction<'_>, receipt: &Receipt<'_>) -> Result<i64> {
@@ -523,11 +581,11 @@ mod tests {
             .unwrap()
     }
 
-    fn evict(db: &mut Connection, source: &str, need: Need) -> Vec<i64> {
+    fn evict(db: &mut Connection, source: &str, need: Need) -> (bool, Vec<i64>) {
         let tx = db.transaction().unwrap();
-        evict_handled(&tx, source, need).unwrap();
+        let made = evict_handled(&tx, source, need).unwrap();
         tx.commit().unwrap();
-        kept(db, source)
+        (made, kept(db, source))
     }
 
     const T1: &str = "2026-01-02T00:00:00.000Z";
@@ -545,19 +603,39 @@ mod tests {
         let need = |count| Need { count, bytes: 0 };
         assert_eq!(
             evict(&mut db, "a", need(1)),
-            [late, tied_first, tied_second]
+            (true, vec![late, tied_first, tied_second])
         );
-        assert_eq!(evict(&mut db, "a", need(2)), [tied_second]);
+        assert_eq!(evict(&mut db, "a", need(2)), (true, vec![tied_second]));
         assert_eq!(kept(&db, "b"), [other]);
     }
 
     #[test]
-    fn an_unhandled_delivery_is_never_removed_and_a_short_supply_removes_what_there_is() {
+    fn an_unhandled_delivery_is_never_removed_and_a_short_supply_removes_nothing() {
         let mut db = database();
         let pending = put(&db, "a", None, 5);
-        put(&db, "a", Some(T1), 5);
+        let handled = put(&db, "a", Some(T1), 5);
         let need = Need { count: 3, bytes: 0 };
-        assert_eq!(evict(&mut db, "a", need), [pending]);
+        assert_eq!(evict(&mut db, "a", need), (false, vec![pending, handled]));
+    }
+
+    #[test]
+    fn a_receipt_removes_exactly_the_batch_and_none_when_it_needs_one_more() {
+        let mut db = database();
+        let all: Vec<i64> = (0..=BATCH).map(|_| put(&db, "a", Some(T1), 1)).collect();
+        let need = |count| Need { count, bytes: 0 };
+        assert_eq!(evict(&mut db, "a", need(BATCH + 1)), (false, all.clone()));
+        assert_eq!(evict(&mut db, "a", need(BATCH)), (true, vec![all[500]]));
+    }
+
+    #[test]
+    fn a_need_in_bytes_past_the_batch_removes_none() {
+        let mut db = database();
+        let all: Vec<i64> = (0..=BATCH).map(|_| put(&db, "a", Some(T1), 1)).collect();
+        let need = Need {
+            count: 0,
+            bytes: BATCH + 1,
+        };
+        assert_eq!(evict(&mut db, "a", need), (false, all));
     }
 
     #[test]
@@ -570,13 +648,62 @@ mod tests {
                 .collect::<Vec<rusqlite::Result<(i64, i64)>>>()
         };
         let take = |charges: &[i64], count, bytes| {
-            covering(rows(charges).into_iter(), Need { count, bytes }).unwrap()
+            let covered =
+                covering(rows(charges).into_iter(), Need { count, bytes }, |_| true).unwrap();
+            (covered.seqs, covered.met)
         };
-        assert_eq!(take(&[5, 5, 5], 1, 0), [1]);
-        assert_eq!(take(&[5, 5, 5], 1, 6), [1, 2]);
-        assert_eq!(take(&[5, 5, 5], 1, 10), [1, 2]);
-        assert_eq!(take(&[5, 5, 5], 3, 1), [1, 2, 3]);
-        assert_eq!(take(&[5, 5], 4, 0), [1, 2]);
+        assert_eq!(take(&[5, 5, 5], 1, 0), (vec![1], true));
+        assert_eq!(take(&[5, 5, 5], 1, 6), (vec![1, 2], true));
+        assert_eq!(take(&[5, 5, 5], 1, 10), (vec![1, 2], true));
+        assert_eq!(take(&[5, 5, 5], 3, 1), (vec![1, 2, 3], true));
+        assert_eq!(take(&[5, 5], 4, 0), (vec![1, 2], false));
+    }
+
+    #[test]
+    fn a_source_is_over_a_limit_by_its_count_or_its_bytes_and_only_when_it_holds_a_handled_delivery()
+     {
+        let db = database();
+        put(&db, "count", None, 1);
+        put(&db, "count", Some(T1), 1);
+        put(&db, "count", Some(T1), 1);
+        put(&db, "bytes", Some(T1), 10);
+        put(&db, "within", Some(T1), 2);
+        put(&db, "unhandled", None, 9);
+        put(&db, "unhandled", None, 9);
+        let tx = db.unchecked_transaction().unwrap();
+        let over = over_limit(&tx, 2, 5).unwrap();
+        let named: Vec<_> = over
+            .iter()
+            .map(|over| (over.source.as_str(), over.need))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("bytes", Need { count: 0, bytes: 5 }),
+                ("count", Need { count: 1, bytes: 0 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn finding_the_sources_over_a_limit_reads_the_index_and_sorts_nothing() {
+        let db = database();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {OVER_LIMIT}"))
+            .unwrap()
+            .query_map([1, 1], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING COVERING INDEX inbound_deliveries_tally")),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
     }
 
     #[test]
