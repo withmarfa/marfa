@@ -1051,7 +1051,7 @@ impl Import {
                 header: Some(header.clone()),
                 column: Some(ID.into()),
                 message: format!(
-                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column. To match records by that column's own values instead, {by_values}.",
+                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column. To match records by that column's own values instead, {by_values}, and send no `match_id`.",
                     record.key.as_deref().unwrap_or_default()
                 ).into(),
             }].into());

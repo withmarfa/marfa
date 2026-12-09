@@ -613,7 +613,8 @@ fn an_unmatched_id_says_how_to_match_on_the_columns_own_values_in_the_imports_ow
     assert!(
         rows[0].contains("set the import's `match_key` to \"ID\"")
             && rows[0].contains("map \"ID\" to a column of the table in the import's `map`")
-            && rows[0].contains("own values"),
+            && rows[0].contains("own values")
+            && rows[0].contains("send no `match_id`"),
         "{rows:?}"
     );
     let books = refusals(&preview(

@@ -103,7 +103,9 @@ describe("marfa transfers", () => {
     );
     const table = await cli.run(["transfers", "list"]);
     expect(table.code).toBe(0);
-    expect(table.stdout).toMatch(/^id\s+kind\s+phase/m);
+    expect(table.stdout).toMatch(
+      /^id\s+kind\s+phase\s+holder\s+yours\s+created\s+updated$/m,
+    );
     expect(table.stdout).toContain(started.id);
 
     await cli.json<Transfer>(["transfers", "cancel", started.id]);
