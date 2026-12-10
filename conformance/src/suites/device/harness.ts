@@ -34,6 +34,7 @@ import {
   refusal,
   edgesPage,
   copyHeadRead,
+  copyLiveReplay,
   copyReplay,
   SCRIPTED_REACH,
   itemsPage,
@@ -1019,6 +1020,8 @@ export async function folderHarness(
   if (options.sharing === undefined) {
     scriptHydration(server, {
       head: options.head ?? "1",
+      // Held open as a server holds a follow's stream: a watch sends only while the stream that passed its checks stays open.
+      replay: () => copyLiveReplay(options.head ?? "1", []),
       statusReport: options.statusReport,
       items: options.items,
       edges: options.edges ?? {},

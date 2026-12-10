@@ -228,7 +228,13 @@ export class ScriptedServer {
     );
   }
 
+  /** Stops listening and drops every open connection, a held stream among them, as a server that goes down does. */
   async offline(): Promise<void> {
+    for (const keepalive of this.held) clearInterval(keepalive);
+    this.held.clear();
+    for (const response of this.stalled) response.destroy();
+    this.stalled.clear();
+    this.server.closeAllConnections();
     await new Promise<void>((resolve) => {
       this.server.close(() => {
         resolve();
