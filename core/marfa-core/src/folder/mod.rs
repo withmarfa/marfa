@@ -603,7 +603,12 @@ impl Folder {
         )?;
         let core = working(core)?;
         let folder = settings_file::bound(&core)?.ok_or_else(|| not_a_folder(&root))?;
-        crate::store::restored::mark_part_way(&*core.conn()?)?;
+        {
+            let mut conn = core.conn()?;
+            let tx = conn.transaction()?;
+            crate::store::restored::mark_part_way(&tx)?;
+            tx.commit()?;
+        }
         let opened = Folder {
             root,
             root_dir,

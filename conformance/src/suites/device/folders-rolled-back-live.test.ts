@@ -14,7 +14,7 @@ import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
-import { TIMEOUT, value, world } from "./server-restored.shared.js";
+import { TIMEOUT, ageLogPast, value, world } from "./server-restored.shared.js";
 import type { World } from "./server-restored.shared.js";
 
 const note = (title: string, body: string): string =>
@@ -98,12 +98,16 @@ function stopped(answer: Outcome<unknown>): string {
   return raw;
 }
 
-/** What the folder sent to the server from `since` on: every request but a read, and but the folder's report of its own health (`folder-sync/report-copy`), which carries no content. */
+/** What the folder sent to the server from `since` on: every request but a read, a read by `POST /items/bulk-get` among them, and but the folder's report of its own health (`folder-sync/report-copy`), which carries no content. */
 function sentSince(w: World, since: number): string[] {
   return w.writes
     .slice(since)
     .map((write) => write.line)
-    .filter((line) => !/^PUT \/folders\/[^/]+\/status$/.test(line));
+    .filter(
+      (line) =>
+        !/^PUT \/folders\/[^/]+\/status$/.test(line) &&
+        line !== "POST /items/bulk-get",
+    );
 }
 
 /** Another client's edits of the note, enough to take the restored log past every event the folder took after the image. */
@@ -385,6 +389,67 @@ describe("a folder whose server did not go back", () => {
       ).toMatchObject({ body: "after the purge\n" });
     },
     TIMEOUT,
+  );
+});
+
+describe("a folder whose server holds another writer's later change", () => {
+  // The server's clock moves on and its log loses events, which a second run against the same image could not undo.
+  it(
+    "goes on when another writer changes a note and its link after this folder sent them, and a refill runs before the folder takes its own events",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("rolled-back-other-writer");
+      const made = await w.client().createFolder({
+        title: "rolled-back-other-writer",
+        query: { types: ["core.note"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const a = mac(w, "rolled-back-other-writer").at("A");
+      value(await a.add(made.data.item.id));
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      expect(cursor).toBeDefined();
+      const image = await w.original.image();
+      writeFileSync(join(a.dir, "Note.md"), note("Note", "mine"));
+      // Sent and answered, and its own events not yet taken.
+      value(await a.pushSendOnly());
+      const listed = await w.client().listItems({ type: "core.note" });
+      expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+      const id = listed.data.data[0]!.id;
+      const placed = await w.client().listItemEdges(id, {
+        edge_type: "in-folder",
+      });
+      expect(placed.ok, JSON.stringify(placed.error)).toBe(true);
+      const edge = placed.data.data[0]!;
+      const moved = await w.client().updateEdge(edge.id, {
+        properties: { path: "Moved.md" },
+        version: edge.version,
+      });
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      await editedElsewhere(w, id, 1);
+      // So the folder refills, comparing its copy with the server, before it takes the events of its own writes.
+      await ageLogPast(w, image, cursor!, signal);
+      const since = w.writes.length;
+      const pushed = value(await a.push());
+      expect(pushed.catch_up.hydrated, "no refill ran").not.toBeNull();
+      // Only the placements of the notes written while the log aged, which the pull brings in.
+      expect(
+        sentSince(w, since),
+        "the push sent a write back over the other writer's change",
+      ).toEqual(Array<string>(5).fill("POST /edges"));
+      const status = value(await a.status());
+      expect(status.files).toHaveLength(6);
+      expect(status.files).toContainEqual(
+        expect.objectContaining({ path: "Moved.md", item_id: id }),
+      );
+      expect(
+        status.files.filter((file) => file.status !== "in_step"),
+        "a write waits",
+      ).toEqual([]);
+      expect(files(a.dir)["Moved.md"]).toContain("theirs 0");
+      // The witness: the same checks stop the folder once its server goes back to before this folder's write.
+      await w.restore(image);
+      stopped(await a.push());
+    },
   );
 });
 

@@ -40,6 +40,7 @@ import type { DrainVerdict, QueuedWrite } from "../../device/protocol.js";
 import type {
   Answer,
   RecordedRequest,
+  Responder,
   SseFrame,
   StreamFeed,
 } from "../../device/scripted-server.js";
@@ -794,4 +795,9 @@ export async function onCaseSensitiveVolume(
   writeFileSync(join(dir, "case.probe"), "");
   expect(existsSync(join(dir, "CASE.probe"))).toBe(false);
   rmSync(join(dir, "case.probe"));
+}
+
+/** A stream answer given twice: to the restore checks a push that sends passes first (`folder-setup/restored-checked-before-send`), then to its catch-up. */
+export function checkedThenCaught(answer: Responder): Responder[] {
+  return [answer, answer];
 }

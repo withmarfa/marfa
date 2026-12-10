@@ -62,6 +62,7 @@ import type {
 import type { WireItemOptions } from "../../device/marfa-answers.js";
 import {
   EdgeDoor,
+  checkedThenCaught,
   isContentWrite,
   bodyOf,
   frontOf,
@@ -215,8 +216,9 @@ describe("what a folder is", () => {
         ],
       },
       events: [
-        (): Answer =>
+        ...checkedThenCaught((): Answer =>
           copyReplay("2", [copyItemEvent("2", "item.updated", changed)]),
+        ),
         copyLiveReplay("2", []),
       ],
     });
@@ -297,8 +299,9 @@ describe("what a folder is", () => {
         },
         edges: { "parent-of": [] },
         events: [
-          (): Answer =>
+          ...checkedThenCaught((): Answer =>
             copyReplay("2", [copyItemEvent("2", "item.updated", changed)]),
+          ),
           copyHeadRead("3"),
         ],
       });
@@ -1689,7 +1692,10 @@ describe("what a folder's query holds", () => {
         settings,
         items: { "core.note": [note(root, "the root"), item] },
         edges,
-        events: [copyReplay("2", [change()]), copyLiveReplay("2", [])],
+        events: [
+          ...checkedThenCaught(copyReplay("2", [change()])),
+          copyLiveReplay("2", []),
+        ],
       });
       scriptFolderWrites(harness);
       expect((await harness.folder.pull()).ok).toBe(true);
@@ -1716,22 +1722,24 @@ describe("a query naming no type", () => {
       harness = await folderHarness("folder-every-type", {
         settings: { query, defaults: { type: "core.bookmark" } },
         events: [
-          copyReplay("3", [
-            copyItemEvent(
-              "2",
-              "item.created",
-              wireItem({
-                id: system,
-                type: "system.connection",
-                properties: { title: "c" },
-              }),
-            ),
-            copyItemEvent(
-              "3",
-              "item.created",
-              wireItem({ id: note, properties: { title: "n", body: "b\n" } }),
-            ),
-          ]),
+          ...checkedThenCaught(
+            copyReplay("3", [
+              copyItemEvent(
+                "2",
+                "item.created",
+                wireItem({
+                  id: system,
+                  type: "system.connection",
+                  properties: { title: "c" },
+                }),
+              ),
+              copyItemEvent(
+                "3",
+                "item.created",
+                wireItem({ id: note, properties: { title: "n", body: "b\n" } }),
+              ),
+            ]),
+          ),
           copyLiveReplay("3", []),
         ],
       });
@@ -3014,7 +3022,7 @@ describe("files and items", () => {
 
     it("hydrates again at a push whose cursor the log has aged past", async () => {
       harness = await behind("folder-push-aged-out", [
-        agedOut,
+        ...checkedThenCaught(agedOut),
         copyHeadRead("900"),
       ]);
       const pushed = await harness.folder.push();
@@ -3143,7 +3151,7 @@ describe("files and items", () => {
 
     it("hydrates at the next push after one whose hydration failed", async () => {
       harness = await behind("folder-push-hydration-fails", [
-        agedOut,
+        ...checkedThenCaught(agedOut),
         answers.serverFault(),
         copyHeadRead("900"),
         copyLiveReplay("900", []),
@@ -4738,9 +4746,10 @@ describe("what a folder takes", () => {
     let changed: Record<string, unknown> = {};
     harness = await folderHarness("folder-unreadable-dir", {
       events: [
-        copyLiveReplay("1", []),
-        (): Answer =>
+        ...checkedThenCaught(copyLiveReplay("1", [])),
+        ...checkedThenCaught((): Answer =>
           copyLiveReplay("2", [copyItemEvent("2", "item.updated", changed)]),
+        ),
         copyLiveReplay("2", []),
       ],
     });
@@ -6024,10 +6033,11 @@ describe("a folder that cannot reach the server", () => {
     const watching = harness.folder.watchText();
     const said = (text: string) => watching.stdout.split(text).length - 1;
     try {
+      // Two spells: the watch sends nothing until its stream passes its restore checks (`folder-setup/restored-checked-before-send`), so the gateway refuses the stream first and the write after.
       await vi.waitFor(
         () => {
-          expect(said("cannot reach the server")).toBe(1);
-          expect(said("answers again")).toBe(1);
+          expect(said("cannot reach the server")).toBe(2);
+          expect(said("answers again")).toBe(2);
           expect(
             harness!.server.requests.filter(
               (request) =>
@@ -6345,8 +6355,6 @@ describe("a folder whose server answers as another instance", () => {
       answers.root(Number(BUILT_FOR), instance),
     );
     put(harness, "Waits.md", "---\ntitle: Waits\n---\nfor its own instance\n");
-    // Queued by a scan: a push checks its server before it reads the directory.
-    expect((await harness.folder.scan()).ok).toBe(true);
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(false);
     if (pushed.ok) return;
@@ -6478,8 +6486,6 @@ describe("a folder whose server answers as another instance", () => {
     scriptFolderWrites(harness);
     harness.server.answer("GET", "/", answers.root(Number(BUILT_FOR), other));
     put(harness, "Waits.md", "---\ntitle: Waits\n---\nfor its own instance\n");
-    // Queued by a scan: a push checks its server before it reads the directory.
-    expect((await harness.folder.scan()).ok).toBe(true);
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(false);
     if (pushed.ok) return;

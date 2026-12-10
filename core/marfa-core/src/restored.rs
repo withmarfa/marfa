@@ -63,6 +63,14 @@ impl Opening {
         }
     }
 
+    pub(crate) fn settled(&self) -> bool {
+        self.settled
+    }
+
+    pub(crate) fn checked(&self) -> bool {
+        self.checked
+    }
+
     pub(crate) fn anchored(&self) -> bool {
         self.anchor.is_some()
     }
@@ -170,9 +178,9 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Re
                 fingerprint: row.item.fingerprint(),
             });
             let lost = item_lost(receipt, server.as_ref());
-            match (lost, server.is_some(), receipt.content_answered()) {
-                // A folder takes a version the history no longer holds as no proof of a loss.
-                (true, true, Some((version, print))) => {
+            match (lost, server.as_ref(), receipt.content_answered()) {
+                // A folder takes a version the history no longer holds as no proof of a loss. The history holds only versions the item has left.
+                (true, Some(server), Some((version, print))) if server.stamp.version > version => {
                     Ok(
                         heard(history_holds(http, stop, &receipt.id, version, print))?
                             .map(|held| !held.unwrap_or(folder)),
@@ -183,17 +191,19 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Re
         }
         Subject::Edge => heard(read_edge(http, stop, &receipt.id)).map(|edge| {
             edge.map(|edge| {
-                edge_lost(
-                    receipt,
-                    edge.map(|edge| HeldEdge {
-                        fingerprint: edge.fingerprint(),
-                        stamp: Stamp {
-                            version: edge.version,
-                            updated_at: edge.updated_at,
-                        },
-                    })
-                    .as_ref(),
-                )
+                let server = edge.map(|edge| HeldEdge {
+                    fingerprint: edge.fingerprint(),
+                    stamp: Stamp {
+                        version: edge.version,
+                        updated_at: edge.updated_at,
+                    },
+                });
+                // An edge keeps no history, so a folder takes a later version as another writer's.
+                let later = match (&server, receipt.answered()) {
+                    (Some(server), Some((version, _))) => server.stamp.version > version,
+                    _ => false,
+                };
+                !(folder && later && !receipt.removal) && edge_lost(receipt, server.as_ref())
             })
         }),
     }
@@ -210,8 +220,7 @@ struct HeldEdge {
     fingerprint: String,
 }
 
-/// Whether the server's history holds `version` with `fingerprint`, read oldest first up to it (`device/restored-same-content`).
-/// Whether the server's history holds `version` with `fingerprint`; `None` where it holds no snapshot of that version.
+/// Whether the server's history holds `version` with `fingerprint`, read oldest first up to it (`device/restored-same-content`); `None` where it holds no snapshot of that version.
 fn history_holds(
     http: &Http,
     stop: &AtomicBool,

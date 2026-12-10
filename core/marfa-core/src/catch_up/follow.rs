@@ -152,7 +152,6 @@ pub(super) fn follow_paced(
             }
             asked = true;
             let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, true)?;
-            store::restored::stream_opened(&*core.conn()?)?;
             let Some(reached) = reach(&http, &opening.from(), stop) else {
                 break;
             };
@@ -536,6 +535,7 @@ pub(super) fn read_stream(
     })?;
     let mut pass = crate::tables::Pass::default();
     let mut filling = pass.owes(&*core.conn()?, now())?;
+    let mut unchecked = false;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(Ended::Stopped);
@@ -695,6 +695,10 @@ pub(super) fn read_stream(
                 }
                 // A read that fails for a reason that clears reopens the
                 // stream from before this event rather than ending.
+                if !unchecked && !opening.checked() {
+                    store::restored::taking_unchecked(&*core.conn()?)?;
+                    unchecked = true;
+                }
                 let taken = match take(
                     core, context, catalog, slice, &id, kind, &payload, false, stop,
                 ) {

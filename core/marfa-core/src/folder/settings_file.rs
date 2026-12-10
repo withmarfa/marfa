@@ -228,8 +228,12 @@ impl Folder {
     }
 
     /// The report of a run that could not check its server before sending: an edit of the file waits.
+    pub(super) fn settings_edit_waits(&self) -> Result<bool> {
+        Ok(self.root_gone().is_none() && self.edited_settings()?.is_some())
+    }
+
     pub(super) fn settings_edit_unchecked(&self, error: &CoreError) -> Result<SettingsFileReport> {
-        if self.root_gone().is_some() || self.edited_settings()?.is_none() {
+        if !self.settings_edit_waits()? {
             return Ok(SettingsFileReport::default());
         }
         Ok(SettingsFileReport {

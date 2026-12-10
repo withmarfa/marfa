@@ -67,7 +67,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/folders-placement.test.ts": 445,
   "src/suites/device/folders-refused-store-live.test.ts": 35,
   "src/suites/device/folders-retitled-links.test.ts": 25,
-  "src/suites/device/folders-rolled-back-live.test.ts": 50,
+  "src/suites/device/folders-rolled-back-live.test.ts": 70,
   "src/suites/device/folders-watch-every.test.ts": 80,
   "src/suites/device/folders.test.ts": 245,
   "src/suites/device/pages.test.ts": 55,

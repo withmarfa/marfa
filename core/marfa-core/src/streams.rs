@@ -204,6 +204,11 @@ impl Core {
         })
     }
 
+    pub(crate) fn restore_checked(&self, stop: &AtomicBool) -> Result<()> {
+        self.lock.refuse_unless_writer()?;
+        catch_up::restore_checked(self, self.http()?, stop)
+    }
+
     /// An unreadable head does not prevent sending the write.
     pub(crate) fn catch_up_before_rows(&self, stop: &AtomicBool) -> Result<()> {
         self.caught_up_to_head(CAUGHT_UP_WAIT, stop).map(drop)

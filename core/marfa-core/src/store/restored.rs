@@ -2367,8 +2367,8 @@ const META_ROLLED_BACK: &str = "folder_server_restored";
 
 const META_STREAM_UNCHECKED: &str = "folder_stream_unchecked";
 
-/// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy may take events from a stream whose restore checks have not passed.
-pub(crate) fn stream_opened(conn: &Connection) -> Result<(), CoreError> {
+/// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy takes events from a stream whose restore checks have not passed.
+pub(crate) fn taking_unchecked(conn: &Connection) -> Result<(), CoreError> {
     if in_folder(conn)? && super::meta_get(conn, META_STREAM_UNCHECKED)?.is_none() {
         super::meta_set(conn, META_STREAM_UNCHECKED, "1")?;
     }
@@ -2399,30 +2399,49 @@ pub(crate) fn server_restored() -> CoreError {
     CoreError::expired(crate::http::SERVER_RESTORED)
 }
 
-/// Whether the folder's store is marked, or holds what a release before the mark left part way through device recovery: the restore it found, or a write recovery kept.
+/// Whether the folder stopped for a rollback: the mark, or in a folder's store the copy a release before the mark set aside on proof that the log ended behind its cursor.
 pub(crate) fn found_rolled_back(conn: &Connection) -> Result<bool, CoreError> {
     if super::meta_get(conn, META_ROLLED_BACK)?.is_some() {
         return Ok(true);
     }
-    if !in_folder(conn)? {
-        return Ok(false);
-    }
-    Ok(restore_held(conn)?
-        || conn
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM queue
-                                  JOIN recoveries ON recoveries.write_id = queue.id
-                                 WHERE queue.verdict = 'blocked'
-                                   AND queue.reason = 'server_restored'
-                                   AND recoveries.phase <> 'unproven')",
-            )?
-            .query_row([], |row| row.get(0))?)
+    Ok(in_folder(conn)? && restore_held(conn)?)
 }
 
-/// `folder-setup/restored-upgrade-stops`: marks a folder's store that a release before the mark left part way through recovering from a rollback.
+/// `folder-setup/restored-upgrade-stops` and `folder-setup/restored-upgrade-discards`: in a folder's store, marks a proof a release before the mark left, and discards the writes its recovery blocked to put back, which a false alarm also queued. An edit blocked as unproven stays.
 pub(crate) fn mark_part_way(conn: &Connection) -> Result<(), CoreError> {
-    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() && found_rolled_back(conn)? {
+    if !in_folder(conn)? {
+        return Ok(());
+    }
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() && restore_held(conn)? {
         super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    let recovering: Vec<String> = conn
+        .prepare_cached(
+            "SELECT queue.id FROM queue
+               JOIN recoveries ON recoveries.write_id = queue.id
+              WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'
+                AND recoveries.phase <> 'unproven'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in &recovering {
+        let Some(write) = super::queued_write(conn, id)? else {
+            continue;
+        };
+        // The copy takes back the row beneath the write and reads it from the server again, and the file is read again and sent where it differs.
+        if let Some(owed) = super::owed_of(conn, &write)? {
+            super::owe_read_back(conn, &owed)?;
+        }
+        if write.kind.carries_content()
+            && let Some(item) = write.item_id.as_deref()
+        {
+            conn.prepare_cached("UPDATE folder_files SET content_hash = ?2 WHERE item_id = ?1")?
+                .execute(params![item, crate::folder::state::UNTAKEN])?;
+        }
+        super::verdicts::stop_waiting_on(conn, id)?;
+        super::withdraw(conn, &write, &[])?;
+        conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
+            .execute([id])?;
     }
     Ok(())
 }

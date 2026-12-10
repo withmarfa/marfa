@@ -893,7 +893,10 @@ describe("a folder across a restore", () => {
 });
 
 /** Leaves a folder's store as a release that recovered in place left it part way: the restore it found and had not yet compared, or an edit it kept blocked to put back. No command of this build can make either. */
-function asLeftPartWay(store: string, what: "found" | "kept"): void {
+function asLeftPartWay(
+  store: string,
+  what: "found" | "kept" | "unproven",
+): void {
   const db = new DatabaseSync(store);
   try {
     if (what === "found") {
@@ -906,40 +909,75 @@ function asLeftPartWay(store: string, what: "found" | "kept"): void {
         "UPDATE queue SET verdict = 'blocked', reason = 'server_restored' WHERE id = ?",
       ).run(row.id);
       db.prepare(
-        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase) VALUES (?, ?, NULL, ?, 'kept')",
-      ).run(row.id, row.item_id, randomUUID());
+        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase) VALUES (?, ?, NULL, ?, ?)",
+      ).run(row.id, row.item_id, randomUUID(), what);
     }
   } finally {
     db.close();
   }
 }
 
+/** How many writes wait blocked `server_restored` with a recovery kept for them, as an earlier release left them. */
+function recovering(store: string): number {
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    const row = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM queue JOIN recoveries ON recoveries.write_id = queue.id WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'",
+      )
+      .get() as { n: number };
+    return row.n;
+  } finally {
+    db.close();
+  }
+}
+
 describe("a folder an earlier release left part way through recovering from a rollback", () => {
-  it.each([
-    ["the restore it found", "found"],
-    ["an edit it kept to put back", "kept"],
-  ] as const)(
-    "stops when it opens holding %s, and sends nothing",
-    async (_label, what) => {
-      const made = await restored(`restore-part-way-${what}`, undefined);
-      const harness = kept(made.harness);
-      // The witness: before the upgrade the folder pushes.
-      await pushed(harness);
-      edit(harness, "Note.md", "three\n", "mine\n");
-      if (what === "found") {
-        asLeftPartWay(harness.folder.store, what);
-      } else {
-        // Queued here, and blocked as the earlier release left it.
-        expect((await harness.folder.scan()).ok).toBe(true);
-        asLeftPartWay(harness.folder.store, what);
-      }
-      const before = harness.server.requests.length;
-      stopped(await harness.folder.push());
-      stopped(await harness.folder.status());
-      expect(harness.server.requests.slice(before)).toEqual([]);
-      expect(read(harness, "Note.md")).toContain("mine\n");
-    },
-  );
+  it("stops when it opens holding the restore it found, and sends nothing", async () => {
+    const made = await restored("restore-part-way-found", undefined);
+    const harness = kept(made.harness);
+    // The witness: before the upgrade the folder pushes.
+    await pushed(harness);
+    edit(harness, "Note.md", "three\n", "mine\n");
+    asLeftPartWay(harness.folder.store, "found");
+    const before = harness.server.requests.length;
+    stopped(await harness.folder.push());
+    stopped(await harness.folder.status());
+    expect(harness.server.requests.slice(before)).toEqual([]);
+    expect(read(harness, "Note.md")).toContain("mine\n");
+  });
+
+  it("discards a write its recovery kept to put back, goes on without stopping, and sends the file's text again", async () => {
+    const made = await restored("restore-part-way-kept", undefined);
+    const harness = kept(made.harness);
+    await pushed(harness);
+    edit(harness, "Note.md", "three\n", "mine\n");
+    expect((await harness.folder.scan()).ok).toBe(true);
+    asLeftPartWay(harness.folder.store, "kept");
+    // The witness: the write waits blocked, as the earlier release left it.
+    expect(recovering(harness.folder.store)).toBe(1);
+    await pushed(harness);
+    expect(recovering(harness.folder.store)).toBe(0);
+    // The file holds the person's text, which the scan sends again in place of the write.
+    expect(sentUpdates(harness).map((sent) => sent.body.properties)).toEqual([
+      { title: "Note", body: "mine\n" },
+    ]);
+    expect(read(harness, "Note.md")).toContain("mine\n");
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
+  });
+
+  it("keeps an edit an earlier release blocked as unproven, and goes on without stopping", async () => {
+    const made = await restored("restore-part-way-unproven", undefined);
+    const harness = kept(made.harness);
+    await pushed(harness);
+    edit(harness, "Note.md", "three\n", "mine\n");
+    expect((await harness.folder.scan()).ok).toBe(true);
+    asLeftPartWay(harness.folder.store, "unproven");
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
+    expect(recovering(harness.folder.store)).toBe(1);
+  });
 });
 
 describe("a folder across an upgrade", () => {
