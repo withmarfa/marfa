@@ -41,7 +41,7 @@ import {
   type FolderSettings,
   type PushReport,
 } from "../../device/cli-adapter.js";
-import { ScriptedServer } from "../../device/scripted-server.js";
+import { ScriptedServer, StreamFeed } from "../../device/scripted-server.js";
 import {
   CONFLICTED_COPY_TAG,
   FolderDoor,
@@ -3803,14 +3803,9 @@ describe("writing", () => {
   it("does not read its own writes back as changes", async () => {
     const id = "01a00000-0000-7000-8000-00000000000a";
     const edges = new EdgeDoor();
+    const stream = new StreamFeed();
     harness = await folderHarness("folder-echo", {
-      // Close each replay so the watcher reconnects to the updated event log.
-      events: [
-        (request) => {
-          const answer = edges.stream()(request);
-          return answer.kind === "sse" ? { ...answer, hold: false } : answer;
-        },
-      ],
+      events: [edges.held(stream)],
       items: {
         "core.note": [
           {
@@ -3875,6 +3870,8 @@ describe("writing", () => {
           properties: { body: "changed remotely while watching\n" },
         }),
       );
+      // The watch reconnects and replays the change.
+      stream.end();
       await vi.waitFor(
         () =>
           expect(read(harness!, "Written.md")).toContain(

@@ -2330,7 +2330,7 @@ describe("what a pull does with a file whose item is purged", () => {
     return folderHarness(label, {
       items: { "core.note": [{ item: purged }] },
       events: [
-        copyReplay("2", [
+        copyLiveReplay("2", [
           copyItemEvent(
             "2",
             "item.purged",
