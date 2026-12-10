@@ -459,6 +459,8 @@ impl Folder {
             };
             match heard {
                 Ok(Wake::File(Ok(event), delivered)) => {
+                    #[cfg(all(test, debug_assertions))]
+                    super::probe::heard(&event.paths);
                     if stale {
                         if self.reload(&mut listening, &mut full_every, tell)? {
                             changed = true;
@@ -540,7 +542,10 @@ impl Folder {
                 }
                 Ok(Wake::Ended(error)) => return Err(self.follow_ended(error)),
                 Ok(Wake::Asked) => continue,
-                Ok(Wake::Checked) => changed = true,
+                Ok(Wake::Checked) => {
+                    changed = true;
+                    backoff.reset();
+                }
                 Ok(Wake::HoldEnded) => {
                     let waits = self.waiting_on_removals()?;
                     if waits.is_empty() {
@@ -739,8 +744,7 @@ impl Folder {
         let asking = || asked.load(Ordering::SeqCst);
         telling.at_rest = false;
         telling.failing = false;
-        let checked = sends(health);
-        let settings = match checked {
+        let settings = match sends(health) {
             true => self.send_settings_edit()?,
             false => SettingsFileReport::default(),
         };
@@ -771,11 +775,13 @@ impl Folder {
         if asking() {
             return Ok(None);
         }
-        if !checked {
-            // The follow's `Wake::Checked` starts the next pass.
-            telling.at_rest = true;
+        // Read again here: the stream can end while the scan runs.
+        if !sends(health) {
+            // Out of reach, it backs off as a failing pass; reached, the follow's `Wake::Checked` starts the next.
+            telling.failing = telling.unreachable;
+            telling.at_rest = !telling.failing;
             let problem = telling
-                .unreachable
+                .failing
                 .then(|| CoreError::Network("unavailable".into()));
             self.health_observe(false, full, None, problem.as_ref(), false);
             return Ok(None);
@@ -804,8 +810,10 @@ impl Folder {
         }
         telling.pull_began = Some(crate::clock::now());
         let mark = self.mark()?;
+        let pulls = sends(health);
         let pull = match telling.pulled.take().filter(|last| {
-            last.from == mark
+            pulls
+                && last.from == mark
                 && quiet(&settings, &scan, &drain)
                 && !telling.unreachable
                 && !telling.selection.full_render_due()
@@ -825,6 +833,7 @@ impl Folder {
                 telling.pulled = Some(last);
                 pull
             }
+            None if !pulls => PullReport::default(),
             None => {
                 #[cfg(test)]
                 {
@@ -867,6 +876,7 @@ impl Folder {
         });
         telling.failing = problem.is_some();
         let complete = full
+            && pulls
             && progress.available()
             && progress.generation == generation
             && problem.is_none()
@@ -956,7 +966,7 @@ impl Folder {
 #[cfg(test)]
 pub(super) struct Passes {
     telling: Telling,
-    health: Mutex<FollowHealth>,
+    health: std::sync::Arc<Mutex<FollowHealth>>,
     pub(super) missed: Vec<String>,
     pub(super) reclaimed: Vec<WatchEvent>,
     ticks: u64,
@@ -971,10 +981,10 @@ impl Default for Passes {
     fn default() -> Self {
         Passes {
             telling: Telling::default(),
-            health: Mutex::new(FollowHealth {
+            health: std::sync::Arc::new(Mutex::new(FollowHealth {
                 checked: true,
                 ..FollowHealth::default()
-            }),
+            })),
             missed: Vec::new(),
             reclaimed: Vec::new(),
             ticks: 0,
@@ -987,6 +997,10 @@ impl Default for Passes {
 
 #[cfg(test)]
 impl Passes {
+    fn health(&self) -> std::sync::Arc<Mutex<FollowHealth>> {
+        std::sync::Arc::clone(&self.health)
+    }
+
     pub(super) fn run(&mut self, folder: &Folder, full: bool) -> Result<(), CoreError> {
         let asked = AtomicBool::new(false);
         let missed = &mut self.missed;
@@ -1003,7 +1017,7 @@ impl Passes {
             (&asked, &refill),
             &mut self.telling,
             &mut told,
-            &self.health,
+            &*self.health,
         ) {
             Ok(_) => Ok(()),
             Err(WatchError::Core(error)) => Err(error),
@@ -1202,6 +1216,10 @@ fn follow(
                 .lock()
                 .expect("follow health lock")
                 .attempt_failed(error);
+            // A held pass sends nothing, so no drain learns the server is out of reach.
+            if error.is_unreachable() && !std::mem::replace(&mut unreachable, true) {
+                let _ = wakes.send(Wake::Reach(Some(error.to_string())));
+            }
         }
         let mut recovered = matches!(resumed, Ok(Some(_)));
         let resumed_ok = resumed.is_ok();
@@ -3144,10 +3162,19 @@ mod backoff_tests {
             scope.spawn(|| {
                 let _heard = probe.install();
                 let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
-                let _ = folder.watch(&stop, |_| Ok::<(), ()>(()));
+                let _ = folder.watch(&stop, |event| {
+                    if matches!(event, WatchEvent::Watching { .. }) {
+                        std::fs::write(folder.root().join(".heard"), "").unwrap();
+                    }
+                    Ok::<(), ()>(())
+                });
                 ended.store(true, Ordering::SeqCst);
             });
             let _stop = Raise(&stop);
+            // The file events of the folder's making arrive in order before this one, so none lands in the ten minutes.
+            until("the watch never heard its folder", &ended, || {
+                probe.heard(OsStr::new(".heard"))
+            });
             let mut taken_at = None;
             ten_minutes(&probe, &ended, |second| {
                 if second == 590 {
@@ -3172,8 +3199,8 @@ mod backoff_tests {
             (used.full_passes + used.quick_passes) as usize,
             probe.passes()
         );
-        // The witness: a pass ran, though the server it waits to check could not be reached.
-        assert!(before >= 1, "{before} passes");
+        // The witness: the passes ran, and found the server cannot be reached.
+        assert!(before >= 2, "{before} passes");
         assert!(
             before <= 12,
             "{before} passes in ten minutes of failing ones"
@@ -3206,6 +3233,17 @@ mod backoff_tests {
         assert!(
             after > before,
             "no pass ran within five seconds of a change on disk"
+        );
+        let item = crate::folder::test_support::bound_item(&folder, "Changed.md")
+            .expect("the change was not recorded");
+        assert!(
+            folder
+                .core
+                .queue()
+                .unwrap()
+                .iter()
+                .any(|write| write.item_id.as_deref() == Some(item.as_str())),
+            "the change was not queued to send"
         );
     }
 
@@ -3266,5 +3304,124 @@ mod backoff_tests {
             after > before,
             "no pass ran within five seconds of a program's write to a kept file"
         );
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod gate_tests {
+    use super::*;
+    use crate::catch_up::Stream;
+    use crate::folder::held_links_tests::{nothing_found, online_folder};
+    use crate::folder::test_support::watched_notes;
+    use crate::scripted::{self, Then};
+
+    fn posted(server: &crate::scripted::Scripted) -> usize {
+        server
+            .seen("/items")
+            .iter()
+            .filter(|seen| seen.method == "POST")
+            .count()
+    }
+
+    #[test]
+    fn a_stream_that_ends_while_a_pass_scans_holds_the_drain_and_keeps_the_edit_queued() {
+        let (dir, folder, server, mut passes) = watched_notes(&["a.md"]);
+        let added = dir.path().join("b.md");
+        std::fs::write(&added, "a note added while the stream ends\n").unwrap();
+        let health = passes.health();
+        crate::fault::observe(true);
+        crate::fault::arm("folder-quick-scan");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while crate::fault::waiting("folder-quick-scan") == 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                health.lock().unwrap().observe(Stream::Closed);
+                crate::fault::release("folder-quick-scan");
+            });
+            passes.touching(&folder, &[added.as_path()]).unwrap();
+        });
+        assert!(posted(&server) == 0, "a pass sent on a stream that ended");
+        let item = crate::folder::test_support::bound_item(&folder, "b.md")
+            .expect("the scan did not take the new note");
+        assert!(
+            folder
+                .core
+                .queue()
+                .unwrap()
+                .iter()
+                .any(|write| write.item_id.as_deref() == Some(item.as_str())),
+            "the new note was not queued to send"
+        );
+        // The witness: once a stream passes its checks, the next pass sends the note. The script answers it with no reach, which the pass refuses.
+        health
+            .lock()
+            .unwrap()
+            .observe(Stream::Checked { live: true });
+        let _ = passes.run(&folder, false);
+        assert_eq!(posted(&server), 1);
+    }
+
+    #[test]
+    fn a_stream_the_server_ends_cleanly_leaves_the_next_one_unchecked_until_it_passes_its_checks() {
+        let (_dir, folder, server) = online_folder(nothing_found());
+        server.on(
+            "/types",
+            vec![scripted::certified(scripted::types(&[("core.note", None)]))],
+        );
+        server.on(
+            "/edge-types",
+            vec![scripted::certified(scripted::edge_types(&[]))],
+        );
+        server.on(
+            "/items/bulk-get",
+            vec![scripted::certified(scripted::json(
+                200,
+                r#"{"data":[],"metadata":[],"listed":[]}"#,
+            ))],
+        );
+        server.on(
+            "/events",
+            vec![
+                crate::hydrate_refill_tests::replay(Vec::new(), "10"),
+                scripted::stream(
+                    vec![scripted::copy_marker("stream_cursor", "10")],
+                    Then::Hold {
+                        keepalive: None,
+                        lasting: None,
+                    },
+                ),
+            ],
+        );
+        let health = Mutex::new(FollowHealth::default());
+        let seen = Mutex::new(Vec::new());
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let following = scope.spawn(|| {
+                folder.core().follow_observed(
+                    &stop,
+                    false,
+                    |_| {},
+                    |stream| {
+                        seen.lock().unwrap().push(stream);
+                        health.lock().unwrap().observe(stream);
+                    },
+                )
+            });
+            server.wait_for("/events", 2, Duration::from_secs(30));
+            let checked = seen
+                .lock()
+                .unwrap()
+                .contains(&Stream::Checked { live: true });
+            let sends_now = sends(&health);
+            stop.store(true, Ordering::SeqCst);
+            following.join().unwrap().unwrap();
+            // The witness: the stream the server ended had passed its checks.
+            assert!(checked, "the first stream never passed its checks");
+            assert!(
+                !sends_now,
+                "a pass would send before the new stream passed its checks"
+            );
+        });
     }
 }

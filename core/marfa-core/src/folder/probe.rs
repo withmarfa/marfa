@@ -10,6 +10,7 @@ pub(super) struct Probe {
     thread: Mutex<Option<ThreadId>>,
     passes: AtomicUsize,
     changed: Mutex<Vec<PathBuf>>,
+    heard: Mutex<Vec<PathBuf>>,
 }
 
 thread_local! {
@@ -44,6 +45,12 @@ impl Probe {
         self.passes.load(Ordering::SeqCst)
     }
 
+    pub(super) fn heard(&self, name: &OsStr) -> bool {
+        held(&self.heard)
+            .iter()
+            .any(|path| path.file_name() == Some(name))
+    }
+
     pub(super) fn changes_to(&self, name: &OsStr) -> usize {
         held(&self.changed)
             .iter()
@@ -64,6 +71,14 @@ pub(super) fn change_taken(paths: &[PathBuf]) {
     HERE.with(|here| {
         if let Some(probe) = &*here.borrow() {
             held(&probe.changed).extend(paths.iter().cloned());
+        }
+    });
+}
+
+pub(super) fn heard(paths: &[PathBuf]) {
+    HERE.with(|here| {
+        if let Some(probe) = &*here.borrow() {
+            held(&probe.heard).extend(paths.iter().cloned());
         }
     });
 }
