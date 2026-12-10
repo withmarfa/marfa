@@ -116,6 +116,30 @@ When a file copies another file's item ID, a device MUST create a separate item 
 
 **Tests:** `device/folders-identity.test.ts › makes a copy a new item with a fresh id`, `device/folders-placement.test.ts › makes a later copy at the old name a new item, and leaves the note as it was`.
 
+### `folder-files/id-line-names-other-note`
+
+When a file at the path of a file bound to one item carries the ID line of another item whose own file is in the directory, a device MUST NOT send the file as an edit of the item bound at that path.
+
+**Reason:** the ID line says whose file it is. A program saving an old buffer of one note over another note's file would otherwise replace the other note's text, with no flag, on every computer.
+
+**Tests:** `device/folders-placement.test.ts › makes a copy of an old buffer whose version line is newer than the note's, and keeps the other note and its file`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`.
+
+### `folder-files/replaced-file-written-again`
+
+When a file saved over the file of an item is taken as another item's, a device MUST write the item's file again, at its path where that is free and otherwise at the first free numbered name beside it as `folder-files/placement-collision-number` numbers it.
+
+**Reason:** the item holds its text on the server and on every other computer, and a file the program overwrote is no reason to lose it.
+
+**Tests:** `device/folders-placement.test.ts › takes an old buffer of a note moved %s as that note's save when another note took its path, and keeps the other note and its file (%s)`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › holds an old buffer saved over another note's file while the moved note holds an unsent edit, and gives the other note its file again`.
+
+### `folder-files/replaced-file-not-missing`
+
+When a file saved over the file of an item is taken as another item's, a device MUST NOT count the item's file missing.
+
+**Reason:** a missing file is deleted once the grace for a rename is over, and the item would go to the bin though the person never meant to delete it.
+
+**Tests:** `device/folders-placement.test.ts › counts nothing missing when it is cut off after taking an old buffer saved over another note's file`, `device/folders-placement.test.ts › follows, on another Mac, an old buffer taken over another note's file, and loses neither note`.
+
 ### `folder-files/copy-write-id`
 
 When a copied document's create lands, a device MUST write the fresh ID into the copy.

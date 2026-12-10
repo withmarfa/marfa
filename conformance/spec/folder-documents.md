@@ -1470,15 +1470,15 @@ When a pull moves a bound file whose bytes are still the ones it is bound to, a 
 
 ### `folder-documents/moved-save-taken`
 
-When a file appears at the path a pull last moved an item's file away from, carrying that item's ID and a version line no newer than the item's version when the pull moved it, while the item's file holds no change the device has not read and is neither held nor refused, and the run is not a send-only run, a device MUST put the file in the item's file's place, replacing nothing, and send it as a save of an old copy of that file.
+When a file appears at one of the latest eight paths a pull moved an item's file away from since the person last edited or moved that file, whether that path is free or holds another item's file, carrying that item's ID and a version line no newer than the item's version when the pull last moved it, while the item's file holds no change the device has not read and is neither held nor refused, and the run is not a send-only run, a device MUST put the file in the item's file's place, replacing nothing, and send it as a save of an old copy of that file.
 
-**Reason:** it is an editor's save of the buffer it held before the move, and as a new item it would be a second note holding the person's edit.
+**Reason:** it is an editor's save of the buffer it held before the move, however many times the file moved since, and as a new item it would be a second note holding the person's edit.
 
-**Tests:** `device/folders-placement.test.ts › takes an old buffer saved where another Mac moved the file from as a save of its note, never a new item`, `device/folders-placement.test.ts › takes an old buffer saved at the name a retitle moved its file from as a stale save of its note`, `device/folders-placement.test.ts › leaves an old buffer saved where another Mac moved the file from where it is in a send-only run, and takes it in the push after`.
+**Tests:** `device/folders-placement.test.ts › takes an old buffer saved where another Mac moved the file from as a save of its note, never a new item`, `device/folders-placement.test.ts › takes an old buffer saved at the name a retitle moved its file from as a stale save of its note`, `device/folders-placement.test.ts › leaves an old buffer saved where another Mac moved the file from where it is in a send-only run, and takes it in the push after`, `device/folders-placement.test.ts › takes an old buffer of a note moved %s as that note's save when another note took its path, and keeps the other note and its file (%s)`, `device/folders-placement.test.ts › takes an old buffer that kept growing after the move as that note's save`, `device/folders-placement.test.ts › leaves an old buffer saved over another note's file in a send-only run, sends nothing for the other note, and takes it in the push after`, `device/folders-placement.test.ts › takes an old buffer only at the latest eight paths its note was moved from`.
 
 ### `folder-documents/moved-save-same-name`
 
-When a file's path differs from the path a pull last moved an item's file away from only in case or Unicode normalization, and the file system holds the two paths as different names, a device MUST NOT put that file in the item's file's place.
+When a file's path differs from one of the latest eight paths a pull moved an item's file away from only in case or Unicode normalization, and the file system holds the two paths as different names, a device MUST NOT put that file in the item's file's place.
 
 **Reason:** on such a file system the file is another file the person made, such as one held under `folder-documents/same-name-scan-choice-other-paths-held` beside the item's file before the move, and taking it would replace the item's file with its bytes and remove that file.
 
@@ -1486,11 +1486,11 @@ When a file's path differs from the path a pull last moved an item's file away f
 
 ### `folder-documents/moved-save-held`
 
-When a file appears at the path a pull last moved an item's file away from, carrying that item's ID and a version line no newer than the item's version when the pull moved it, while the item's file holds a change the device has not read, or one it holds unsent or refused, a device MUST hold the file, flagged `waiting`, without making an item of it, until the person changes or removes that file.
+When a file appears at one of the latest eight paths a pull moved an item's file away from since the person last edited or moved that file, carrying that item's ID and a version line no newer than the item's version when the pull last moved it, while the item's file holds a change the device has not read, or one it holds unsent or refused, a device MUST hold the file, flagged `waiting`, without making an item of it, until the person changes or removes that file.
 
 **Reason:** the person decides which of the two to keep, however the item's file changes meanwhile.
 
-**Tests:** `device/folders-placement.test.ts › holds an old buffer saved at the old name while the moved file holds an edit of its own, and makes no new item`, `› holds an old buffer saved at the old name while the moved file holds a refused edit, and keeps that edit`, `› holds an old buffer until the person changes that file, whatever the moved file does`, `› holds an old buffer through a send-only run while the moved file holds an edit of its own, and makes no new item in the push after`.
+**Tests:** `device/folders-placement.test.ts › holds an old buffer saved at the old name while the moved file holds an edit of its own, and makes no new item`, `› holds an old buffer saved at the old name while the moved file holds a refused edit, and keeps that edit`, `› holds an old buffer until the person changes that file, whatever the moved file does`, `› holds an old buffer through a send-only run while the moved file holds an edit of its own, and makes no new item in the push after`, `› holds an old buffer saved over another note's file while the moved note holds an unsent edit, and gives the other note its file again`.
 
 ### `folder-documents/moved-save-race`
 
@@ -1514,7 +1514,7 @@ When a device puts an old buffer in an item's file's place, a device MUST NOT co
 
 ### `folder-documents/moved-save-ends`
 
-When a person edits or moves the file a pull moved, a device MUST treat a later file at the path it was moved from as `folder-files/copy-new-item` says.
+When a person edits or moves the file a pull moved, a device MUST treat a later file at any path it was moved from as `folder-files/copy-new-item` says.
 
 **Reason:** a file made there after the person worked on the moved file is the person's own, not an old buffer of it.
 
