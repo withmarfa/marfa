@@ -1613,6 +1613,7 @@ fn lines_shown(
         dropped,
         taken_from_copy,
         unproven: lines::Unsent::of(file.line, base.map(shown::EdgeRecord::line)),
+        adds_only: original.is_some(),
     };
     (had, shown, original.is_some())
 }

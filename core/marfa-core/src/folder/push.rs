@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::bases::{Bases, Generation, Mapped};
-use super::lines::Unsent;
+use super::lines::{Unmade, Unsent};
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
@@ -64,7 +64,7 @@ impl OwnChanges {
 }
 
 /// The words a file held because no version it can have been read from is known shows.
-pub const BASE_UNPROVEN: &str = "its base is unproven";
+pub const BASE_UNPROVEN: &str = "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches";
 
 /// A version a save is based on, with the fingerprint it names.
 #[derive(Debug, Clone, PartialEq)]
@@ -222,13 +222,14 @@ struct OwnRead {
 }
 
 // folder-documents/old-buffer-tags: `taken_from_copy` is refused at any line (folder-files/unproven-copy-lines-taken-out).
+// A buffer naming a copy's original only adds (folder-files/unproven-copy-tags-kept).
 fn own_changes(
     lines: &fields::Lines,
     standing: &Standing,
     held: &Item,
     record: Option<&shown::TagRecord>,
     file_line: Option<i64>,
-    taken_from_copy: &BTreeSet<String>,
+    (taken_from_copy, names_original): (&BTreeSet<String>, bool),
 ) -> OwnRead {
     let now = fields::Own::of(held);
     let proven = record.is_some_and(|record| record.at(file_line).is_some());
@@ -240,19 +241,22 @@ fn own_changes(
         | Standing::MergedDiff(..)
         | Standing::Unproven(_) => true,
     };
+    let unproven = || match record {
+        _ if names_original => Unsent::Original,
+        Some(record) => Unsent::of(file_line, Some(record.line())),
+        None => match file_line {
+            Some(line) if line < held.version => Unsent::Behind,
+            _ => Unsent::Unknown,
+        },
+    };
     if behind {
         let shown = record.map_or(&now, shown::TagRecord::agreed);
-        let differ = differing(lines, shown);
         return OwnRead {
             changes: OwnChanges::default(),
             base: None,
             tags: lines.tags.clone(),
             state: lines.state,
-            flag: match file_line {
-                Some(line) if line < held.version => Unsent::Behind,
-                _ => Unsent::Unknown,
-            }
-            .flag(&differ),
+            flag: unproven().flag(&differing(lines, shown)),
         };
     };
     // With no record, the fields that move the version stand as held, and no tag or state line is proven.
@@ -291,7 +295,7 @@ fn own_changes(
         if now.tags.contains(tag) {
             agreed.tags.push(tag.clone());
         } else if taken_from_copy.contains(tag) || !shown::makeable(moved, dropped, tag) {
-            unsent.push(format!("the tag “{tag}”"));
+            unsent.push(Unmade::Add(format!("the tag “{tag}”")));
         } else {
             agreed.tags.push(tag.clone());
             changes.added.push(tag.clone());
@@ -300,8 +304,8 @@ fn own_changes(
     for tag in base.tags.iter().filter(|tag| !tags.contains(tag)) {
         if !now.tags.contains(tag) {
             agreed.tags.retain(|held| held != tag);
-        } else if !shown::removable(moved, tag) {
-            unsent.push(format!("the tag “{tag}”"));
+        } else if names_original || !shown::removable(moved, tag) {
+            unsent.push(Unmade::Remove(format!("the tag “{tag}”")));
         } else {
             agreed.tags.retain(|held| held != tag);
             changes.removed.push(tag.clone());
@@ -312,8 +316,8 @@ fn own_changes(
     if state != base.state {
         if state == now.state {
             agreed.state = state;
-        } else if states.is_none_or(|states| states.contains(&state)) {
-            unsent.push("the state".into());
+        } else if names_original || states.is_none_or(|states| states.contains(&state)) {
+            unsent.push(Unmade::state(state));
         } else {
             agreed.state = state;
             changes.state =
@@ -321,8 +325,8 @@ fn own_changes(
         }
     }
     let why = match moved {
-        Some(_) => Unsent::Changed,
-        None => Unsent::of(file_line, record.map(shown::TagRecord::line)),
+        Some(_) if !names_original => Unsent::Changed,
+        _ => unproven(),
     };
     OwnRead {
         changes,
@@ -335,34 +339,36 @@ fn own_changes(
     }
 }
 
-fn differing(lines: &fields::Lines, shown: &fields::Own) -> Vec<String> {
+// folder-documents/behind-flags-lines
+fn differing(lines: &fields::Lines, shown: &fields::Own) -> Vec<Unmade> {
     let mut differ = Vec::new();
-    if lines
+    if let Some(named) = lines
         .r#type
         .as_ref()
-        .is_some_and(|named| *named != shown.r#type)
+        .filter(|named| **named != shown.r#type)
     {
-        differ.push("the type".to_string());
+        differ.push(Unmade::Set("the type".into(), format!("“{named}”")));
     }
-    if lines.tier.is_some_and(|tier| Some(tier) != shown.tier) {
-        differ.push("the tier".into());
+    if let Some(tier) = lines.tier.filter(|tier| Some(*tier) != shown.tier) {
+        differ.push(Unmade::Set("the tier".into(), tier.as_str().into()));
     }
-    if lines.tags.as_ref().is_some_and(|tags| {
-        let mut tags = tags.clone();
-        tags.sort();
-        tags != shown.tags
-    }) {
-        differ.push("the tags".into());
+    if let Some(tags) = &lines.tags {
+        for tag in tags.iter().filter(|tag| !shown.tags.contains(tag)) {
+            differ.push(Unmade::Add(format!("the tag “{tag}”")));
+        }
+        for tag in shown.tags.iter().filter(|tag| !tags.contains(tag)) {
+            differ.push(Unmade::Remove(format!("the tag “{tag}”")));
+        }
     }
-    if lines.state.is_some_and(|state| state != shown.state) {
-        differ.push("the state".into());
+    if let Some(state) = lines.state.filter(|state| *state != shown.state) {
+        differ.push(Unmade::state(state));
     }
-    if lines
+    if let Some(time) = lines
         .occurred_at
         .as_ref()
-        .is_some_and(|time| *time != shown.occurred_at)
+        .filter(|time| **time != shown.occurred_at)
     {
-        differ.push("the “occurred_at” time".into());
+        differ.push(Unmade::Set("the “occurred_at” time".into(), time.clone()));
     }
     differ
 }
@@ -833,7 +839,7 @@ impl Folder {
             &held,
             tags.as_ref(),
             file.line,
-            &taken_from_copy,
+            (&taken_from_copy, names_original),
         );
         if let Some(reason) = &own.flag {
             flagged.push(Flagged {
@@ -1872,7 +1878,7 @@ mod tests {
             &held,
             Some(&record),
             Some(2),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert_eq!(
             moved.changes.occurred_at.as_deref(),
@@ -1885,7 +1891,7 @@ mod tests {
                 &held,
                 Some(&record),
                 Some(2),
-                &BTreeSet::new(),
+                (&BTreeSet::new(), false),
             );
             assert!(quiet.changes.is_empty(), "{same:?} was sent as a change");
             assert_eq!(quiet.flag, None);
@@ -1901,7 +1907,7 @@ mod tests {
             &held,
             None,
             Some(1),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert!(consumed.changes.is_empty());
         assert!(
@@ -1921,7 +1927,7 @@ mod tests {
             &held,
             None,
             Some(1),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert!(behind.changes.is_empty());
         assert!(
@@ -1952,7 +1958,7 @@ mod tests {
             &held,
             Some(&record),
             Some(2),
-            &taken,
+            (&taken, false),
         );
         assert!(refused.changes.added.is_empty());
         assert!(
@@ -1968,7 +1974,7 @@ mod tests {
             &held,
             Some(&record),
             Some(2),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert_eq!(added.changes.added, vec!["kept".to_string()]);
     }
@@ -1985,7 +1991,7 @@ mod tests {
             &held,
             Some(&record),
             Some(2),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert_eq!(added.changes.added, vec!["refused".to_string()]);
         let saved = added.base.expect("the save changed what the file agrees");
@@ -2000,7 +2006,7 @@ mod tests {
             &held,
             Some(&saved),
             Some(2),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert_eq!(mended.changes.added, vec!["good".to_string()]);
         assert!(mended.changes.removed.is_empty());
@@ -2014,7 +2020,7 @@ mod tests {
             &taken,
             Some(&saved),
             Some(2),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
         assert!(behind.changes.removed.is_empty());
         assert!(
@@ -2022,5 +2028,81 @@ mod tests {
                 .flag
                 .is_some_and(|reason| reason.contains("the tag “refused”"))
         );
+    }
+
+    fn tagged_item(tags: &[&str]) -> Item {
+        let mut held = held_at("2026-10-06T00:00:00.000Z");
+        held.tags = tags.iter().map(|tag| tag.to_string()).collect();
+        held
+    }
+
+    // folder-documents/behind-tags: a second save while the first is unanswered, at the item's exact line.
+    #[test]
+    fn a_waiting_save_at_the_items_line_names_each_tag_and_the_way_out_its_line_allows() {
+        let held = tagged_item(&["a"]);
+        let unproven = shown::TagRecord::first(Some(2), 2, fields::Own::of(&held));
+        let waiting = own_changes(
+            &tagged(&["b"]),
+            &Standing::Waiting,
+            &held,
+            Some(&unproven),
+            Some(2),
+            (&BTreeSet::new(), false),
+        );
+        assert!(waiting.changes.is_empty());
+        assert_eq!(
+            waiting.flag.as_deref(),
+            Some(
+                "Marfa didn't add the tag “b” or remove the tag “a”, because it doesn't have a full record of this version of the file, so it can't tell the file apart from an older copy of it. Make the changes in Marfa, or edit the file's text, save, and make them again once the file updates."
+            )
+        );
+        let older = own_changes(
+            &tagged(&["b"]),
+            &Standing::Waiting,
+            &held,
+            Some(&unproven),
+            Some(1),
+            (&BTreeSet::new(), false),
+        );
+        assert!(older.flag.is_some_and(|flag| {
+            flag.contains("this file is older than the item in Marfa. Make the changes in Marfa.")
+        }),);
+    }
+
+    // folder-files/unproven-copy-tags-kept: a buffer naming a copy's original only adds, even at a line the copy's snapshot proves.
+    #[test]
+    fn a_buffer_naming_a_copys_original_removes_no_tag_and_moves_no_state() {
+        let held = tagged_item(&["a"]);
+        let proven = shown::TagRecord::first(None, 2, fields::Own::of(&held));
+        assert!(proven.at(Some(2)).is_some());
+        let archived = fields::Lines {
+            state: Some(ItemState::Archived),
+            ..tagged(&["b"])
+        };
+        let named = |names_original| {
+            own_changes(
+                &archived,
+                &Standing::Current(base(2, "f2")),
+                &held,
+                Some(&proven),
+                Some(2),
+                (&BTreeSet::new(), names_original),
+            )
+        };
+        let original = named(true);
+        assert_eq!(original.changes.added, vec!["b".to_string()]);
+        assert!(original.changes.removed.is_empty());
+        assert_eq!(original.changes.state, None);
+        assert_eq!(
+            original.flag.as_deref(),
+            Some(
+                "Marfa didn't remove the tag “a” or change the state to archived, because this file became a conflicted copy and still names the original item. Make the changes in Marfa."
+            )
+        );
+        // The witness: a buffer naming the copy itself at the same proven line removes the tag and archives.
+        let own = named(false);
+        assert_eq!(own.changes.removed, vec!["a".to_string()]);
+        assert_eq!(own.changes.state, Some(ItemState::Archived));
+        assert_eq!(own.flag, None);
     }
 }

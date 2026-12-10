@@ -44,6 +44,8 @@ pub(super) struct Shown {
     pub taken_from_copy: BTreeSet<Line>,
     // Why a change goes unsent where `moved` is None.
     pub unproven: Unsent,
+    // folder-files/unproven-copy-lines-kept: a buffer naming a copy's original removes no line.
+    pub adds_only: bool,
 }
 
 impl Shown {
@@ -55,7 +57,7 @@ impl Shown {
     }
 
     fn unshown(&self, line: &Line) -> bool {
-        !super::shown::removable(self.moved.as_ref(), line)
+        self.adds_only || !super::shown::removable(self.moved.as_ref(), line)
     }
 
     fn taken_out(&self, line: &Line) -> bool {
@@ -63,12 +65,36 @@ impl Shown {
             || !super::shown::makeable(self.moved.as_ref(), &self.dropped, line)
     }
 
-    pub(super) fn reason(&self, unsent: &[String]) -> Option<String> {
+    pub(super) fn reason(&self, unsent: &[Unmade]) -> Option<String> {
         let why = match self.moved {
+            _ if self.adds_only => Unsent::Original,
             Some(_) => Unsent::Changed,
             None => self.unproven,
         };
         why.flag(unsent)
+    }
+}
+
+// A change a document makes that Marfa did not make, as a flag names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Unmade {
+    Add(String),
+    Remove(String),
+    // What changes, and what the file sets it to.
+    Set(String, String),
+}
+
+impl Unmade {
+    pub(super) fn state(state: crate::model::ItemState) -> Unmade {
+        Unmade::Set("the state".into(), state.as_str().into())
+    }
+
+    fn said(&self) -> String {
+        match self {
+            Unmade::Add(what) => format!("add {what}"),
+            Unmade::Remove(what) => format!("remove {what}"),
+            Unmade::Set(what, to) => format!("change {what} to {to}"),
+        }
     }
 }
 
@@ -84,6 +110,8 @@ pub(super) enum Unsent {
     // The file carries no version line, or one the folder did not write it under.
     #[default]
     Unknown,
+    // The file is bound to a conflicted copy and its ID line still names the original.
+    Original,
 }
 
 impl Unsent {
@@ -97,43 +125,45 @@ impl Unsent {
     }
 
     // folder-documents/unsent-flag-marfa, folder-documents/unsent-flag-text
-    pub(super) fn flag(self, subjects: &[String]) -> Option<String> {
-        let (change, it, was) = match subjects.len() {
+    pub(super) fn flag(self, unmade: &[Unmade]) -> Option<String> {
+        let (change, them) = match unmade.len() {
             0 => return None,
-            1 => ("change", "it", "wasn't"),
-            _ => ("changes", "them", "weren't"),
+            1 => ("change", "it"),
+            _ => ("changes", "them"),
         };
         let why = match self {
-            Unsent::Changed => {
-                format!("Marfa can't tell {it} apart from an older copy of this file")
+            Unsent::Changed => "it can't tell this file apart from an older copy of it",
+            Unsent::Unrecorded => {
+                "it doesn't have a full record of this version of the file, so it can't tell the file apart from an older copy of it"
             }
-            Unsent::Unrecorded => format!(
-                "Marfa doesn't have a full record of this version of the file, so it can't tell your {change} apart from an older copy"
-            ),
-            Unsent::Behind => "this file is older than the item in Marfa".to_string(),
-            Unsent::Unknown => {
-                "Marfa can't tell which version of the item this file shows".to_string()
+            Unsent::Behind => "this file is older than the item in Marfa",
+            Unsent::Unknown => "it can't tell which version of the item this file shows",
+            Unsent::Original => {
+                "this file became a conflicted copy and still names the original item"
             }
         };
         let way_out = match self {
             Unsent::Changed | Unsent::Unrecorded => format!(
-                "Make the {change} in Marfa, or edit the file's text, save, and make the {change} again once the file updates."
+                "Make the {change} in Marfa, or edit the file's text, save, and make {them} again once the file updates."
             ),
-            Unsent::Behind | Unsent::Unknown => format!("Make the {change} in Marfa."),
+            Unsent::Behind | Unsent::Unknown | Unsent::Original => {
+                format!("Make the {change} in Marfa.")
+            }
         };
+        let said: Vec<String> = unmade.iter().map(Unmade::said).collect();
         Some(format!(
-            "Your {change} to {} {was} sent, because {why}. {way_out}",
-            listed(subjects)
+            "Marfa didn't {}, because {why}. {way_out}",
+            listed(&said)
         ))
     }
 }
 
-fn listed(subjects: &[String]) -> String {
-    match subjects {
+fn listed(said: &[String]) -> String {
+    match said {
         [] => String::new(),
         [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        [one, two] => format!("{one} or {two}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
     }
 }
 
@@ -895,17 +925,23 @@ impl Folder {
         let links = kept_too(named, &work.had_links);
         let embedded = kept_too(embedded, &work.had_embeds);
         let mut unsent = Vec::new();
-        for line in kept.iter().chain(unmade.iter()) {
+        let removed = kept
+            .iter()
+            .map(|line| (line, Unmade::Remove as fn(String) -> Unmade));
+        let added = unmade
+            .iter()
+            .map(|line| (line, Unmade::Add as fn(String) -> Unmade));
+        for (line, unmade) in removed.chain(added) {
             let title = self.title_or_id(&line.other, catalog)?;
             if line.edge_type == LINK_EDGE {
-                unsent.push(format!("the link to “{title}”"));
+                unsent.push(unmade(format!("the link to “{title}”")));
                 continue;
             }
             let name = types
                 .get(&line.edge_type)
                 .and_then(|def| def.name_at(line.end))
                 .unwrap_or(line.edge_type.as_str());
-            unsent.push(format!("the “{name}” link to “{title}”"));
+            unsent.push(unmade(format!("the “{name}” link to “{title}”")));
         }
         lines.extend(kept);
         lines.sort();
@@ -1174,24 +1210,28 @@ impl Folder {
 
 #[cfg(test)]
 mod tests {
-    use super::Unsent;
+    use super::{Unmade, Unsent};
 
     #[test]
     fn a_flag_names_every_change_and_gives_the_way_out_that_works() {
-        let one = ["the tag “b”".to_string()];
+        let one = [Unmade::Remove("the “about” link to “Shelf”".into())];
         let three = [
-            "the tag “b”".to_string(),
-            "the state".to_string(),
-            "the “about” link to “Shelf”".to_string(),
+            Unmade::Add("the tag “t2”".into()),
+            Unmade::state(crate::model::ItemState::Archived),
+            Unmade::Remove("the “about” link to “Shelf”".into()),
         ];
         assert_eq!(Unsent::Changed.flag(&[]), None);
         assert_eq!(
             Unsent::Changed.flag(&one).unwrap(),
-            "Your change to the tag “b” wasn't sent, because Marfa can't tell it apart from an older copy of this file. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates."
+            "Marfa didn't remove the “about” link to “Shelf”, because it can't tell this file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates."
         );
         assert_eq!(
             Unsent::Behind.flag(&three).unwrap(),
-            "Your changes to the tag “b”, the state, and the “about” link to “Shelf” weren't sent, because this file is older than the item in Marfa. Make the changes in Marfa."
+            "Marfa didn't add the tag “t2”, change the state to archived, or remove the “about” link to “Shelf”, because this file is older than the item in Marfa. Make the changes in Marfa."
+        );
+        assert_eq!(
+            Unsent::Original.flag(&one[..]).unwrap(),
+            "Marfa didn't remove the “about” link to “Shelf”, because this file became a conflicted copy and still names the original item. Make the change in Marfa."
         );
         assert_eq!(Unsent::of(Some(2), Some(2)), Unsent::Unrecorded);
         assert_eq!(Unsent::of(Some(1), Some(2)), Unsent::Behind);

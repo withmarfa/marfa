@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use super::bases::{Bases, Generation, Since};
 use super::elsewhere::MovedCopy;
+use super::lines::{Unmade, Unsent};
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
     BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
@@ -651,7 +652,7 @@ impl Folder {
                 continue;
             }
             if taken_out(tag) {
-                unmade.push(format!("the tag “{tag}”"));
+                unmade.push(tag.clone());
                 continue;
             }
             match self.core.add_tag(&item.id, tag) {
@@ -671,6 +672,7 @@ impl Folder {
         if self.placement(&item.id)?.is_none() {
             queued |= self.place(&item.id, &file.key, &self.refused_placements()?)?;
         }
+        let copied = copy_of.is_some();
         let mut bases = Bases::fresh();
         bases.copy_of = copy_of;
         bases.executable = blob.as_ref().and(file.executable);
@@ -725,7 +727,7 @@ impl Folder {
                 &file.key,
                 &unmade,
                 recorded.as_ref(),
-                file.line,
+                (file.line, copied),
             ));
         }
         Ok(Some(queued))
@@ -942,15 +944,11 @@ impl Folder {
             other => other?,
         };
         if !unmade.is_empty() {
-            let unmade: Vec<String> = unmade
-                .iter()
-                .map(|tag| format!("the tag “{tag}”"))
-                .collect();
             flagged.push(unmade_flag(
                 &file.key,
                 &unmade,
                 recorded.as_ref(),
-                file.line,
+                (file.line, true),
             ));
         }
         #[cfg(debug_assertions)]
@@ -1262,20 +1260,26 @@ fn tag_taken_out(recorded: Option<&shown::TagRecord>, line: Option<i64>, tag: &S
     recorded.is_some_and(|recorded| !recorded.makes(line, tag))
 }
 
+// folder-files/unproven-adds-taken-out-flagged: `copy` where the file becomes or is bound to a conflicted copy and names its original.
 fn unmade_flag(
     path: &str,
-    unmade: &[String],
+    tags: &[String],
     recorded: Option<&shown::TagRecord>,
-    line: Option<i64>,
+    (line, copy): (Option<i64>, bool),
 ) -> Flagged {
     let unsent = match recorded {
-        Some(recorded) if recorded.at(line).is_some() => super::lines::Unsent::Changed,
-        _ => super::lines::Unsent::of(line, recorded.map(shown::TagRecord::line)),
+        _ if copy => Unsent::Original,
+        Some(recorded) if recorded.at(line).is_some() => Unsent::Changed,
+        _ => Unsent::of(line, recorded.map(shown::TagRecord::line)),
     };
+    let unmade: Vec<Unmade> = tags
+        .iter()
+        .map(|tag| Unmade::Add(format!("the tag “{tag}”")))
+        .collect();
     Flagged {
         path: path.to_string(),
         flag: "behind",
-        reason: unsent.flag(unmade).unwrap_or_default(),
+        reason: unsent.flag(&unmade).unwrap_or_default(),
         item: None,
     }
 }

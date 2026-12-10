@@ -637,7 +637,7 @@ describe("a file whose base is unproven", () => {
           .map((file) => file.reason),
     ).toContainEqual(
       expect.stringMatching(
-        /^Your changes to the tag “elsewhere” and the state weren't sent/,
+        /^Marfa didn't remove the tag “elsewhere” or change the state to archived, because /,
       ),
     );
     expect(

@@ -1088,7 +1088,7 @@ describe("remaining document field boundaries", () => {
           file.flag,
           file.reason,
         ]),
-    ).toEqual([["Base.md", "unproven", "its base is unproven"]]);
+    ).toEqual([["Base.md", "unproven", "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches"]]);
     const queue = await harness.folder.device().queue();
     expect(queue.ok, JSON.stringify(queue)).toBe(true);
     if (!queue.ok) return;
@@ -1301,7 +1301,7 @@ describe("remaining document field boundaries", () => {
           .filter((file) => file.flag === "behind")
           .map((file) => file.reason),
     ).toContainEqual(
-      "Your change to the state wasn't sent, because Marfa can't tell it apart from an older copy of this file. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
+      "Marfa didn't change the state to active, because it can't tell this file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
     );
 
     // The same change in the save that changes the text is judged at the old version too.

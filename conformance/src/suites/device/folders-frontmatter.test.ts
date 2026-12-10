@@ -6294,7 +6294,7 @@ describe("what frontmatter says", () => {
       "the old buffer's own-field lines went unsent without a word",
     ).toEqual([["Link.md", "behind"]]);
     expect(pushed.value.scan.flagged[0]?.reason).toMatch(
-      /^Your changes to the type and the tags/,
+      /^Marfa didn't change the type to “core\.note” or remove the tag “b”, because /,
     );
     const [edit] = sentUpdates(harness).filter((sent) => sent.id === id);
     expect(
@@ -6477,7 +6477,7 @@ describe("what frontmatter says", () => {
       "the old buffer's own-field lines went unsent without a word",
     ).toEqual([
       expect.stringMatching(
-        /^Your changes to the tag “b” and the state weren't sent/,
+        /^Marfa didn't remove the tag “b” or change the state to active, because /,
       ),
     ]);
   });
@@ -7070,7 +7070,7 @@ describe("what frontmatter says", () => {
           .map((file) => file.reason),
     ).toContainEqual(
       expect.stringMatching(
-        /^Your change to the tag “x” wasn't sent, because Marfa can't tell it apart from an older copy of this file\./,
+        /^Marfa didn't remove the tag “x”, because it can't tell this file apart from an older copy of it\./,
       ),
     );
   });
@@ -7254,7 +7254,7 @@ describe("what frontmatter says", () => {
       pushed.ok &&
         pushed.value.scan.flagged.find((file) => file.path === "A.md"),
       "a line ahead of the copy was not held as unproven",
-    ).toMatchObject({ flag: "unproven", reason: "its base is unproven" });
+    ).toMatchObject({ flag: "unproven", reason: "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches" });
   });
 
   it("lets a file go once a later save lands after a refused one", async () => {

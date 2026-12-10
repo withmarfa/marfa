@@ -398,7 +398,7 @@ describe("an edge line a buffer read before a pull never showed", () => {
           .map((file) => file.reason),
     ).toContainEqual(
       expect.stringMatching(
-        /^Your change to the “about” link to “Shelf” wasn't sent, because .*Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates\.$/,
+        /^Marfa didn't remove the “about” link to “Shelf”, because .*Make the change in Marfa, or edit the file's text, save, and make it again once the file updates\.$/,
       ),
     );
   });
@@ -645,7 +645,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     expect(read(made, "Kept.md")).toContain("[[Shelf]]");
     expect(flagged(pushed, "behind")).toContainEqual(
       expect.stringMatching(
-        /^Your change to the “about” link to “Shelf” wasn't sent, because .*Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates\.$/,
+        /^Marfa didn't remove the “about” link to “Shelf”, because .*Make the change in Marfa, or edit the file's text, save, and make it again once the file updates\.$/,
       ),
     );
   });
@@ -676,7 +676,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     ).toHaveLength(1);
     expect(flagged(pushed, "behind")).toContainEqual(
       expect.stringMatching(
-        /^Your change to the “about” link to “Shelf” wasn't sent, because .*Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates\.$/,
+        /^Marfa didn't remove the “about” link to “Shelf”, because .*Make the change in Marfa, or edit the file's text, save, and make it again once the file updates\.$/,
       ),
     );
   });
@@ -720,8 +720,8 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     ).toHaveLength(1);
     expect(flagged(pushed, "behind")).toEqual(
       expect.arrayContaining([
-        "Your change to the “about” link to “Shelf” wasn't sent, because Marfa doesn't have a full record of this version of the file, so it can't tell your change apart from an older copy. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
-        "Your change to the tag “k9” wasn't sent, because Marfa doesn't have a full record of this version of the file, so it can't tell your change apart from an older copy. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
+        "Marfa didn't remove the “about” link to “Shelf”, because it doesn't have a full record of this version of the file, so it can't tell the file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
+        "Marfa didn't remove the tag “k9”, because it doesn't have a full record of this version of the file, so it can't tell the file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
       ]),
     );
 
@@ -864,7 +864,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     ).toHaveLength(1);
     expect(flagged(pushed)).toContainEqual(
       expect.stringMatching(
-        /^Your change to the tag “b” wasn't sent, because .*Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates\.$/,
+        /^Marfa didn't remove the tag “b”, because .*Make the change in Marfa, or edit the file's text, save, and make it again once the file updates\.$/,
       ),
     );
   });
@@ -980,7 +980,7 @@ describe("an edge or tag line judging finds in an old buffer", () => {
     expect(heldEdges(edges).filter((edge) => edge.endsWith(shelf))).toEqual([]);
     expect(judgedFlags(second)).toContainEqual(
       expect.stringMatching(
-        /^Your change to the “about” link to “Shelf” wasn't sent, because .* Make the change in Marfa\.$/,
+        /^Marfa didn't add the “about” link to “Shelf”, because this file became a conflicted copy and still names the original item\. Make the change in Marfa\.$/,
       ),
     );
   });
@@ -1001,7 +1001,7 @@ describe("an edge or tag line judging finds in an old buffer", () => {
     ).not.toContain("b");
     expect(judgedFlags(second)).toContainEqual(
       expect.stringMatching(
-        /the tag “b” weren't sent, because this file is older than the item in Marfa\. Make the changes in Marfa\.$/,
+        /add the tag “b”, because this file became a conflicted copy and still names the original item\. Make the changes? in Marfa\.$/,
       ),
     );
   });
@@ -1129,6 +1129,83 @@ describe("an edge or tag line judging finds in an old buffer", () => {
       expect.stringMatching(/the tag “a”/),
     );
   });
+
+  it("removes no edge, tag or state of a conflicted copy on a later save of a buffer naming the original, when the copy came from a save whose base the server refused, and says to make the change in Marfa", async () => {
+    const { made, edges, door } = await pulled("folder-copy-adds-only", [
+      about,
+    ]);
+    const first = read(made, "Kept.md");
+    expect(first).toMatch(/^marfa_version: 1$/m);
+    expect(first).toContain("[[Shelf]]");
+    expect(first).toContain("\n  - a\n");
+    // Another client edits the text, and the server no longer holds version 1, so it refuses the save's base.
+    const row = door().rows.get(note)!;
+    door().rows.set(note, {
+      ...row,
+      version: 2,
+      properties: { ...row.properties, body: "Kept\n\nAdded elsewhere.\n" },
+    });
+    const mark = made.server.requests.length;
+    put(made, "Kept.md", withBody(first, "Kept, mine"));
+    let pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    const [asked] = made.server.requests
+      .slice(mark)
+      .filter(
+        (request) =>
+          request.method === "POST" &&
+          request.pathname === "/items" &&
+          request.body.includes("conflicted_copy_of"),
+      )
+      .map((request) => JSON.parse(request.body) as { id: string });
+    expect(asked, "the save became a conflicted copy").toBeDefined();
+    const copy = asked!.id;
+    expect(heldEdges(edges)).toContain(`${copy} about ${shelf}`);
+    expect(door().rows.get(copy)?.tags).toContain("a");
+    const placed = readdirSync(made.dir)
+      .filter((name) => name.endsWith(".md"))
+      .find((name) => read(made, name).includes(`marfa_id: ${copy}`));
+    expect(placed, "the copy has a file").toBeDefined();
+
+    // In the editor, which followed the file to where the folder placed the copy, the person takes out the link and
+    // the tag and archives, in a buffer that still names the note at version 1.
+    const later = withoutAbout(first)
+      .replace("\n  - a\n", "\n")
+      .replace("type: core.note", "state: archived\ntype: core.note");
+    expect(later).toMatch(/^state: archived$/m);
+    put(made, placed!, withBody(later, "Kept, mine, more"));
+    pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(door().rows.get(copy)?.properties.body).toBe("Kept, mine, more\n");
+    expect(
+      edgeDeletes(made, mark),
+      "a save naming the original deleted the link the server gave the copy",
+    ).toEqual([]);
+    expect(
+      tagWrites(made, mark).filter((request) => request.method === "DELETE"),
+      "a save naming the original removed a tag of the copy",
+    ).toEqual([]);
+    expect(
+      made.server.requests
+        .slice(mark)
+        .filter((request) => request.pathname.endsWith("/transition")),
+      "a save naming the original moved the copy's state",
+    ).toEqual([]);
+    // The witness: the copy still holds the link and the tag the save took out.
+    expect(heldEdges(edges)).toContain(`${copy} about ${shelf}`);
+    expect(door().rows.get(copy)?.tags).toContain("a");
+    expect(
+      pushed.ok &&
+        pushed.value.scan.flagged
+          .filter((file) => file.path === placed && file.flag === "behind")
+          .map((file) => file.reason),
+    ).toEqual(
+      expect.arrayContaining([
+        "Marfa didn't remove the “about” link to “Shelf”, because this file became a conflicted copy and still names the original item. Make the change in Marfa.",
+        "Marfa didn't remove the tag “a” or change the state to archived, because this file became a conflicted copy and still names the original item. Make the changes in Marfa.",
+      ]),
+    );
+  });
 });
 
 describe("an edge line a save on this device wrote", () => {
@@ -1238,8 +1315,8 @@ describe("an edge line a save on this device wrote", () => {
     ).toEqual([]);
     expect(flagged(pushed, "behind")).toEqual(
       expect.arrayContaining([
-        "Your change to the tag “b” wasn't sent, because Marfa can't tell it apart from an older copy of this file. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
-        "Your change to the “about” link to “Shelf” wasn't sent, because Marfa can't tell it apart from an older copy of this file. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
+        "Marfa didn't remove the tag “b”, because it can't tell this file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
+        "Marfa didn't remove the “about” link to “Shelf”, because it can't tell this file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
       ]),
     );
 
@@ -1361,7 +1438,7 @@ describe("a tag line under the version line a pull last wrote", () => {
     ).toEqual([`POST ${JSON.stringify({ tags: ["c"] })}`]);
     expect(judgedFlags(pushed)).toContainEqual(
       expect.stringMatching(
-        /^Your change to the tag “a” wasn't sent, because Marfa can't tell it apart from an older copy of this file\./,
+        /^Marfa didn't add the tag “a”, because it can't tell this file apart from an older copy of it\./,
       ),
     );
   });
@@ -1581,7 +1658,7 @@ describe("an edge line in a file whose item a create was answered with", () => {
       "the save was not judged as the note's own file",
     ).toHaveLength(1);
     expect(flagged(pushed, "behind")).toEqual([
-      "Your change to the “about” link to “Shelf” wasn't sent, because Marfa doesn't have a full record of this version of the file, so it can't tell your change apart from an older copy. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
+      "Marfa didn't remove the “about” link to “Shelf”, because it doesn't have a full record of this version of the file, so it can't tell the file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
     ]);
     const written = read(made, "Kept.md");
     expect(written).toContain("Kept, mine");
@@ -1606,7 +1683,7 @@ describe("an edge line in a file whose item a create was answered with", () => {
     ).toEqual([`${note} about ${laterShelf}`]);
     expect(flagged(pushed, "behind")).toEqual([
       expect.stringMatching(
-        /^Your change to the “about” link to “Later” wasn't sent, because .*Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates\.$/,
+        /^Marfa didn't remove the “about” link to “Later”, because .*Make the change in Marfa, or edit the file's text, save, and make it again once the file updates\.$/,
       ),
     ]);
   });

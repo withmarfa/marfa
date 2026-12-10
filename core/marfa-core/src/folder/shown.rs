@@ -480,6 +480,11 @@ fn raise(
 
 // The upgrade from schema 21, whose bindings recorded no edge lines.
 pub(crate) fn upgrade(conn: &Connection) -> Result<(), CoreError> {
+    // Judging finds a held file by these words.
+    conn.execute(
+        "UPDATE folder_files SET held = ?1 WHERE held = 'unproven: its base is unproven'",
+        [super::judge::unproven_hold()],
+    )?;
     fold_schema_21_tags(conn)?;
     record_every_binding(conn)?;
     floor_every_unbound_item(conn)
