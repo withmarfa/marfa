@@ -27,7 +27,7 @@ import { FolderDoor } from "../../device/folder-door.js";
 import { folderHarness, folderItem, scriptWrites } from "./harness.js";
 import type { FolderHarness, FolderItem } from "./harness.js";
 import { withFault } from "../../utils/device-faults.js";
-import { scriptFolderWrites } from "./folders.shared.js";
+import { EdgeDoor, scriptFolderWrites } from "./folders.shared.js";
 
 function treeBytes(root: string): Record<string, string> {
   const entries: Record<string, string> = {};
@@ -636,13 +636,14 @@ describe("settings and folder reporting", () => {
   });
 
   async function watchedBeforeBookmarks(label: string) {
+    const bookmark = "01a00000-0000-7000-8000-000000000ac1";
     harness = await folderHarness(label, {
       events: [copyLiveReplay("1", [])],
       items: {
         "core.bookmark": [
           {
             item: {
-              id: "01a00000-0000-7000-8000-000000000ac1",
+              id: bookmark,
               type: "core.bookmark",
               properties: { title: "Saved", body: "kept\n" },
             },
@@ -659,7 +660,18 @@ describe("settings and folder reporting", () => {
     // The witness: the notes' folder holds no bookmark, and read none.
     expect(bookmarksRead()).toBe(0);
     expect(existsSync(join(harness.dir, "Saved.md"))).toBe(false);
-    return bookmarksRead;
+    const edges = new EdgeDoor();
+    edges.script(harness.server);
+    // The watch sends the file's placement after it writes the file, so a test that stops it once the file exists races the send.
+    const bookmarkPlaced = () =>
+      vi.waitFor(
+        () =>
+          expect(edges.placements(harness!.settings.id)).toEqual(
+            new Map([[bookmark, "Saved.md"]]),
+          ),
+        { timeout: 20_000, interval: 100 },
+      );
+    return { bookmarksRead, bookmarkPlaced };
   }
 
   function widen(folder: FolderHarness): void {
@@ -671,7 +683,9 @@ describe("settings and folder reporting", () => {
   }
 
   it("fetches what a widened query holds at the running watch's next pass", async () => {
-    const bookmarksRead = await watchedBeforeBookmarks("contract-watch-slice");
+    const { bookmarksRead, bookmarkPlaced } = await watchedBeforeBookmarks(
+      "contract-watch-slice",
+    );
     const sent = changes(harness!);
     const watch = harness!.folder.watch();
     try {
@@ -685,6 +699,7 @@ describe("settings and folder reporting", () => {
         () => expect(existsSync(join(harness!.dir, "Saved.md"))).toBe(true),
         { timeout: 20_000, interval: 100 },
       );
+      await bookmarkPlaced();
       expect(bookmarksRead()).toBeGreaterThan(0);
       expect(watch.running(), watch.stderr).toBe(true);
     } finally {
@@ -696,7 +711,7 @@ describe("settings and folder reporting", () => {
   });
 
   it("says a widened query waits while the server cannot be reached, and fetches it once it answers", async () => {
-    const bookmarksRead = await watchedBeforeBookmarks(
+    const { bookmarksRead, bookmarkPlaced } = await watchedBeforeBookmarks(
       "contract-watch-slice-offline",
     );
     const folder = harness!;
@@ -735,6 +750,7 @@ describe("settings and folder reporting", () => {
         () => expect(existsSync(join(harness!.dir, "Saved.md"))).toBe(true),
         { timeout: 40_000, interval: 100 },
       );
+      await bookmarkPlaced();
       expect(bookmarksRead()).toBeGreaterThan(0);
       expect(watch.running(), watch.stderr).toBe(true);
     } finally {
