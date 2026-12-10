@@ -333,7 +333,7 @@ fn recorded(dir: &Path) -> crate::Result<Recorded> {
             Ok(core) => {
                 let conn = core.conn()?;
                 let restored = match store::restored::found_rolled_back(&conn)? {
-                    true => super::settings_file::bound(&core)?,
+                    true => store::meta_get(&conn, super::settings_file::META_FOLDER)?,
                     false => None,
                 };
                 (
@@ -2061,6 +2061,48 @@ mod tests {
             )
             .unwrap();
         assert!(recorded(&dir).unwrap().paused, "a pause was not read");
+    }
+
+    struct NeverOpens;
+
+    impl EveryFolder for NeverOpens {
+        type Error = ();
+
+        fn open(&self, dir: &Path, _: Option<&str>) -> Result<Folder, Unwatched> {
+            panic!("a stopped folder was opened: {}", dir.display());
+        }
+
+        fn tell(&self, _: Every<'_>) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn ended(&self, _: &Path, _: &Unwatched) {}
+    }
+
+    #[test]
+    fn the_watch_says_a_folder_stopped_for_a_rollback_is_server_restored() {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let registry = Registry::at(temp.path().join("folders.json"));
+        stored(&registry, temp.path(), "back", None);
+        let dir = temp.path().join("back");
+        let core = Core::open(dir.join(STATE_DIR).join(store::FOLDER_STORE), None).unwrap();
+        let folder = "01a00000-0000-7000-8000-0000000036b2";
+        super::super::settings_file::bind(&core, folder).unwrap();
+        store::restored::rolled_back(&core.conn().unwrap())
+            .unwrap()
+            .expect("a folder's store takes the mark");
+        drop(core);
+
+        // On a thread of its own: a read that locks the store twice never returns.
+        let (send, answered) = std::sync::mpsc::channel();
+        let asked = dir.clone();
+        std::thread::spawn(move || send.send(Machine(&NeverOpens).open(&asked).err()));
+        let said = answered
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the open of a stopped folder never returned")
+            .expect("a stopped folder opened");
+        assert_eq!(said, Unwatched::restored(&dir, folder));
+        assert_eq!(said.code, "server_restored");
     }
 
     #[test]
