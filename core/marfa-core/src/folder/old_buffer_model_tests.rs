@@ -22,6 +22,7 @@ const WINDOW_KEPT: usize = 8;
 enum Step {
     Move(usize),
     Reuse(usize),
+    ReuseAt(usize, usize),
     Edit(usize),
     Save {
         owner: usize,
@@ -54,6 +55,7 @@ struct Model {
     waiting: BTreeMap<String, String>,
     copies: Vec<String>,
     copy_at: Vec<(String, String)>,
+    over_others: bool,
 }
 
 struct Run {
@@ -80,6 +82,7 @@ impl Model {
             waiting: BTreeMap::new(),
             copies: Vec::new(),
             copy_at: Vec::new(),
+            over_others: false,
         }
     }
 }
@@ -165,6 +168,9 @@ impl Run {
                 if model.at[owner].as_ref() == Some(path)
                     || model.pending.contains_key(path)
                     || model.copy_at.iter().any(|(held, _)| held == path)
+                    || model.over_others
+                        && !(0..model.ids.len())
+                            .any(|other| other != owner && model.at[other].as_ref() == Some(path))
                 {
                     continue;
                 }
@@ -200,6 +206,16 @@ impl Run {
                     && !model.pending.contains_key(*path)
             })
             .cloned()
+    }
+
+    /// The path the first note's file was moved from the `left`th time, which `owner` is free to take.
+    fn left_by(&self, left: usize, owner: usize) -> String {
+        let path = self.model.ever[left].clone();
+        assert!(
+            self.world.read(&path).is_none() && self.model.at[owner].as_ref() != Some(&path),
+            "{path} is not free"
+        );
+        path
     }
 
     fn scan(&mut self) -> Check {
@@ -338,9 +354,10 @@ impl Run {
 
     fn apply(&mut self, step: &Step) -> Check {
         match step {
-            Step::Move(owner) | Step::Reuse(owner) => {
+            Step::Move(owner) | Step::Reuse(owner) | Step::ReuseAt(owner, _) => {
                 let target = match step {
                     Step::Move(_) => self.fresh("m"),
+                    Step::ReuseAt(_, left) => self.left_by(*left, *owner),
                     _ => self.reuse_target(*owner).unwrap(),
                 };
                 self.world.serve(self.model.ids[*owner], &target);
@@ -486,7 +503,7 @@ impl Explored {
     }
 }
 
-fn explore(count: usize, depth: usize) -> (usize, usize) {
+fn explore(count: usize, depth: usize, prefix: &[Step]) -> (usize, usize) {
     let notes = [
         (X, "Other.md", "x 0"),
         (Y, "Y.md", "y 0"),
@@ -504,13 +521,16 @@ fn explore(count: usize, depth: usize) -> (usize, usize) {
             world: World::copied(dir.path(), edge_version),
             model: Model::of(count),
         };
+        run.model.over_others = !prefix.is_empty();
         run.refresh();
-        let steps = run.steps();
-        Node {
-            dir,
-            edge_version: run.world.edge_version,
-            model: run.model,
-            steps,
+        for step in prefix {
+            if let Err(why) = run.apply(step) {
+                panic!("{why}\nafter {step:?} of {prefix:?}");
+            }
+        }
+        match run.into_node() {
+            Ok(node) => node,
+            Err(why) => panic!("{why}\nafter {prefix:?} and a settle"),
         }
     };
     let explored = Explored {
@@ -531,10 +551,11 @@ fn explore(count: usize, depth: usize) -> (usize, usize) {
                     let Some(step) = first.steps.get(at) else {
                         break;
                     };
+                    let from = [prefix, std::slice::from_ref(step)].concat();
                     explored.sequences.fetch_add(1, Ordering::Relaxed);
                     let (run, fingerprint) = match first.after(step) {
                         Ok(found) => found,
-                        Err(why) => panic!("{why}\nafter [{step:?}]"),
+                        Err(why) => panic!("{why}\nafter {from:?}"),
                     };
                     explored
                         .visited
@@ -544,9 +565,9 @@ fn explore(count: usize, depth: usize) -> (usize, usize) {
                     explored.states.fetch_add(1, Ordering::Relaxed);
                     let child = match run.into_node() {
                         Ok(child) => child,
-                        Err(why) => panic!("{why}\nafter [{step:?}] and a settle"),
+                        Err(why) => panic!("{why}\nafter {from:?} and a settle"),
                     };
-                    explored.below(&child, std::slice::from_ref(step), depth - 1);
+                    explored.below(&child, &from, depth - 1);
                 }
             });
         }
@@ -557,21 +578,57 @@ fn explore(count: usize, depth: usize) -> (usize, usize) {
     )
 }
 
-fn explore_and_report(count: usize, depth: usize) {
+fn explore_and_report(count: usize, depth: usize, prefix: &[Step], what: &str) -> (usize, usize) {
     let started = std::time::Instant::now();
-    let (sequences, states) = explore(count, depth);
+    let (sequences, states) = explore(count, depth, prefix);
     eprintln!(
-        "{count} notes, up to {depth} steps: {sequences} sequences, {states} distinct states, {:?}",
+        "{what}: {count} notes, {prefix:?} then up to {depth} steps: {sequences} sequences, {states} distinct states, {:?}",
         started.elapsed()
     );
+    (sequences, states)
 }
 
 #[test]
 fn every_short_sequence_over_two_notes_keeps_each_notes_text_and_file() {
-    explore_and_report(2, 4);
+    explore_and_report(2, 4, &[], "from the start");
 }
 
 #[test]
 fn every_short_sequence_over_three_notes_keeps_each_notes_text_and_file() {
-    explore_and_report(3, 3);
+    explore_and_report(3, 3, &[], "from the start");
+}
+
+/// The first note was edited, then moved `moved` times by pulls, and the second note took one of the paths it left: the oldest or the latest, then one step more (two where it was moved twice or nine times), with an old buffer saved only where another note's file is.
+#[test]
+fn every_short_sequence_after_a_note_moved_up_to_nine_times_keeps_each_notes_text_and_file() {
+    let (mut sequences, mut states) = (0, 0);
+    for moved in 0..=WINDOW_KEPT + 1 {
+        for latest in [false, true] {
+            if moved <= 1 && latest {
+                continue;
+            }
+            let mut prefix = vec![Step::Edit(0)];
+            prefix.extend((0..moved).map(|_| Step::Move(0)));
+            if moved > 0 {
+                let left = if latest && moved > 1 { moved } else { 0 };
+                prefix.push(Step::ReuseAt(1, left));
+            }
+            let (more, distinct) = explore_and_report(
+                2,
+                if latest || ![2, WINDOW_KEPT + 1].contains(&moved) {
+                    1
+                } else {
+                    2
+                },
+                &prefix,
+                &format!(
+                    "moved {moved} times, taken at the {}",
+                    if latest { "latest" } else { "oldest" }
+                ),
+            );
+            sequences += more;
+            states += distinct;
+        }
+    }
+    eprintln!("moved up to nine times: {sequences} sequences, {states} distinct states");
 }
