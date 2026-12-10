@@ -974,20 +974,41 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_record_is_small_enough_to_keep_one_for_every_item() {
-        let lines: Vec<Line> = (0..10)
-            .map(|n| about(&format!("01a00000-0000-7000-8000-0000000000{n:02}")))
+    // 200 distinct links over `versions` versions, 50 at a time, with a pull under each version that takes five out.
+    fn record_after(versions: usize) -> Shown {
+        let all: Vec<Line> = (0..200)
+            .map(|n| about(&format!("01a00000-0000-7000-8000-{n:012}")))
             .collect();
-        let mut edges = EdgeRecord::first(None, &[], 1, &lines);
-        edges = edges.written(1, &lines[..5]);
-        edges = edges.written(2, &lines[5..]);
-        let record = Shown {
-            original: Some(edges.snapshot(Some(2))),
-            edges: Some(edges),
-            ..Shown::default()
+        let at = |version: usize| -> Vec<Line> {
+            (0..50)
+                .map(|k| all[(version * 5 + k) % all.len()].clone())
+                .collect()
         };
-        let size = serde_json::to_string(&record).unwrap().len();
-        assert!(size < 4096, "{size} bytes");
+        let mut edges = EdgeRecord::first(None, &[], 1, &at(1));
+        let mut tags = TagRecord::first(None, 1, own(&["a", "b"]));
+        for version in 2..=versions {
+            let line = version as i64;
+            edges = edges.written(line, &at(version));
+            edges = edges.written(line, &at(version)[..45]);
+            tags = tags.written(line, own(&["a", "b"]));
+        }
+        let line = versions as i64;
+        Shown {
+            original: Some(edges.snapshot(Some(line))),
+            original_tags: Some(tags.snapshot(Some(line))),
+            edges: Some(edges),
+            tags: Some(tags),
+        }
+    }
+
+    #[test]
+    fn a_record_grows_with_the_links_an_item_had_and_not_with_its_versions() {
+        let size = |versions| {
+            serde_json::to_string(&record_after(versions))
+                .unwrap()
+                .len()
+        };
+        let (forty, eighty) = (size(40), size(80));
+        assert!(eighty <= forty + forty / 10, "{forty} then {eighty} bytes");
     }
 }
