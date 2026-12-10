@@ -1114,7 +1114,7 @@ When a bound file’s directory becomes another folder, a device MUST NOT journa
 
 ### `folder-setup/remove-waiting-refused`
 
-If a confirmed folder has unanswered or blocked queued writes, and no server at its address has answered as another Marfa instance since its copy's last hydration began, or the server there now answers as the copy's own instance, then a device MUST refuse to remove its state.
+If a confirmed folder that is not stopped under `folder-setup/restored-stops` has unanswered or blocked queued writes, and no server at its address has answered as another Marfa instance since its copy's last hydration began, or the server there now answers as the copy's own instance, then a device MUST refuse to remove its state.
 
 **Reason:** a server that cannot be reached may still take the writes later, and only an answer from another instance shows that none of them can reach the folder; the copy's own instance answering again takes them once the copy is rebuilt.
 
@@ -1143,6 +1143,86 @@ When `folders remove` removes a folder under `folder-setup/remove-instance-chang
 **Reason:** following the steps keeps every text: a move onto a path that holds a file replaces that file's text, and the next push sends it as an edit.
 
 **Tests:** `device/folders.test.ts › says, removing a folder whose server answers as another instance, how many writes were not sent, each file holding a change by kind, and the folders add command with the directory and folder ID`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
+
+### `folder-setup/restored-stops`
+
+When a device finds that a folder's own server no longer holds what the folder's copy took from it, because its event log ends behind the copy's cursor (`device/expire-log-behind`), holds another event at the last one the copy took (`device/expire-last-event-other`), or no longer holds a write it took from the copy (`device/expire-write-lost`), or because a fill finds the server lacks what the copy held, a device MUST stop the folder, refusing its push, pull, scan and status with `copy_expired` and the reason `server_restored`.
+
+**Reason:** a server restored to an earlier point gives version numbers and event ids again to other content, so a folder that carried on in place would judge, send and write from evidence that no longer holds. Removing the directory and adding it again judges each file by its text (`folder-files/id-checkout`), which overwrites nothing. The recovery a plain copy makes (`device/restored-kept`) never runs in a folder's store.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops when the server's event log ends behind the cursor this folder holds, and sends, writes and deletes nothing`, `› stops when the server's log holds another event where this folder's last one was, and writes the restored text over no file`, `› stops when the server no longer holds a write it took from this folder, though its log reaches past the folder's cursor`.
+
+### `folder-setup/restored-disproven-stops`
+
+When a pull finds that the copy holds an item at a lower version than the folder last knew a file of the item as, or at that version with another fingerprint, a device MUST stop the folder under `folder-setup/restored-stops` before it writes any file.
+
+**Reason:** the server's version of an item never goes back, so the copy holding less than the file was known as is a rollback the folder's own record proves. A fingerprint the server withholds from the key (`versions/fingerprint-disclosure`) proves nothing either way.
+
+**Tests:** `device/folders-unproven.test.ts › stops the folder where its copy no longer holds a file's recorded version, and writes, sends and asks for nothing`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`.
+
+### `folder-setup/restored-nothing-sent`
+
+When a device stops a folder under `folder-setup/restored-stops`, a device MUST NOT send any of the folder's writes, write a file into its directory or delete one, from the step that found the rollback on.
+
+**Reason:** each of those would act on what the restored server says, which the folder can no longer prove. The folder's report of its own health (`folder-sync/report-copy`) carries no content and still goes.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops when the server's event log ends behind the cursor this folder holds, and sends, writes and deletes nothing`, `› stops when the server's log holds another event where this folder's last one was, and writes the restored text over no file`, `› stops when the server no longer holds a write it took from this folder, though its log reaches past the folder's cursor`.
+
+### `folder-setup/restored-checked-before-send`
+
+While a connection to a folder's server has not passed its restore checks, the check of the last event the copy took when its stream opens and the check of this device's answered writes at the head of the log, a device MUST NOT send the folder's writes or write a file into its directory from that connection.
+
+**Reason:** a push that sent before it caught up, or a watch whose first pass sent before its stream reached the head, would send to a rolled-back server before the folder could find the rollback. A push checks with a catch-up before it sends, and a watch's pass reads the directory but sends and writes nothing until its stream passes the checks.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › sends no edit a push --send-only finds waiting after the rollback`, `› sends no edit a watch started after the rollback finds waiting, ends the watch and records why`.
+
+### `folder-setup/restored-lasting`
+
+While a folder is stopped under `folder-setup/restored-stops`, a device MUST keep it stopped, whatever its server answers, until `folders remove` removes its state.
+
+**Reason:** the same instance answers at the address all along, a fill would read the restored server's word again, and the store keeps no proof of what the server lost, so only adding the directory again starts from evidence that holds.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stays stopped across the same instance answering, says how to add the folder again, and is let go only by folders remove, which lists the unsent file`, `› sends no edit a watch started after the rollback finds waiting, ends the watch and records why`.
+
+### `folder-setup/restored-upgrade-stops`
+
+When a device opens a folder's store in which an earlier release found the server restored, or kept a write blocked `server_restored` to put back, a device MUST stop the folder under `folder-setup/restored-stops`.
+
+**Reason:** such a release recovered the folder in place, and what it left part way is a rollback it proved.
+
+**Tests:** `device/folders-unproven-restores.test.ts › stops when it opens holding %s, and sends nothing`.
+
+### `folder-setup/restored-said`
+
+When the CLI refuses a folder's `folders push`, `pull`, `scan`, `status` or `watch` under `folder-setup/restored-stops`, the CLI MUST say that Marfa can't find changes on the server that the folder sent or received, and give, with the directory and the folder's ID filled in, the commands that add it again: `marfa folders remove`, the `mv`, `mkdir`, `cp -Rp` and `rm -r` that fill an empty directory with its files, `marfa folders add` with `--folder`, and `marfa folders push`.
+
+**Reason:** the words stay true where the stop is a false alarm, and the steps keep every edit.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stays stopped across the same instance answering, says how to add the folder again, and is let go only by folders remove, which lists the unsent file`.
+
+### `folder-setup/remove-restored`
+
+If a folder that has unanswered or blocked queued writes is removed while it is stopped under `folder-setup/restored-stops`, then a device MUST remove its state, leave its files as they are, and answer the folder's ID, how many writes were not sent and each file holding a change, as `folder-setup/remove-instance-changed-files` names them.
+
+**Reason:** the restored server may lack what the folder sent and still holds, so the writes are not sent to it; the directory added again sends the changes from the files.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stays stopped across the same instance answering, says how to add the folder again, and is let go only by folders remove, which lists the unsent file`.
+
+### `folder-setup/restored-readd`
+
+When a directory a device removed under `folder-setup/remove-restored` is filled again with its files and added again to the same folder on the same server, a device MUST overwrite no item the server holds, and keep a file whose text the server never held as a conflicted copy.
+
+**Reason:** each file is judged by its text (`folder-files/id-checkout`, `folder-files/unproven-different-copy`).
+
+**Tests:** `device/folders-rolled-back-live.test.ts › adds the folder again into an empty directory without overwriting anything, keeping the edit the server lost as a conflicted copy`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`.
+
+### `folder-setup/restored-false-alarm`
+
+While a folder's server holds every change the folder sent or received, a device MUST NOT stop the folder under `folder-setup/restored-stops`.
+
+**Reason:** a server that restarts or upgrades on the same data, another client that moves to the bin or purges an item the folder wrote, a log that aged past the copy's cursor and a fingerprint withheld from the key each change nothing the folder took. The checks compare content by fingerprint, so the same values spelled another way are the same.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › goes on after its server restarts on the same data`, `› goes on after another client moves a note this folder wrote to the bin and purges it`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`.
 
 ### `folder-setup/remove-names-folder`
 
@@ -1315,6 +1395,14 @@ When a folder's watch ends because its server answers as another Marfa instance,
 **Reason:** A program showing folder syncing tells a folder that no retry can reach from one that is failing for now.
 
 **Tests:** `device/folders-watch-every.test.ts › stops only the folder whose server answers as another instance, says and records why, and sends that server nothing more`.
+
+### `folder-setup/watch-record-server-restored`
+
+When a folder's watch ends under `folder-setup/restored-stops`, a device MUST list the folder in the record with `watching` set to `false` and `reason` set to `server_restored`.
+
+**Reason:** A program showing folder syncing tells a folder that must be added again from one that is failing for now.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › sends no edit a watch started after the rollback finds waiting, ends the watch and records why`.
 
 ### `folder-setup/watch-record-health`
 

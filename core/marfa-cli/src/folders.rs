@@ -409,7 +409,6 @@ pub fn run(
     socket: Option<&Path>,
     json: bool,
 ) -> Result<Exit, CliError> {
-    let mut exit = Exit::Done;
     let stops = match &command {
         FoldersCommand::Status { dir }
         | FoldersCommand::Pull { dir }
@@ -424,6 +423,23 @@ pub fn run(
         | FoldersCommand::Watch { dir: Some(dir), .. } => Some(dir.clone()),
         _ => None,
     };
+    match (run_command(command, named, socket, json), stops) {
+        (Err(CliError::Core(error)), Some(dir))
+            if AddAgain::of(&error) == Some(AddAgain::ServerRestored) =>
+        {
+            Err(server_restored(&dir))
+        }
+        (ran, _) => ran,
+    }
+}
+
+fn run_command(
+    command: FoldersCommand,
+    named: &Named,
+    socket: Option<&Path>,
+    json: bool,
+) -> Result<Exit, CliError> {
+    let mut exit = Exit::Done;
     let done = match command {
         FoldersCommand::Add { dir, folder, yes } => {
             let session = named.session()?;
@@ -919,14 +935,7 @@ pub fn run(
             json,
         ),
     };
-    match (done, stops) {
-        (Err(CliError::Core(error)), Some(dir))
-            if AddAgain::of(&error) == Some(AddAgain::ServerRestored) =>
-        {
-            Err(server_restored(&dir))
-        }
-        (done, _) => done.map(|()| exit),
-    }
+    done.map(|()| exit)
 }
 
 /// The refusal of a folder whose own server was rolled back, with the commands that add `dir` again.

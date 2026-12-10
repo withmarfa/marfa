@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { renameSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import {
@@ -57,6 +59,12 @@ async function pushed(harness: FolderHarness): Promise<void> {
   expect(result.ok, JSON.stringify(result)).toBe(true);
 }
 
+/** The folder stopped because its server was rolled back, as `folder-setup/restored-stops` says. */
+function stopped(answer: { ok: boolean }): void {
+  expect(answer.ok, JSON.stringify(answer)).toBe(false);
+  expect(JSON.stringify(answer)).toContain("server_restored");
+}
+
 /** Puts the server back to a point where it holds version 3 of the item with `properties`, as a restore does, and the device reads it again. */
 async function restoreTo(
   harness: FolderHarness,
@@ -83,7 +91,7 @@ describe("a folder across a restore", () => {
       true,
     ],
   ] as const)(
-    "sends an edit of a file whose version the restored server %s only where the content is the same",
+    "sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder",
     async (_label, properties, differs) => {
       const made = await restored(
         `restore-respelled-${differs ? "other" : "same"}`,
@@ -100,23 +108,28 @@ describe("a folder across a restore", () => {
         text.replaceAll('"count":1,', '"count":1.0,');
       await restoreTo(harness, made.rows, { ...properties });
       const pulled = await harness.folder.pull();
-      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
-      saveAtomically(
-        harness,
-        "Note.md",
-        read(harness, "Note.md").replace("three\n", "three, mine\n"),
-      );
-      await pushed(harness);
       if (differs) {
-        expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-          ID,
-        ]);
+        stopped(pulled);
+        saveAtomically(
+          harness,
+          "Note.md",
+          read(harness, "Note.md").replace("three\n", "three, mine\n"),
+        );
+        stopped(await harness.folder.push());
+        expect(copies(harness)).toEqual([]);
         expect(
           sentUpdates(harness),
           "the restored item was overwritten",
         ).toEqual([]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, restored\n");
       } else {
+        expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+        saveAtomically(
+          harness,
+          "Note.md",
+          read(harness, "Note.md").replace("three\n", "three, mine\n"),
+        );
+        await pushed(harness);
         expect(copies(harness), "a respelled item made a copy").toEqual([]);
         expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, mine\n");
@@ -128,7 +141,7 @@ describe("a folder across a restore", () => {
     ["the same content", "three\n", false],
     ["other content", "three, restored\n", true],
   ] as const)(
-    "keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number",
+    "keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number, stopping the folder where it differs",
     async (_label, body, differs) => {
       const made = await restored(
         `restore-unfilled-${differs ? "other" : "same"}`,
@@ -140,7 +153,8 @@ describe("a folder across a restore", () => {
       harness.server.fingerprintsWithheld = true;
       await restoreTo(harness, made.rows, { title: "Note", body });
       const pulled = await harness.folder.pull();
-      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+      if (differs) stopped(pulled);
+      else expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
       expect(
         read(harness, "Note.md"),
         "the restored copy was written over the file",
@@ -150,17 +164,16 @@ describe("a folder across a restore", () => {
         "Note.md",
         read(harness, "Note.md").replace("three\n", "three, mine\n"),
       );
-      await pushed(harness);
       if (differs) {
+        stopped(await harness.folder.push());
         expect(
           sentUpdates(harness),
           "the restored item was overwritten",
         ).toEqual([]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, restored\n");
-        expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-          ID,
-        ]);
+        expect(copies(harness)).toEqual([]);
       } else {
+        await pushed(harness);
         expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, mine\n");
         expect(copies(harness)).toEqual([]);
@@ -877,6 +890,56 @@ describe("a folder across a restore", () => {
     expect(file?.body).toBe("three, mine\n");
     expect(frontOf(harness, name!)).toContain("[[Shelf]]");
   });
+});
+
+/** Leaves a folder's store as a release that recovered in place left it part way: the restore it found and had not yet compared, or an edit it kept blocked to put back. No command of this build can make either. */
+function asLeftPartWay(store: string, what: "found" | "kept"): void {
+  const db = new DatabaseSync(store);
+  try {
+    if (what === "found") {
+      db.exec("INSERT INTO meta (key, value) VALUES ('restore_found', 'true')");
+    } else {
+      const row = db
+        .prepare("SELECT id, item_id FROM queue ORDER BY seq DESC LIMIT 1")
+        .get() as { id: string; item_id: string };
+      db.prepare(
+        "UPDATE queue SET verdict = 'blocked', reason = 'server_restored' WHERE id = ?",
+      ).run(row.id);
+      db.prepare(
+        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase) VALUES (?, ?, NULL, ?, 'kept')",
+      ).run(row.id, row.item_id, randomUUID());
+    }
+  } finally {
+    db.close();
+  }
+}
+
+describe("a folder an earlier release left part way through recovering from a rollback", () => {
+  it.each([
+    ["the restore it found", "found"],
+    ["an edit it kept to put back", "kept"],
+  ] as const)(
+    "stops when it opens holding %s, and sends nothing",
+    async (_label, what) => {
+      const made = await restored(`restore-part-way-${what}`, undefined);
+      const harness = kept(made.harness);
+      // The witness: before the upgrade the folder pushes.
+      await pushed(harness);
+      edit(harness, "Note.md", "three\n", "mine\n");
+      if (what === "found") {
+        asLeftPartWay(harness.folder.store, what);
+      } else {
+        // Queued here, and blocked as the earlier release left it.
+        expect((await harness.folder.scan()).ok).toBe(true);
+        asLeftPartWay(harness.folder.store, what);
+      }
+      const before = harness.server.requests.length;
+      stopped(await harness.folder.push());
+      stopped(await harness.folder.status());
+      expect(harness.server.requests.slice(before)).toEqual([]);
+      expect(read(harness, "Note.md")).toContain("mine\n");
+    },
+  );
 });
 
 describe("a folder across an upgrade", () => {

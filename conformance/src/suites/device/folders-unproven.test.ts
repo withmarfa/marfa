@@ -10,10 +10,10 @@ import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import { answers, refusal, wireEdge } from "../../device/marfa-answers.js";
 import { folderHarness } from "./harness.js";
+import { withFault } from "../../utils/device-faults.js";
 import type { FolderHarness } from "./harness.js";
 import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
 import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
-import { withFault } from "../../utils/device-faults.js";
 import {
   EdgeDoor,
   put,
@@ -91,39 +91,6 @@ async function restored(
 
 function lined(version: number, body: string): string {
   return `---\nmarfa_id: ${ID}\nmarfa_version: ${version}\ntitle: Note\n---\n${body}`;
-}
-
-/** Puts the scripted server back to an earlier point that holds `version` with `body`, as a whole database: the door, the edges and the listing agree, and the item keeps its placements only where the point holds them. */
-function putBack(
-  h: FolderHarness,
-  rows: Map<string, DoorItem>,
-  edges: EdgeDoor,
-  version: number,
-  body: string,
-  placements: "kept" | "dropped",
-): void {
-  rows.set(ID, note(version, body));
-  const placed = [...edges.edges.values()].filter(
-    (edge) => edge.from_id === ID && edge.edge_type === "in-folder",
-  );
-  if (placements === "dropped") {
-    for (const edge of placed) edges.edges.delete(edge.id);
-  }
-  h.items["core.note"]![0]!.item = {
-    id: ID,
-    version,
-    properties: { title: "Note", body },
-    ...(placements === "kept" && placed.length > 0
-      ? {
-          edges: {
-            "in-folder": {
-              data: placed.map((edge) => wireEdge(edge)),
-              next_cursor: null,
-            },
-          },
-        }
-      : {}),
-  };
 }
 
 function copies(h: FolderHarness): Array<Record<string, unknown>> {
@@ -352,7 +319,7 @@ describe("a file whose base is unproven", () => {
     ).toEqual(["judging"]);
   });
 
-  it("holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it", async () => {
+  it("stops the folder where its copy no longer holds a file's recorded version, and writes, sends and asks for nothing", async () => {
     harness = await folderHarness("unproven-restored-below", {
       items: {
         "core.note": [
@@ -380,226 +347,22 @@ describe("a file whose base is unproven", () => {
       properties: { title: "Note", body: "two, restored\n" },
     };
     expect((await harness.folder.hydrate()).ok).toBe(true);
+    const before = harness.server.requests.length;
     const pulled = await harness.folder.pull();
-    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(false);
+    expect(!pulled.ok && pulled.refusal.raw).toContain("server_restored");
     expect(
       read(harness, "Note.md"),
       "the restored copy was written over the file",
     ).toContain("three\n");
-    expect((await harness.folder.push()).ok).toBe(true);
-    expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-      ID,
-    ]);
+    // The stop lasts: a push, which reads and sends, is refused before it reaches the server.
+    const pushed = await harness.folder.push();
+    expect(pushed.ok).toBe(false);
+    expect(!pushed.ok && pushed.refusal.raw).toContain("server_restored");
+    expect(harness.server.requests.slice(before)).toEqual([]);
+    expect(copies(harness)).toEqual([]);
     expect(sentUpdates(harness)).toEqual([]);
   });
-
-  it.each([
-    ["to a lower version", "nothing", 2],
-    ["to a lower version", "a tag add from outside the file", 2],
-    ["to a lower version", "an extension write", 2],
-    ["to the same version with other content", "nothing", 3],
-    [
-      "to the same version with other content",
-      "a tag add from outside the file",
-      3,
-    ],
-    ["to the same version with other content", "an extension write", 3],
-  ] as const)(
-    "holds a file whose server is put back %s while %s waits, keeps its text on disk, and sends the waiting write once the server answers",
-    async (_kind, waits, restoredVersion) => {
-      const tagging = waits === "a tag add from outside the file";
-      const extending = waits === "an extension write";
-      harness = await folderHarness(
-        `unproven-restored-waiting-${restoredVersion}-${tagging ? "tag" : extending ? "extension" : "none"}`,
-        {
-          items: {
-            "core.note": [
-              {
-                item: {
-                  id: ID,
-                  version: 3,
-                  properties: { title: "Note", body: "three\n" },
-                },
-              },
-            ],
-          },
-        },
-      );
-      let down = true;
-      const edges = new EdgeDoor();
-      const rows = scriptFolderWrites(harness, {
-        edges,
-        door: (door) =>
-          door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
-        tagging: () =>
-          down
-            ? refusal(503, "unavailable", "The fixture's tags are down")
-            : undefined,
-      });
-      expect((await harness.folder.pull()).ok).toBe(true);
-      expect(read(harness, "Note.md")).toContain("three\n");
-      if (tagging) {
-        expect((await harness.folder.device().addTag(ID, "outside")).ok).toBe(
-          true,
-        );
-        expect((await harness.folder.push()).ok).toBe(true);
-        const queue = await harness.folder.device().queue();
-        // The witness: the add was sent, refused for now, and still waits.
-        expect(
-          queue.ok &&
-            queue.value
-              .filter((write) => write.verdict === null)
-              .map((write) => write.kind),
-          JSON.stringify(queue),
-        ).toEqual(["add_tag"]);
-        expect(read(harness, "Note.md")).toContain('tags: ["outside"]\n');
-        // The waiting write alone holds nothing while the server stays as it was.
-        const again = await harness.folder.push();
-        expect(
-          again.ok && [
-            ...again.value.scan.flagged,
-            ...(again.value.pull?.flagged ?? []),
-          ],
-          JSON.stringify(again),
-        ).toEqual([]);
-      }
-      const restored = `${restoredVersion}, restored\n`;
-      // A point before version 3 predates the placement the first pull made.
-      putBack(
-        harness,
-        rows,
-        edges,
-        restoredVersion,
-        restored,
-        restoredVersion < 3 ? "dropped" : "kept",
-      );
-      expect((await harness.folder.hydrate()).ok).toBe(true);
-      if (extending) {
-        const queued = await harness.folder
-          .device()
-          .writeExtension(ID, "probe", { a: 1 });
-        expect(queued.ok, JSON.stringify(queued)).toBe(true);
-      }
-      const pulled = await harness.folder.pull();
-      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
-      expect(
-        read(harness, "Note.md"),
-        "the restored item was written over the file",
-      ).toContain("three\n");
-      expect(
-        pulled.ok && pulled.value.flagged.map((file) => [file.path, file.flag]),
-      ).toEqual([["Note.md", "unproven"]]);
-      down = false;
-      const pushed = await harness.folder.push();
-      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-      const texts = readdirSync(harness.dir)
-        .filter((name) => name.endsWith(".md"))
-        .map((name) => read(harness!, name));
-      expect(
-        texts.filter((text) => text.includes("three\n")),
-        "the file's text left the disk",
-      ).toHaveLength(1);
-      expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-        ID,
-      ]);
-      expect(sentUpdates(harness)).toEqual([]);
-      if (tagging) {
-        expect(rows.get(ID)?.tags, "the waiting tag add was not sent").toEqual([
-          "outside",
-        ]);
-      }
-      if (tagging || extending) {
-        const queue = await harness.folder.device().queue();
-        expect(
-          queue.ok && queue.value.filter((write) => write.verdict === null),
-          JSON.stringify(queue),
-        ).toEqual([]);
-      }
-    },
-  );
-
-  it.each([
-    ["to a lower version", 2],
-    ["to the same version with other content", 3],
-  ] as const)(
-    "keeps the text of a file whose own edit waits when its server is put back %s, as one copy, and leaves the edit blocked",
-    async (_kind, restoredVersion) => {
-      harness = await folderHarness(
-        `unproven-restored-own-${restoredVersion}`,
-        {
-          items: {
-            "core.note": [
-              {
-                item: {
-                  id: ID,
-                  version: 3,
-                  properties: { title: "Note", body: "three\n" },
-                },
-              },
-            ],
-          },
-        },
-      );
-      let down = true;
-      const edges = new EdgeDoor();
-      const rows = scriptFolderWrites(harness, {
-        edges,
-        door: (door) =>
-          door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
-        updating: () =>
-          down
-            ? refusal(503, "unavailable", "The fixture's edits are down")
-            : undefined,
-      });
-      expect((await harness.folder.pull()).ok).toBe(true);
-      const path = join(harness.dir, "Note.md");
-      writeFileSync(path, readFileSync(path, "utf8").replace("three", "mine"));
-      expect((await harness.folder.push()).ok).toBe(true);
-      // The witness: the edit was sent, refused for now, and still waits.
-      expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
-      const restored = `${restoredVersion}, restored\n`;
-      // A point before version 3 predates the placement the first pull made.
-      putBack(
-        harness,
-        rows,
-        edges,
-        restoredVersion,
-        restored,
-        restoredVersion < 3 ? "dropped" : "kept",
-      );
-      expect((await harness.folder.hydrate()).ok).toBe(true);
-      const pulled = await harness.folder.pull();
-      expect(
-        pulled.ok && pulled.value.flagged.map((file) => [file.path, file.flag]),
-        JSON.stringify(pulled),
-      ).toEqual([["Note.md", "unproven"]]);
-      expect(
-        read(harness, "Note.md"),
-        "the restored item was written over the file",
-      ).toContain("mine\n");
-      down = false;
-      const pushed = await harness.folder.push();
-      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-      expect(
-        pushed.ok &&
-          pushed.value.drain.verdicts
-            .filter((verdict) => verdict.kind === "update_item")
-            .map((verdict) => [verdict.verdict, verdict.reason]),
-      ).toEqual([["blocked", "ancestor_unavailable"]]);
-      expect((await harness.folder.push()).ok).toBe(true);
-      const texts = readdirSync(harness.dir)
-        .filter((name) => name.endsWith(".md"))
-        .map((name) => read(harness!, name));
-      expect(
-        texts.filter((text) => text.includes("mine\n")),
-        "the file's text left the disk",
-      ).toHaveLength(1);
-      expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-        ID,
-      ]);
-      expect(rows.get(ID)?.properties.body).toBe(restored);
-    },
-  );
 
   it("adds the tags a judged file holds that the item lacks, and removes none and moves no state", async () => {
     const judged = `---\nmarfa_id: ${ID}\nmarfa_version: 3\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`;
@@ -711,25 +474,17 @@ describe("a file whose base is unproven", () => {
   });
 });
 
-type Waits =
-  "nothing" | "a tag add from outside the file" | "the file's own edit";
-
-const THIRD = "01a00000-0000-7000-8000-0000000c0003";
-
-/** Holds a file as a copy after a restore hold, with the restored original placed at `restoredAt` and, where `third` is set, a third item placed at the file's path ahead of the copy. Answers where each item stands. */
-async function restoreHoldCopy(
+/** Holds the person's file as a conflicted copy when its directory is added again: the server holds the item at version 3 with other text, placed at `restoredAt`, and the file names `fileVersion` with text the server never held at that number. Answers where each item stands. */
+async function readdedCopy(
   label: string,
-  restoredVersion: number,
-  waits: Waits,
+  fileVersion: number,
   {
     restoredAt,
-    third = false,
     refusing,
     stopping = false,
     crashing = false,
   }: {
     restoredAt: string;
-    third?: boolean;
     stopping?: boolean;
     crashing?: boolean;
     refusing?:
@@ -746,10 +501,8 @@ async function restoreHoldCopy(
   edges: EdgeDoor;
   answerCopies: () => void;
 }> {
-  const tagging = waits === "a tag add from outside the file";
-  const own = waits === "the file's own edit";
   const edges = new EdgeDoor();
-  const theCopy = (id: string) => id !== ID && id !== THIRD;
+  const theCopy = (id: string) => id !== ID;
   if (
     refusing === "the move of its placement" ||
     refusing === "every change to its placement"
@@ -793,13 +546,26 @@ async function restoreHoldCopy(
           item: {
             id: ID,
             version: 3,
-            properties: { title: "Note", body: "three\n" },
+            properties: { title: "Note", body: "3, server\n" },
           },
         },
       ],
     },
+    hydrate: false,
   });
-  let down = true;
+  const placed = {
+    id: "01a00000-0000-7000-8000-0000000c0e01",
+    from_id: ID,
+    to_id: harness.settings.id,
+    edge_type: "in-folder",
+    properties: { path: restoredAt },
+    version: 1,
+    created_at: "2026-09-01T00:00:00.000Z",
+  };
+  edges.hold(placed);
+  harness.items["core.note"]![0]!.item.edges = {
+    "in-folder": { data: [wireEdge(placed)], next_cursor: null },
+  };
   const rows: Map<string, DoorItem> = scriptFolderWrites(harness, {
     edges,
     door: (door) => door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
@@ -810,70 +576,11 @@ async function restoreHoldCopy(
       rows.delete(String(sent.id));
       return refusal(503, "unavailable", "The fixture's server is busy");
     },
-    tagging: () =>
-      down && tagging
-        ? refusal(503, "unavailable", "The fixture's tags are down")
-        : undefined,
-    updating: () =>
-      down && own
-        ? refusal(503, "unavailable", "The fixture's edits are down")
-        : undefined,
   });
-  expect((await harness.folder.pull()).ok).toBe(true);
-  expect((await harness.folder.push()).ok).toBe(true);
-  if (tagging) {
-    expect((await harness.folder.device().addTag(ID, "outside")).ok).toBe(true);
-    expect((await harness.folder.push()).ok).toBe(true);
-  }
-  if (own) {
-    const path = join(harness.dir, "Note.md");
-    writeFileSync(path, readFileSync(path, "utf8").replace("three", "mine"));
-    expect((await harness.folder.push()).ok).toBe(true);
-  }
-  const [placed] = [...edges.edges.values()].filter(
-    (edge) => edge.from_id === ID && edge.edge_type === "in-folder",
-  );
-  // The point put back holds the original's placement as it was then.
-  placed!.properties = { ...placed!.properties, path: restoredAt };
-  if (third) {
-    // Made before the original's placement, so it ranks ahead of the copy's.
-    const thirdPlaced = {
-      id: "01a00000-0000-7000-8000-0000000c0e03",
-      from_id: THIRD,
-      to_id: placed!.to_id,
-      edge_type: "in-folder",
-      properties: { path: "Note.md" },
-      version: 1,
-      created_at: "2026-09-01T00:00:00.000Z",
-    };
-    edges.edges.set(thirdPlaced.id, thirdPlaced);
-    rows.set(THIRD, {
-      ...note(1, "third\n"),
-      properties: { title: "Third", body: "third\n" },
-    });
-    harness.items["core.note"]!.push({
-      item: {
-        id: THIRD,
-        version: 1,
-        properties: { title: "Third", body: "third\n" },
-        edges: {
-          "in-folder": { data: [wireEdge(thirdPlaced)], next_cursor: null },
-        },
-      },
-    });
-  }
-  putBack(
-    harness,
-    rows,
-    edges,
-    restoredVersion,
-    `${restoredVersion}, restored\n`,
-    "kept",
-  );
+  rows.set(ID, note(3, "3, server\n"));
+  // Copied back into the empty directory, as the steps to add it again say.
+  put(harness, "Note.md", lined(fileVersion, "three\n"));
   expect((await harness.folder.hydrate()).ok).toBe(true);
-  const pulled = await harness.folder.pull();
-  expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
-  down = false;
   const h = harness;
   if (stopping || crashing) {
     // The pass stops after the copy lands and before it moves the copy's placement, or ends after the copy is bound and before its create is sent.
@@ -910,39 +617,24 @@ async function restoreHoldCopy(
   };
 }
 
-const RESTORE_KINDS = [
-  ["to a lower version", 2],
-  ["to the same version with other content", 3],
+const READDED = [
+  ["an earlier version", 2],
+  ["the server's version", 3],
 ] as const;
 
-const WAITS: readonly Waits[] = [
-  "nothing",
-  "a tag add from outside the file",
-  "the file's own edit",
-];
-
-const RESTORE_ROWS = RESTORE_KINDS.flatMap(([kind, version]) =>
-  WAITS.map((waits) => [kind, waits, version] as const),
-);
-
-const REFUSED_ROWS = RESTORE_KINDS.flatMap(([kind, version]) =>
+const REFUSED_ROWS = READDED.flatMap(([kind, version]) =>
   (["the move of its placement", "every change to its placement"] as const).map(
     (refused) => [kind, refused, version] as const,
   ),
 );
 
-function rowLabel(name: string, version: number, waits: Waits): string {
-  return `${name}-${version}-${waits === "nothing" ? "none" : waits === "the file's own edit" ? "own" : "tag"}`;
-}
-
-describe("a conflicted copy a restore hold keeps", () => {
-  it.each(RESTORE_ROWS)(
-    "places the copy of a file whose server is put back %s while %s waits at the numbered path it lands at, and leaves the original one placement",
-    async (_kind, waits, restoredVersion) => {
-      const { copy, onDisk, standing } = await restoreHoldCopy(
-        rowLabel("unproven-copy-placed", restoredVersion, waits),
-        restoredVersion,
-        waits,
+describe("a conflicted copy a directory added again makes", () => {
+  it.each(READDED)(
+    "places the copy of a file added again naming %s at the numbered path it lands at, and leaves the original one placement",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing } = await readdedCopy(
+        `unproven-copy-placed-${fileVersion}`,
+        fileVersion,
         { restoredAt: "Note.md" },
       );
       expect(onDisk[ID]).toBe("Note.md");
@@ -952,19 +644,16 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_ROWS)(
-    "keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path, while %s waits",
-    async (_kind, waits, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        rowLabel("unproven-copy-elsewhere", restoredVersion, waits),
-        restoredVersion,
-        waits,
+  it.each(READDED)(
+    "keeps the person's file at its path and places its copy there when it is added again naming %s with the original placed at another path",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing, h } = await readdedCopy(
+        `unproven-copy-elsewhere-${fileVersion}`,
+        fileVersion,
         { restoredAt: "Elsewhere.md" },
       );
       expect(onDisk[copy], "where the person's file is").toBe("Note.md");
-      expect(read(h, "Note.md")).toContain(
-        waits === "the file's own edit" ? "mine\n" : "three\n",
-      );
+      expect(read(h, "Note.md")).toContain("three\n");
       expect(onDisk[ID], "where the original is written").toBe("Elsewhere.md");
       expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
       expect(standing(ID), "the original's placements").toEqual([
@@ -973,19 +662,16 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_ROWS)(
-    "keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after the copy lands and before it moves the copy's placement",
-    async (_kind, waits, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        rowLabel("unproven-copy-stopped", restoredVersion, waits),
-        restoredVersion,
-        waits,
+  it.each(READDED)(
+    "keeps the person's file at its path and places its copy there on the next pass when it is added again naming %s with the original placed at another path, and the device stops after the copy lands and before it moves the copy's placement",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing, h } = await readdedCopy(
+        `unproven-copy-stopped-${fileVersion}`,
+        fileVersion,
         { restoredAt: "Elsewhere.md", stopping: true },
       );
       expect(onDisk[copy], "where the person's file is").toBe("Note.md");
-      expect(read(h, "Note.md")).toContain(
-        waits === "the file's own edit" ? "mine\n" : "three\n",
-      );
+      expect(read(h, "Note.md")).toContain("three\n");
       expect(existsSync(join(h.dir, "Elsewhere (2).md"))).toBe(false);
       expect(onDisk[ID], "where the original is written").toBe("Elsewhere.md");
       expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
@@ -1004,19 +690,16 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_ROWS)(
-    "keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path while %s waits, and the device ends after binding the copy and before sending it",
-    async (_kind, waits, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        rowLabel("unproven-copy-crashed", restoredVersion, waits),
-        restoredVersion,
-        waits,
+  it.each(READDED)(
+    "keeps the person's file at its path and places its copy there when it is added again naming %s with the original placed at another path, and the device ends after binding the copy and before sending it",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing, h } = await readdedCopy(
+        `unproven-copy-crashed-${fileVersion}`,
+        fileVersion,
         { restoredAt: "Elsewhere.md", crashing: true },
       );
       expect(onDisk[copy], "where the person's file is").toBe("Note.md");
-      expect(read(h, "Note.md")).toContain(
-        waits === "the file's own edit" ? "mine\n" : "three\n",
-      );
+      expect(read(h, "Note.md")).toContain("three\n");
       expect(existsSync(join(h.dir, "Elsewhere (2).md"))).toBe(false);
       expect(onDisk[ID], "where the original is written").toBe("Elsewhere.md");
       expect(standing(copy), "the copy's placements").toEqual(["Note.md"]);
@@ -1036,12 +719,11 @@ describe("a conflicted copy a restore hold keeps", () => {
   );
 
   it.each(REFUSED_ROWS)(
-    "keeps the person's file at its path when the server is put back %s with the original placed at another path and refuses %s",
-    async (_kind, refused, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        `unproven-copy-refused-${restoredVersion}-${refused === "every change to its placement" ? "all" : "move"}`,
-        restoredVersion,
-        "nothing",
+    "keeps the person's file at its path when it is added again naming %s with the original placed at another path and the server refuses %s",
+    async (_kind, refused, fileVersion) => {
+      const { copy, onDisk, standing, h } = await readdedCopy(
+        `unproven-copy-refused-${fileVersion}-${refused === "every change to its placement" ? "all" : "move"}`,
+        fileVersion,
         { restoredAt: "Elsewhere.md", refusing: refused },
       );
       const moves = h.server.requests.filter(
@@ -1061,13 +743,12 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_KINDS)(
-    "sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when the server is put back %s with the original placed at another path",
-    async (_kind, restoredVersion) => {
-      const { copy, onDisk, standing, h, answerCopies } = await restoreHoldCopy(
-        rowLabel("unproven-copy-unanswered", restoredVersion, "nothing"),
-        restoredVersion,
-        "nothing",
+  it.each(READDED)(
+    "sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when it is added again naming %s with the original placed at another path",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing, h, answerCopies } = await readdedCopy(
+        `unproven-copy-unanswered-${fileVersion}`,
+        fileVersion,
         { restoredAt: "Elsewhere.md", refusing: "the copy's create" },
       );
       const placementWrites = () =>
@@ -1115,13 +796,12 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_KINDS)(
-    "keeps the person's file at its path and asks nothing more when the server is put back %s with the original placed at another path, the server is unavailable for the copy's first move, and another Mac moves the copy's placement before the move is sent again",
-    async (_kind, restoredVersion) => {
-      const { copy, onDisk, standing, h } = await restoreHoldCopy(
-        rowLabel("unproven-copy-move-down", restoredVersion, "nothing"),
-        restoredVersion,
-        "nothing",
+  it.each(READDED)(
+    "keeps the person's file at its path and asks nothing more when it is added again naming %s with the original placed at another path, the server is unavailable for the copy's first move, and another Mac moves the copy's placement before the move is sent again",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing, h } = await readdedCopy(
+        `unproven-copy-move-down-${fileVersion}`,
+        fileVersion,
         {
           restoredAt: "Elsewhere.md",
           refusing: "its first move, then sees another Mac's move",
@@ -1156,13 +836,12 @@ describe("a conflicted copy a restore hold keeps", () => {
     },
   );
 
-  it.each(RESTORE_KINDS)(
-    "follows another Mac's later move of a settled copy's placement as it follows the original's, when the server was put back %s with the original placed at another path",
-    async (_kind, restoredVersion) => {
-      const { copy, onDisk, standing, h, edges } = await restoreHoldCopy(
-        rowLabel("unproven-copy-followed", restoredVersion, "nothing"),
-        restoredVersion,
-        "nothing",
+  it.each(READDED)(
+    "follows another Mac's later move of a settled copy's placement as it follows the original's, when it was added again naming %s with the original placed at another path",
+    async (_kind, fileVersion) => {
+      const { copy, onDisk, standing, h, edges } = await readdedCopy(
+        `unproven-copy-followed-${fileVersion}`,
+        fileVersion,
         { restoredAt: "Elsewhere.md" },
       );
       expect(onDisk[copy], "where the copy settled").toBe("Note.md");

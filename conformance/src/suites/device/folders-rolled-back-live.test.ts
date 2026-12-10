@@ -1,0 +1,438 @@
+import { describe, expect, it } from "vitest";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join } from "node:path";
+import { CliFolder } from "../../device/cli-adapter.js";
+import type { Outcome } from "../../device/protocol.js";
+import { tempFolder } from "../../utils/temp-folder.js";
+import { requireBinary } from "./harness.js";
+import { TIMEOUT, value, world } from "./server-restored.shared.js";
+import type { World } from "./server-restored.shared.js";
+
+const note = (title: string, body: string): string =>
+  `---\ntitle: ${title}\n---\n${body}\n`;
+
+interface Mac {
+  base: string;
+  registry: string;
+  at(name: string): CliFolder;
+}
+
+/** A Mac of its own: a directory for its folders and a registry and watch record beside them. */
+function mac(w: World, label: string, key = w.original.workingKey): Mac {
+  const base = tempFolder(`marfa-${label}-`);
+  const registry = join(base, "folders.json");
+  return {
+    base,
+    registry,
+    at(name) {
+      const dir = join(base, name);
+      if (!existsSync(dir)) mkdirSync(dir);
+      return new CliFolder(dir, {
+        binary: requireBinary(),
+        url: w.url,
+        key,
+        registry,
+      });
+    },
+  };
+}
+
+interface Followed {
+  folder: string;
+  a: CliFolder;
+  mac: Mac;
+}
+
+/** A folder of notes followed by directory A, which holds `Note.md`, pushed. */
+async function followed(w: World, label: string): Promise<Followed> {
+  const made = await w.client().createFolder({
+    title: label,
+    query: { types: ["core.note"] },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const on = mac(w, label);
+  const a = on.at("A");
+  value(await a.add(made.data.item.id));
+  writeFileSync(join(a.dir, "Note.md"), note("Note", "before the image"));
+  value(await a.push());
+  return { folder: made.data.item.id, a, mac: on };
+}
+
+function edit(folder: CliFolder, from: string, to: string): void {
+  const path = join(folder.dir, "Note.md");
+  const text = readFileSync(path, "utf8");
+  expect(text).toContain(from);
+  writeFileSync(path, text.replace(from, to));
+}
+
+function idOf(folder: CliFolder, name = "Note.md"): string {
+  return (
+    /^marfa_id: (.+)$/m.exec(
+      readFileSync(join(folder.dir, name), "utf8"),
+    )?.[1] ?? ""
+  );
+}
+
+/** Each Markdown file in the directory with its text, `.marfa` left out. */
+function files(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".md") && !name.startsWith(".marfa"))
+      .map((name) => [name, readFileSync(join(dir, name), "utf8")]),
+  );
+}
+
+function stopped(answer: Outcome<unknown>): string {
+  expect(answer.ok, JSON.stringify(answer)).toBe(false);
+  const raw = answer.ok ? "" : answer.refusal.raw;
+  expect(raw).toContain("server_restored");
+  return raw;
+}
+
+/** What the folder sent to the server from `since` on: every request but a read, and but the folder's report of its own health (`folder-sync/report-copy`), which carries no content. */
+function sentSince(w: World, since: number): string[] {
+  return w.writes
+    .slice(since)
+    .map((write) => write.line)
+    .filter((line) => !/^PUT \/folders\/[^/]+\/status$/.test(line));
+}
+
+/** Another client's edits of the note, enough to take the restored log past every event the folder took after the image. */
+async function editedElsewhere(
+  w: World,
+  id: string,
+  times: number,
+): Promise<void> {
+  let version = (await w.client().getItem(id)).data?.item.version ?? 0;
+  for (let at = 0; at < times; at += 1) {
+    const edited = await w.client().updateItem(id, {
+      properties: { body: `theirs ${String(at)}\n` },
+      version,
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    version += 1;
+  }
+}
+
+describe("a folder whose own server is rolled back to an earlier point", () => {
+  it(
+    "stops when the server's event log ends behind the cursor this folder holds, and sends, writes and deletes nothing",
+    async () => {
+      const w = await world("rolled-back-log-behind");
+      const { a } = await followed(w, "rolled-back-log-behind");
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const on = files(a.dir);
+      const since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since), "the push sent after the rollback").toEqual(
+        [],
+      );
+      expect(files(a.dir), "the push wrote into the directory").toEqual(on);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops when the server's log holds another event where this folder's last one was, and writes the restored text over no file",
+    async () => {
+      const w = await world("rolled-back-anchor");
+      const { a } = await followed(w, "rolled-back-anchor");
+      const id = idOf(a);
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      // The restored server takes the note past the version this folder recorded, with text this folder never held.
+      await editedElsewhere(w, id, 3);
+      const on = files(a.dir);
+      const since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since)).toEqual([]);
+      expect(
+        files(a.dir),
+        "the restored text was written over the file",
+      ).toEqual(on);
+      expect(on["Note.md"]).toContain("after the image");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops when the server no longer holds a write it took from this folder, though its log reaches past the folder's cursor",
+    async () => {
+      const w = await world("rolled-back-write-lost");
+      const { a } = await followed(w, "rolled-back-write-lost");
+      const other = await w.client().createItem({
+        type: "core.note",
+        properties: { title: "Other", body: "elsewhere\n" },
+      });
+      expect(other.ok, JSON.stringify(other.error)).toBe(true);
+      value(await a.push());
+      const image = await w.original.image();
+      // Sent and answered, and never shown back to this folder by a catch-up.
+      edit(a, "before the image", "sent after the image");
+      value(await a.pushSendOnly());
+      await w.restore(image);
+      // The restored log grows past the cursor, with events this folder's anchor does not name.
+      await editedElsewhere(w, other.data!.item.id, 3);
+      const since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since)).toEqual([]);
+      expect(files(a.dir)["Note.md"]).toContain("sent after the image");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no edit a push --send-only finds waiting after the rollback",
+    async () => {
+      const w = await world("rolled-back-send-only");
+      const { a } = await followed(w, "rolled-back-send-only");
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const since = w.writes.length;
+      stopped(await a.pushSendOnly());
+      expect(sentSince(w, since)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no edit a watch started after the rollback finds waiting, ends the watch and records why",
+    async (context) => {
+      const w = await world("rolled-back-watch");
+      const { a, mac: on } = await followed(w, "rolled-back-watch");
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const on_disk = files(a.dir);
+      const since = w.writes.length;
+      const watch = a.watch();
+      context.onTestFinished(() => watch.stop());
+      await watch.exited();
+      expect(watch.exitCode(), watch.stderr).not.toBe(0);
+      expect(watch.stderr + watch.stdout).toContain("server_restored");
+      expect(sentSince(w, since), "the watch sent after the rollback").toEqual(
+        [],
+      );
+      expect(files(a.dir)).toEqual(on_disk);
+      const record = JSON.parse(
+        readFileSync(join(on.base, "folder-watch.json"), "utf8"),
+      ) as {
+        processes: Array<{
+          folders: Array<{
+            dir: string;
+            watching: boolean;
+            reason: string | null;
+          }>;
+        }>;
+      };
+      const entry = record.processes
+        .flatMap((process) => process.folders)
+        .find((folder) => folder.dir === a.dir);
+      expect(entry, JSON.stringify(record)).toMatchObject({
+        watching: false,
+        reason: "server_restored",
+      });
+      // A second watch refuses at once, and sends nothing.
+      const again = a.watch();
+      context.onTestFinished(() => again.stop());
+      await again.exited();
+      expect(again.stderr + again.stdout).toContain("server_restored");
+      expect(sentSince(w, since)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stays stopped across the same instance answering, says how to add the folder again, and is let go only by folders remove, which lists the unsent file",
+    async () => {
+      const w = await world("rolled-back-lasting");
+      const { a, folder } = await followed(w, "rolled-back-lasting");
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      stopped(await a.push());
+      // The same instance answers at the address, as it did all along.
+      stopped(await a.status());
+      stopped(await a.pull());
+      stopped(await a.scan());
+      const said = await a.statusText();
+      const words = said.ok ? said.value : said.refusal.raw;
+      for (const step of [
+        "can't find changes on the server that this folder sent or received",
+        `marfa folders remove ${a.dir}`,
+        `mv ${a.dir} ${a.dir}.before-restore`,
+        `mkdir ${a.dir}`,
+        `cp -Rp ${a.dir}.before-restore/. ${a.dir}/`,
+        `rm -r ${a.dir}/.marfa`,
+        `marfa folders add ${a.dir} --folder ${folder}`,
+        `marfa folders push ${a.dir}`,
+      ]) {
+        expect(words, step).toContain(step);
+      }
+      const removed = value(await a.remove());
+      expect(removed).toMatchObject({ removed: true, folder });
+      expect(JSON.stringify(removed)).toContain("Note.md");
+      expect(files(a.dir)["Note.md"]).toContain("waiting here");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "adds the folder again into an empty directory without overwriting anything, keeping the edit the server lost as a conflicted copy",
+    async () => {
+      const w = await world("rolled-back-readd");
+      const { a, folder, mac: on } = await followed(w, "rolled-back-readd");
+      const id = idOf(a);
+      writeFileSync(join(a.dir, "Kept.md"), note("Kept", "unchanged"));
+      value(await a.push());
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      writeFileSync(
+        join(a.dir, "Late.md"),
+        note("Late", "made after the image"),
+      );
+      value(await a.push());
+      await w.restore(image);
+      stopped(await a.push());
+      value(await a.remove());
+      const aside = `${a.dir}.before-restore`;
+      renameSync(a.dir, aside);
+      mkdirSync(a.dir);
+      cpSync(aside, a.dir, {
+        recursive: true,
+        filter: (source) => basename(source) !== ".marfa",
+      });
+      const again = on.at("A");
+      value(await again.add(folder));
+      value(await again.push());
+      value(await again.push());
+      const note_ = await w.client().getItem(id);
+      expect(note_.data?.item.properties).toMatchObject({
+        body: "before the image\n",
+      });
+      const listed = await w.client().listItems({ type: "core.note" });
+      expect(listed.ok).toBe(true);
+      const bodies = listed.data.data.map((item) =>
+        String((item.properties as Record<string, unknown>).body),
+      );
+      expect(bodies, "the edit the server lost").toContain("after the image\n");
+      expect(bodies).toContain("made after the image\n");
+      expect(bodies.filter((body) => body === "unchanged\n")).toHaveLength(1);
+      rmSync(aside, { recursive: true, force: true });
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a folder whose server did not go back", () => {
+  it(
+    "goes on after its server restarts on the same data",
+    async () => {
+      const w = await world("not-rolled-back-restart");
+      const { a } = await followed(w, "not-rolled-back-restart");
+      edit(a, "before the image", "before the restart");
+      value(await a.push());
+      // An image taken now holds everything: booting it is a restart on the same data.
+      await w.restore(await w.original.image());
+      edit(a, "before the restart", "after the restart");
+      value(await a.push());
+      const id = idOf(a);
+      expect(
+        (await w.client().getItem(id)).data?.item.properties,
+      ).toMatchObject({ body: "after the restart\n" });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes on after another client moves a note this folder wrote to the bin and purges it",
+    async () => {
+      const w = await world("not-rolled-back-purge");
+      const { a } = await followed(w, "not-rolled-back-purge");
+      writeFileSync(join(a.dir, "Gone.md"), note("Gone", "soon purged"));
+      value(await a.push());
+      const gone = idOf(a, "Gone.md");
+      const trashed = await w.client().deleteItem(gone);
+      expect(trashed.ok, JSON.stringify(trashed.error)).toBe(true);
+      const purged = await w.client().purgeItem(gone);
+      expect(purged.ok, JSON.stringify(purged.error)).toBe(true);
+      edit(a, "before the image", "after the purge");
+      value(await a.push());
+      expect(
+        (await w.client().getItem(idOf(a))).data?.item.properties,
+      ).toMatchObject({ body: "after the purge\n" });
+    },
+    TIMEOUT,
+  );
+});
+
+describe("two Macs over a server rolled back", () => {
+  it(
+    "stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add",
+    async () => {
+      const w = await world("rolled-back-two-macs");
+      const { a, folder } = await followed(w, "rolled-back-two-macs");
+      const other = mac(w, "rolled-back-two-macs-b");
+      const b = other.at("B");
+      const image = await w.original.image();
+      value(await b.add(folder));
+      value(await b.push());
+      // Only A writes after the image; B's copy holds what the image holds and more.
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      stopped(await a.push());
+      // The witness that B goes on: its push sends its own edit.
+      edit(b, "before the image", "from B after the rollback");
+      value(await b.push());
+      const id = idOf(b);
+      expect(
+        (await w.client().getItem(id)).data?.item.properties,
+      ).toMatchObject({ body: "from B after the rollback\n" });
+      // A is added again; its lost edit becomes a conflicted copy, which B then follows.
+      value(await a.remove());
+      const aside = `${a.dir}.before-restore`;
+      renameSync(a.dir, aside);
+      mkdirSync(a.dir);
+      cpSync(aside, a.dir, {
+        recursive: true,
+        filter: (source) => basename(source) !== ".marfa",
+      });
+      const readded = mac(w, "rolled-back-two-macs-a2").at("A");
+      rmSync(readded.dir, { recursive: true, force: true });
+      renameSync(a.dir, readded.dir);
+      value(await readded.add(folder));
+      value(await readded.push());
+      value(await b.push());
+      const inB = Object.values(files(b.dir));
+      expect(inB.some((text) => text.includes("after the image"))).toBe(true);
+      expect(
+        inB.some((text) => text.includes("from B after the rollback")),
+      ).toBe(true);
+      rmSync(aside, { recursive: true, force: true });
+    },
+    TIMEOUT,
+  );
+});
