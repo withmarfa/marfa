@@ -63,7 +63,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/folders-one-mac-gone-folders.test.ts": 285,
   "src/suites/device/folders-one-mac-held.test.ts": 325,
   "src/suites/device/folders-one-mac-moves.test.ts": 275,
-  "src/suites/device/folders-placement.test.ts": 445,
+  "src/suites/device/folders-placement.test.ts": 590,
   "src/suites/device/folders-refused-store-live.test.ts": 35,
   "src/suites/device/folders-restored-live.test.ts": 35,
   "src/suites/device/folders-retitled-links.test.ts": 25,
