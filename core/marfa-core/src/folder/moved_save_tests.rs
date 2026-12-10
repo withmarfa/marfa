@@ -137,15 +137,7 @@ fn moved_by_a_pull(dir: &ScannedDir, folder: &Folder, item_id: &str, from: &str,
         },
     )
     .unwrap();
-    state::set_moved_from(
-        &conn,
-        item_id,
-        &state::MovedFrom {
-            path: from.into(),
-            version: 5,
-        },
-    )
-    .unwrap();
+    state::note_moved_from(&conn, item_id, from, 5).unwrap();
 }
 
 fn keeps_apart(dir: &Path, one: &str, other: &str) -> bool {
@@ -338,15 +330,7 @@ fn a_new_file_at_the_old_case_of_a_renamed_file_leaves_both_where_the_volume_kee
     std::fs::rename(dir.path().join("w.md"), dir.path().join("W.md")).unwrap();
     folder.scan().unwrap();
     assert_eq!(bound_paths(&folder), [("W.md".into(), item_id.clone())]);
-    state::set_moved_from(
-        &folder.core.conn().unwrap(),
-        &item_id,
-        &state::MovedFrom {
-            path: "w.md".into(),
-            version: 5,
-        },
-    )
-    .unwrap();
+    state::note_moved_from(&folder.core.conn().unwrap(), &item_id, "w.md", 5).unwrap();
     std::fs::write(dir.path().join("w.md"), old_buffer(&item_id, "w", "neww")).unwrap();
 
     for _ in 0..2 {

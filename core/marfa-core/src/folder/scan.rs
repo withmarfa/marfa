@@ -1020,7 +1020,13 @@ impl Folder {
         peers: &Peers<'_>,
     ) -> Result<(Vec<Option<Claim>>, Waiting)> {
         let carried = self.still_carried(scan)?;
-        let (mut claims, mut waiting) = self.claim(scan, peers, &carried)?;
+        let (mut claims, mut waiting, replaced) = self.claim(scan, peers, &carried)?;
+        for bound in replaced
+            .iter()
+            .filter(|bound| !scan.stale.contains_key(&bound.path))
+        {
+            self.give_file_beside(&bound.item_id, &bound.path)?;
+        }
         let (files, stale) = (&scan.files, &scan.stale);
         for (at, file) in files.iter().enumerate() {
             if let Some(reason) = stale.get(&file.key) {
@@ -2109,6 +2115,16 @@ impl Folder {
             let file = &files[at];
             if let Some(wait) = held.get(&file.key) {
                 if wait.hash == file.hash {
+                    let saved = file
+                        .id
+                        .as_deref()
+                        .and_then(|id| snapshot.iter().find(|row| row.item_id == id));
+                    if mode == Files::Write && saved.is_none_or(|row| row.path != file.key) {
+                        let saved = saved.map_or("", |row| row.item_id.as_str());
+                        for item_id in self.wanting_held_path(snapshot, &file.key, saved)? {
+                            self.give_file_beside(&item_id, &file.key)?;
+                        }
+                    }
                     waiting.insert(file.key.clone(), wait.reason.clone());
                     at += 1;
                     continue;
@@ -2123,8 +2139,11 @@ impl Folder {
                 })
                 .and_then(|id| Some((moved.get(id)?, id)))
                 .filter(|(from, _)| {
-                    self.one_name_on_volume(&from.path, &file.key)
-                        && file.line.is_some_and(|line| line <= from.version)
+                    file.line.is_some_and(|line| line <= from.version)
+                        && from
+                            .paths
+                            .iter()
+                            .any(|path| self.one_name_on_volume(path, &file.key))
                 })
                 .and_then(|(_, id)| snapshot.iter().find(|row| row.item_id == id))
                 .filter(|bound| {
@@ -2158,16 +2177,37 @@ impl Folder {
                 at += 1;
                 continue;
             }
+            let replaced = snapshot
+                .iter()
+                .find(|row| row.path == file.key && row.item_id != bound.item_id);
+            let hold = |reason: &String| {
+                state::set_stale_wait(
+                    &*self.core.conn()?,
+                    &file.key,
+                    &state::StaleWait {
+                        hash: file.hash.clone(),
+                        reason: reason.clone(),
+                    },
+                )
+            };
+            if let Some(reason) = self.stale_save_refusal(bound) {
+                for item_id in self.wanting_held_path(snapshot, &file.key, &bound.item_id)? {
+                    self.give_file_beside(&item_id, &file.key)?;
+                }
+                hold(&reason)?;
+                waiting.insert(file.key.clone(), reason);
+                at += 1;
+                continue;
+            }
+            if let Some(replaced) = replaced {
+                self.unbind_if_still(replaced)?;
+            }
             match self.take_stale_save(file, bound)? {
                 Err(reason) => {
-                    state::set_stale_wait(
-                        &*self.core.conn()?,
-                        &file.key,
-                        &state::StaleWait {
-                            hash: file.hash.clone(),
-                            reason: reason.clone(),
-                        },
-                    )?;
+                    for item_id in self.wanting_held_path(snapshot, &file.key, &bound.item_id)? {
+                        self.give_file_beside(&item_id, &file.key)?;
+                    }
+                    hold(&reason)?;
                     waiting.insert(file.key.clone(), reason);
                     at += 1;
                 }
@@ -2281,7 +2321,7 @@ impl Folder {
         scan: &ScanState,
         peers: &Peers<'_>,
         carried: &HashMap<String, HeldCarried>,
-    ) -> Result<(Vec<Option<Claim>>, Waiting)> {
+    ) -> Result<(Vec<Option<Claim>>, Waiting, Vec<state::Bound>)> {
         let (files, snapshot, shown) = (&scan.files, &scan.snapshot, &scan.shown);
         let (settings, catalog) = (&scan.settings, &scan.catalog);
         let by_mark: HashMap<&str, &state::Bound> = snapshot
@@ -2297,7 +2337,41 @@ impl Folder {
             .iter()
             .map(|row| (row.item_id.as_str(), row))
             .collect();
+        let has_own_file = |row: &state::Bound, here: &str| {
+            files.iter().any(|other| {
+                other.key != here
+                    && (other.id.as_deref() == Some(row.item_id.as_str())
+                        || (row.identity.is_some()
+                            && other.mark == row.identity
+                            && other.id.as_deref().is_none_or(|id| id == row.item_id)))
+            })
+        };
+        // folder-files/id-line-names-other-note
+        let names_another = |file: &Scanned| -> Option<&state::Bound> {
+            let id = file.id.as_deref()?;
+            let bound = by_path.get(file.key.as_str()).copied()?;
+            (bound.item_id != id
+                && by_item.get(id).map_or_else(
+                    || {
+                        self.core
+                            .conn()
+                            .is_ok_and(|conn| crate::store::in_bin(&conn, id).unwrap_or(false))
+                    },
+                    |row| has_own_file(row, &file.key),
+                )
+                && bound.bases.copy_of.as_deref() != Some(id)
+                && self
+                    .core
+                    .get(&bound.item_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|item| item.version > 0))
+            .then_some(bound)
+        };
         let named = |file: &Scanned| -> Option<&state::Bound> {
+            if names_another(file).is_some() {
+                return None;
+            }
             match file.mark.as_deref().and_then(|mark| by_mark.get(mark)) {
                 Some(bound) => Some(bound),
                 None => by_path.get(file.key.as_str()).copied(),
@@ -2342,7 +2416,7 @@ impl Folder {
             let Some(id) = file.id.as_deref() else {
                 continue;
             };
-            if kept_by_path(file, id) {
+            if kept_by_path(file, id) || names_another(file).is_some() {
                 continue;
             }
             if arriving(file, id) {
@@ -2404,7 +2478,7 @@ impl Folder {
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() {
+            if claims[at].is_some() || names_another(file).is_some() {
                 continue;
             }
             if let Some(bound) = file.mark.as_deref().and_then(|mark| by_mark.get(mark))
@@ -2417,7 +2491,7 @@ impl Folder {
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() || waiting.contains_key(&at) {
+            if claims[at].is_some() || waiting.contains_key(&at) || names_another(file).is_some() {
                 continue;
             }
             if let Some(bound) = by_path.get(file.key.as_str())
@@ -2612,7 +2686,13 @@ impl Folder {
                 None => {}
             }
         }
-        Ok((claims, waiting))
+        let replaced = files
+            .iter()
+            .zip(&claims)
+            .filter(|(_, claim)| claim.is_none())
+            .filter_map(|(file, _)| names_another(file).cloned())
+            .collect();
+        Ok((claims, waiting, replaced))
     }
 
     fn follow_unread(
@@ -3174,6 +3254,52 @@ impl Folder {
             Self::unbind_item_at(&tx, &old_path, &bound.item_id)?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    fn wanting_held_path(
+        &self,
+        snapshot: &[state::Bound],
+        path: &str,
+        saved: &str,
+    ) -> Result<Vec<String>> {
+        let mut wanting: Vec<String> = snapshot
+            .iter()
+            .filter(|row| row.path == path && row.item_id != saved)
+            .map(|row| row.item_id.clone())
+            .collect();
+        if let Some(edges) = self.placed_here()?.get(&marfa_rules::names::folded(path)) {
+            wanting.extend(
+                edges
+                    .iter()
+                    .map(|edge| edge.from_id.clone())
+                    .filter(|id| id != saved && !snapshot.iter().any(|row| &row.item_id == id)),
+            );
+        }
+        wanting.dedup();
+        Ok(wanting)
+    }
+
+    fn give_file_beside(&self, item_id: &str, path: &str) -> Result<()> {
+        self.place_beside_file_at(item_id, path)?;
+        landing::stop_if_asked(&self.root.join(path), "crash-replaced-note-between-steps");
+        Self::unbind_item_at(&*self.core.conn()?, path, item_id)
+    }
+
+    fn place_beside_file_at(&self, item_id: &str, path: &str) -> Result<()> {
+        let placed = self.placed_here()?;
+        let bound = state::bound_paths(&*self.core.conn()?)?;
+        let taken = |candidate: &str| {
+            self.exists(self.root.join(candidate))
+                || placed
+                    .get(&marfa_rules::names::folded(candidate))
+                    .is_some_and(|edges| edges.iter().any(|edge| edge.from_id != item_id))
+                || bound
+                    .iter()
+                    .any(|(held, _)| marfa_rules::names::same(held, candidate))
+        };
+        let numbered = placement::beside(path, taken);
+        self.place(item_id, &numbered, &self.withheld()?)?;
         Ok(())
     }
 

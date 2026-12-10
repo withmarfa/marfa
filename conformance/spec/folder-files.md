@@ -116,6 +116,46 @@ When a file copies another file's item ID, a device MUST create a separate item 
 
 **Tests:** `device/folders-identity.test.ts › makes a copy a new item with a fresh id`, `device/folders-placement.test.ts › makes a later copy at the old name a new item, and leaves the note as it was`.
 
+### `folder-files/id-line-names-other-note`
+
+When a file at the path of a file bound to one item carries the ID line of another item, and either another file in the directory carries that ID line or is the file that item is bound to and carries no other item's ID line, or that item is in the bin and no file is bound to it, a device MUST NOT send the file as an edit of the item bound at that path, unless the item bound at that path is a conflicted copy of the named item (`folder-files/unproven-copy-bound`) or an item made in the directory that the server has not yet taken (`folder-files/copy-new-item`).
+
+**Reason:** the ID line says whose file it is. A program saving an old buffer of one note over another note's file would otherwise replace the other note's text, with no flag, on every computer. A file that names an item another client put in the bin is no file of that item. A file that names an item still held, which no file in the directory is bound to, is that item's own file arriving, such as a file moved over another from another directory of the folder (`folder-files/unproven-copy-moved-over`), and the rules for a moved file judge it. A conflicted copy, and a copy the server has not yet taken, still name the original until a pull writes their own ID, so a later scan would otherwise judge each again and make another copy. Two notes that swap names through new files each have the other's file, so neither file is a copy.
+
+**Tests:** `device/folders-placement.test.ts › makes a copy of an old buffer whose version line is newer than the note's, and keeps the other note and its file`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › swaps two notes' names through new files, and makes no copy of either`, `device/folders-placement.test.ts › trades two notes' texts when a program swaps their files with cp over one in place, and makes no copy of either`, `device/folders-placement.test.ts › makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file`.
+
+### `folder-files/replaced-file-written-again`
+
+When a file saved over the file of an item is taken as another item's, a device MUST write the item's file again, at its path where that is free and otherwise at the first free numbered name beside it as `folder-files/placement-collision-number` numbers it.
+
+**Reason:** the item holds its text on the server and on every other computer, and a file the program overwrote is no reason to lose it.
+
+**Tests:** `device/folders-placement.test.ts › takes an old buffer of a note moved %s as that note's save when another note took its path, and keeps the other note and its file (%s)`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › holds an old buffer saved over another note's file while the moved note holds an unsent edit, and gives the other note its file again`, `device/folders-placement.test.ts › gives the other note a numbered file when a second old buffer is held at its path before its file is written`, `device/folders-placement.test.ts › gives the other note its file in the push after a send-only run held an old buffer, and sends nothing for it once the buffer is deleted`, `device/folders-placement.test.ts › makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file`.
+
+### `folder-files/replaced-file-name-followed`
+
+When another computer writes an item's file again at a numbered name because a file saved over its file stays at its path, a device MUST move the item's file to that numbered name.
+
+**Reason:** the name is the item's placement, which every computer follows as it follows `folder-files/placement-collision-number`. The item keeps the numbered name when the saved file goes away, because moving it back would add a second way of naming a file for a rare case.
+
+**Tests:** `device/folders-placement.test.ts › follows, on another Mac, the numbered name a note's file is written again at beside a held old buffer`.
+
+### `folder-files/replaced-file-stop`
+
+If a device stops after a file saved over the file of an item is kept as another item's, then a device MUST write the item's file again once it runs.
+
+**Reason:** a stop between the steps must leave the item a way to its file, or it would stay without one.
+
+**Tests:** `device/folders-placement.test.ts › keeps the other note's file through a stop while a copy is made over it`, `device/folders-placement.test.ts › keeps the other note's file through a stop while an old buffer is held beside it`.
+
+### `folder-files/replaced-file-not-missing`
+
+When a file saved over the file of an item is taken as another item's, a device MUST NOT count the item's file missing.
+
+**Reason:** a missing file is deleted once the grace for a rename is over, and the item would go to the bin though the person never meant to delete it.
+
+**Tests:** `device/folders-placement.test.ts › counts nothing missing when it is cut off after taking an old buffer saved over another note's file`, `device/folders-placement.test.ts › gives the other note its file in the push after a send-only run held an old buffer, and sends nothing for it once the buffer is deleted`, `device/folders-placement.test.ts › follows, on another Mac, an old buffer taken over another note's file, and loses neither note`.
+
 ### `folder-files/copy-write-id`
 
 When a copied document's create lands, a device MUST write the fresh ID into the copy.

@@ -1,0 +1,736 @@
+//! An old buffer of one note saved over the file another note holds: the other note keeps its text and its file.
+
+use serde_json::json;
+
+use super::placement::PLACEMENT_EDGE;
+use super::test_support::folder_with;
+use super::*;
+use crate::store::{self, meta_set};
+
+pub(super) const X: &str = "01a00000-0000-7000-8000-0000000000c1";
+pub(super) const Y: &str = "01a00000-0000-7000-8000-0000000000c2";
+pub(super) const Z: &str = "01a00000-0000-7000-8000-0000000000c3";
+
+pub(super) fn edge_of(id: &str) -> String {
+    format!("01a00000-0000-7000-8000-0000000000e{}", &id[id.len() - 1..])
+}
+
+pub(super) fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            std::fs::create_dir_all(&target).unwrap();
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+pub(super) struct World {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) folder: Folder,
+    pub(super) edge_version: i64,
+}
+
+impl World {
+    /// Notes placed at the given paths, pulled and settled.
+    pub(super) fn of(notes: &[(&str, &str, &str)]) -> World {
+        let (dir, folder) = folder_with(
+            "01a00000-0000-7000-8000-000000000001",
+            json!({ "query": {} }),
+            None,
+        );
+        {
+            let conn = folder.core.conn().unwrap();
+            meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
+            meta_set(&conn, crate::reach::FENCE, crate::scripted::FENCE).unwrap();
+            meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
+            meta_set(&conn, store::META_SLICE_TYPES, "[\"core.note\"]").unwrap();
+            meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            for (at, (id, path, body)) in notes.iter().enumerate() {
+                let title = path.trim_end_matches(".md");
+                let mut item = store::testing::note(id, title, body, "2026-01-01T00:00:00Z");
+                item.version = 1;
+                crate::reach::set_listed(&conn, id, true).unwrap();
+                store::put_server_item(&conn, &item, None, &catalog).unwrap();
+                let mut placed =
+                    store::testing::wire_edge(&edge_of(id), id, &folder.folder, PLACEMENT_EDGE);
+                placed.properties.insert("path".into(), json!(path));
+                placed.created_at = format!("2020-01-0{}T00:00:00Z", at + 1);
+                store::put_server_edge(&conn, &placed).unwrap();
+            }
+        }
+        let world = World {
+            dir,
+            folder,
+            edge_version: 1,
+        };
+        world.folder.pull().unwrap();
+        world.settle();
+        world
+    }
+
+    /// A settled world copied into a folder of its own and opened again.
+    pub(super) fn copied(from: &std::path::Path, edge_version: i64) -> World {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        copy_tree(from, dir.path());
+        let folder = Folder::open(dir.path(), None).unwrap();
+        folder.scan().unwrap();
+        World {
+            dir,
+            folder,
+            edge_version,
+        }
+    }
+
+    pub(super) fn settle(&self) {
+        for _ in 0..2 {
+            self.folder.scan().unwrap();
+            self.folder.pull().unwrap();
+        }
+        self.folder.scan().unwrap();
+    }
+
+    /// The server places the note at `path`.
+    pub(super) fn serve(&mut self, id: &str, path: &str) {
+        self.edge_version += 1;
+        {
+            let conn = self.folder.core.conn().unwrap();
+            let mut placed =
+                store::testing::wire_edge(&edge_of(id), id, &self.folder.folder, PLACEMENT_EDGE);
+            placed.properties.insert("path".into(), json!(path));
+            placed.version = self.edge_version;
+            placed.created_at = {
+                let was = store::edge_by_id(&conn, &edge_of(id)).unwrap().unwrap();
+                was.created_at
+            };
+            placed.updated_at = format!("2026-02-01T00:00:{:02}Z", self.edge_version);
+            store::put_server_edge(&conn, &placed).unwrap();
+        }
+    }
+
+    /// The server places the note at `path`, and a pull moves its file there.
+    pub(super) fn place(&mut self, id: &str, path: &str) {
+        self.serve(id, path);
+        self.folder.scan().unwrap();
+        self.folder.pull().unwrap();
+    }
+
+    /// Another client puts the note in the bin, and a pull removes its file.
+    pub(super) fn trash_elsewhere(&self, id: &str) {
+        let held = self.folder.core.get(id).unwrap().unwrap();
+        let mut item = store::testing::wire_item(
+            id,
+            "core.note",
+            "trashed",
+            "2026-03-01T00:00:00Z",
+            Value::Object(held.properties.clone()),
+        );
+        item.version = held.version + 1;
+        {
+            let conn = self.folder.core.conn().unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            store::put_server_item(&conn, &item, None, &catalog).unwrap();
+        }
+        self.folder.scan().unwrap();
+        self.folder.pull().unwrap();
+        self.folder.scan().unwrap();
+    }
+
+    pub(super) fn path(&self, name: &str) -> std::path::PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub(super) fn read(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.path(name)).ok()
+    }
+
+    /// The editor saves a buffer over `name`, in place or as a temporary file renamed over it.
+    pub(super) fn save(&self, name: &str, text: &str, atomic: bool) {
+        if atomic {
+            let temp = self.path(&format!("{name}.saving"));
+            std::fs::write(&temp, text).unwrap();
+            std::fs::rename(&temp, self.path(name)).unwrap();
+        } else {
+            let file = std::fs::File::options()
+                .write(true)
+                .truncate(true)
+                .create(true)
+                .open(self.path(name))
+                .unwrap();
+            std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
+        }
+    }
+
+    pub(super) fn body(&self, id: &str) -> String {
+        let item = self.folder.core.get(id).unwrap().unwrap();
+        item.properties
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string()
+    }
+
+    pub(super) fn state_held(&self, id: &str) -> ItemState {
+        store::items_by_ids(&self.folder.core.conn().unwrap(), &[id.to_string()])
+            .unwrap()
+            .pop()
+            .unwrap()
+            .state
+    }
+
+    pub(super) fn state(&self, id: &str) -> ItemState {
+        self.folder.core.get(id).unwrap().unwrap().state
+    }
+
+    /// Each Markdown file with the item its ID line names.
+    pub(super) fn files(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.ends_with(".md").then(|| {
+                    let text = std::fs::read_to_string(self.path(&name)).unwrap();
+                    let id = text
+                        .lines()
+                        .find_map(|line| line.strip_prefix("marfa_id: "))
+                        .unwrap_or("none")
+                        .to_string();
+                    (name, id)
+                })
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    pub(super) fn deletes(&self) -> usize {
+        self.folder
+            .core
+            .queue()
+            .unwrap()
+            .iter()
+            .filter(|write| write.kind.deletes_item())
+            .count()
+    }
+}
+
+fn two_notes() -> World {
+    World::of(&[(X, "Other.md", "x one"), (Y, "Y.md", "y one")])
+}
+
+/// The note X moved away from `Other.md`, and the note Y took that path.
+fn y_in_the_place_of_x(moves: &[&str]) -> (World, String) {
+    let mut world = two_notes();
+    let old = world.read("Other.md").unwrap();
+    for path in moves {
+        world.place(X, path);
+    }
+    world.place(Y, "Other.md");
+    assert_eq!(
+        world.files(),
+        [
+            (moves[moves.len() - 1].to_string(), X.to_string()),
+            ("Other.md".to_string(), Y.to_string())
+        ]
+    );
+    (world, old)
+}
+
+fn nothing_lost(world: &World) {
+    assert_eq!(world.state(Y), ItemState::Active);
+    assert_eq!(world.state(X), ItemState::Active);
+    assert_eq!(world.deletes(), 0);
+    assert!(
+        state::journaled(&world.folder.core.conn().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn y_has_its_file(world: &World, at: &str) {
+    let text = world.read(at).unwrap();
+    assert!(text.contains(&format!("marfa_id: {Y}")), "{text}");
+    assert!(text.contains("y one"), "{text}");
+}
+
+#[test]
+fn an_old_buffer_saved_over_another_notes_file_is_taken_by_its_own_note() {
+    for moves in [&["Moved.md"][..], &["Moved.md", "Final.md"]] {
+        for atomic in [false, true] {
+            let (world, old) = y_in_the_place_of_x(moves);
+            let last = moves[moves.len() - 1];
+            world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+            let report = world.folder.scan().unwrap();
+            assert_eq!(report.created, 0, "{moves:?} {atomic}: {report:?}");
+            assert_eq!(report.missing, 0, "{moves:?} {atomic}: {report:?}");
+            assert_eq!(world.body(X), "x one more", "{moves:?} {atomic}");
+            assert_eq!(world.body(Y), "y one", "{moves:?} {atomic}");
+            assert!(world.read(last).unwrap().contains("x one more"));
+            world.settle();
+            assert_eq!(
+                world.files(),
+                [
+                    (last.to_string(), X.to_string()),
+                    ("Other.md".to_string(), Y.to_string())
+                ],
+                "{moves:?} {atomic}"
+            );
+            y_has_its_file(&world, "Other.md");
+            nothing_lost(&world);
+        }
+    }
+}
+
+#[test]
+fn a_buffer_that_kept_growing_is_taken_whole() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    world.save("Other.md", &old.replace("x one", "x one\nand more"), false);
+    world.folder.scan().unwrap();
+    assert_eq!(world.body(X), "x one\nand more");
+    assert_eq!(world.body(Y), "y one");
+    world.settle();
+    y_has_its_file(&world, "Other.md");
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_save_newer_than_the_moved_note_is_a_copy_and_the_note_keeps_its_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    world.save(
+        "Other.md",
+        &old.replace("marfa_version: 1", "marfa_version: 9")
+            .replace("x one", "x newer"),
+        false,
+    );
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    assert_eq!(world.body(X), "x one");
+    assert_eq!(world.body(Y), "y one");
+    world.settle();
+    let files = world.files();
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert!(world.read("Other.md").unwrap().contains("x newer"));
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .unwrap();
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_save_is_held_while_the_moved_note_holds_an_edit_and_the_other_note_keeps_its_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    let edited = world.read("Final.md").unwrap().replace("x one", "x edit");
+    std::fs::write(world.path("Final.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 0, "{report:?}");
+    assert!(
+        report
+            .flagged
+            .iter()
+            .any(|flagged| flagged.flag == "waiting"),
+        "{report:?}"
+    );
+    assert_eq!(world.body(Y), "y one");
+    world.settle();
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has its file again");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_scan_that_keeps_files_leaves_the_save_and_sends_nothing_for_the_other_note() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    let report = world.folder.scan_keeping_files().unwrap();
+    assert_eq!((report.created, report.updated), (0, 0), "{report:?}");
+    assert_eq!(world.body(Y), "y one");
+    assert!(world.read("Other.md").unwrap().contains("x one more"));
+    world.folder.scan().unwrap();
+    assert_eq!(world.body(X), "x one more");
+    world.settle();
+    y_has_its_file(&world, "Other.md");
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_restart_between_the_fold_and_the_other_notes_new_file_counts_nothing_missing() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    world.folder.scan().unwrap();
+    let World { dir, folder, .. } = world;
+    drop(folder);
+    let folder = Folder::open(dir.path(), None).unwrap();
+    let world = World {
+        dir,
+        folder,
+        edge_version: 9,
+    };
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+    world.settle();
+    y_has_its_file(&world, "Other.md");
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_copy_of_one_note_made_over_another_notes_file_is_a_copy_and_the_note_keeps_its_file() {
+    let world = two_notes();
+    let copy = world.read("Other.md").unwrap();
+    world.save("Y.md", &copy, false);
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    assert_eq!(world.body(X), "x one");
+    assert_eq!(world.body(Y), "y one");
+    world.folder.pull().unwrap();
+    world.settle();
+    let files = world.files();
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert!(world.read("Y.md").unwrap().contains("x one"));
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .unwrap();
+    y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_file_the_person_made_at_an_old_path_of_a_moved_note_with_a_newer_line_is_a_new_note() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    std::fs::rename(world.path("Other.md"), world.path("Y kept.md")).unwrap();
+    world.folder.scan().unwrap();
+    world.save(
+        "Other.md",
+        &old.replace("marfa_version: 1", "marfa_version: 4"),
+        false,
+    );
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    assert_eq!(world.body(X), "x one");
+    nothing_lost(&world);
+}
+
+#[test]
+fn the_paths_kept_for_a_note_are_the_latest_eight() {
+    let (world, _) = y_in_the_place_of_x(&["Moved.md"]);
+    let conn = world.folder.core.conn().unwrap();
+    for at in 0..12 {
+        state::note_moved_from(&conn, X, &format!("p{at}.md"), 1).unwrap();
+    }
+    state::note_moved_from(&conn, X, "p5.md", 1).unwrap();
+    let paths = state::moved_from(&conn).unwrap()[X].paths.clone();
+    let expected: Vec<String> = [4, 6, 7, 8, 9, 10, 11, 5]
+        .iter()
+        .map(|at| format!("p{at}.md"))
+        .collect();
+    assert_eq!(paths, expected);
+}
+
+#[test]
+fn a_save_after_the_person_moved_the_moved_file_is_a_copy_and_the_other_note_keeps_its_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+    std::fs::rename(world.path("Moved.md"), world.path("Mine.md")).unwrap();
+    world.folder.scan().unwrap();
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    assert_eq!(world.body(X), "x one");
+    assert_eq!(world.body(Y), "y one");
+    world.settle();
+    let files = world.files();
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert!(world.read("Other.md").unwrap().contains("x one more"));
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_scan_that_keeps_files_still_gives_the_other_note_a_file_beside_a_copy() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    world.save(
+        "Other.md",
+        &old.replace("marfa_version: 1", "marfa_version: 9")
+            .replace("x one", "x newer"),
+        false,
+    );
+    let report = world.folder.scan_keeping_files().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    world.settle();
+    let files = world.files();
+    assert_eq!(files.len(), 3, "{files:?}");
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has its file again");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+#[test]
+fn two_notes_that_swap_names_through_new_files_swap_and_make_no_copy() {
+    let world = World::of(&[(X, "A.md", "x one"), (Y, "B.md", "y one")]);
+    let (a, b) = (world.read("A.md").unwrap(), world.read("B.md").unwrap());
+    world.save("A.md", &b, true);
+    world.save("B.md", &a, true);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.created, report.missing), (0, 0), "{report:?}");
+    world.settle();
+    assert_eq!(
+        world.files(),
+        [
+            ("A.md".to_string(), Y.to_string()),
+            ("B.md".to_string(), X.to_string())
+        ]
+    );
+    assert_eq!(world.body(X), "x one");
+    assert_eq!(world.body(Y), "y one");
+    nothing_lost(&world);
+}
+
+#[test]
+fn an_old_buffer_of_a_note_the_bin_took_is_a_copy_and_the_other_note_keeps_its_text() {
+    for atomic in [false, true] {
+        let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+        world.trash_elsewhere(X);
+        assert_eq!(world.state_held(X), ItemState::Trashed);
+        world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+        let report = world.folder.scan().unwrap();
+        assert_eq!(report.created, 1, "{atomic}: {report:?}");
+        assert_eq!(world.body(Y), "y one", "{atomic}");
+        world.settle();
+        let files = world.files();
+        let again = files
+            .iter()
+            .find(|(_, id)| id == Y)
+            .map(|(name, _)| name.clone())
+            .expect("the other note has its file again");
+        assert_ne!(again, "Other.md");
+        y_has_its_file(&world, &again);
+        assert!(world.read("Other.md").unwrap().contains("x one more"));
+        assert_eq!(world.state(Y), ItemState::Active);
+        assert_eq!(world.deletes(), 0);
+    }
+}
+
+/// A stop between the two steps that give the other note its file beside the save and let go of its old path.
+#[cfg(debug_assertions)]
+fn stopped_between_the_steps(world: World) -> World {
+    {
+        let _stop = crate::fault::fail_on_this_thread("crash-replaced-note-between-steps");
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.folder.scan().unwrap();
+        }));
+        assert!(stopped.is_err(), "the scan was not stopped");
+    }
+    let World { dir, folder, .. } = world;
+    drop(folder);
+    let folder = Folder::open(dir.path(), None).unwrap();
+    World {
+        dir,
+        folder,
+        edge_version: 9,
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_stop_while_the_other_note_is_given_a_file_beside_a_copy_leaves_it_a_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    world.save(
+        "Other.md",
+        &old.replace("marfa_version: 1", "marfa_version: 9")
+            .replace("x one", "x newer"),
+        false,
+    );
+    let world = stopped_between_the_steps(world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note kept its file through the stop");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x newer"));
+    nothing_lost(&world);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_stop_while_the_other_note_is_given_a_file_beside_a_held_save_leaves_it_a_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    let edited = world.read("Final.md").unwrap().replace("x one", "x edit");
+    std::fs::write(world.path("Final.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    let world = stopped_between_the_steps(world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note kept its file through the stop");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_second_old_buffer_held_where_the_other_note_waits_for_its_file_gives_it_a_numbered_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    world.folder.scan().unwrap();
+    assert_eq!(
+        world.files(),
+        [("Moved.md".to_string(), X.to_string())],
+        "the first old buffer was taken"
+    );
+    let edited = world
+        .read("Moved.md")
+        .unwrap()
+        .replace("x one more", "x edit");
+    std::fs::write(world.path("Moved.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    world.folder.scan().unwrap();
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has no file while the held save is at its path");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_save_first_held_by_a_scan_that_keeps_files_still_gives_the_other_note_a_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    let edited = world.read("Final.md").unwrap().replace("x one", "x edit");
+    std::fs::write(world.path("Final.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    world.folder.scan_keeping_files().unwrap();
+    assert_eq!(world.body(Y), "y one");
+    world.folder.scan().unwrap();
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has its file once a scan that writes files has met the held save");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    std::fs::remove_file(world.path("Other.md")).unwrap();
+    world.folder.scan().unwrap();
+    let journaled = state::journaled(&world.folder.core.conn().unwrap()).unwrap();
+    for row in journaled {
+        super::test_support::past_the_grace(&world.folder, &row.path);
+    }
+    world.folder.scan().unwrap();
+    world.settle();
+    y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+/// `cp Other.md tmp.md; cp Y.md Other.md; mv tmp.md Y.md`: `Other.md` keeps its inode and takes the other note's text.
+fn swapped_with_cp(world: &World) {
+    let (other, y) = (world.path("Other.md"), world.path("Y.md"));
+    let temp = world.path("tmp.md");
+    std::fs::copy(&other, &temp).unwrap();
+    std::fs::copy(&y, &other).unwrap();
+    std::fs::rename(&temp, &y).unwrap();
+}
+
+fn traded_texts(world: &World) {
+    assert_eq!(
+        world.files(),
+        [
+            ("Other.md".to_string(), X.to_string()),
+            ("Y.md".to_string(), Y.to_string())
+        ]
+    );
+    assert_eq!(world.body(X), "y one");
+    assert_eq!(world.body(Y), "x one");
+}
+
+#[test]
+fn two_notes_swapped_with_cp_trade_texts_and_make_no_copy() {
+    let world = two_notes();
+    swapped_with_cp(&world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.created, report.missing), (0, 0), "{report:?}");
+    world.settle();
+    traded_texts(&world);
+    nothing_lost(&world);
+}
+
+#[test]
+fn two_notes_swapped_with_cp_offline_queue_no_copy_and_no_rename() {
+    let world = two_notes();
+    swapped_with_cp(&world);
+    world.folder.scan().unwrap();
+    let queued: Vec<String> = world
+        .folder
+        .core
+        .queue()
+        .unwrap()
+        .iter()
+        .map(|write| format!("{:?}", write.kind))
+        .collect();
+    assert!(
+        queued
+            .iter()
+            .all(|kind| !kind.contains("CreateItem") && !kind.contains("UpdateEdge")),
+        "{queued:?}"
+    );
+    assert_eq!(world.body(X), "y one");
+    assert_eq!(world.body(Y), "x one");
+    world.settle();
+    traded_texts(&world);
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_copy_over_another_notes_file_is_a_copy_when_the_named_notes_file_lost_its_id_line() {
+    let world = two_notes();
+    let x_file = world.read("Other.md").unwrap();
+    let stripped: String = x_file
+        .lines()
+        .filter(|line| !line.starts_with("marfa_id:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(world.path("Other.md"), &stripped).unwrap();
+    std::fs::write(world.path("Y.md"), &x_file).unwrap();
+    world.folder.scan().unwrap();
+    world.settle();
+    assert_eq!(world.body(Y), "y one");
+    nothing_lost(&world);
+}

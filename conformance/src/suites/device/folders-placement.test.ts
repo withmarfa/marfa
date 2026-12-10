@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -67,6 +68,7 @@ import {
   itemVerdicts,
   put,
   read,
+  saveAtomically,
   scriptFolderWrites,
   sentCreates,
   sentTitles,
@@ -2520,6 +2522,7 @@ describe("where a file sits", () => {
 
   describe("a document's name and its title", () => {
     const NOTE = "01a00000-0000-7000-8000-0000000019a1";
+    const OTHER = "01a00000-0000-7000-8000-0000000019a2";
 
     async function notePlaced(
       label: string,
@@ -2533,13 +2536,17 @@ describe("where a file sits", () => {
       return placed;
     }
 
-    async function retitle(mac: FolderHarness, title: string): Promise<void> {
-      const item = await mac.folder.device().get(NOTE);
+    async function retitle(
+      mac: FolderHarness,
+      title: string,
+      id = NOTE,
+    ): Promise<void> {
+      const item = await mac.folder.device().get(id);
       expect(item.ok, JSON.stringify(item)).toBe(true);
       if (!item.ok) return;
       const queued = await mac.folder
         .device()
-        .update(NOTE, { properties: { title }, version: item.value.version });
+        .update(id, { properties: { title }, version: item.value.version });
       expect(queued.ok, JSON.stringify(queued)).toBe(true);
     }
 
@@ -3534,6 +3541,478 @@ describe("where a file sits", () => {
       expect(sentCreates(harness!)).toEqual([]);
       expect(read(harness!, "Roadmap.md")).toContain("saved late\n");
       expect(existsSync(join(harness!.dir, "Plan.md"))).toBe(false);
+    });
+
+    async function twoNotesPlaced(
+      label: string,
+    ): Promise<{ edges: EdgeDoor; held: Map<string, DoorItem> }> {
+      const placed = await placedHarness(label, [
+        { id: NOTE, title: "Plan", path: "Plan.md" },
+        { id: OTHER, title: "Notes", path: "Notes.md" },
+      ]);
+      harness = placed.harness;
+      expect((await harness.folder.pull()).ok).toBe(true);
+      expect(idIn(harness, "Plan.md")).toBe(NOTE);
+      expect(idIn(harness, "Notes.md")).toBe(OTHER);
+      return placed;
+    }
+
+    /** The first note is retitled along `titles`, each followed by a push, and the second takes the name `Plan.md` it left. Returns the first note's buffer from before. */
+    async function otherTakesItsPlace(
+      mac: FolderHarness,
+      titles: string[],
+    ): Promise<string> {
+      const buffer = read(mac, "Plan.md");
+      for (const title of titles) {
+        await retitle(mac, title);
+        expect((await mac.folder.push()).ok).toBe(true);
+      }
+      await retitle(mac, "Plan", OTHER);
+      expect((await mac.folder.push()).ok).toBe(true);
+      expect(idIn(mac, "Plan.md")).toBe(OTHER);
+      expect(idIn(mac, `${titles.at(-1)}.md`)).toBe(NOTE);
+      return buffer;
+    }
+
+    function fileOf(mac: FolderHarness, id: string): string | undefined {
+      return names(mac).find((name) => idIn(mac, name) === id);
+    }
+
+    async function queuedDeletes(mac: FolderHarness): Promise<unknown[]> {
+      const queue = await mac.folder.device().queue();
+      expect(queue.ok, JSON.stringify(queue)).toBe(true);
+      return queue.ok
+        ? queue.value.filter((row) => row.kind === "delete_item")
+        : [];
+    }
+
+    /** The second note keeps its text, has a file of its own with that text, and was never sent for deletion, not even once the grace for a missing file is over. */
+    async function otherKept(
+      mac: FolderHarness,
+      held: Map<string, DoorItem>,
+    ): Promise<string> {
+      await pastTheGrace();
+      const pushed = await mac.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(
+        held.get(OTHER)?.properties.body,
+        "an old buffer of another note replaced the note's text",
+      ).toBe("Notes\n");
+      expect(held.get(OTHER)?.state).toBeUndefined();
+      expect(
+        mac.server.requests.filter(
+          (request) =>
+            request.method === "DELETE" &&
+            request.pathname === `/items/${OTHER}`,
+        ),
+        "the note whose file an old buffer was saved over was sent for deletion",
+      ).toEqual([]);
+      expect(await queuedDeletes(mac)).toEqual([]);
+      const file = fileOf(mac, OTHER);
+      expect(file, "the note has no file once the old buffer was taken").toBe(
+        file ?? "a file",
+      );
+      expect(read(mac, file!)).toContain("Notes\n");
+      return file!;
+    }
+
+    it.each([
+      ["once", ["Roadmap"], "in place"],
+      ["twice", ["Roadmap", "Final"], "in place"],
+      ["once", ["Roadmap"], "atomically"],
+      ["twice", ["Roadmap", "Final"], "atomically"],
+    ] as const)(
+      "takes an old buffer of a note moved %s as that note's save when another note took its path, and keeps the other note and its file (%s)",
+      async (_times, titles, how) => {
+        const { held } = await twoNotesPlaced(
+          `title-old-buffer-over-other-${titles.length}-${how}`,
+        );
+        const buffer = await otherTakesItsPlace(harness!, [...titles]);
+        const saved = buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n");
+        if (how === "in place") put(harness!, "Plan.md", saved);
+        else saveAtomically(harness!, "Plan.md", saved);
+        const pushed = await harness!.folder.push();
+        expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+        expect(
+          sentCreates(harness!),
+          "an old buffer of the note became a second note",
+        ).toEqual([]);
+        expect(held.get(NOTE)?.properties.body).toBe("Plan, saved late\n");
+        expect(read(harness!, `${titles.at(-1)}.md`)).toContain(
+          "Plan, saved late\n",
+        );
+        const file = await otherKept(harness!, held);
+        expect(file).toBe("Plan.md");
+        await settled(harness!);
+      },
+    );
+
+    it("takes an old buffer that kept growing after the move as that note's save", async () => {
+      const { held } = await twoNotesPlaced(
+        "title-old-buffer-over-other-grown",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(
+          /\nPlan\n$/,
+          "\nPlan\nand a line typed after the move\n",
+        ),
+      );
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(sentCreates(harness!)).toEqual([]);
+      expect(held.get(NOTE)?.properties.body).toBe(
+        "Plan\nand a line typed after the move\n",
+      );
+      await otherKept(harness!, held);
+    });
+
+    it("makes a copy of an old buffer whose version line is newer than the note's, and keeps the other note and its file", async () => {
+      const { held } = await twoNotesPlaced(
+        "title-old-buffer-over-other-newer",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      const newer = buffer
+        .replace(/^marfa_version: \d+$/m, "marfa_version: 90")
+        .replace(/\nPlan\n$/, "\nPlan, a newer copy\n");
+      put(harness!, "Plan.md", newer);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(sentCreates(harness!)).toHaveLength(1);
+      expect(held.get(NOTE)?.properties.body).toBe("Plan\n");
+      const file = await otherKept(harness!, held);
+      expect(file, "the person's copy was moved from its path").not.toBe(
+        "Plan.md",
+      );
+      expect(read(harness!, "Plan.md")).toContain("Plan, a newer copy\n");
+    });
+
+    it("holds an old buffer saved over another note's file while the moved note holds an unsent edit, and gives the other note its file again", async () => {
+      const { held } = await twoNotesPlaced("title-old-buffer-over-other-held");
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      appendFileSync(join(harness!.dir, "Final.md"), "edited here\n");
+      const saved = buffer.replace(/\nPlan\n$/, "\nsaved late\n");
+      put(harness!, "Plan.md", saved);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      if (!pushed.ok) return;
+      expect(sentCreates(harness!)).toEqual([]);
+      expect(
+        pushed.value.scan.flagged.map((file) => [file.path, file.flag]),
+      ).toEqual([["Plan.md", "waiting"]]);
+      expect(read(harness!, "Plan.md")).toBe(saved);
+      expect(held.get(NOTE)?.properties.body).toBe("Plan\nedited here\n");
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+    });
+
+    it("leaves an old buffer saved over another note's file in a send-only run, sends nothing for the other note, and takes it in the push after", async () => {
+      const { held } = await twoNotesPlaced(
+        "title-old-buffer-over-other-send-only",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      const saved = buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n");
+      put(harness!, "Plan.md", saved);
+      const earlier = sentUpdates(harness!).length;
+      const sent = await harness!.folder.pushSendOnly();
+      expect(sent.ok, JSON.stringify(sent)).toBe(true);
+      expect(read(harness!, "Plan.md")).toBe(saved);
+      expect(
+        sentUpdates(harness!)
+          .slice(earlier)
+          .filter((update) => update.id === OTHER),
+        "a send-only run sent the old buffer as an edit of the note whose file it was saved over",
+      ).toEqual([]);
+      expect(sentCreates(harness!)).toEqual([]);
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(held.get(NOTE)?.properties.body).toBe("Plan, saved late\n");
+      await otherKept(harness!, held);
+    });
+
+    it("counts nothing missing when it is cut off after taking an old buffer saved over another note's file", async () => {
+      const { held } = await twoNotesPlaced(
+        "title-old-buffer-over-other-crash",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n"),
+      );
+      await expect(
+        withFault("crash-after-withdraw=Roadmap.md", () =>
+          harness!.folder.scan(),
+        ),
+      ).rejects.toThrow(/could not be run/);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(sentCreates(harness!)).toEqual([]);
+      expect(held.get(NOTE)?.properties.body).toBe("Plan, saved late\n");
+      await otherKept(harness!, held);
+    });
+
+    it("swaps two notes' names through new files, and makes no copy of either", async () => {
+      const { held } = await twoNotesPlaced("title-swap-through-new-files");
+      const [plan, notes] = [
+        read(harness!, "Plan.md"),
+        read(harness!, "Notes.md"),
+      ];
+      saveAtomically(harness!, "Plan.md", notes);
+      saveAtomically(harness!, "Notes.md", plan);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        sentCreates(harness!),
+        "a swap of two notes' names made copies of them",
+      ).toEqual([]);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(held.get(NOTE)?.properties.body).toBe("Plan\n");
+      expect(held.get(OTHER)?.properties.body).toBe("Notes\n");
+      expect(fileOf(harness!, NOTE)).toBe("Notes.md");
+      expect(fileOf(harness!, OTHER)).toBe("Plan.md");
+      expect(await queuedDeletes(harness!)).toEqual([]);
+    });
+
+    it("trades two notes' texts when a program swaps their files with cp over one in place, and makes no copy of either", async () => {
+      const { held } = await twoNotesPlaced("title-swap-with-cp");
+      const temporary = join(harness!.dir, "swap.tmp");
+      copyFileSync(join(harness!.dir, "Plan.md"), temporary);
+      copyFileSync(
+        join(harness!.dir, "Notes.md"),
+        join(harness!.dir, "Plan.md"),
+      );
+      renameSync(temporary, join(harness!.dir, "Notes.md"));
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        sentCreates(harness!),
+        "a swap made with cp made copies of the notes",
+      ).toEqual([]);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(held.get(NOTE)?.properties.body).toBe("Notes\n");
+      expect(held.get(OTHER)?.properties.body).toBe("Plan\n");
+      expect(fileOf(harness!, NOTE)).toBeDefined();
+      expect(fileOf(harness!, OTHER)).toBeDefined();
+      expect(names(harness!)).toHaveLength(2);
+      expect(await queuedDeletes(harness!)).toEqual([]);
+    });
+
+    it("gives the other note its file in the push after a send-only run held an old buffer, and sends nothing for it once the buffer is deleted", async () => {
+      const { held } = await twoNotesPlaced(
+        "title-old-buffer-send-only-then-deleted",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      appendFileSync(join(harness!.dir, "Final.md"), "edited here\n");
+      put(harness!, "Plan.md", buffer.replace(/\nPlan\n$/, "\nsaved late\n"));
+      expect((await harness!.folder.pushSendOnly()).ok).toBe(true);
+      expect((await harness!.folder.push()).ok).toBe(true);
+      rmSync(join(harness!.dir, "Plan.md"));
+      expect((await harness!.folder.push()).ok).toBe(true);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      expect(sentCreates(harness!)).toEqual([]);
+    });
+
+    it("makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file", async () => {
+      const { edges, held } = await twoNotesPlaced(
+        "title-old-buffer-of-a-trashed-note",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
+      edges.events.push(
+        copyItemEvent(
+          String(edges.events.length + 2),
+          "item.trashed",
+          wireItem({
+            id: NOTE,
+            type: "core.note",
+            state: "trashed",
+            version: 99,
+            trashed_at: "2026-09-19T00:00:00.000Z",
+            properties: { title: "Roadmap", body: "Plan\n" },
+          }),
+        ),
+      );
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(existsSync(join(harness!.dir, "Roadmap.md"))).toBe(false);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n"),
+      );
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        sentCreates(harness!),
+        "an old buffer of a note in the bin was not made a copy",
+      ).toHaveLength(1);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      expect(read(harness!, "Plan.md")).toContain("Plan, saved late\n");
+    });
+
+    it("keeps the other note's file through a stop while a copy is made over it", async () => {
+      const { held } = await twoNotesPlaced("title-copy-over-other-stopped");
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      put(
+        harness!,
+        "Plan.md",
+        buffer
+          .replace(/^marfa_version: \d+$/m, "marfa_version: 90")
+          .replace(/\nPlan\n$/, "\nPlan, a newer copy\n"),
+      );
+      await expect(
+        withFault("crash-replaced-note-between-steps=Plan.md", () =>
+          harness!.folder.scan(),
+        ),
+      ).rejects.toThrow(/could not be run/);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(sentCreates(harness!)).toHaveLength(1);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+    });
+
+    it("keeps the other note's file through a stop while an old buffer is held beside it", async () => {
+      const { held } = await twoNotesPlaced("title-old-buffer-held-stopped");
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      appendFileSync(join(harness!.dir, "Final.md"), "edited here\n");
+      put(harness!, "Plan.md", buffer.replace(/\nPlan\n$/, "\nsaved late\n"));
+      await expect(
+        withFault("crash-replaced-note-between-steps=Plan.md", () =>
+          harness!.folder.scan(),
+        ),
+      ).rejects.toThrow(/could not be run/);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(sentCreates(harness!)).toEqual([]);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+    });
+
+    it("gives the other note a numbered file when a second old buffer is held at its path before its file is written", async () => {
+      const { held } = await twoNotesPlaced("title-second-old-buffer-held");
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n"),
+      );
+      expect((await harness!.folder.scan()).ok).toBe(true);
+      expect(fileOf(harness!, OTHER)).toBeUndefined();
+      appendFileSync(join(harness!.dir, "Roadmap.md"), "edited here\n");
+      put(harness!, "Plan.md", buffer.replace(/\nPlan\n$/, "\nsaved again\n"));
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(sentCreates(harness!)).toEqual([]);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      expect(read(harness!, "Plan.md")).toContain("saved again\n");
+    });
+
+    it("follows, on another Mac, the numbered name a note's file is written again at beside a held old buffer", async () => {
+      const { held } = await twoNotesPlaced("title-old-buffer-held-macs");
+      second = await anotherMac(harness!, "title-old-buffer-held-macs-second");
+      expect((await second.folder.pull()).ok).toBe(true);
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      appendFileSync(join(harness!.dir, "Final.md"), "edited here\n");
+      put(harness!, "Plan.md", buffer.replace(/\nPlan\n$/, "\nsaved late\n"));
+      expect((await harness!.folder.push()).ok).toBe(true);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      const followed = await second.folder.push();
+      expect(followed.ok, JSON.stringify(followed)).toBe(true);
+      expect(
+        fileOf(second, OTHER),
+        "the other Mac kept the note's file at the name the held save has",
+      ).toBe(file);
+      expect(read(second, file)).toContain("Notes\n");
+      expect(sentCreates(second)).toEqual([]);
+    });
+
+    it("makes a copy of a note's file the person copied over another note's file, and gives the other note its file again", async () => {
+      const { held } = await twoNotesPlaced("title-copy-over-other");
+      writeFileSync(
+        join(harness!.dir, "Notes.md"),
+        read(harness!, "Plan.md").replace(/\nPlan\n$/, "\nPlan, copied\n"),
+      );
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(sentCreates(harness!)).toHaveLength(1);
+      expect(held.get(NOTE)?.properties.body).toBe("Plan\n");
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Notes.md");
+      expect(read(harness!, "Notes.md")).toContain("Plan, copied\n");
+    });
+
+    it("follows, on another Mac, an old buffer taken over another note's file, and loses neither note", async () => {
+      const { held } = await twoNotesPlaced("title-old-buffer-over-other-macs");
+      second = await anotherMac(
+        harness!,
+        "title-old-buffer-over-other-macs-second",
+      );
+      expect((await second.folder.pull()).ok).toBe(true);
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n"),
+      );
+      expect((await harness!.folder.push()).ok).toBe(true);
+      await otherKept(harness!, held);
+      const followed = await second.folder.push();
+      expect(followed.ok, JSON.stringify(followed)).toBe(true);
+      expect(read(second, "Final.md")).toContain("Plan, saved late\n");
+      expect(fileOf(second, OTHER), "the other Mac lost the note's file").toBe(
+        "Plan.md",
+      );
+      expect(read(second, "Plan.md")).toContain("Notes\n");
+      expect(
+        (await second.folder.device().queue()).ok &&
+          (await queuedDeletes(second)),
+      ).toEqual([]);
+      expect(sentCreates(second)).toEqual([]);
+    });
+
+    it("takes an old buffer only at the latest eight paths its note was moved from", async () => {
+      const { held } = await notePlaced("title-old-buffer-eight-paths");
+      const buffer = read(harness!, "Plan.md");
+      const titles = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+        (n) => `Name ${String(n)}`,
+      );
+      for (const title of titles) {
+        await retitle(harness!, title);
+        expect((await harness!.folder.push()).ok).toBe(true);
+      }
+      expect(names(harness!)).toEqual(["Name 9.md"]);
+      put(
+        harness!,
+        "Name 1.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved at the oldest path kept\n"),
+      );
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(
+        sentCreates(harness!),
+        "an old buffer at one of the latest eight paths became a second note",
+      ).toEqual([]);
+      expect(held.get(NOTE)?.properties.body).toBe(
+        "Plan, saved at the oldest path kept\n",
+      );
+      // The witness: the path before those is no longer one an old buffer is taken at.
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved past the eight\n"),
+      );
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(sentCreates(harness!)).toHaveLength(1);
+      expect(held.get(NOTE)?.properties.body).toBe(
+        "Plan, saved at the oldest path kept\n",
+      );
     });
 
     it("keeps the placement at the old name when the rename for a new title is refused", async () => {
