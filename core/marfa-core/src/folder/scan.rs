@@ -3438,7 +3438,7 @@ impl Folder {
                         state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
                     }
                     return Ok(Missing::Changed(
-                        "it is held, not sent: its base is unproven",
+                        "it is held, not sent, until the file is settled",
                     ));
                 }
                 Look::Nowhere => {
