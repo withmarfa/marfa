@@ -1301,12 +1301,18 @@ describe("remaining document field boundaries", () => {
           .filter((file) => file.flag === "behind")
           .map((file) => file.reason),
     ).toContainEqual(
-      expect.stringMatching(
-        /^state not sent: it changed at this file's version, so Marfa can't tell your change from one made in an older copy of the file\. To send the change, change the text or wait until Marfa writes the file at a version after 1, then make the change again\.$/,
-      ),
+      "Your change to the state wasn't sent, because Marfa can't tell it apart from an older copy of this file. Make the change in Marfa, or edit the file's text, save, and make the change again once the file updates.",
     );
 
-    writeFileSync(path, archived.replace("body", "body, edited"));
+    // The same change in the save that changes the text is judged at the old version too.
+    writeFileSync(
+      path,
+      archived
+        .replace(/^state: archived\n/m, "")
+        .replace("body", "body, edited"),
+    );
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(sentTransitions(harness)).toEqual([`${id} archived`]);
     expect((await harness.folder.push()).ok).toBe(true);
     const moved = readFileSync(path, "utf8");
     expect(moved).toMatch(/^marfa_version: 2$/m);

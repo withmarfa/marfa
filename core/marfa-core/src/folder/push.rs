@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::bases::{Bases, Generation, Mapped};
+use super::lines::Unsent;
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
@@ -247,32 +248,23 @@ fn own_changes(
             base: None,
             tags: lines.tags.clone(),
             state: lines.state,
-            flag: (!differ.is_empty()).then(|| {
-                let why = match file_line {
-                    None => "the file has no version line",
-                    Some(line) if line > held.version => {
-                        "its version line names a version this copy does not hold"
-                    }
-                    Some(_) => "the file is behind the item",
-                };
-                format!(
-                    "{} not sent: {why}, so its own-field lines cannot be told from an old buffer's; reload it",
-                    differ.join(", ")
-                )
-            }),
+            flag: match file_line {
+                Some(line) if line < held.version => Unsent::Behind,
+                _ => Unsent::Unknown,
+            }
+            .flag(&differ),
         };
     };
     // With no record, the fields that move the version stand as held, and no tag or state line is proven.
     let none = BTreeSet::new();
-    let (base, moved, states, dropped, passed) = match record {
+    let (base, moved, states, dropped) = match record {
         Some(record) => (
             record.agreed().clone(),
             record.at(file_line),
             record.states_at(file_line),
             record.dropped(),
-            Some(record.passed()),
         ),
-        None => (now.clone(), None, None, &none, None),
+        None => (now.clone(), None, None, &none),
     };
     let mut changes = OwnChanges::default();
     let mut agreed = base.clone();
@@ -299,7 +291,7 @@ fn own_changes(
         if now.tags.contains(tag) {
             agreed.tags.push(tag.clone());
         } else if taken_from_copy.contains(tag) || !shown::makeable(moved, dropped, tag) {
-            unsent.push(format!("tag {tag}"));
+            unsent.push(format!("the tag “{tag}”"));
         } else {
             agreed.tags.push(tag.clone());
             changes.added.push(tag.clone());
@@ -309,7 +301,7 @@ fn own_changes(
         if !now.tags.contains(tag) {
             agreed.tags.retain(|held| held != tag);
         } else if !shown::removable(moved, tag) {
-            unsent.push(format!("tag {tag}"));
+            unsent.push(format!("the tag “{tag}”"));
         } else {
             agreed.tags.retain(|held| held != tag);
             changes.removed.push(tag.clone());
@@ -321,7 +313,7 @@ fn own_changes(
         if state == now.state {
             agreed.state = state;
         } else if states.is_none_or(|states| states.contains(&state)) {
-            unsent.push("state".into());
+            unsent.push("the state".into());
         } else {
             agreed.state = state;
             changes.state =
@@ -329,8 +321,8 @@ fn own_changes(
         }
     }
     let why = match moved {
-        Some(_) => super::lines::CHANGED_AT_THIS_VERSION,
-        None => "the folder may not hold every own-field line written under its version line",
+        Some(_) => Unsent::Changed,
+        None => Unsent::of(file_line, record.map(shown::TagRecord::line)),
     };
     OwnRead {
         changes,
@@ -339,13 +331,7 @@ fn own_changes(
         base: record
             .filter(|_| agreed != base)
             .map(|record| record.saved(agreed)),
-        flag: (!unsent.is_empty()).then(|| {
-            format!(
-                "{} not sent: {why}, so Marfa can't tell your change from one made in an older copy of the file. {}",
-                unsent.join(", "),
-                super::lines::again(passed)
-            )
-        }),
+        flag: why.flag(&unsent),
     }
 }
 
@@ -356,27 +342,27 @@ fn differing(lines: &fields::Lines, shown: &fields::Own) -> Vec<String> {
         .as_ref()
         .is_some_and(|named| *named != shown.r#type)
     {
-        differ.push("type".to_string());
+        differ.push("the type".to_string());
     }
     if lines.tier.is_some_and(|tier| Some(tier) != shown.tier) {
-        differ.push("tier".into());
+        differ.push("the tier".into());
     }
     if lines.tags.as_ref().is_some_and(|tags| {
         let mut tags = tags.clone();
         tags.sort();
         tags != shown.tags
     }) {
-        differ.push("tags".into());
+        differ.push("the tags".into());
     }
     if lines.state.is_some_and(|state| state != shown.state) {
-        differ.push("state".into());
+        differ.push("the state".into());
     }
     if lines
         .occurred_at
         .as_ref()
         .is_some_and(|time| *time != shown.occurred_at)
     {
-        differ.push("occurred_at".into());
+        differ.push("the “occurred_at” time".into());
     }
     differ
 }
@@ -1972,7 +1958,7 @@ mod tests {
         assert!(
             refused
                 .flag
-                .is_some_and(|reason| reason.starts_with("tag kept not sent")),
+                .is_some_and(|reason| reason.contains("the tag “kept”")),
             "the tag was not named"
         );
         // The witness: with nothing taken out of the copy's file, the same buffer adds the tag.
@@ -2034,7 +2020,7 @@ mod tests {
         assert!(
             behind
                 .flag
-                .is_some_and(|reason| reason.starts_with("tag refused not sent"))
+                .is_some_and(|reason| reason.contains("the tag “refused”"))
         );
     }
 }

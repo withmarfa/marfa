@@ -338,10 +338,6 @@ impl TagRecord {
         self.proof.line
     }
 
-    pub fn passed(&self) -> i64 {
-        self.proof.passed
-    }
-
     pub fn agreed(&self) -> &Own {
         &self.agreed
     }

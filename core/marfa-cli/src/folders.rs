@@ -2550,7 +2550,7 @@ fn describe_scan(report: &marfa_core::ScanReport) -> String {
     }
     if behind > 0 {
         line.push_str(&format!(
-            "; {behind} behind: changes from an older copy of the file not sent"
+            "; {behind} behind, with changes that weren't sent"
         ));
     }
     if report.paused > 0 {

@@ -635,7 +635,11 @@ describe("a file whose base is unproven", () => {
         again.value.scan.flagged
           .filter((file) => file.flag === "behind")
           .map((file) => file.reason),
-    ).toContainEqual(expect.stringMatching(/^tag elsewhere, state not sent/));
+    ).toContainEqual(
+      expect.stringMatching(
+        /^Your changes to the tag “elsewhere” and the state weren't sent/,
+      ),
+    );
     expect(
       harness!.server.requests.some((request) =>
         request.pathname.endsWith("/transition"),

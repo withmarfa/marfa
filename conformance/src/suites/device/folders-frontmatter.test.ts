@@ -6293,7 +6293,9 @@ describe("what frontmatter says", () => {
       pushed.value.scan.flagged.map((file) => [file.path, file.flag]),
       "the old buffer's own-field lines went unsent without a word",
     ).toEqual([["Link.md", "behind"]]);
-    expect(pushed.value.scan.flagged[0]?.reason).toMatch(/type, tags/);
+    expect(pushed.value.scan.flagged[0]?.reason).toMatch(
+      /^Your changes to the type and the tags/,
+    );
     const [edit] = sentUpdates(harness).filter((sent) => sent.id === id);
     expect(
       edit?.body.version,
@@ -6473,7 +6475,11 @@ describe("what frontmatter says", () => {
     expect(
       pushed.ok && pushed.value.scan.flagged.map((file) => file.reason),
       "the old buffer's own-field lines went unsent without a word",
-    ).toEqual([expect.stringMatching(/tag b, state not sent/)]);
+    ).toEqual([
+      expect.stringMatching(
+        /^Your changes to the tag “b” and the state weren't sent/,
+      ),
+    ]);
   });
 
   it("keeps both body fields' text when a retype moves the body to another", async () => {
@@ -7064,7 +7070,7 @@ describe("what frontmatter says", () => {
           .map((file) => file.reason),
     ).toContainEqual(
       expect.stringMatching(
-        /^tag x not sent: it changed at this file's version/,
+        /^Your change to the tag “x” wasn't sent, because Marfa can't tell it apart from an older copy of this file\./,
       ),
     );
   });

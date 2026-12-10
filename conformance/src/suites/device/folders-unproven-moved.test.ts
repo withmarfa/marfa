@@ -1021,7 +1021,7 @@ describe("a later save from a file bound to a conflicted copy", () => {
       "the old buffer made again an edge another client removed from the copy",
     ).toEqual([]);
     expect(aboutEdges(made, made.copy)).toEqual([]);
-    expect(JSON.stringify(result)).toMatch(/about \[\[Later\]\] not made/);
+    expect(JSON.stringify(result)).toMatch(/the “about” link to “Later”/);
   });
 
   it("removes the copy's link to its original when a save of the file the pull wrote takes its line out", async () => {

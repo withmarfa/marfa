@@ -651,7 +651,7 @@ impl Folder {
                 continue;
             }
             if taken_out(tag) {
-                unmade.push(format!("tag {tag}"));
+                unmade.push(format!("the tag “{tag}”"));
                 continue;
             }
             match self.core.add_tag(&item.id, tag) {
@@ -721,7 +721,12 @@ impl Folder {
         )?;
         tx.commit()?;
         if !unmade.is_empty() {
-            flagged.push(unmade_flag(&file.key, &unmade, recorded.as_ref()));
+            flagged.push(unmade_flag(
+                &file.key,
+                &unmade,
+                recorded.as_ref(),
+                file.line,
+            ));
         }
         Ok(Some(queued))
     }
@@ -937,8 +942,16 @@ impl Folder {
             other => other?,
         };
         if !unmade.is_empty() {
-            let unmade: Vec<String> = unmade.iter().map(|tag| format!("tag {tag}")).collect();
-            flagged.push(unmade_flag(&file.key, &unmade, recorded.as_ref()));
+            let unmade: Vec<String> = unmade
+                .iter()
+                .map(|tag| format!("the tag “{tag}”"))
+                .collect();
+            flagged.push(unmade_flag(
+                &file.key,
+                &unmade,
+                recorded.as_ref(),
+                file.line,
+            ));
         }
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-copy-bound:{}", file.key));
@@ -1249,15 +1262,20 @@ fn tag_taken_out(recorded: Option<&shown::TagRecord>, line: Option<i64>, tag: &S
     recorded.is_some_and(|recorded| !recorded.makes(line, tag))
 }
 
-fn unmade_flag(path: &str, unmade: &[String], recorded: Option<&shown::TagRecord>) -> Flagged {
+fn unmade_flag(
+    path: &str,
+    unmade: &[String],
+    recorded: Option<&shown::TagRecord>,
+    line: Option<i64>,
+) -> Flagged {
+    let unsent = match recorded {
+        Some(recorded) if recorded.at(line).is_some() => super::lines::Unsent::Changed,
+        _ => super::lines::Unsent::of(line, recorded.map(shown::TagRecord::line)),
+    };
     Flagged {
         path: path.to_string(),
         flag: "behind",
-        reason: format!(
-            "{} not made: a pull took it out of the file, so Marfa can't tell your change from one made in an older copy of the file. {}",
-            unmade.join(", "),
-            super::lines::again(recorded.map(shown::TagRecord::passed))
-        ),
+        reason: unsent.flag(unmade).unwrap_or_default(),
         item: None,
     }
 }

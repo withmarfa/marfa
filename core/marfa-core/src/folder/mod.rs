@@ -1593,19 +1593,6 @@ fn lines_shown(
             edges => (edges, had()),
         },
     };
-    let why = match (file.line, base) {
-        (None, _) => "the file has no version line",
-        (Some(_), None) => {
-            "the folder holds no record of the edge lines written under its version line"
-        }
-        (Some(line), Some(base)) if line < base.line() => "the file is behind the item",
-        (Some(line), Some(base)) if line > base.line() => {
-            "its version line names a version the folder did not write"
-        }
-        (Some(_), Some(_)) => {
-            "the folder may not hold every edge line written under its version line"
-        }
-    };
     // folder-files/unproven-adds-taken-out, folder-files/unproven-copy-lines-taken-out
     let (dropped, taken_from_copy) = match (base, original) {
         (Some(base), None) => (base.dropped().clone(), BTreeSet::new()),
@@ -1625,8 +1612,7 @@ fn lines_shown(
         moved: base.and_then(|base| base.at(file.line)).cloned(),
         dropped,
         taken_from_copy,
-        why,
-        passed: base.map(shown::EdgeRecord::passed),
+        unproven: lines::Unsent::of(file.line, base.map(shown::EdgeRecord::line)),
     };
     (had, shown, original.is_some())
 }

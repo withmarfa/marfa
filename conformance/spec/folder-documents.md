@@ -616,21 +616,21 @@ When a device leaves an edge line a document changed unsent under `folder-docume
 
 **Tests:** `device/folders-old-buffer-edges.test.ts › keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer is saved`, `› sends no edge removal from a buffer behind the version line a pull wrote an edge under, and flags it behind`, `› does not make again an edge a pull removed under the same version line, when a buffer read before that pull still shows it`, `› does not make again an edge a pull removed under a later version line, when a buffer read before that pull is saved`, `› keeps the edge a running watch pulled under a buffer's version line, and flags it, when that buffer is saved`.
 
-### `folder-documents/old-buffer-edges-flag-version`
+### `folder-documents/unsent-flag-marfa`
 
-When a device flags a file under `folder-documents/old-buffer-edges-flagged` or `folder-files/unproven-adds-taken-out-flagged`, and the directory keeps a record of the edge lines written for the item the file's ID line names, or the file's ID line names a conflicted copy's original and what the copy keeps of the original's record proves the file's version line, a device MUST name in the flag the highest version line the folder wrote the file under.
+When a device flags a file under `folder-documents/old-buffer-edges-flagged`, `folder-documents/old-buffer-tags-flagged` or `folder-files/unproven-adds-taken-out-flagged`, a device MUST say in the flag that the change can be made in Marfa.
 
-**Reason:** making the change again after a reload alone is refused the same way, and a change made again once the folder writes the file at a version above that line always goes, so the flag tells the person when it will go.
+**Reason:** a change made through the command line or an app is a write of its own, which is never judged against a copy of the file, so it always goes.
 
-**Tests:** `device/folders-old-buffer-edges.test.ts › keeps an edge another client added after its item came back from the bin, when a buffer read before the item left the folder is saved`, `› keeps the edge, flagged, when a buffer read after the pull at the same version line takes its line out`, `› keeps an edge another client added after its item came back from the bin, when a buffer read before an upgrade from a release with no edge record is saved`, `› keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`.
+**Tests:** `device/folders-old-buffer-edges.test.ts › sends the tag and edge changes it held at one version once they are made again after a save that changes the text moves the file to a new version, and not in that save`, `› keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`, `› gives a conflicted copy no edge line a pull took out of its original's file, when a second save of the same old buffer becomes the copy`, `› gives a conflicted copy no tag a pull took out of its original's file, when a second save of the same old buffer becomes the copy`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
-### `folder-documents/old-buffer-edges-flag-unrecorded`
+### `folder-documents/unsent-flag-text`
 
-When a device flags a file under `folder-documents/old-buffer-edges-flagged` or `folder-files/unproven-adds-taken-out-flagged`, and the file's ID line names a conflicted copy's original whose record, as the copy keeps it, does not prove the file's version line, or names an item the directory keeps no record for, a device MUST say in the flag that the change can be made once the folder writes the file at a newer version.
+When a device flags a file under `folder-documents/old-buffer-edges-flagged`, `folder-documents/old-buffer-tags-flagged` or `folder-files/unproven-adds-taken-out-flagged`, and the file carries the version line the folder last wrote it under, a device MUST say in the flag that the change goes when it is made again after a save that changes the file's text and the folder writes the file again.
 
-**Reason:** a buffer naming a copy's original carries the original's version line, which says nothing of the versions the folder writes the copy's file at, so the device cannot name one; the change goes once the folder writes the file again, naming the copy.
+**Reason:** a change of the text moves the item to a version above every one the folder wrote, and the folder holds every line written under such a version (`folder-documents/behind-edges`). A change made in the same save as the text is judged under the version line the buffer carries, so it waits too. Reloading the file alone does not help, since a buffer read before a pull and one read after it carry the same version line.
 
-**Tests:** `device/folders-old-buffer-edges.test.ts › gives a conflicted copy no edge line a pull took out of its original's file, when a second save of the same old buffer becomes the copy`.
+**Tests:** `device/folders-old-buffer-edges.test.ts › sends the tag and edge changes it held at one version once they are made again after a save that changes the text moves the file to a new version, and not in that save`, `› keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
 ### `folder-documents/old-buffer-state`
 

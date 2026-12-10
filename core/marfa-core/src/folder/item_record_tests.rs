@@ -157,7 +157,7 @@ fn judging_a_stale_save_makes_no_edge_a_pull_dropped() {
     assert!(
         flagged
             .iter()
-            .any(|file| file.flag == "behind" && file.reason.contains("not made")),
+            .any(|file| file.flag == "behind" && file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
@@ -305,7 +305,7 @@ fn judging_a_stale_save_adds_no_tag_a_pull_dropped() {
     assert!(
         flagged
             .iter()
-            .any(|file| file.flag == "behind" && file.reason.starts_with("tag gone not made")),
+            .any(|file| file.flag == "behind" && file.reason.contains("the tag “gone”")),
         "{flagged:?}"
     );
 }
@@ -374,7 +374,7 @@ fn a_copy_takes_no_line_its_originals_record_shows_a_pull_took_out() {
     assert!(
         flagged
             .iter()
-            .any(|file| file.path == "c.md" && file.reason.contains("not made")),
+            .any(|file| file.path == "c.md" && file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
@@ -489,7 +489,7 @@ fn an_upgraded_item_that_leaves_and_returns_deletes_no_edge_its_old_buffer_never
     assert!(
         flagged
             .iter()
-            .any(|file| file.flag == "behind" && file.reason.contains("not removed")),
+            .any(|file| file.flag == "behind" && file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
@@ -510,7 +510,7 @@ fn an_item_judging_bound_that_leaves_and_returns_deletes_no_edge_its_old_buffer_
     assert!(
         flagged
             .iter()
-            .any(|file| file.flag == "behind" && file.reason.contains("not removed")),
+            .any(|file| file.flag == "behind" && file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
@@ -535,7 +535,7 @@ fn an_item_judging_bound_that_leaves_and_returns_removes_no_tag_its_old_buffer_n
     assert!(
         flagged
             .iter()
-            .any(|file| file.flag == "behind" && file.reason.starts_with("tag b")),
+            .any(|file| file.flag == "behind" && file.reason.contains("the tag “b”")),
         "{flagged:?}"
     );
 }
@@ -660,7 +660,7 @@ fn a_copy_takes_no_line_a_pull_took_out_of_its_originals_file_after_the_original
     assert!(
         flagged
             .iter()
-            .any(|file| file.path == "c.md" && file.reason.contains("not made")),
+            .any(|file| file.path == "c.md" && file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
@@ -826,7 +826,7 @@ fn an_item_away_at_the_upgrade_that_comes_back_loses_no_link_or_tag_its_old_buff
         0,
         "the old buffer removed a tag it never showed"
     );
-    for named in ["not removed", "tag k9"] {
+    for named in ["” link to “", "the tag “k9”"] {
         assert!(
             flagged
                 .iter()
@@ -1053,7 +1053,9 @@ fn a_copy_whose_file_a_pull_wrote_before_its_edge_lines_are_sent_refuses_none_of
     folder.add_copy_edges(&mut flagged).unwrap();
     assert_eq!(creates_to(&folder, SHELF), 1, "{flagged:?}");
     assert!(
-        !flagged.iter().any(|file| file.reason.contains("not made")),
+        !flagged
+            .iter()
+            .any(|file| file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
@@ -1217,7 +1219,7 @@ fn a_line_put_back_at_the_version_line_a_pull_took_it_out_under_is_refused_as_an
     assert!(
         flagged
             .iter()
-            .any(|file| file.flag == "behind" && file.reason.contains("not made")),
+            .any(|file| file.flag == "behind" && file.reason.contains("” link to “")),
         "{flagged:?}"
     );
 }
