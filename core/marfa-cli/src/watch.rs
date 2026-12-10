@@ -242,8 +242,7 @@ impl EveryFolder for Machine {
     }
 
     fn ended(&self, dir: &Path, reason: &Unwatched) {
-        let lasting = CREDENTIAL_ENDED.contains(&reason.code.as_str())
-            || reason.code == marfa_core::http::SERVER_RESTORED;
+        let lasting = CREDENTIAL_ENDED.contains(&reason.code.as_str());
         let instance_changed = reason.code == INSTANCE_CHANGED;
         if (lasting || instance_changed)
             && let Some(opened) = self.folders().get_mut(dir)
@@ -1308,14 +1307,36 @@ mod tests {
         machine.opened_with(dir, "https://one.test".into(), "first".into());
         machine.ended(dir, &refused);
         assert!(!machine.look_due(dir, minutes(600)));
-        // A folder whose server was rolled back is never looked at either: only `folders remove` lets it go.
-        let restored = Unwatched::restored(dir, "01a00000-0000-7000-8000-000000000001");
+    }
+
+    #[test]
+    fn a_directory_added_again_after_a_rollback_is_not_refused_from_memory() {
+        let machine = Machine {
+            named: Named::default(),
+            json: false,
+            registry: PathBuf::from("folders.json"),
+            folders: Mutex::default(),
+        };
+        let dir = Path::new("/notes");
+        // The mark in the folder's store is what stops it, and a directory added again has a new store, perhaps before the watch reads the registry without it.
         machine.opened_with(dir, "https://one.test".into(), "first".into());
-        machine.ended(dir, &restored);
-        assert!(!machine.look_due(dir, minutes(600)));
+        machine.ended(
+            dir,
+            &Unwatched::restored(dir, "01a00000-0000-7000-8000-000000000001"),
+        );
         assert_eq!(
             machine.still_refused(dir, "https://one.test", "first"),
-            Some(restored)
+            None
+        );
+        // The witness: a refused credential is remembered.
+        let refused = Unwatched {
+            code: "unauthorized".into(),
+            message: "refused".into(),
+        };
+        machine.ended(dir, &refused);
+        assert_eq!(
+            machine.still_refused(dir, "https://one.test", "first"),
+            Some(refused)
         );
     }
 
