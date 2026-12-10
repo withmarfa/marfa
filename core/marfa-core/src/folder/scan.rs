@@ -1025,8 +1025,7 @@ impl Folder {
             .iter()
             .filter(|bound| !scan.stale.contains_key(&bound.path))
         {
-            self.unbind_if_still(bound)?;
-            self.place_beside_file_at(bound)?;
+            self.give_file_beside(&bound.item_id, &bound.path)?;
         }
         let (files, stale) = (&scan.files, &scan.stale);
         for (at, file) in files.iter().enumerate() {
@@ -2147,22 +2146,34 @@ impl Folder {
             let replaced = snapshot
                 .iter()
                 .find(|row| row.path == file.key && row.item_id != bound.item_id);
+            let hold = |reason: &String| {
+                state::set_stale_wait(
+                    &*self.core.conn()?,
+                    &file.key,
+                    &state::StaleWait {
+                        hash: file.hash.clone(),
+                        reason: reason.clone(),
+                    },
+                )
+            };
+            if let Some(reason) = self.stale_save_refusal(bound) {
+                for item_id in self.wanting_held_path(snapshot, &file.key, &bound.item_id)? {
+                    self.give_file_beside(&item_id, &file.key)?;
+                }
+                hold(&reason)?;
+                waiting.insert(file.key.clone(), reason);
+                at += 1;
+                continue;
+            }
             if let Some(replaced) = replaced {
                 self.unbind_if_still(replaced)?;
             }
             match self.take_stale_save(file, bound)? {
                 Err(reason) => {
-                    state::set_stale_wait(
-                        &*self.core.conn()?,
-                        &file.key,
-                        &state::StaleWait {
-                            hash: file.hash.clone(),
-                            reason: reason.clone(),
-                        },
-                    )?;
-                    if let Some(replaced) = replaced {
-                        self.place_beside_file_at(replaced)?;
+                    for item_id in self.wanting_held_path(snapshot, &file.key, &bound.item_id)? {
+                        self.give_file_beside(&item_id, &file.key)?;
                     }
+                    hold(&reason)?;
                     waiting.insert(file.key.clone(), reason);
                     at += 1;
                 }
@@ -2292,30 +2303,22 @@ impl Folder {
             .iter()
             .map(|row| (row.item_id.as_str(), row))
             .collect();
-        let keys: HashSet<&str> = files.iter().map(|file| file.key.as_str()).collect();
-        let marks: HashSet<&str> = files
-            .iter()
-            .filter_map(|file| file.mark.as_deref())
-            .collect();
-        let has_own_file = |row: &state::Bound| {
-            keys.contains(row.path.as_str())
-                || row
-                    .identity
-                    .as_deref()
-                    .is_some_and(|mark| marks.contains(mark))
+        let has_own_file = |row: &state::Bound, here: &str| {
+            files.iter().any(|other| {
+                other.key != here
+                    && (other.id.as_deref() == Some(row.item_id.as_str())
+                        || (row.identity.is_some() && other.mark == row.identity))
+            })
         };
         // folder-files/id-line-names-other-note
         let names_another = |file: &Scanned| -> Option<&state::Bound> {
             let id = file.id.as_deref()?;
             let bound = by_path.get(file.key.as_str()).copied()?;
             (bound.item_id != id
-                && by_item.get(id).is_some_and(|row| has_own_file(row))
+                && by_item
+                    .get(id)
+                    .is_none_or(|row| has_own_file(row, &file.key))
                 && bound.bases.copy_of.as_deref() != Some(id)
-                && file
-                    .mark
-                    .as_deref()
-                    .and_then(|mark| by_mark.get(mark))
-                    .is_none_or(|marked| marked.item_id == bound.item_id)
                 && self
                     .core
                     .get(&bound.item_id)
@@ -3215,18 +3218,49 @@ impl Folder {
         Ok(())
     }
 
-    fn place_beside_file_at(&self, replaced: &state::Bound) -> Result<()> {
+    fn wanting_held_path(
+        &self,
+        snapshot: &[state::Bound],
+        path: &str,
+        saved: &str,
+    ) -> Result<Vec<String>> {
+        let mut wanting: Vec<String> = snapshot
+            .iter()
+            .filter(|row| row.path == path && row.item_id != saved)
+            .map(|row| row.item_id.clone())
+            .collect();
+        if let Some(edges) = self.placed_here()?.get(&marfa_rules::names::folded(path)) {
+            wanting.extend(
+                edges
+                    .iter()
+                    .map(|edge| edge.from_id.clone())
+                    .filter(|id| id != saved && !snapshot.iter().any(|row| &row.item_id == id)),
+            );
+        }
+        wanting.dedup();
+        Ok(wanting)
+    }
+
+    fn give_file_beside(&self, item_id: &str, path: &str) -> Result<()> {
+        self.place_beside_file_at(item_id, path)?;
+        landing::stop_if_asked(&self.root.join(path), "crash-replaced-note-between-steps");
+        Self::unbind_item_at(&*self.core.conn()?, path, item_id)
+    }
+
+    fn place_beside_file_at(&self, item_id: &str, path: &str) -> Result<()> {
         let placed = self.placed_here()?;
         let bound = state::bound_paths(&*self.core.conn()?)?;
         let taken = |candidate: &str| {
             self.exists(self.root.join(candidate))
-                || placed.contains_key(&marfa_rules::names::folded(candidate))
+                || placed
+                    .get(&marfa_rules::names::folded(candidate))
+                    .is_some_and(|edges| edges.iter().any(|edge| edge.from_id != item_id))
                 || bound
                     .iter()
-                    .any(|(path, _)| marfa_rules::names::same(path, candidate))
+                    .any(|(held, _)| marfa_rules::names::same(held, candidate))
         };
-        let numbered = placement::beside(&replaced.path, taken);
-        self.place(&replaced.item_id, &numbered, &self.withheld()?)?;
+        let numbered = placement::beside(path, taken);
+        self.place(item_id, &numbered, &self.withheld()?)?;
         Ok(())
     }
 

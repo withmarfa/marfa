@@ -119,6 +119,27 @@ impl World {
         self.folder.pull().unwrap();
     }
 
+    /// Another client puts the note in the bin, and a pull removes its file.
+    pub(super) fn trash_elsewhere(&self, id: &str) {
+        let held = self.folder.core.get(id).unwrap().unwrap();
+        let mut item = store::testing::wire_item(
+            id,
+            "core.note",
+            "trashed",
+            "2026-03-01T00:00:00Z",
+            Value::Object(held.properties.clone()),
+        );
+        item.version = held.version + 1;
+        {
+            let conn = self.folder.core.conn().unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            store::put_server_item(&conn, &item, None, &catalog).unwrap();
+        }
+        self.folder.scan().unwrap();
+        self.folder.pull().unwrap();
+        self.folder.scan().unwrap();
+    }
+
     pub(super) fn path(&self, name: &str) -> std::path::PathBuf {
         self.dir.path().join(name)
     }
@@ -151,6 +172,14 @@ impl World {
             .and_then(Value::as_str)
             .unwrap()
             .to_string()
+    }
+
+    pub(super) fn state_held(&self, id: &str) -> ItemState {
+        store::items_by_ids(&self.folder.core.conn().unwrap(), &[id.to_string()])
+            .unwrap()
+            .pop()
+            .unwrap()
+            .state
     }
 
     pub(super) fn state(&self, id: &str) -> ItemState {
@@ -399,24 +428,6 @@ fn a_file_the_person_made_at_an_old_path_of_a_moved_note_with_a_newer_line_is_a_
 }
 
 #[test]
-fn a_store_that_recorded_one_moved_from_path_still_takes_a_save_there() {
-    let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
-    let key = "folder_moved_from:".to_string() + X;
-    {
-        let conn = world.folder.core.conn().unwrap();
-        let stored = store::meta_get(&conn, &key).unwrap().unwrap();
-        assert!(stored.contains("Other.md"), "{stored}");
-        store::meta_set(&conn, &key, r#"{"path":"Other.md","version":1}"#).unwrap();
-    }
-    world.save("Other.md", &old.replace("x one", "x one more"), false);
-    world.folder.scan().unwrap();
-    assert_eq!(world.body(X), "x one more");
-    world.settle();
-    y_has_its_file(&world, "Other.md");
-    nothing_lost(&world);
-}
-
-#[test]
 fn the_paths_kept_for_a_note_are_the_latest_eight() {
     let (world, _) = y_in_the_place_of_x(&["Moved.md"]);
     let conn = world.folder.core.conn().unwrap();
@@ -470,5 +481,150 @@ fn a_scan_that_keeps_files_still_gives_the_other_note_a_file_beside_a_copy() {
         .expect("the other note has its file again");
     assert_ne!(again, "Other.md");
     y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+#[test]
+fn two_notes_that_swap_names_through_new_files_swap_and_make_no_copy() {
+    let world = World::of(&[(X, "A.md", "x one"), (Y, "B.md", "y one")]);
+    let (a, b) = (world.read("A.md").unwrap(), world.read("B.md").unwrap());
+    world.save("A.md", &b, true);
+    world.save("B.md", &a, true);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.created, report.missing), (0, 0), "{report:?}");
+    world.settle();
+    assert_eq!(
+        world.files(),
+        [
+            ("A.md".to_string(), Y.to_string()),
+            ("B.md".to_string(), X.to_string())
+        ]
+    );
+    assert_eq!(world.body(X), "x one");
+    assert_eq!(world.body(Y), "y one");
+    nothing_lost(&world);
+}
+
+#[test]
+fn an_old_buffer_of_a_note_the_bin_took_is_a_copy_and_the_other_note_keeps_its_text() {
+    for atomic in [false, true] {
+        let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+        world.trash_elsewhere(X);
+        assert_eq!(world.state_held(X), ItemState::Trashed);
+        world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+        let report = world.folder.scan().unwrap();
+        assert_eq!(report.created, 1, "{atomic}: {report:?}");
+        assert_eq!(world.body(Y), "y one", "{atomic}");
+        world.settle();
+        let files = world.files();
+        let again = files
+            .iter()
+            .find(|(_, id)| id == Y)
+            .map(|(name, _)| name.clone())
+            .expect("the other note has its file again");
+        assert_ne!(again, "Other.md");
+        y_has_its_file(&world, &again);
+        assert!(world.read("Other.md").unwrap().contains("x one more"));
+        assert_eq!(world.state(Y), ItemState::Active);
+        assert_eq!(world.deletes(), 0);
+    }
+}
+
+/// A stop between the two steps that give the other note its file beside the save and let go of its old path.
+#[cfg(debug_assertions)]
+fn stopped_between_the_steps(world: World) -> World {
+    {
+        let _stop = crate::fault::fail_on_this_thread("crash-replaced-note-between-steps");
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.folder.scan().unwrap();
+        }));
+        assert!(stopped.is_err(), "the scan was not stopped");
+    }
+    let World { dir, folder, .. } = world;
+    drop(folder);
+    let folder = Folder::open(dir.path(), None).unwrap();
+    World {
+        dir,
+        folder,
+        edge_version: 9,
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_stop_while_the_other_note_is_given_a_file_beside_a_copy_leaves_it_a_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    world.save(
+        "Other.md",
+        &old.replace("marfa_version: 1", "marfa_version: 9")
+            .replace("x one", "x newer"),
+        false,
+    );
+    let world = stopped_between_the_steps(world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note kept its file through the stop");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x newer"));
+    nothing_lost(&world);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_stop_while_the_other_note_is_given_a_file_beside_a_held_save_leaves_it_a_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    let edited = world.read("Final.md").unwrap().replace("x one", "x edit");
+    std::fs::write(world.path("Final.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    let world = stopped_between_the_steps(world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note kept its file through the stop");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    nothing_lost(&world);
+}
+
+#[test]
+fn a_second_old_buffer_held_where_the_other_note_waits_for_its_file_gives_it_a_numbered_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    world.folder.scan().unwrap();
+    assert_eq!(
+        world.files(),
+        [("Moved.md".to_string(), X.to_string())],
+        "the first old buffer was taken"
+    );
+    let edited = world
+        .read("Moved.md")
+        .unwrap()
+        .replace("x one more", "x edit");
+    std::fs::write(world.path("Moved.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    world.folder.scan().unwrap();
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has no file while the held save is at its path");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
     nothing_lost(&world);
 }

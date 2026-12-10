@@ -405,22 +405,8 @@ const MOVED_FROM_KEPT: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MovedFrom {
-    #[serde(alias = "path", deserialize_with = "one_or_many")]
     pub paths: Vec<String>,
     pub version: i64,
-}
-
-fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Paths {
-        One(String),
-        Many(Vec<String>),
-    }
-    Ok(match Paths::deserialize(deserializer)? {
-        Paths::One(path) => vec![path],
-        Paths::Many(paths) => paths,
-    })
 }
 
 pub fn note_moved_from(
