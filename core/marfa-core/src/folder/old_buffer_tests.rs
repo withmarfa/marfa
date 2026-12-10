@@ -717,3 +717,20 @@ fn two_notes_swapped_with_cp_offline_queue_no_copy_and_no_rename() {
     traded_texts(&world);
     nothing_lost(&world);
 }
+
+#[test]
+fn a_copy_over_another_notes_file_is_a_copy_when_the_named_notes_file_lost_its_id_line() {
+    let world = two_notes();
+    let x_file = world.read("Other.md").unwrap();
+    let stripped: String = x_file
+        .lines()
+        .filter(|line| !line.starts_with("marfa_id:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(world.path("Other.md"), &stripped).unwrap();
+    std::fs::write(world.path("Y.md"), &x_file).unwrap();
+    world.folder.scan().unwrap();
+    world.settle();
+    assert_eq!(world.body(Y), "y one");
+    nothing_lost(&world);
+}
