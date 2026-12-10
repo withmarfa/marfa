@@ -792,6 +792,25 @@ impl Folder {
                 .unreachable
                 .then(|| CoreError::Network("unavailable".into()));
             self.health_observe(false, full, None, problem.as_ref(), false);
+            if telling.unreachable {
+                let mut drain = Drained {
+                    report: crate::DrainReport::empty(),
+                    gave_way: 0,
+                    withdrawn: Default::default(),
+                    flagged: Vec::new(),
+                };
+                drain.report.undelivered = self
+                    .core
+                    .queue()?
+                    .iter()
+                    .filter(|write| write.verdict.is_none())
+                    .count();
+                if let Some(event) =
+                    telling.passed(full, settings, scan, drain, PullReport::default())
+                {
+                    tell(event).map_err(WatchError::Told)?;
+                }
+            }
             return Ok(None);
         }
         let generation = health.lock().expect("follow health lock").generation;
@@ -3540,5 +3559,38 @@ mod gate_tests {
             refill.load(Ordering::SeqCst),
             "a held pass did not ask the follow to refill"
         );
+    }
+
+    #[test]
+    fn a_held_pass_out_of_reach_tells_what_it_took_and_what_waits() {
+        let (dir, folder, _server, mut passes) = watched_notes(&["a.md"]);
+        closed(&passes);
+        passes
+            .telling
+            .reach(Some("the server could not be reached".into()));
+        let added = dir.path().join("b.md");
+        std::fs::write(&added, "a note written while offline\n").unwrap();
+        let (asked, refill) = (AtomicBool::new(false), AtomicBool::new(false));
+        let mut told = Vec::new();
+        folder
+            .pass(
+                true,
+                Touched::reading(&None),
+                (&asked, &refill),
+                &mut passes.telling,
+                &mut |event| {
+                    if let WatchEvent::Passed(pass) = event {
+                        told.push((pass.scan.created, pass.drain.report.undelivered));
+                    }
+                    Ok::<(), ()>(())
+                },
+                &passes.health,
+            )
+            .unwrap();
+        let waiting = folder.core.queue().unwrap();
+        let waiting = waiting.iter().filter(|write| write.verdict.is_none());
+        // The new note's item and its placement.
+        assert_eq!(waiting.count(), 2);
+        assert_eq!(told, [(1, 2)]);
     }
 }
