@@ -2091,6 +2091,16 @@ impl Folder {
             let file = &files[at];
             if let Some(wait) = held.get(&file.key) {
                 if wait.hash == file.hash {
+                    let saved = file
+                        .id
+                        .as_deref()
+                        .and_then(|id| snapshot.iter().find(|row| row.item_id == id));
+                    if mode == Files::Write && saved.is_none_or(|row| row.path != file.key) {
+                        let saved = saved.map_or("", |row| row.item_id.as_str());
+                        for item_id in self.wanting_held_path(snapshot, &file.key, saved)? {
+                            self.give_file_beside(&item_id, &file.key)?;
+                        }
+                    }
                     waiting.insert(file.key.clone(), wait.reason.clone());
                     at += 1;
                     continue;
@@ -2307,7 +2317,9 @@ impl Folder {
             files.iter().any(|other| {
                 other.key != here
                     && (other.id.as_deref() == Some(row.item_id.as_str())
-                        || (row.identity.is_some() && other.mark == row.identity))
+                        || (row.identity.is_some()
+                            && other.mark == row.identity
+                            && other.id.as_deref().is_none_or(|id| id == row.item_id)))
             })
         };
         // folder-files/id-line-names-other-note

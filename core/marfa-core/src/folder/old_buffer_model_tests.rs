@@ -55,6 +55,7 @@ struct Model {
     waiting: BTreeMap<String, String>,
     copies: Vec<String>,
     copy_at: Vec<(String, String)>,
+    placed: Vec<Option<String>>,
     over_others: bool,
 }
 
@@ -82,6 +83,7 @@ impl Model {
             waiting: BTreeMap::new(),
             copies: Vec::new(),
             copy_at: Vec::new(),
+            placed: vec![None; count],
             over_others: false,
         }
     }
@@ -169,8 +171,11 @@ impl Run {
                     || model.pending.contains_key(path)
                     || model.copy_at.iter().any(|(held, _)| held == path)
                     || model.over_others
-                        && !(0..model.ids.len())
-                            .any(|other| other != owner && model.at[other].as_ref() == Some(path))
+                        && !(0..model.ids.len()).any(|other| {
+                            other != owner
+                                && (model.at[other].as_ref() == Some(path)
+                                    || model.placed[other].as_ref() == Some(path))
+                        })
                 {
                     continue;
                 }
@@ -361,6 +366,7 @@ impl Run {
                     _ => self.reuse_target(*owner).unwrap(),
                 };
                 self.world.serve(self.model.ids[*owner], &target);
+                self.model.placed[*owner] = Some(target);
                 self.scan()?;
                 self.pull()
             }
@@ -411,8 +417,9 @@ impl Run {
             })
             .collect();
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{files:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{files:?}",
             model.at,
+            model.placed,
             model.body,
             model.edit,
             model.window,
@@ -631,4 +638,11 @@ fn every_short_sequence_after_a_note_moved_up_to_nine_times_keeps_each_notes_tex
         }
     }
     eprintln!("moved up to nine times: {sequences} sequences, {states} distinct states");
+}
+
+/// Reaches a save, an edit and a second save after a move and a reuse, which is where a second held save meets a note that waits for its file.
+#[test]
+fn every_sequence_of_three_steps_after_a_move_and_a_reuse_keeps_each_notes_text_and_file() {
+    let prefix = [Step::Edit(0), Step::Move(0), Step::ReuseAt(1, 0)];
+    explore_and_report(2, 3, &prefix, "moved once, taken at the oldest");
 }

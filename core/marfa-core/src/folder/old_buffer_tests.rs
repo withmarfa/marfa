@@ -628,3 +628,92 @@ fn a_second_old_buffer_held_where_the_other_note_waits_for_its_file_gives_it_a_n
     assert!(world.read("Other.md").unwrap().contains("x stale"));
     nothing_lost(&world);
 }
+
+#[test]
+fn a_save_first_held_by_a_scan_that_keeps_files_still_gives_the_other_note_a_file() {
+    let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
+    let edited = world.read("Final.md").unwrap().replace("x one", "x edit");
+    std::fs::write(world.path("Final.md"), edited).unwrap();
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    world.folder.scan_keeping_files().unwrap();
+    assert_eq!(world.body(Y), "y one");
+    world.folder.scan().unwrap();
+    world.settle();
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has its file once a scan that writes files has met the held save");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(&world, &again);
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    std::fs::remove_file(world.path("Other.md")).unwrap();
+    world.folder.scan().unwrap();
+    let journaled = state::journaled(&world.folder.core.conn().unwrap()).unwrap();
+    for row in journaled {
+        super::test_support::past_the_grace(&world.folder, &row.path);
+    }
+    world.folder.scan().unwrap();
+    world.settle();
+    y_has_its_file(&world, &again);
+    nothing_lost(&world);
+}
+
+/// `cp Other.md tmp.md; cp Y.md Other.md; mv tmp.md Y.md`: `Other.md` keeps its inode and takes the other note's text.
+fn swapped_with_cp(world: &World) {
+    let (other, y) = (world.path("Other.md"), world.path("Y.md"));
+    let temp = world.path("tmp.md");
+    std::fs::copy(&other, &temp).unwrap();
+    std::fs::copy(&y, &other).unwrap();
+    std::fs::rename(&temp, &y).unwrap();
+}
+
+fn traded_texts(world: &World) {
+    assert_eq!(
+        world.files(),
+        [
+            ("Other.md".to_string(), X.to_string()),
+            ("Y.md".to_string(), Y.to_string())
+        ]
+    );
+    assert_eq!(world.body(X), "y one");
+    assert_eq!(world.body(Y), "x one");
+}
+
+#[test]
+fn two_notes_swapped_with_cp_trade_texts_and_make_no_copy() {
+    let world = two_notes();
+    swapped_with_cp(&world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.created, report.missing), (0, 0), "{report:?}");
+    world.settle();
+    traded_texts(&world);
+    nothing_lost(&world);
+}
+
+#[test]
+fn two_notes_swapped_with_cp_offline_queue_no_copy_and_no_rename() {
+    let world = two_notes();
+    swapped_with_cp(&world);
+    world.folder.scan().unwrap();
+    let queued: Vec<String> = world
+        .folder
+        .core
+        .queue()
+        .unwrap()
+        .iter()
+        .map(|write| format!("{:?}", write.kind))
+        .collect();
+    assert!(
+        queued
+            .iter()
+            .all(|kind| !kind.contains("CreateItem") && !kind.contains("UpdateEdge")),
+        "{queued:?}"
+    );
+    assert_eq!(world.body(X), "y one");
+    assert_eq!(world.body(Y), "x one");
+    world.settle();
+    traded_texts(&world);
+    nothing_lost(&world);
+}

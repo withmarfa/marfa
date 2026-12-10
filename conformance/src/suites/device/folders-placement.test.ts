@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -3773,6 +3774,46 @@ describe("where a file sits", () => {
       expect(fileOf(harness!, NOTE)).toBe("Notes.md");
       expect(fileOf(harness!, OTHER)).toBe("Plan.md");
       expect(await queuedDeletes(harness!)).toEqual([]);
+    });
+
+    it("trades two notes' texts when a program swaps their files with cp over one in place, and makes no copy of either", async () => {
+      const { held } = await twoNotesPlaced("title-swap-with-cp");
+      const temporary = join(harness!.dir, "swap.tmp");
+      copyFileSync(join(harness!.dir, "Plan.md"), temporary);
+      copyFileSync(
+        join(harness!.dir, "Notes.md"),
+        join(harness!.dir, "Plan.md"),
+      );
+      renameSync(temporary, join(harness!.dir, "Notes.md"));
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        sentCreates(harness!),
+        "a swap made with cp made copies of the notes",
+      ).toEqual([]);
+      expect(pushed.ok && pushed.value.scan.missing).toBe(0);
+      expect(held.get(NOTE)?.properties.body).toBe("Notes\n");
+      expect(held.get(OTHER)?.properties.body).toBe("Plan\n");
+      expect(fileOf(harness!, NOTE)).toBeDefined();
+      expect(fileOf(harness!, OTHER)).toBeDefined();
+      expect(names(harness!)).toHaveLength(2);
+      expect(await queuedDeletes(harness!)).toEqual([]);
+    });
+
+    it("gives the other note its file in the push after a send-only run held an old buffer, and sends nothing for it once the buffer is deleted", async () => {
+      const { held } = await twoNotesPlaced(
+        "title-old-buffer-send-only-then-deleted",
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap", "Final"]);
+      appendFileSync(join(harness!.dir, "Final.md"), "edited here\n");
+      put(harness!, "Plan.md", buffer.replace(/\nPlan\n$/, "\nsaved late\n"));
+      expect((await harness!.folder.pushSendOnly()).ok).toBe(true);
+      expect((await harness!.folder.push()).ok).toBe(true);
+      rmSync(join(harness!.dir, "Plan.md"));
+      expect((await harness!.folder.push()).ok).toBe(true);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      expect(sentCreates(harness!)).toEqual([]);
     });
 
     it("makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file", async () => {

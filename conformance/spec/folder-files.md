@@ -118,11 +118,11 @@ When a file copies another file's item ID, a device MUST create a separate item 
 
 ### `folder-files/id-line-names-other-note`
 
-When a file at the path of a file bound to one item carries the ID line of another item, and either another file in the directory carries that ID line or is the file that item is bound to, or no file is bound to that item, a device MUST NOT send the file as an edit of the item bound at that path, unless the item bound at that path is a conflicted copy of the named item (`folder-files/unproven-copy-bound`) or an item made in the directory that the server has not yet taken (`folder-files/copy-new-item`).
+When a file at the path of a file bound to one item carries the ID line of another item, and either another file in the directory carries that ID line or is the file that item is bound to and carries no other item's ID line, or no file is bound to that item, a device MUST NOT send the file as an edit of the item bound at that path, unless the item bound at that path is a conflicted copy of the named item (`folder-files/unproven-copy-bound`) or an item made in the directory that the server has not yet taken (`folder-files/copy-new-item`).
 
 **Reason:** the ID line says whose file it is. A program saving an old buffer of one note over another note's file would otherwise replace the other note's text, with no flag, on every computer. A file that names an item no file is bound to, such as one another client put in the bin, is no file of that item. A conflicted copy, and a copy the server has not yet taken, still name the original until a pull writes their own ID, so a later scan would otherwise judge each again and make another copy. Two notes that swap names through new files each have the other's file, so neither file is a copy.
 
-**Tests:** `device/folders-placement.test.ts › makes a copy of an old buffer whose version line is newer than the note's, and keeps the other note and its file`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › swaps two notes' names through new files, and makes no copy of either`, `device/folders-placement.test.ts › makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file`.
+**Tests:** `device/folders-placement.test.ts › makes a copy of an old buffer whose version line is newer than the note's, and keeps the other note and its file`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › swaps two notes' names through new files, and makes no copy of either`, `device/folders-placement.test.ts › trades two notes' texts when a program swaps their files with cp over one in place, and makes no copy of either`, `device/folders-placement.test.ts › makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file`.
 
 ### `folder-files/replaced-file-written-again`
 
@@ -130,7 +130,7 @@ When a file saved over the file of an item is taken as another item's, a device 
 
 **Reason:** the item holds its text on the server and on every other computer, and a file the program overwrote is no reason to lose it.
 
-**Tests:** `device/folders-placement.test.ts › takes an old buffer of a note moved %s as that note's save when another note took its path, and keeps the other note and its file (%s)`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › holds an old buffer saved over another note's file while the moved note holds an unsent edit, and gives the other note its file again`, `device/folders-placement.test.ts › gives the other note a numbered file when a second old buffer is held at its path before its file is written`, `device/folders-placement.test.ts › makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file`.
+**Tests:** `device/folders-placement.test.ts › takes an old buffer of a note moved %s as that note's save when another note took its path, and keeps the other note and its file (%s)`, `device/folders-placement.test.ts › makes a copy of a note's file the person copied over another note's file, and gives the other note its file again`, `device/folders-placement.test.ts › holds an old buffer saved over another note's file while the moved note holds an unsent edit, and gives the other note its file again`, `device/folders-placement.test.ts › gives the other note a numbered file when a second old buffer is held at its path before its file is written`, `device/folders-placement.test.ts › gives the other note its file in the push after a send-only run held an old buffer, and sends nothing for it once the buffer is deleted`, `device/folders-placement.test.ts › makes a copy of an old buffer of a note another client put in the bin, and keeps the other note's text and file`.
 
 ### `folder-files/replaced-file-name-followed`
 
@@ -154,7 +154,7 @@ When a file saved over the file of an item is taken as another item's, a device 
 
 **Reason:** a missing file is deleted once the grace for a rename is over, and the item would go to the bin though the person never meant to delete it.
 
-**Tests:** `device/folders-placement.test.ts › counts nothing missing when it is cut off after taking an old buffer saved over another note's file`, `device/folders-placement.test.ts › follows, on another Mac, an old buffer taken over another note's file, and loses neither note`.
+**Tests:** `device/folders-placement.test.ts › counts nothing missing when it is cut off after taking an old buffer saved over another note's file`, `device/folders-placement.test.ts › gives the other note its file in the push after a send-only run held an old buffer, and sends nothing for it once the buffer is deleted`, `device/folders-placement.test.ts › follows, on another Mac, an old buffer taken over another note's file, and loses neither note`.
 
 ### `folder-files/copy-write-id`
 
