@@ -1088,7 +1088,13 @@ describe("remaining document field boundaries", () => {
           file.flag,
           file.reason,
         ]),
-    ).toEqual([["Base.md", "unproven", "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches"]]);
+    ).toEqual([
+      [
+        "Base.md",
+        "unproven",
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+      ],
+    ]);
     const queue = await harness.folder.device().queue();
     expect(queue.ok, JSON.stringify(queue)).toBe(true);
     if (!queue.ok) return;

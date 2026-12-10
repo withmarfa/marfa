@@ -7254,7 +7254,11 @@ describe("what frontmatter says", () => {
       pushed.ok &&
         pushed.value.scan.flagged.find((file) => file.path === "A.md"),
       "a line ahead of the copy was not held as unproven",
-    ).toMatchObject({ flag: "unproven", reason: "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches" });
+    ).toMatchObject({
+      flag: "unproven",
+      reason:
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+    });
   });
 
   it("lets a file go once a later save lands after a refused one", async () => {
