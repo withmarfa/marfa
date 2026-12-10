@@ -1439,14 +1439,7 @@ impl Folder {
                 });
             }
             rendering.unbind(&conn, &bound.path)?;
-            state::set_moved_from(
-                &conn,
-                &item.id,
-                &state::MovedFrom {
-                    path: bound.path.clone(),
-                    version: item.version,
-                },
-            )?;
+            state::note_moved_from(&conn, &item.id, &bound.path, item.version)?;
             if journaled_for(&conn, &bound.path, &item.id)? {
                 report.revived += 1;
             }
@@ -1584,14 +1577,7 @@ impl Folder {
         rendering.unbind(&swap, &bound.path)?;
         state::journal_clear(&swap, &bound.path, &bound.item_id)?;
         state::journal_clear(&swap, want, &item.id)?;
-        state::set_moved_from(
-            &swap,
-            &item.id,
-            &state::MovedFrom {
-                path: bound.path.clone(),
-                version: item.version,
-            },
-        )?;
+        state::note_moved_from(&swap, &item.id, &bound.path, item.version)?;
         landing::refuse_move_record(&to)?;
         swap.commit()?;
         Ok(Some((moved, placed)))

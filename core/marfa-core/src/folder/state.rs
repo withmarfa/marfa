@@ -401,20 +401,50 @@ pub(crate) fn taken_at(conn: &Connection, path: &str) -> Result<Option<Option<Ta
 
 const MOVED_FROM: &str = "folder_moved_from:";
 
+const MOVED_FROM_KEPT: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MovedFrom {
-    pub path: String,
+    #[serde(alias = "path", deserialize_with = "one_or_many")]
+    pub paths: Vec<String>,
     pub version: i64,
 }
 
-pub fn set_moved_from(
+fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Paths {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Paths::deserialize(deserializer)? {
+        Paths::One(path) => vec![path],
+        Paths::Many(paths) => paths,
+    })
+}
+
+pub fn note_moved_from(
     conn: &Connection,
     item_id: &str,
-    moved: &MovedFrom,
+    path: &str,
+    version: i64,
 ) -> Result<(), CoreError> {
-    let value =
-        serde_json::to_string(moved).map_err(|error| CoreError::Store(error.to_string()))?;
+    let mut paths = moved_from_of(conn, item_id)?
+        .map(|moved| moved.paths)
+        .unwrap_or_default();
+    paths.retain(|kept| kept != path);
+    paths.push(path.to_string());
+    paths.drain(..paths.len().saturating_sub(MOVED_FROM_KEPT));
+    let value = serde_json::to_string(&MovedFrom { paths, version })
+        .map_err(|error| CoreError::Store(error.to_string()))?;
     crate::store::meta_set(conn, &format!("{MOVED_FROM}{item_id}"), &value)
+}
+
+fn moved_from_of(conn: &Connection, item_id: &str) -> Result<Option<MovedFrom>, CoreError> {
+    Ok(
+        crate::store::meta_get(conn, &format!("{MOVED_FROM}{item_id}"))?
+            .and_then(|value| serde_json::from_str(&value).ok()),
+    )
 }
 
 pub fn clear_moved_from(conn: &Connection, item_id: &str) -> Result<(), CoreError> {

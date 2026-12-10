@@ -1,0 +1,577 @@
+//! Every short sequence of pulls, person's changes and editor saves over two or three notes: no note loses its text or its file to a buffer that names another note.
+
+#![allow(
+    clippy::needless_range_loop,
+    reason = "the model keeps one list per note, all indexed by the note"
+)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::old_buffer_tests::{World, X, Y, Z, copy_tree};
+use super::test_support::unsynced_fixtures;
+use super::*;
+
+type Check = std::result::Result<(), String>;
+
+const TAGS: [&str; 3] = ["x", "y", "z"];
+const WINDOW_KEPT: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Step {
+    Move(usize),
+    Reuse(usize),
+    Edit(usize),
+    Save {
+        owner: usize,
+        path: String,
+        earlier: usize,
+        atomic: bool,
+        edited: bool,
+    },
+    Scan,
+}
+
+#[derive(Clone, Debug)]
+struct Pending {
+    owner: usize,
+    text: String,
+    body: String,
+}
+
+#[derive(Clone, Debug)]
+struct Model {
+    ids: Vec<&'static str>,
+    at: Vec<Option<String>>,
+    body: Vec<String>,
+    edit: Vec<Option<String>>,
+    snaps: Vec<Vec<(String, String)>>,
+    held_by: Vec<Vec<String>>,
+    ever: Vec<String>,
+    window: Vec<Vec<String>>,
+    pending: BTreeMap<String, Pending>,
+    waiting: BTreeMap<String, String>,
+    copies: Vec<String>,
+    copy_at: Vec<(String, String)>,
+}
+
+struct Run {
+    world: World,
+    model: Model,
+}
+
+fn ids(count: usize) -> Vec<&'static str> {
+    [X, Y, Z][..count].to_vec()
+}
+
+impl Model {
+    fn of(count: usize) -> Model {
+        Model {
+            ids: ids(count),
+            at: vec![None; count],
+            body: (0..count).map(|at| format!("{} 0", TAGS[at])).collect(),
+            edit: vec![None; count],
+            snaps: vec![Vec::new(); count],
+            held_by: vec![Vec::new(); count],
+            ever: Vec::new(),
+            window: vec![Vec::new(); count],
+            pending: BTreeMap::new(),
+            waiting: BTreeMap::new(),
+            copies: Vec::new(),
+            copy_at: Vec::new(),
+        }
+    }
+}
+
+impl Run {
+    fn bound(&self) -> BTreeMap<String, String> {
+        state::every_bound(&self.world.folder.core.conn().unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|bound| (bound.item_id, bound.path))
+            .collect()
+    }
+
+    fn refresh(&mut self) {
+        let bound = self.bound();
+        for at in 0..self.model.ids.len() {
+            let path = bound.get(self.model.ids[at]).cloned();
+            self.model.at[at] = path.clone();
+            let Some(path) = path else { continue };
+            if !self.model.held_by[at].contains(&path) {
+                self.model.held_by[at].push(path.clone());
+            }
+            if !self.model.ever.contains(&path) {
+                self.model.ever.push(path.clone());
+            }
+            if let Some(text) = self.world.read(&path)
+                && text.contains(&format!("marfa_id: {}", self.model.ids[at]))
+                && text.contains(&self.model.body[at])
+                && self.model.snaps[at].last().map(|(last, _)| last) != Some(&text)
+            {
+                let body = self.model.body[at].clone();
+                self.model.snaps[at].push((text, body));
+            }
+        }
+        self.model.copy_at = bound
+            .iter()
+            .filter(|(id, _)| !self.model.ids.contains(&id.as_str()))
+            .filter_map(|(id, path)| {
+                let item = self.world.folder.core.get(id).ok()??;
+                Some((
+                    path.clone(),
+                    item.properties.get("body")?.as_str()?.to_string(),
+                ))
+            })
+            .collect();
+        for (name, _) in self.world.files() {
+            if !self.model.ever.contains(&name) {
+                self.model.ever.push(name);
+            }
+        }
+    }
+
+    fn fresh(&self, prefix: &str) -> String {
+        (1..)
+            .map(|n| format!("{prefix}{n}.md"))
+            .find(|name| !self.model.ever.contains(name) && self.world.read(name).is_none())
+            .unwrap()
+    }
+
+    fn steps(&self) -> Vec<Step> {
+        let model = &self.model;
+        let mut steps = vec![Step::Scan];
+        for owner in 0..model.ids.len() {
+            let Some(own) = &model.at[owner] else {
+                continue;
+            };
+            let free = |path: &str| !model.pending.contains_key(path);
+            steps.push(Step::Move(owner));
+            if self.reuse_target(owner).is_some() {
+                steps.push(Step::Reuse(owner));
+            }
+            if owner == 0 && free(own) {
+                steps.push(Step::Edit(owner));
+            }
+        }
+        for owner in 0..model.ids.len() {
+            if model.pending.values().any(|pending| pending.owner == owner) {
+                continue;
+            }
+            let snaps = &model.snaps[owner];
+            let earlier: Vec<usize> = if snaps.len() < 2 { Vec::new() } else { vec![0] };
+            for path in &model.held_by[owner] {
+                if model.at[owner].as_ref() == Some(path)
+                    || model.pending.contains_key(path)
+                    || model.copy_at.iter().any(|(held, _)| held == path)
+                {
+                    continue;
+                }
+                for &earlier in &earlier {
+                    for atomic in [false, true] {
+                        for edited in [false, true] {
+                            if edited && (owner != 0 || model.edit[owner].is_some()) {
+                                continue;
+                            }
+                            steps.push(Step::Save {
+                                owner,
+                                path: path.clone(),
+                                earlier,
+                                atomic,
+                                edited,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        steps
+    }
+
+    fn reuse_target(&self, owner: usize) -> Option<String> {
+        let model = &self.model;
+        model
+            .ever
+            .iter()
+            .find(|path| {
+                model.at[owner].as_ref() != Some(*path)
+                    && self.world.read(path).is_none()
+                    && !model.pending.contains_key(*path)
+            })
+            .cloned()
+    }
+
+    fn scan(&mut self) -> Check {
+        let report = self
+            .world
+            .folder
+            .scan()
+            .map_err(|error| error.to_string())?;
+        let model = &mut self.model;
+        let mut created = 0;
+        for (path, pending) in std::mem::take(&mut model.pending) {
+            let owner = pending.owner;
+            let inside = model.window[owner].contains(&path);
+            let held = model.waiting.get(&path) == Some(&pending.text);
+            if !held {
+                model.waiting.remove(&path);
+            }
+            if held {
+            } else if inside && model.edit[owner].is_none() {
+                model.body[owner] = pending.body;
+            } else if inside {
+                model.waiting.insert(path, pending.text);
+            } else {
+                created += 1;
+                model.copies.push(pending.body);
+            }
+        }
+        for owner in 0..model.ids.len() {
+            if let Some(edit) = model.edit[owner].take() {
+                model.body[owner] = edit;
+                model.window[owner].clear();
+            }
+        }
+        self.refresh();
+        if report.created != created {
+            return Err(format!(
+                "created {} where {created} were due: {report:?}\n{:?}",
+                report.created, self.model
+            ));
+        }
+        if report.missing != 0 || report.deleted != 0 || !report.trashed.is_empty() {
+            return Err(format!("something counted missing or deleted: {report:?}"));
+        }
+        self.check_kept()
+    }
+
+    fn check_kept(&self) -> Check {
+        let model = &self.model;
+        for at in 0..model.ids.len() {
+            let held = self.world.folder.core.get(model.ids[at]).unwrap().unwrap();
+            let body = held.properties.get("body").and_then(Value::as_str).unwrap();
+            if body != model.body[at] {
+                return Err(format!(
+                    "{} holds {body:?} where {:?} is due",
+                    TAGS[at], model.body[at]
+                ));
+            }
+            if held.state != ItemState::Active {
+                return Err(format!("{} is {:?}", TAGS[at], held.state));
+            }
+        }
+        if self.world.deletes() != 0 {
+            return Err("a delete is queued".into());
+        }
+        let journal = state::journaled(&self.world.folder.core.conn().unwrap()).unwrap();
+        if !journal.is_empty() {
+            return Err(format!("something is journaled missing: {journal:?}"));
+        }
+        let mut made: Vec<String> = model.copy_at.iter().map(|(_, body)| body.clone()).collect();
+        let mut due = model.copies.clone();
+        made.sort();
+        due.sort();
+        if made != due {
+            return Err(format!("copies hold {made:?} where {due:?} are due"));
+        }
+        Ok(())
+    }
+
+    fn pull(&mut self) -> Check {
+        let before = self.model.at.clone();
+        self.world
+            .folder
+            .pull()
+            .map_err(|error| error.to_string())?;
+        self.refresh();
+        for at in 0..self.model.ids.len() {
+            if let (Some(old), Some(new)) = (&before[at], &self.model.at[at])
+                && old != new
+            {
+                let window = &mut self.model.window[at];
+                window.retain(|path| path != old);
+                window.push(old.clone());
+                window.drain(..window.len().saturating_sub(WINDOW_KEPT));
+            }
+        }
+        self.check_kept()
+    }
+
+    fn settled(&mut self) -> Check {
+        self.scan()?;
+        self.pull()?;
+        self.scan()?;
+        for at in 0..self.model.ids.len() {
+            let path = self.model.at[at]
+                .clone()
+                .ok_or_else(|| format!("{} has no file after a settle", TAGS[at]))?;
+            let text = self.world.read(&path).unwrap_or_default();
+            if !text.contains(&format!("marfa_id: {}", self.model.ids[at]))
+                || !text.contains(&self.model.body[at])
+            {
+                return Err(format!(
+                    "{}'s file {path} reads {text:?} where {:?} is due",
+                    TAGS[at], self.model.body[at]
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn edit(&mut self, owner: usize) {
+        let path = self.model.at[owner].clone().unwrap();
+        let mark = if self.model.body[owner].ends_with("edit a") {
+            "b"
+        } else {
+            "a"
+        };
+        let edited = format!("{} edit {mark}", TAGS[owner]);
+        let text = self
+            .world
+            .read(&path)
+            .unwrap()
+            .replace(&self.model.body[owner], &edited);
+        std::fs::write(self.world.path(&path), text).unwrap();
+        self.model.edit[owner] = Some(edited);
+    }
+
+    fn apply(&mut self, step: &Step) -> Check {
+        match step {
+            Step::Move(owner) | Step::Reuse(owner) => {
+                let target = match step {
+                    Step::Move(_) => self.fresh("m"),
+                    _ => self.reuse_target(*owner).unwrap(),
+                };
+                self.world.serve(self.model.ids[*owner], &target);
+                self.scan()?;
+                self.pull()
+            }
+            Step::Edit(owner) => {
+                self.edit(*owner);
+                self.scan()
+            }
+            Step::Save {
+                owner,
+                path,
+                earlier,
+                atomic,
+                edited,
+            } => {
+                if *edited {
+                    self.edit(*owner);
+                }
+                let (text, body) = self.model.snaps[*owner][*earlier].clone();
+                self.world.save(path, &text, *atomic);
+                for other in 0..self.model.ids.len() {
+                    if self.model.at[other].as_ref() == Some(path) {
+                        self.model.edit[other] = None;
+                    }
+                }
+                self.model.pending.insert(
+                    path.clone(),
+                    Pending {
+                        owner: *owner,
+                        text,
+                        body,
+                    },
+                );
+                self.scan()
+            }
+            Step::Scan => self.scan(),
+        }
+    }
+
+    fn fingerprint(&self) -> String {
+        let model = &self.model;
+        let files: Vec<(String, String)> = self
+            .world
+            .files()
+            .into_iter()
+            .map(|(name, _)| {
+                let text = self.world.read(&name).unwrap_or_default();
+                (name, text)
+            })
+            .collect();
+        format!(
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{files:?}",
+            model.at,
+            model.body,
+            model.edit,
+            model.window,
+            model
+                .pending
+                .iter()
+                .map(|(path, pending)| (path, pending.owner, &pending.text))
+                .collect::<Vec<_>>(),
+            model.waiting,
+            model.copies,
+            model.held_by,
+        )
+    }
+}
+
+struct Node {
+    dir: tempfile::TempDir,
+    edge_version: i64,
+    model: Model,
+    steps: Vec<Step>,
+}
+
+impl Node {
+    fn after(&self, step: &Step) -> std::result::Result<(Run, String), String> {
+        let mut run = Run {
+            world: World::copied(self.dir.path(), self.edge_version),
+            model: self.model.clone(),
+        };
+        run.apply(step)?;
+        let fingerprint = run.fingerprint();
+        Ok((run, fingerprint))
+    }
+}
+
+impl Run {
+    /// A node of the state, copied before the notes are settled to check that they all have their files.
+    fn into_node(mut self) -> std::result::Result<Node, String> {
+        let steps = self.steps();
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        copy_tree(self.world.dir.path(), dir.path());
+        let (model, edge_version) = (self.model.clone(), self.world.edge_version);
+        self.settled()?;
+        Ok(Node {
+            dir,
+            edge_version,
+            model,
+            steps,
+        })
+    }
+}
+
+struct Explored {
+    visited: Mutex<HashMap<String, usize>>,
+    sequences: AtomicUsize,
+    states: AtomicUsize,
+}
+
+impl Explored {
+    fn below(&self, node: &Node, trail: &[Step], remaining: usize) {
+        if remaining == 0 {
+            return;
+        }
+        for step in &node.steps {
+            let mut trail = trail.to_vec();
+            trail.push(step.clone());
+            self.sequences.fetch_add(1, Ordering::Relaxed);
+            let (run, fingerprint) = match node.after(step) {
+                Ok(found) => found,
+                Err(why) => panic!("{why}\nafter {trail:?}"),
+            };
+            {
+                let mut visited = self.visited.lock().unwrap();
+                match visited.get(&fingerprint) {
+                    Some(&seen) if seen >= remaining - 1 => continue,
+                    _ => {
+                        if visited.insert(fingerprint, remaining - 1).is_none() {
+                            self.states.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+            let child = match run.into_node() {
+                Ok(child) => child,
+                Err(why) => panic!("{why}\nafter {trail:?} and a settle"),
+            };
+            self.below(&child, &trail, remaining - 1);
+        }
+    }
+}
+
+fn explore(count: usize, depth: usize) -> (usize, usize) {
+    let notes = [
+        (X, "Other.md", "x 0"),
+        (Y, "Y.md", "y 0"),
+        (Z, "Z.md", "z 0"),
+    ];
+    let first = {
+        let _unsynced = unsynced_fixtures();
+        let World {
+            dir,
+            folder,
+            edge_version,
+        } = World::of(&notes[..count]);
+        drop(folder);
+        let mut run = Run {
+            world: World::copied(dir.path(), edge_version),
+            model: Model::of(count),
+        };
+        run.refresh();
+        let steps = run.steps();
+        Node {
+            dir,
+            edge_version: run.world.edge_version,
+            model: run.model,
+            steps,
+        }
+    };
+    let explored = Explored {
+        visited: Mutex::new(HashMap::new()),
+        sequences: AtomicUsize::new(0),
+        states: AtomicUsize::new(0),
+    };
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(6);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let _unsynced = unsynced_fixtures();
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(step) = first.steps.get(at) else {
+                        break;
+                    };
+                    explored.sequences.fetch_add(1, Ordering::Relaxed);
+                    let (run, fingerprint) = match first.after(step) {
+                        Ok(found) => found,
+                        Err(why) => panic!("{why}\nafter [{step:?}]"),
+                    };
+                    explored
+                        .visited
+                        .lock()
+                        .unwrap()
+                        .insert(fingerprint, depth - 1);
+                    explored.states.fetch_add(1, Ordering::Relaxed);
+                    let child = match run.into_node() {
+                        Ok(child) => child,
+                        Err(why) => panic!("{why}\nafter [{step:?}] and a settle"),
+                    };
+                    explored.below(&child, std::slice::from_ref(step), depth - 1);
+                }
+            });
+        }
+    });
+    (
+        explored.sequences.load(Ordering::Relaxed),
+        explored.states.load(Ordering::Relaxed),
+    )
+}
+
+fn explore_and_report(count: usize, depth: usize) {
+    let started = std::time::Instant::now();
+    let (sequences, states) = explore(count, depth);
+    eprintln!(
+        "{count} notes, up to {depth} steps: {sequences} sequences, {states} distinct states, {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn every_short_sequence_over_two_notes_keeps_each_notes_text_and_file() {
+    explore_and_report(2, 4);
+}
+
+#[test]
+fn every_short_sequence_over_three_notes_keeps_each_notes_text_and_file() {
+    explore_and_report(3, 3);
+}

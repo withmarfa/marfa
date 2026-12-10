@@ -1787,6 +1787,10 @@ mod narrow_pull_tests;
 #[cfg(test)]
 mod new_file_tests;
 #[cfg(test)]
+mod old_buffer_model_tests;
+#[cfg(test)]
+mod old_buffer_tests;
+#[cfg(test)]
 mod open_tests;
 #[cfg(test)]
 mod pull_write_tests;
