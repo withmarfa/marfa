@@ -263,6 +263,12 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         ),
         ("catch_up", reader.catch_up().unwrap_err()),
         (
+            "restore_checked",
+            reader
+                .restore_checked(&std::sync::atomic::AtomicBool::new(false))
+                .unwrap_err(),
+        ),
+        (
             "catch_up_until",
             reader
                 .catch_up_until(&std::sync::atomic::AtomicBool::new(false))
@@ -388,7 +394,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
     );
     assert_eq!(
         refusals.len(),
-        64,
+        65,
         "an entry has gone from the list above, and a door dropped from \
          it is a door nothing here covers"
     );
