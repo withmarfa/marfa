@@ -1224,6 +1224,57 @@ describe("an edge line in a file an earlier release bound", () => {
   });
 });
 
+describe("a tag line in a file an earlier release bound", () => {
+  it("removes the tag a buffer read after an upgrade from a release with no edge record takes out, at once", async () => {
+    const { made } = await pulled("folder-tag-earlier-build");
+    asStoreFromReleaseBeforeItemRecord(made);
+    const shown = read(made, "Kept.md");
+    expect(shown).toContain("\n  - a\n");
+    expect(shown).toMatch(/^marfa_version: 1$/m);
+
+    const mark = made.server.requests.length;
+    put(made, "Kept.md", shown.replace("\n  - a\n", "\n"));
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(storeVersion(made), "the push upgraded the store").toBe(22);
+    expect(
+      tagWrites(made, mark).map(
+        (request) => `${request.method} ${request.pathname}`,
+      ),
+    ).toEqual([`DELETE /items/${note}/tags/a`]);
+    expect(flagged(pushed, "behind")).toEqual([]);
+  });
+});
+
+describe("a tag line under the version line a pull last wrote", () => {
+  it("does not add again a tag a pull took out under the same version line, when a buffer read before that pull still shows it", async () => {
+    const { made, elsewhere } = await pulled("folder-tag-taken-out-same-line");
+    const before = read(made, "Kept.md");
+    expect(before).toContain("\n  - a\n");
+    elsewhere.removeTag("a");
+    expect((await made.folder.push()).ok).toBe(true);
+    const shown = read(made, "Kept.md");
+    expect(shown).not.toContain("\n  - a\n");
+    expect(shown).toMatch(/^marfa_version: 1$/m);
+
+    const mark = made.server.requests.length;
+    // The witness: tag c, which no pull took out, is added from the same buffer.
+    put(made, "Kept.md", before.replace("\n  - a\n", "\n  - a\n  - c\n"));
+    const pushed = await made.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(
+      tagWrites(made, mark).map(
+        (request) => `${request.method} ${request.body}`,
+      ),
+    ).toEqual([`POST ${JSON.stringify({ tags: ["c"] })}`]);
+    expect(judgedFlags(pushed)).toContainEqual(
+      expect.stringMatching(
+        /^tag a not sent: it changed at this file's version/,
+      ),
+    );
+  });
+});
+
 describe("an edge line a buffer never showed, while a folder watch runs", () => {
   async function watchedUntil(
     watch: ReturnType<FolderHarness["folder"]["watch"]>,

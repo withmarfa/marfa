@@ -663,79 +663,6 @@ describe("a folder across a restore", () => {
     },
   );
 
-  it.each([
-    ["takes the line out", true],
-    ["keeps the line", false],
-  ] as const)(
-    "judges the edge line a file showed before its server was put back as the person's, when the save that becomes a copy %s",
-    async (_label, removes) => {
-      const shelved = {
-        id: "01a00000-0000-7000-8000-0000000c0e02",
-        from_id: ID,
-        to_id: SHELF,
-        edge_type: "about",
-      };
-      const made = await restored(
-        `copy-shown-line-${removes ? "out" : "kept"}`,
-        undefined,
-        {
-          others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
-          edges: [shelved],
-        },
-      );
-      const harness = kept(made.harness);
-      expect((await harness.folder.pull()).ok).toBe(true);
-      expect(frontOf(harness, "Note.md"), "the line the file shows").toContain(
-        "[[Shelf]]",
-      );
-      const restoredAs = { title: "Note", body: "three, restored\n" };
-      made.rows.set(ID, {
-        ...made.rows.get(ID)!,
-        properties: restoredAs,
-        version: 3,
-      });
-      harness.items["core.note"]![0]!.item = {
-        id: ID,
-        version: 3,
-        properties: restoredAs,
-        edges: {
-          about: {
-            data: [wireEdge(made.edges.edges.get(shelved.id)!)],
-            next_cursor: null,
-          },
-        },
-      };
-      expect((await harness.folder.hydrate()).ok).toBe(true);
-      expect((await harness.folder.pull()).ok).toBe(true);
-      let saved = read(harness, "Note.md").replace("three\n", "three, mine\n");
-      if (removes) saved = saved.replace(/^about:.*\n(?: {2}- .*\n)*/m, "");
-      saveAtomically(harness, "Note.md", saved);
-      await pushed(harness);
-      await pushed(harness);
-      const [asked] = copies(harness);
-      expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
-      const copy = String(asked!.id);
-      const copied = [...made.edges.edges.values()].filter(
-        (edge) => edge.from_id === copy && edge.edge_type === "about",
-      );
-      const [name, file] =
-        Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
-        [];
-      expect(file?.body).toBe("three, mine\n");
-      if (removes) {
-        expect(copied, "the copy's edge the person took out").toEqual([]);
-        expect(frontOf(harness, name!)).not.toContain("[[Shelf]]");
-      } else {
-        // The witness: the copy takes the original's edge, and the file keeps its line.
-        expect(copied.map((edge) => edge.to_id)).toEqual([SHELF]);
-        expect(frontOf(harness, name!)).toContain("[[Shelf]]");
-      }
-      expect(made.edges.edges.has(shelved.id), "the original's own edge").toBe(
-        true,
-      );
-    },
-  );
-
   it("keeps the edge the copy-making save added, on a later save of an earlier buffer naming the original", async () => {
     const LATER = "01a00000-0000-7000-8000-0000000c0e09";
     const shelved = {
@@ -858,7 +785,7 @@ describe("a folder across a restore", () => {
     const [asked] = copies(harness);
     expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
     const copy = String(asked!.id);
-    // The witness that a save that becomes a copy removes the copy's edge is "takes the line out" above, where the buffer is the file that showed the line.
+    // The witness that a save removes an edge of a copy whose line it takes out is `device/folders-unproven-moved.test.ts › removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`.
     expect(
       [...made.edges.edges.values()]
         .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
@@ -937,7 +864,7 @@ describe("a folder across a restore", () => {
     const [asked] = copies(harness);
     expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
     const copy = String(asked!.id);
-    // The witness that a save that becomes a copy removes the copy's edge is "takes the line out" above, where the buffer is the file that showed the line.
+    // The witness that a save removes an edge of a copy whose line it takes out is `device/folders-unproven-moved.test.ts › removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`.
     expect(
       [...made.edges.edges.values()]
         .filter((edge) => edge.from_id === copy && edge.edge_type === "about")

@@ -434,14 +434,6 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 
 **Tests:** `device/folders-unproven-moved.test.ts › keeps the copy's conflicted-copy tag on a later save of a buffer naming the original at the copy's version`.
 
-### `folder-files/unproven-copy-lines-removed`
-
-When a file a device keeps as a conflicted copy under `folder-files/unproven-different-copy` lacks an edge line the device wrote into it under the version line the file carries, and no pull added that line under that version line, a device MUST delete the copy's edge that line represents once the copy lands.
-
-**Reason:** the copy takes the original's edges (`versions/copy-edges-own`), and the person took the line out of a buffer that showed it. The device tells which lines the file showed from the record the directory kept for the original when the copy was asked for.
-
-**Tests:** `device/folders-unproven-restores.test.ts › judges the edge line a file showed before its server was put back as the person's, when the save that becomes a copy %s`.
-
 ### `folder-files/unproven-copy-original-line`
 
 When a program saves a file bound to a conflicted copy under `folder-files/unproven-copy-bound` from a buffer whose ID line still names the original, a device MUST identify the buffer's version line only among the edits sent from the file and their answers, never among the versions of the copy a pull wrote into the file.

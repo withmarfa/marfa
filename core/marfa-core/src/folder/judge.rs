@@ -309,7 +309,7 @@ impl Folder {
         if bound.item_id != item_id || bound.blob.is_some() || !is_document(&file.path) {
             return Ok(false);
         }
-        // A binding judging made records no lines; only a copy's record of its original proves one taken out (folder-files/unproven-copy-lines-removed).
+        // A binding judging made records no lines; only a copy's record of its original proves one taken out (folder-files/unproven-adds-taken-out).
         let pending = self.edge_work(file, item_id, Some(&bound))?;
         let mut resolver = Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
         let names = pending.lookup_names(edge_types);
