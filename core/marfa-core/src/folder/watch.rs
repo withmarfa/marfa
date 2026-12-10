@@ -777,11 +777,11 @@ impl Folder {
         }
         // Read again here: the stream can end while the scan runs.
         if !sends(health) {
-            // Out of reach, it backs off as a failing pass; reached, the follow's `Wake::Checked` starts the next.
-            telling.failing = telling.unreachable;
+            // Out of reach with writes waiting, it backs off as a pass whose drain failed; otherwise the follow's `Wake::Checked` starts the next.
+            telling.failing = telling.unreachable && self.has_unanswered_writes();
             telling.at_rest = !telling.failing;
             let problem = telling
-                .failing
+                .unreachable
                 .then(|| CoreError::Network("unavailable".into()));
             self.health_observe(false, full, None, problem.as_ref(), false);
             return Ok(None);
@@ -997,6 +997,7 @@ impl Default for Passes {
 
 #[cfg(test)]
 impl Passes {
+    #[cfg(debug_assertions)]
     fn health(&self) -> std::sync::Arc<Mutex<FollowHealth>> {
         std::sync::Arc::clone(&self.health)
     }
@@ -1017,7 +1018,7 @@ impl Passes {
             (&asked, &refill),
             &mut self.telling,
             &mut told,
-            &*self.health,
+            &self.health,
         ) {
             Ok(_) => Ok(()),
             Err(WatchError::Core(error)) => Err(error),
