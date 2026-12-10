@@ -136,8 +136,13 @@ pub(super) fn follow_paced(
         };
         let mut owes_drain = owes_drain;
         let mut synced = None;
+        // A stream the server ended cleanly is followed by the next at once, which the same checks open.
+        let mut clean = false;
         while !stop.load(Ordering::Relaxed) {
-            on_live(Stream::Closed);
+            on_live(match std::mem::take(&mut clean) {
+                true => Stream::Behind,
+                false => Stream::Closed,
+            });
             recovery.tell(&report.cursor, on_change);
             look.tell(&mut report, on_change)?;
             let (slice, cursor) = start(core)?;
@@ -147,6 +152,7 @@ pub(super) fn follow_paced(
             }
             asked = true;
             let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, true)?;
+            store::restored::stream_opened(&*core.conn()?)?;
             let Some(reached) = reach(&http, &opening.from(), stop) else {
                 break;
             };
@@ -212,7 +218,11 @@ pub(super) fn follow_paced(
                 on_change,
                 on_live,
             )?;
-            on_live(Stream::Closed);
+            clean = matches!(ended, Ended::Over);
+            on_live(match clean {
+                true => Stream::Behind,
+                false => Stream::Closed,
+            });
             match ended {
                 Ended::Stopped => return Ok(report),
                 Ended::Behind => continue,

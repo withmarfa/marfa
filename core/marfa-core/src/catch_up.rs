@@ -427,6 +427,9 @@ fn replay(
     refuse_if_stopped(stop)?;
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
+    if !context.building() {
+        store::restored::stream_opened(&*core.conn()?)?;
+    }
     let mut frames = open(http, &opening.from(), STREAM_HARD_BOUND)?;
     let mut opened_under = http.authorization();
     refuse_if_stopped(stop)?;

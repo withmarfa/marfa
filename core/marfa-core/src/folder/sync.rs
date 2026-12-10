@@ -120,10 +120,16 @@ impl Folder {
 
     fn send_only_observed(&self) -> Result<SendReport> {
         let hydrated = self.resume()?;
-        let checked = self.checked(hydrated.is_some())?;
+        let checked = match hydrated {
+            Some(_) => Ok(CaughtUp {
+                caught_up: None,
+                hydrated: None,
+            }),
+            None => self.checked()?,
+        };
         let settings = match &checked {
             Ok(_) => self.send_settings_edit()?,
-            Err(_) => SettingsFileReport::default(),
+            Err(error) => self.settings_edit_unchecked(error)?,
         };
         let scan = self.scan_keeping_files()?;
         let mut rebuilt = None;
@@ -152,47 +158,66 @@ impl Folder {
 
     fn sync_confirmed(&self) -> Result<SyncReport> {
         let hydrated = self.resume()?;
-        let checked = self.checked(hydrated.is_some())?;
-        let settings = match &checked {
-            // First, so the rest of the sync works on the new settings.
-            Ok(_) => self.send_settings_edit()?,
-            Err(_) => SettingsFileReport::default(),
+        // Before anything is sent or written: its restore checks are what lets this run go on.
+        let catch_up = match hydrated {
+            Some(_) => Ok(CaughtUp {
+                caught_up: None,
+                hydrated: None,
+            }),
+            None => self.checked()?,
         };
+        let settings = match &catch_up {
+            // Before the scan, so the rest of the sync works on the new settings.
+            Ok(_) => self.send_settings_edit()?,
+            Err(error) => self.settings_edit_unchecked(error)?,
+        };
+        // A check that failed part way through a fill leaves a copy no scan reads.
+        if let Err(error) = &catch_up
+            && !crate::store::hydrated(&*self.core.conn()?)?
+        {
+            return Ok(SyncReport {
+                hydrated,
+                settings,
+                scan: ScanReport::default(),
+                drain: self.unchecked(error)?,
+                beneath: None,
+                rebuilt: None,
+                catch_up,
+                pull: None,
+            });
+        }
         // After the edit, so a person can mend a bad path in the settings file.
         self.check_beneath_file()?;
         let mut scan = self.scan()?;
-        if let Err(error) = checked {
+        if let Err(error) = &catch_up {
+            // The copy as earlier checked streams left it is still written out.
+            let pull = match self.pull() {
+                Ok(pulled) => Some(pulled),
+                Err(CoreError::HydrationIncomplete) => None,
+                Err(error) if super::pull::unchecked_copy(&error) => None,
+                Err(error) => return Err(error),
+            };
             return Ok(SyncReport {
                 hydrated,
                 settings,
                 scan,
-                drain: self.unchecked(&error)?,
+                drain: self.unchecked(error)?,
                 beneath: None,
                 rebuilt: None,
-                catch_up: Err(error),
-                pull: None,
+                catch_up,
+                pull,
             });
         }
         let mut rebuilt = None;
         let mut drain = self.drain_rebuilding(&mut rebuilt)?;
-        // After the file is sent, and before the catch-up reads the copy
-        // under the id.
+        // After the file is sent, so the pull reads the copy under the id.
         let beneath = self.resolve_beneath()?;
         if scan.held_outside > 0 && beneath.as_ref().is_some_and(|said| said.resolved.is_some()) {
             scan.absorb_rescan(self.scan()?);
             drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
         }
-        let catch_up = match self.catch_up() {
-            Ok(caught) => Ok(caught),
-            Err(error) if error.is_environmental() => Err(error),
-            Err(error) => return Err(error),
-        };
-        let mut pull = match self.pull() {
-            Ok(pulled) => Some(pulled),
-            Err(CoreError::HydrationIncomplete) if catch_up.is_err() => None,
-            Err(error) => return Err(error),
-        };
-        if sends_again(catch_up.is_ok(), &drain.report) && pull.as_ref().is_some_and(places) {
+        let mut pull = Some(self.pull()?);
+        if sends_again(true, &drain.report) && pull.as_ref().is_some_and(places) {
             let rebuilt_before = rebuilt.is_some();
             drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
             // A body rewritten for a retitled link was written at the version it was sent from, so the directory is brought to the copy once more.
@@ -222,12 +247,9 @@ impl Folder {
     }
 
     /// `folder-setup/restored-checked-before-send`: the restore checks of a catch-up, which a run passes before it sends or writes. A hydration this run made has passed them already. Only a failure to reach the server is answered rather than returned.
-    fn checked(&self, hydrated: bool) -> Result<std::result::Result<(), CoreError>> {
-        if hydrated {
-            return Ok(Ok(()));
-        }
+    fn checked(&self) -> Result<std::result::Result<CaughtUp, CoreError>> {
         match self.catch_up() {
-            Ok(_) => Ok(Ok(())),
+            Ok(caught) => Ok(Ok(caught)),
             Err(error) if error.is_environmental() => Ok(Err(error)),
             Err(error) => Err(error),
         }
@@ -237,7 +259,7 @@ impl Folder {
     fn unchecked(&self, error: &CoreError) -> Result<Drained> {
         let mut report = crate::DrainReport::empty();
         report.unavailable = Some(error.to_string());
-        report.unsent = crate::store::queued_writes(&*self.core.conn()?)?
+        report.undelivered = crate::store::queued_writes(&*self.core.conn()?)?
             .iter()
             .filter(|write| state::unsent(write))
             .count();

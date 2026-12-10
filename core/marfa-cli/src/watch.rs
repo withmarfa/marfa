@@ -1289,6 +1289,15 @@ mod tests {
         machine.opened_with(dir, "https://one.test".into(), "first".into());
         machine.ended(dir, &refused);
         assert!(!machine.look_due(dir, minutes(600)));
+        // A folder whose server was rolled back is never looked at either: only `folders remove` lets it go.
+        let restored = Unwatched::restored(dir, "01a00000-0000-7000-8000-000000000001");
+        machine.opened_with(dir, "https://one.test".into(), "first".into());
+        machine.ended(dir, &restored);
+        assert!(!machine.look_due(dir, minutes(600)));
+        assert_eq!(
+            machine.still_refused(dir, "https://one.test", "first"),
+            Some(restored)
+        );
     }
 
     #[test]

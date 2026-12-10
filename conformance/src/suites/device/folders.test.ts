@@ -6345,6 +6345,8 @@ describe("a folder whose server answers as another instance", () => {
       answers.root(Number(BUILT_FOR), instance),
     );
     put(harness, "Waits.md", "---\ntitle: Waits\n---\nfor its own instance\n");
+    // Queued by a scan: a push checks its server before it reads the directory.
+    expect((await harness.folder.scan()).ok).toBe(true);
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(false);
     if (pushed.ok) return;
@@ -6476,6 +6478,8 @@ describe("a folder whose server answers as another instance", () => {
     scriptFolderWrites(harness);
     harness.server.answer("GET", "/", answers.root(Number(BUILT_FOR), other));
     put(harness, "Waits.md", "---\ntitle: Waits\n---\nfor its own instance\n");
+    // Queued by a scan: a push checks its server before it reads the directory.
+    expect((await harness.folder.scan()).ok).toBe(true);
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(false);
     if (pushed.ok) return;

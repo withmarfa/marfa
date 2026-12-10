@@ -227,6 +227,19 @@ impl Folder {
             .report(false))
     }
 
+    /// The report of a run that could not check its server before sending: an edit of the file waits.
+    pub(super) fn settings_edit_unchecked(&self, error: &CoreError) -> Result<SettingsFileReport> {
+        if self.root_gone().is_some() || self.edited_settings()?.is_none() {
+            return Ok(SettingsFileReport::default());
+        }
+        Ok(SettingsFileReport {
+            flagged: Some(format!(
+                "not sent yet: the server could not say which instance it is, or whether it went back to an earlier point ({error})"
+            )),
+            ..Default::default()
+        })
+    }
+
     /// A refused edit, or a file that does not parse, is flagged in the report
     /// rather than returned as an error, and the settings in force stay.
     pub fn send_settings_edit(&self) -> Result<SettingsFileReport> {

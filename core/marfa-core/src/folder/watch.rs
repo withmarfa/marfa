@@ -626,7 +626,9 @@ impl Folder {
             let failed = match passed {
                 Err(WatchError::Core(error)) if hydrated_by_the_follow(&error) => true,
                 Err(WatchError::Core(error))
-                    if super::copy_changed(&error) || matches!(error, CoreError::StoreBusy(_)) =>
+                    if super::copy_changed(&error)
+                        || super::pull::unchecked_copy(&error)
+                        || matches!(error, CoreError::StoreBusy(_)) =>
                 {
                     if let Some(event) = telling.unsettled(&error) {
                         tell(event).map_err(WatchError::Told)?;

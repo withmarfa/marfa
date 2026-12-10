@@ -2365,6 +2365,25 @@ pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
 
 const META_ROLLED_BACK: &str = "folder_server_restored";
 
+const META_STREAM_UNCHECKED: &str = "folder_stream_unchecked";
+
+/// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy may take events from a stream whose restore checks have not passed.
+pub(crate) fn stream_opened(conn: &Connection) -> Result<(), CoreError> {
+    if in_folder(conn)? && super::meta_get(conn, META_STREAM_UNCHECKED)?.is_none() {
+        super::meta_set(conn, META_STREAM_UNCHECKED, "1")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn stream_checked(conn: &Connection) -> Result<(), CoreError> {
+    super::meta_delete(conn, META_STREAM_UNCHECKED)
+}
+
+/// Whether the copy holds events of a stream whose restore checks have not passed, which no pull writes into the directory.
+pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())
+}
+
 /// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
 pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {
     if !in_folder(conn)? {

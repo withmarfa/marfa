@@ -37,6 +37,10 @@ fn refuse_unless_held(conn: &rusqlite::Connection, item_id: &str) -> Result<()> 
     }
 }
 
+pub(super) fn unchecked_copy(error: &CoreError) -> bool {
+    matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == UNCHECKED)
+}
+
 pub fn copy_changed(error: &CoreError) -> bool {
     matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == "local_copy_changed")
 }
@@ -322,6 +326,9 @@ fn name_from_title(title: &str, extension: Option<&str>) -> String {
     }
 }
 
+/// `folder-setup/restored-checked-before-send`: the copy took events of a stream whose restore checks have not passed, so no file is written from it until a catch-up passes them.
+pub(super) const UNCHECKED: &str = "restore_checks_pending";
+
 impl Folder {
     fn title_path(
         &self,
@@ -471,6 +478,12 @@ impl Folder {
         };
         if completeness != crate::model::Completeness::Complete {
             return Err(CoreError::HydrationIncomplete);
+        }
+        if crate::store::restored::stream_unchecked(&*self.core.conn()?)? {
+            return Err(CoreError::StreamIncomplete {
+                reason: UNCHECKED.into(),
+                server: None,
+            });
         }
         #[cfg(test)]
         super::test_support::READ_ITEMS.with(|read| read.set(read.get() + items.len()));

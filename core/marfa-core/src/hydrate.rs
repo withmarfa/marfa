@@ -656,7 +656,11 @@ fn attempt(
             let tx = conn.transaction()?;
             context.check(&tx)?;
             let catalog = crate::catalog::load(&tx)?;
-            crate::restored::keep(&tx, &catalog, lost)?;
+            if store::restored::in_folder(&tx)? {
+                crate::restored::keep_taken(&tx, &catalog, lost)?;
+            } else {
+                crate::restored::keep(&tx, &catalog, lost)?;
+            }
             lay_queue_over(
                 &tx,
                 &catalog,
@@ -667,6 +671,8 @@ fn attempt(
             store::meta_delete(&tx, store::META_ITEMS_EXPECTED)?;
             store::meta_delete(&tx, store::META_ITEMS_LISTED)?;
             store::meta_delete(&tx, store::META_HYDRATE_RESUME)?;
+            // The fill compared what the copy held with the server, which checks what it read.
+            store::restored::stream_checked(&tx)?;
             if in_place {
                 store::sweep_refill(&tx)?;
             }
