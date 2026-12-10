@@ -354,7 +354,7 @@ impl Folder {
     /// Pulls again from the start where the copy changed under it, such as a
     /// catch-up applying a purge, since what it read is then stale.
     pub fn pull(&self) -> Result<PullReport> {
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         self.pull_with(None)
     }
 
@@ -478,6 +478,16 @@ impl Folder {
             let conn = self.core.conn()?;
             state::bound_item_ids(&conn)?
         };
+        // Before any file is written: one disproven file stops the whole folder.
+        for item in items.iter().filter(|item| bound_items.contains(&item.id)) {
+            let bound = state::bound_to_item(&*self.core.conn()?, &item.id)?;
+            if let Some(bound) = bound
+                && self.disproven(&bound, item)?
+                && let Some(stopped) = crate::store::restored::rolled_back(&*self.core.conn()?)?
+            {
+                return Err(stopped);
+            }
+        }
         let mut work: Vec<(Item, bool)> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         for item in items {
@@ -629,14 +639,6 @@ impl Folder {
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {
-                continue;
-            }
-            if let Some(bound) = &bound
-                && self.disproven(bound, item)?
-            {
-                let mut held = bound.clone();
-                held.held = Some(super::judge::unproven_hold());
-                state::bind(&*self.core.conn()?, &held)?;
                 continue;
             }
             if *unmatched

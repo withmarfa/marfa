@@ -257,7 +257,7 @@ impl Folder {
     }
 
     pub fn scan(&self) -> Result<ScanReport> {
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         self.scan_as(true, None, Files::Write, Reading::Walk, Journal::Sweep)
     }
 

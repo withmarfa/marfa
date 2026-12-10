@@ -38,7 +38,7 @@ fn folder_health_observation_requires_a_live_completed_follow_and_clears_on_loss
                 pace: QUICK,
             },
             &mut |_| {},
-            &mut |live| observed.push(live),
+            &mut |stream| observed.push(stream.live()),
             &mut || {},
             &mut |_| stop.store(true, Ordering::SeqCst),
         )

@@ -364,7 +364,7 @@ impl Core {
         stop: &AtomicBool,
         told_unreachable: bool,
         on_change: impl FnMut(&Change),
-        on_live: impl FnMut(bool),
+        on_live: impl FnMut(catch_up::Stream),
     ) -> Result<FollowReport> {
         self.lock.refuse_unless_writer()?;
         let http = self.http.clone().ok_or(CoreError::NoServer)?;
@@ -457,7 +457,7 @@ impl Core {
         stop: &AtomicBool,
         how: catch_up::FollowAs,
         mut on_change: impl FnMut(&Change),
-        mut on_live: impl FnMut(bool),
+        mut on_live: impl FnMut(catch_up::Stream),
         mut on_contact: impl FnMut(),
     ) -> Result<FollowReport> {
         // A binding says the follow ended when this returns: a fault that

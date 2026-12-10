@@ -26,6 +26,23 @@ use crate::store;
 use crate::telemetry::Carried;
 use crate::{Core, Result};
 
+/// What a follow tells of its stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stream {
+    /// No stream is open; the next one is checked again for a restore.
+    Closed,
+    /// An event before the copy is at the stream's head.
+    Behind,
+    /// The stream passed its restore checks; `live` where the copy is at its head.
+    Checked { live: bool },
+}
+
+impl Stream {
+    pub(crate) fn live(self) -> bool {
+        self == Stream::Checked { live: true }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FollowAs {
     pub(crate) told_unreachable: bool,
@@ -40,7 +57,7 @@ pub(crate) fn follow(
     stop: &AtomicBool,
     how: FollowAs,
     on_change: &mut dyn FnMut(&Change),
-    on_live: &mut dyn FnMut(bool),
+    on_live: &mut dyn FnMut(Stream),
     on_contact: &mut dyn FnMut(),
 ) -> Result<FollowReport> {
     let poll = how.pace.stop_poll;
@@ -65,7 +82,7 @@ pub(super) fn follow_paced(
     stop: &AtomicBool,
     how: FollowAs,
     on_change: &mut dyn FnMut(&Change),
-    on_live: &mut dyn FnMut(bool),
+    on_live: &mut dyn FnMut(Stream),
     on_contact: &mut dyn FnMut(),
     pause: &mut dyn FnMut(Duration),
 ) -> Result<FollowReport> {
@@ -78,7 +95,7 @@ pub(super) fn follow_paced(
     start(core)?;
     let context = Context::capture(&*core.conn()?)?;
     let http = Arc::new(context.http(&http));
-    on_live(false);
+    on_live(Stream::Closed);
     let asked = Mutex::new(Asked::default());
     let (told, heard) = mpsc::channel();
     let look_halt = AtomicBool::new(false);
@@ -120,7 +137,7 @@ pub(super) fn follow_paced(
         let mut owes_drain = owes_drain;
         let mut synced = None;
         while !stop.load(Ordering::Relaxed) {
-            on_live(false);
+            on_live(Stream::Closed);
             recovery.tell(&report.cursor, on_change);
             look.tell(&mut report, on_change)?;
             let (slice, cursor) = start(core)?;
@@ -195,7 +212,7 @@ pub(super) fn follow_paced(
                 on_change,
                 on_live,
             )?;
-            on_live(false);
+            on_live(Stream::Closed);
             match ended {
                 Ended::Stopped => return Ok(report),
                 Ended::Behind => continue,
@@ -221,7 +238,7 @@ pub(super) fn follow_paced(
         }
         Ok(report)
     });
-    on_live(false);
+    on_live(Stream::Closed);
     // Every drain it started has ended with the scope.
     let cursor = match &result {
         Ok(report) => report.cursor.clone(),
@@ -495,7 +512,7 @@ pub(super) fn read_stream(
     told: &mut Told<'_>,
     opening: &mut crate::restored::Opening,
     on_change: &mut dyn FnMut(&Change),
-    on_live: &mut dyn FnMut(bool),
+    on_live: &mut dyn FnMut(Stream),
 ) -> Result<Ended> {
     let mut heard = now();
     let mut head = None;
@@ -640,7 +657,9 @@ pub(super) fn read_stream(
                 }
                 live_confirmed = reach::cursor(&report.cursor).is_some_and(|cursor| cursor >= live);
                 told.unstalled(&report.cursor, recovery, on_change);
-                on_live(live_confirmed);
+                on_live(Stream::Checked {
+                    live: live_confirmed,
+                });
                 if live_confirmed {
                     mark_synced_while_live(core, context, pace, now, synced, stop)?;
                     look.start_if_owed(now)?;
@@ -648,7 +667,7 @@ pub(super) fn read_stream(
             }
             "stream_incomplete" => return Ok(Ended::Over),
             kind => {
-                on_live(false);
+                on_live(Stream::Behind);
                 let Some(id) = id else {
                     return Err(reach::invalid());
                 };
@@ -704,7 +723,10 @@ pub(super) fn read_stream(
                         return Ok(ended);
                     }
                 }
-                on_live(live_confirmed);
+                on_live(match live_confirmed {
+                    true => Stream::Checked { live: true },
+                    false => Stream::Behind,
+                });
                 if live_confirmed {
                     mark_synced_while_live(core, context, pace, now, synced, stop)?;
                 }

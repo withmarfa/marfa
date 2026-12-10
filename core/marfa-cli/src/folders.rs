@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use marfa_core::Confirmed;
-use marfa_core::folder::Registry;
+use marfa_core::folder::{AddAgain, Registry};
 use marfa_core::{CoreError, FirstSync, Folder, Removal, SendReport, SyncReport, Synced};
 
 use crate::autostart::{self, AutostartCommand};
@@ -410,6 +410,20 @@ pub fn run(
     json: bool,
 ) -> Result<Exit, CliError> {
     let mut exit = Exit::Done;
+    let stops = match &command {
+        FoldersCommand::Status { dir }
+        | FoldersCommand::Pull { dir }
+        | FoldersCommand::Push { dir, .. }
+        | FoldersCommand::Scan { dir }
+        | FoldersCommand::Hydrate { dir }
+        | FoldersCommand::Confirm { dir }
+        | FoldersCommand::Restore { dir }
+        | FoldersCommand::Unmatched { dir, .. }
+        | FoldersCommand::Kept { dir, .. }
+        | FoldersCommand::Held { dir, .. }
+        | FoldersCommand::Watch { dir: Some(dir), .. } => Some(dir.clone()),
+        _ => None,
+    };
     let done = match command {
         FoldersCommand::Add { dir, folder, yes } => {
             let session = named.session()?;
@@ -905,7 +919,24 @@ pub fn run(
             json,
         ),
     };
-    done.map(|()| exit)
+    match (done, stops) {
+        (Err(CliError::Core(error)), Some(dir))
+            if AddAgain::of(&error) == Some(AddAgain::ServerRestored) =>
+        {
+            Err(server_restored(&dir))
+        }
+        (done, _) => done.map(|()| exit),
+    }
+}
+
+/// The refusal of a folder whose own server was rolled back, with the commands that add `dir` again.
+pub(crate) fn server_restored(dir: &Path) -> CliError {
+    CliError::ServerRestored {
+        dir: dir.to_path_buf(),
+        folder: marfa_core::folder::followed(dir)
+            .and_then(|followed| followed.folder)
+            .unwrap_or_default(),
+    }
 }
 
 /// The keychain is turned off, so a folder of another server is reported without a credential rather than looked up where nobody can answer a prompt.
@@ -2166,12 +2197,18 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
     let shown = dir.display();
     let folder = printable(folder);
     let removed = format!("{shown} no longer follows the folder {folder}; its files stay");
-    if unsent.writes == 0 && unsent.files.is_empty() {
+    let restored = unsent.why == Some(AddAgain::ServerRestored);
+    if unsent.writes == 0 && unsent.files.is_empty() && !restored {
         return removed;
     }
-    let cause = "another Marfa instance answers at the folder's server";
+    let cause = if restored {
+        "Marfa can't find changes on the server that this folder sent or received, as happens when a server is restored from a backup"
+    } else {
+        "another Marfa instance answers at the folder's server"
+    };
     let mut said = vec![removed];
     said.push(match (unsent.writes, unsent.files.is_empty()) {
+        (0, true) => format!("{cause}; no change waited to be sent"),
         (0, _) => format!("{cause}, and these files hold changes this folder could not send to it:"),
         (writes, false) => format!(
             "{writes} write(s) could not be sent, because {cause}; these files hold the changes this folder could not send:"
@@ -2203,6 +2240,10 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
         said.push(line);
     }
     let word = crate::hint::shell_word(&shown.to_string());
+    if restored {
+        said.extend(restored_steps(&shown.to_string(), &word, &folder));
+        return said.join("\n");
+    }
     said.extend([
         format!(
             "The changes to changed, new and moved files stay in the files in {shown}, but a \
@@ -2239,8 +2280,33 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
     said.join("\n")
 }
 
+fn restored_steps(shown: &str, word: &str, folder: &str) -> Vec<String> {
+    let aside = crate::hint::shell_word(&format!("{shown}.before-restore"));
+    vec![
+        "To add the folder again and keep your edits:".into(),
+        format!("  1. Quit apps that are editing files in {shown}."),
+        format!(
+            "  2. Run `mv {word} {aside}`, `mkdir {word}`, `cp -Rp {aside}/. {word}/` and \
+             `rm -r {word}/.marfa`."
+        ),
+        format!(
+            "  3. Run `marfa folders add {word} --folder {folder}`. Each file is judged by its \
+             text, so nothing on the server is overwritten: a file whose text the server never \
+             held becomes a conflicted copy beside its item."
+        ),
+        "  4. Delete each file listed as deleted again, and move each file listed only as moved \
+         from where the folder wrote it to the path it moved to. Never move a file onto another."
+            .into(),
+        format!(
+            "  5. Run `marfa folders push {word}` until `marfa folders status {word}` shows \
+             nothing waiting. Keep {aside} until then."
+        ),
+    ]
+}
+
 fn status_refused(error: CoreError, stopped: Option<String>) -> CliError {
     match (error, stopped) {
+        (error, _) if AddAgain::of(&error) == Some(AddAgain::ServerRestored) => error.into(),
         (CoreError::CopyExpired { .. } | CoreError::HydrationIncomplete, Some(server)) => {
             CliError::InstanceChanged(server)
         }

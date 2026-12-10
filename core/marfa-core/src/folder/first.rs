@@ -72,7 +72,7 @@ impl Folder {
 
     /// Lets the first sync go. Answers whether it waited.
     pub fn confirm_first_sync(&self) -> Result<bool> {
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         let conn = self.core.conn()?;
         let waited = store::meta_get(&conn, META_FIRST_SYNC)?.is_some();
         store::meta_delete(&conn, META_FIRST_SYNC)?;
@@ -84,7 +84,7 @@ impl Folder {
     /// ask about, which confirms it.
     pub fn plan_first_sync(&self) -> Result<Option<FirstSync>> {
         self.refuse_if_gone()?;
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         self.resume()?;
         self.check_beneath_file()?;
         match self.catch_up() {

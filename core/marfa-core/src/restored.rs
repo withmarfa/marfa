@@ -452,6 +452,13 @@ pub(crate) struct Lost {
     taken_edges: Vec<Edge>,
 }
 
+impl Lost {
+    /// Whether the server lacks an item or edge as this copy last held it.
+    pub(crate) fn went_back(&self) -> bool {
+        !self.items.is_empty() || !self.edges.is_empty()
+    }
+}
+
 #[cfg(test)]
 impl Lost {
     pub(crate) fn updating(held: Item, server: Item) -> Self {

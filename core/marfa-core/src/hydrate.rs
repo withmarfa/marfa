@@ -285,6 +285,13 @@ fn attempt(
             let in_place = not_in_place.is_none();
             let moved = store::meta_get(&tx, store::META_INSTANCE_ID)?
                 .is_some_and(|built| !built.is_empty() && built != instance);
+            if !moved
+                && not_in_place == Some(HydrateRestart::HeadPastLog.as_str())
+                && let Some(stopped) = store::restored::rolled_back(&tx)?
+            {
+                tx.commit()?;
+                return Err(stopped);
+            }
             // `device/queue-other-instance-held`, `device/queue-other-origin-held`.
             store::block_for_another_instance(&tx, &instance, &http.origin())?;
             if moved {
@@ -636,6 +643,14 @@ fn attempt(
         // Read before the transaction, which holds the store: a row the
         // filled copy does not hold is asked of the server.
         let lost = crate::restored::compare(core, &context.http(http), stop)?;
+        if lost.as_ref().is_some_and(crate::restored::Lost::went_back) {
+            let mut conn = core.conn()?;
+            let tx = conn.transaction()?;
+            if let Some(stopped) = store::restored::rolled_back(&tx)? {
+                tx.commit()?;
+                return Err(stopped);
+            }
+        }
         let (items, edges) = {
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;

@@ -643,6 +643,9 @@ fn names_contract(call: &Call) -> bool {
 /// The code, and the expiry reason, of a write another instance refused.
 pub const INSTANCE_CHANGED: &str = "instance_changed";
 
+/// The reason a synced folder's copy ends with once its own server is found rolled back to an earlier point.
+pub const SERVER_RESTORED: &str = "server_restored";
+
 /// A refusal naming no contract is readable: a proxy in front of the server
 /// answers without one, and its status is still the truth.
 pub fn speaks_contract(expected: u64, contract: Option<&str>, status: u16) -> bool {

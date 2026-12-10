@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use marfa_core::folder::{
-    Every, EveryFolder, RETRY_MOST, Registry, TakeBack, Unwatched, WatchRecord,
+    AddAgain, Every, EveryFolder, RETRY_MOST, Registry, TakeBack, Unwatched, WatchRecord,
 };
 use marfa_core::{CoreError, Folder, Server, WatchEnd, WatchError, WatchEvent, WatchPass};
 use serde_json::Value;
@@ -242,7 +242,8 @@ impl EveryFolder for Machine {
     }
 
     fn ended(&self, dir: &Path, reason: &Unwatched) {
-        let lasting = CREDENTIAL_ENDED.contains(&reason.code.as_str());
+        let lasting = CREDENTIAL_ENDED.contains(&reason.code.as_str())
+            || reason.code == marfa_core::http::SERVER_RESTORED;
         let instance_changed = reason.code == INSTANCE_CHANGED;
         if (lasting || instance_changed)
             && let Some(opened) = self.folders().get_mut(dir)
@@ -532,6 +533,7 @@ fn keep_in_step(
     let mut begun = false;
     loop {
         let paused = begun && folder.is_paused()?;
+        let opened_at = folder.root().to_path_buf();
         let end = (if paused {
             Ok(WatchEnd::HandedOver)
         } else {
@@ -563,7 +565,7 @@ fn keep_in_step(
                 None => folder.watch_handing_over(stop, tell_event),
             }
         })
-        .map_err(|error| ended(url, error))?;
+        .map_err(|error| ended(url, &opened_at, error))?;
         if end == WatchEnd::Stopped {
             return Ok(());
         }
@@ -593,7 +595,7 @@ fn keep_in_step(
             || folders::reopening(&root, server, renew),
             || held_elsewhere(say, record, &root),
         )
-        .map_err(|error| ended(url, error))?;
+        .map_err(|error| ended(url, &root, error))?;
         folder = match taken {
             TakeBack::Folder { folder, held } => {
                 if held || !paused {
@@ -643,7 +645,7 @@ fn held_elsewhere(say: Say<'_>, record: Option<&WatchRecord>, root: &Path) -> Re
     )
 }
 
-fn ended(server: &str, error: WatchError<CliError>) -> CliError {
+fn ended(server: &str, dir: &Path, error: WatchError<CliError>) -> CliError {
     match error {
         WatchError::CredentialRefused(error) if error.is_signed_out() => signed_out(error),
         WatchError::CredentialRefused(error) => refused_credential(server, &error),
@@ -654,7 +656,14 @@ fn ended(server: &str, error: WatchError<CliError>) -> CliError {
             ),
             error.answer().map(Box::new),
         ),
-        WatchError::InstanceChanged { server, .. } => CliError::InstanceChanged(server),
+        WatchError::AddAgain {
+            why: AddAgain::InstanceChanged,
+            server,
+        } => CliError::InstanceChanged(server),
+        WatchError::AddAgain {
+            why: AddAgain::ServerRestored,
+            ..
+        } => folders::server_restored(dir),
         WatchError::Unwatchable(reason) => CliError::Watch(reason, None),
         WatchError::Core(error) => error.into(),
         WatchError::Told(error) => error,
@@ -1381,12 +1390,20 @@ mod tests {
             signed_out.clone(),
             CoreError::RenewalFailed(Box::new(signed_out)),
         ] {
-            let ended = ended(&origin, WatchError::CredentialRefused(error));
+            let ended = ended(
+                &origin,
+                Path::new("/folder"),
+                WatchError::CredentialRefused(error),
+            );
             assert_eq!(ended.exit(), Exit::Credential, "{ended}");
             assert!(ended.to_string().contains("marfa login"), "{ended}");
         }
         // The witness: a follow that ends for another cause is still the environment's.
-        let other = ended(&origin, WatchError::FollowEnded(CoreError::NoServer));
+        let other = ended(
+            &origin,
+            Path::new("/folder"),
+            WatchError::FollowEnded(CoreError::NoServer),
+        );
         assert_ne!(other.exit(), Exit::Credential);
     }
 

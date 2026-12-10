@@ -38,6 +38,12 @@ pub enum CliError {
     /// neither the folder nor its key, so no retry reaches it.
     #[error("{}", marfa_core::folder::instance_changed_said(.0))]
     InstanceChanged(String),
+    /// A folder whose own server was rolled back to an earlier point: it is removed and added again.
+    #[error("{}", marfa_core::folder::server_restored_said(dir, folder))]
+    ServerRestored {
+        dir: std::path::PathBuf,
+        folder: String,
+    },
     #[error("output closed")]
     ClosedOutput,
     /// The status and the server's own code are both kept, because neither
@@ -351,6 +357,7 @@ own_codes! {
     CliError::FolderHeld(_) | CliError::FolderNotHandedOver(_) | CliError::OpenedWithReader => "reading_handle",
     CliError::Watch(..) => "watch",
     CliError::InstanceChanged(_) => "instance_changed",
+    CliError::ServerRestored { .. } => "server_restored",
     CliError::ClosedOutput => "closed_output",
     CliError::Usage(_) => "usage",
     CliError::Install(_) => "install",
@@ -510,7 +517,8 @@ impl CliError {
             | CliError::FolderHeld(_)
             | CliError::FolderNotHandedOver(_)
             | CliError::OpenedWithReader
-            | CliError::InstanceChanged(_) => Exit::Local,
+            | CliError::InstanceChanged(_)
+            | CliError::ServerRestored { .. } => Exit::Local,
         }
     }
 
@@ -926,6 +934,7 @@ mod tests {
             "too_large",
             "watch",
             "instance_changed",
+            "server_restored",
             "no_store",
             "no_credential",
             "key_command",

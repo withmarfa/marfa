@@ -1467,7 +1467,7 @@ fn ended(error: marfa_core::WatchError<CoreError>, origin: Option<&str>) -> Core
             ),
         },
         W::FollowEnded(error) | W::Core(error) => error,
-        W::InstanceChanged { .. } => CoreError::expired(marfa_core::http::INSTANCE_CHANGED),
+        W::AddAgain { why, .. } => CoreError::expired(why.code()),
         W::Unwatchable(message) => CoreError::Io(message),
         W::Told(error) => error,
     }

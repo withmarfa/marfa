@@ -63,7 +63,7 @@ pub(crate) use confirm::{
     naming_instance, read_confirming, refuse_an_old_server, refuse_another_instance,
     refuse_another_instance_until, write_naming_instance,
 };
-pub(crate) use follow::{FollowAs, follow};
+pub(crate) use follow::{FollowAs, Stream, follow};
 pub(crate) use request::{Pending, ask_unless_stopped, refuse_if_stopped, unless_stopped};
 pub(crate) use stream_end::{
     CATCHUP_TOO_OLD, RESTORED, credential_ended_the_stream, diverged, divergence,

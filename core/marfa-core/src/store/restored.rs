@@ -2359,9 +2359,53 @@ pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String,
     Ok(id)
 }
 
-/// A recovery write in a folder's store is left to the folder's own rules wherever it would become a conflicted copy, which no file is bound to.
 pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
+}
+
+const META_ROLLED_BACK: &str = "folder_server_restored";
+
+/// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
+pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {
+    if !in_folder(conn)? {
+        return Ok(None);
+    }
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() {
+        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    Ok(Some(server_restored()))
+}
+
+pub(crate) fn server_restored() -> CoreError {
+    CoreError::expired(crate::http::SERVER_RESTORED)
+}
+
+/// Whether the folder's store is marked, or holds what a release before the mark left part way through device recovery: the restore it found, or a write recovery kept.
+pub(crate) fn found_rolled_back(conn: &Connection) -> Result<bool, CoreError> {
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_some() {
+        return Ok(true);
+    }
+    if !in_folder(conn)? {
+        return Ok(false);
+    }
+    Ok(restore_held(conn)?
+        || conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM queue
+                                  JOIN recoveries ON recoveries.write_id = queue.id
+                                 WHERE queue.verdict = 'blocked'
+                                   AND queue.reason = 'server_restored'
+                                   AND recoveries.phase <> 'unproven')",
+            )?
+            .query_row([], |row| row.get(0))?)
+}
+
+/// `folder-setup/restored-upgrade-stops`: marks a folder's store that a release before the mark left part way through recovering from a rollback.
+pub(crate) fn mark_part_way(conn: &Connection) -> Result<(), CoreError> {
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() && found_rolled_back(conn)? {
+        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    Ok(())
 }
 
 /// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it. A `kind` turns the write into one of that kind, which no longer holds what waited on it.
