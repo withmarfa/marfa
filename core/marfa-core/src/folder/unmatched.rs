@@ -74,7 +74,7 @@ impl Folder {
     /// Takes away the named unmatched files, each only while it is still unmatched, still the bytes the folder wrote, and has no edit waiting to be sent. A file that cannot go is kept and reported, and the rest go on. A path named twice is taken once, and one that is not plainly inside the folder, or names no unmatched file, is kept.
     pub fn remove_unmatched(&self, paths: &[String]) -> Result<UnmatchedRemoved> {
         self.refuse_if_gone()?;
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let mut done = UnmatchedRemoved::default();
         if paths.is_empty() {

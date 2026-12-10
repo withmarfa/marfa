@@ -52,6 +52,7 @@ import type {
 import {
   EdgeDoor,
   bodyOf,
+  checkedThenCaught,
   edit,
   frontOf,
   heldEdges,
@@ -838,8 +839,9 @@ describe("edges in frontmatter", () => {
       ],
       {
         events: [
-          (): Answer =>
+          ...checkedThenCaught((): Answer =>
             copyReplay("2", [copyItemEvent("2", "item.created", appeared)]),
+          ),
           copyHeadRead("3"),
         ],
       },
@@ -1020,8 +1022,9 @@ describe("edges in frontmatter", () => {
       ],
       {
         events: [
-          (): Answer =>
+          ...checkedThenCaught((): Answer =>
             copyReplay("2", [copyItemEvent("2", "item.created", appeared)]),
+          ),
           copyHeadRead("3"),
         ],
       },
@@ -2148,8 +2151,9 @@ describe("edges in frontmatter", () => {
       {
         settings: { query: { types: ["core.note"], state: ["active"] } },
         events: [
-          (): Answer =>
+          ...checkedThenCaught((): Answer =>
             copyReplay("2", [copyItemEvent("2", "item.updated", archived)]),
+          ),
           copyHeadRead("3"),
         ],
       },

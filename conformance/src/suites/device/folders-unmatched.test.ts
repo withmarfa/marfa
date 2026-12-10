@@ -25,6 +25,7 @@ import { keychainEnv } from "../../utils/keychain.js";
 import { openBindingFolder } from "./binding-folders.shared.js";
 import { folderHarness, requireBinary, type FolderHarness } from "./harness.js";
 import {
+  checkedThenCaught,
   EdgeDoor,
   isContentWrite,
   read,
@@ -57,13 +58,15 @@ async function unmatchedFolder(label: string, count = 3): Promise<Made> {
   const harness = await folderHarness(label, {
     items: { "core.note": items.map((item) => ({ item })) },
     events: [
-      copyReplay(
-        String(count + 1),
-        items.map((item, at) =>
-          copyItemEvent(
-            String(at + 2),
-            "item.updated",
-            wireItem({ ...item, type: "core.bookmark", version: 2 }),
+      ...checkedThenCaught(
+        copyReplay(
+          String(count + 1),
+          items.map((item, at) =>
+            copyItemEvent(
+              String(at + 2),
+              "item.updated",
+              wireItem({ ...item, type: "core.bookmark", version: 2 }),
+            ),
           ),
         ),
       ),

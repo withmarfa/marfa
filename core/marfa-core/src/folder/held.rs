@@ -75,7 +75,7 @@ impl Folder {
     /// its path, or a path that is not held, is left as it is and said.
     pub fn settle_held(&self, paths: &[String], settle: Settle) -> Result<Settled> {
         self.refuse_if_gone()?;
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         let mut held: HashMap<String, Vec<String>> = HashMap::new();
         for file in self.held_files()? {
             held.entry(file.path).or_default().push(file.item);

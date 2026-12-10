@@ -63,7 +63,7 @@ pub(crate) use confirm::{
     naming_instance, read_confirming, refuse_an_old_server, refuse_another_instance,
     refuse_another_instance_until, write_naming_instance,
 };
-pub(crate) use follow::{FollowAs, follow};
+pub(crate) use follow::{FollowAs, Stream, follow};
 pub(crate) use request::{Pending, ask_unless_stopped, refuse_if_stopped, unless_stopped};
 pub(crate) use stream_end::{
     CATCHUP_TOO_OLD, RESTORED, credential_ended_the_stream, diverged, divergence,
@@ -372,6 +372,68 @@ pub(crate) fn catch_up(
     Ok(report)
 }
 
+/// `folder-setup/restored-checked-before-send`: the restore checks a catch-up makes, when its stream opens and at the log's head, taking no event. A copy that cannot catch up is left to the catch-up.
+pub(crate) fn restore_checked(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
+    refuse_if_stopped(stop)?;
+    let Ok((_, cursor)) = start(core) else {
+        return Ok(());
+    };
+    let served = refuse_an_old_server(http, stop)?;
+    let context = Context::capture(&*core.conn()?)?;
+    let scoped = context.http(http);
+    scoped
+        .admit(&served.instance_id)
+        .and_then(|()| probe(core, &scoped, &cursor, stop))
+        .map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
+}
+
+fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()> {
+    let mut opening = crate::restored::Opening::read(&*core.conn()?, cursor, true)?;
+    let frames = open(http, &opening.from(), STREAM_HARD_BOUND)?;
+    let (mut connected, mut head) = (false, false);
+    loop {
+        let wait = if connected {
+            HEAD_WAIT
+        } else {
+            FIRST_FRAME_WAIT
+        };
+        let frame = match next_frame(&frames, wait, stop)? {
+            Ok(Ok(frame)) => frame,
+            Ok(Err(error)) => return Err(CoreError::Network(error.to_string())),
+            Err(_) => {
+                return Err(CoreError::Network(
+                    "the event stream ended before its head".into(),
+                ));
+            }
+        };
+        let Frame::Event { id, name, data } = frame else {
+            connected = true;
+            continue;
+        };
+        connected = true;
+        let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+        let kind = name.as_deref().unwrap_or(&payload.event_type);
+        match opening.heard(kind, id.as_deref(), &payload) {
+            Heard::Went(reason) => return Err(CoreError::expired(reason)),
+            // The log no longer holds the anchor, which the catch-up's fill compares instead.
+            Heard::AgedOut => break,
+            Heard::Take | Heard::Again => {}
+        }
+        if let Some(reason) = diverged(kind, &payload, cursor) {
+            if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
+                return Err(CoreError::expired(reason));
+            }
+            break;
+        }
+        head |= kind == "stream_cursor";
+        if kind == "stream_live" || (head && opening.settled()) {
+            break;
+        }
+    }
+    drop(frames);
+    crate::restored::went_back(core, http, stop, &mut opening)
+}
+
 /// A copy replaced while the pull ran was not the one it brought up to date,
 /// so it keeps whatever its own pulls recorded.
 fn mark_synced_if_same(core: &Core, context: &Context) -> Result<()> {
@@ -427,6 +489,7 @@ fn replay(
     refuse_if_stopped(stop)?;
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
+    let mut unchecked = false;
     let mut frames = open(http, &opening.from(), STREAM_HARD_BOUND)?;
     let mut opened_under = http.authorization();
     refuse_if_stopped(stop)?;
@@ -575,6 +638,10 @@ fn replay(
                             let refreshed_catalog = http.catalog()?;
                             refuse_if_stopped(stop)?;
                             catalog = adopt(core, context, &refreshed_catalog, catalog_changed)?;
+                        }
+                        if !unchecked && !context.building() {
+                            store::restored::taking_unchecked(&*core.conn()?)?;
+                            unchecked = true;
                         }
                         let taken = take(
                             core, context, &catalog, &slice, &id, kind, &payload, true, stop,

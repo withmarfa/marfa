@@ -227,9 +227,27 @@ impl Folder {
             .report(false))
     }
 
+    /// The report of a run that could not check its server before sending: an edit of the file waits.
+    pub(super) fn settings_edit_waits(&self) -> Result<bool> {
+        Ok(self.root_gone().is_none() && self.edited_settings()?.is_some())
+    }
+
+    pub(super) fn settings_edit_unchecked(&self, error: &CoreError) -> Result<SettingsFileReport> {
+        if !self.settings_edit_waits()? {
+            return Ok(SettingsFileReport::default());
+        }
+        Ok(SettingsFileReport {
+            flagged: Some(format!(
+                "not sent yet: the server could not say which instance it is, or whether it went back to an earlier point ({error})"
+            )),
+            ..Default::default()
+        })
+    }
+
     /// A refused edit, or a file that does not parse, is flagged in the report
     /// rather than returned as an error, and the settings in force stay.
     pub fn send_settings_edit(&self) -> Result<SettingsFileReport> {
+        self.refuse_if_restored()?;
         self.refuse_while_waiting()?;
         // The scan says so; a file read from where the folder was is not its.
         if self.root_gone().is_some() {

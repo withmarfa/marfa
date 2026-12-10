@@ -26,6 +26,7 @@ import type {
   Answer,
   RecordedRequest,
   Responder,
+  StreamFeed,
 } from "../../device/scripted-server.js";
 import { ScriptedServer } from "../../device/scripted-server.js";
 import {
@@ -34,6 +35,7 @@ import {
   refusal,
   edgesPage,
   copyHeadRead,
+  copyLiveReplay,
   copyReplay,
   SCRIPTED_REACH,
   itemsPage,
@@ -979,6 +981,8 @@ export async function folderHarness(
     lookup?: (text: string) => Answer | undefined;
     /** Scripted here rather than by the fixture, because a door with one answer left repeats it: an answer appended after the hydration queues behind the head read still answering, which looks like the device ignoring the events. */
     events?: Responder[];
+    /** Writes to, or ends, the follow's held stream. */
+    stream?: StreamFeed;
     pageSize?: number;
     beforeAdd?: (server: ScriptedServer) => void;
     drop?: (offset: number) => boolean;
@@ -1019,6 +1023,11 @@ export async function folderHarness(
   if (options.sharing === undefined) {
     scriptHydration(server, {
       head: options.head ?? "1",
+      // Held open as a server holds a follow's stream: a watch sends only while the stream that passed its checks stays open.
+      replay: () => ({
+        ...copyLiveReplay(options.head ?? "1", []),
+        feed: options.stream,
+      }),
       statusReport: options.statusReport,
       items: options.items,
       edges: options.edges ?? {},

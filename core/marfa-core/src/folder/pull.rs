@@ -37,6 +37,10 @@ fn refuse_unless_held(conn: &rusqlite::Connection, item_id: &str) -> Result<()> 
     }
 }
 
+pub(super) fn unchecked_copy(error: &CoreError) -> bool {
+    matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == UNCHECKED)
+}
+
 pub fn copy_changed(error: &CoreError) -> bool {
     matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == "local_copy_changed")
 }
@@ -322,6 +326,9 @@ fn name_from_title(title: &str, extension: Option<&str>) -> String {
     }
 }
 
+/// `folder-setup/restored-checked-before-send`: the copy took events of a stream whose restore checks have not passed, so no file is written from it until a catch-up passes them.
+pub(super) const UNCHECKED: &str = "restore_checks_pending";
+
 impl Folder {
     fn title_path(
         &self,
@@ -354,7 +361,7 @@ impl Folder {
     /// Pulls again from the start where the copy changed under it, such as a
     /// catch-up applying a purge, since what it read is then stale.
     pub fn pull(&self) -> Result<PullReport> {
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         self.pull_with(None)
     }
 
@@ -472,12 +479,28 @@ impl Folder {
         if completeness != crate::model::Completeness::Complete {
             return Err(CoreError::HydrationIncomplete);
         }
+        if crate::store::restored::stream_unchecked(&*self.core.conn()?)? {
+            return Err(CoreError::StreamIncomplete {
+                reason: UNCHECKED.into(),
+                server: None,
+            });
+        }
         #[cfg(test)]
         super::test_support::READ_ITEMS.with(|read| read.set(read.get() + items.len()));
         let bound_items: HashSet<String> = {
             let conn = self.core.conn()?;
             state::bound_item_ids(&conn)?
         };
+        // Before any file is written: one disproven file stops the whole folder.
+        for item in items.iter().filter(|item| bound_items.contains(&item.id)) {
+            let bound = state::bound_to_item(&*self.core.conn()?, &item.id)?;
+            if let Some(bound) = bound
+                && self.disproven(&bound, item)?
+                && let Some(stopped) = crate::store::restored::rolled_back(&*self.core.conn()?)?
+            {
+                return Err(stopped);
+            }
+        }
         let mut work: Vec<(Item, bool)> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         for item in items {
@@ -510,9 +533,6 @@ impl Folder {
             (selection.as_deref_mut(), pick.as_ref(), &narrow)
         {
             selection.name_pinned(self, pick, &catalog, &pinned)?;
-        }
-        if planning.is_none() {
-            self.withdraw_kept_moves_of_copied_files()?;
         }
         let withheld = self.withheld()?;
         let renaming = Renaming {
@@ -629,14 +649,6 @@ impl Folder {
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {
-                continue;
-            }
-            if let Some(bound) = &bound
-                && self.disproven(bound, item)?
-            {
-                let mut held = bound.clone();
-                held.held = Some(super::judge::unproven_hold());
-                state::bind(&*self.core.conn()?, &held)?;
                 continue;
             }
             if *unmatched

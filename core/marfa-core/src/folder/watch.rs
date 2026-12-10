@@ -119,8 +119,8 @@ pub enum WatchError<E> {
     CredentialRefused(CoreError),
     /// The server's changes stopped reaching the directory.
     FollowEnded(CoreError),
-    /// Another Marfa instance answers at the folder's server, so no retry can reach the folder.
-    InstanceChanged { server: String },
+    /// No retry can reach the folder: it must be removed and added again.
+    AddAgain { server: String, why: AddAgain },
     /// The directory could not be watched.
     Unwatchable(String),
     /// A pass failed, or a thread of the watch panicked (`CoreError::Fault`).
@@ -162,9 +162,72 @@ pub fn instance_changed_said(server: &str) -> String {
     )
 }
 
-/// Whether `error` says another instance answers where the copy's did.
-pub fn is_instance_changed(error: &CoreError) -> bool {
-    matches!(error, CoreError::CopyExpired { reason, .. } if reason == crate::http::INSTANCE_CHANGED)
+/// Why a folder must be removed and added again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddAgain {
+    /// Another Marfa instance answers at the folder's server.
+    InstanceChanged,
+    /// The folder's own server was rolled back to an earlier point.
+    ServerRestored,
+}
+
+impl AddAgain {
+    /// The reason `CopyExpired` carries, which a watch record and the command line name it by.
+    pub fn code(self) -> &'static str {
+        match self {
+            AddAgain::InstanceChanged => crate::http::INSTANCE_CHANGED,
+            AddAgain::ServerRestored => crate::http::SERVER_RESTORED,
+        }
+    }
+
+    pub fn of(error: &CoreError) -> Option<AddAgain> {
+        match error {
+            CoreError::CopyExpired { reason, .. } if reason == crate::http::INSTANCE_CHANGED => {
+                Some(AddAgain::InstanceChanged)
+            }
+            CoreError::CopyExpired { reason, .. } if reason == crate::http::SERVER_RESTORED => {
+                Some(AddAgain::ServerRestored)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What the command line and a watch say when the folder's own server was rolled back to an earlier point, with the commands that add `dir` again.
+pub fn server_restored_said(dir: &std::path::Path, folder: &str) -> String {
+    let shown = dir.display().to_string();
+    let word = shell_word(&shown);
+    let aside = shell_word(&format!("{shown}.before-restore"));
+    format!(
+        "Marfa stopped syncing {shown} because it can't find changes on the server that this \
+         folder sent or received, as happens when a server is restored from a backup. Nothing \
+         more is sent from this folder or written to it. To keep your edits, add the folder \
+         again:\n\
+         \x20 1. Quit apps that are editing files in {shown}.\n\
+         \x20 2. Run `marfa folders remove {word}`, and keep the list of files it prints.\n\
+         \x20 3. Run `mv {word} {aside}`, `mkdir {word}`, `cp -Rp {aside}/. {word}/` and \
+         `rm -r {word}/.marfa`.\n\
+         \x20 4. Run `marfa folders add {word} --folder {folder}`.\n\
+         \x20 5. Run `marfa folders push {word}` until `marfa folders status {word}` shows \
+         nothing waiting."
+    )
+}
+
+/// The path as one word a shell reads back unchanged.
+fn shell_word(path: &str) -> String {
+    if !path.is_empty()
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c))
+    {
+        return path.into();
+    }
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+/// Whether `error` says the folder must be removed and added again: another instance answers where the copy's did, or the folder's server was rolled back.
+pub fn needs_adding_again(error: &CoreError) -> bool {
+    AddAgain::of(error).is_some()
 }
 
 impl Folder {
@@ -185,16 +248,29 @@ struct FollowHealth {
     generation: u64,
     consumed: u64,
     live: bool,
+    /// `folder-setup/restored-checked-before-send`: the stream open now passed its restore checks.
+    checked: bool,
+    /// A pass found the stream unchecked and sent nothing.
+    held_back: bool,
     /// folder-sync/health-hydrating
     hydration_failing: bool,
 }
 
 impl FollowHealth {
-    fn observe(&mut self, live: bool) {
-        self.live = live;
-        if live {
+    /// Answers whether the stream passed its checks just now, after a pass that it held back.
+    fn observe(&mut self, stream: crate::catch_up::Stream) -> bool {
+        use crate::catch_up::Stream;
+        let was = self.checked;
+        match stream {
+            Stream::Closed => self.checked = false,
+            Stream::Behind => {}
+            Stream::Checked { .. } => self.checked = true,
+        }
+        self.live = stream.live();
+        if self.live {
             self.generation = self.generation.saturating_add(1);
         }
+        self.checked && !was && std::mem::take(&mut self.held_back)
     }
 
     fn begin_attempt(&mut self) -> bool {
@@ -227,6 +303,7 @@ enum Wake {
     Ended(CoreError),
     Asked,
     HoldEnded,
+    Checked,
 }
 
 impl Folder {
@@ -259,7 +336,10 @@ impl Folder {
         mut tell: impl FnMut(WatchEvent) -> Result<(), E>,
     ) -> Result<WatchEnd, WatchError<E>> {
         let _lowered = lowered();
-        self.refuse_while_paused()?;
+        if self.is_restored()? {
+            return Err(self.add_again(AddAgain::ServerRestored));
+        }
+        self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let ended = AtomicBool::new(false);
         let refill = AtomicBool::new(false);
@@ -379,6 +459,8 @@ impl Folder {
             };
             match heard {
                 Ok(Wake::File(Ok(event), delivered)) => {
+                    #[cfg(all(test, debug_assertions))]
+                    super::probe::heard(&event.paths);
                     if stale {
                         if self.reload(&mut listening, &mut full_every, tell)? {
                             changed = true;
@@ -460,6 +542,10 @@ impl Folder {
                 }
                 Ok(Wake::Ended(error)) => return Err(self.follow_ended(error)),
                 Ok(Wake::Asked) => continue,
+                Ok(Wake::Checked) => {
+                    changed = true;
+                    backoff.reset();
+                }
                 Ok(Wake::HoldEnded) => {
                     let waits = self.waiting_on_removals()?;
                     if waits.is_empty() {
@@ -547,7 +633,9 @@ impl Folder {
             let failed = match passed {
                 Err(WatchError::Core(error)) if hydrated_by_the_follow(&error) => true,
                 Err(WatchError::Core(error))
-                    if super::copy_changed(&error) || matches!(error, CoreError::StoreBusy(_)) =>
+                    if super::copy_changed(&error)
+                        || super::pull::unchecked_copy(&error)
+                        || matches!(error, CoreError::StoreBusy(_)) =>
                 {
                     if let Some(event) = telling.unsettled(&error) {
                         tell(event).map_err(WatchError::Told)?;
@@ -656,7 +744,10 @@ impl Folder {
         let asking = || asked.load(Ordering::SeqCst);
         telling.at_rest = false;
         telling.failing = false;
-        let settings = self.send_settings_edit()?;
+        let settings = match sends(health) {
+            true => self.send_settings_edit()?,
+            false => SettingsFileReport::default(),
+        };
         if asking() {
             return Ok(None);
         }
@@ -684,6 +775,44 @@ impl Folder {
         if asking() {
             return Ok(None);
         }
+        // Read again here: the stream can end while the scan runs.
+        if !sends(health) {
+            // The follow refills for changed settings whether or not a pass sends.
+            if self.refill_due()? {
+                refill.store(true, Ordering::SeqCst);
+            }
+            // Out of reach with writes waiting, it backs off as a pass whose drain failed; otherwise it rests until a file event or the follow's `Wake::Checked`. The checked path sets these looks again.
+            telling.failing = telling.unreachable && self.has_unanswered_writes();
+            telling.at_rest = !telling.failing;
+            telling.key_due = None;
+            telling.kept_look = None;
+            telling.writer_look = None;
+            telling.writer_wait = Duration::ZERO;
+            let problem = telling
+                .unreachable
+                .then(|| CoreError::Network("unavailable".into()));
+            self.health_observe(false, full, None, problem.as_ref(), false);
+            if telling.unreachable {
+                let mut drain = Drained {
+                    report: crate::DrainReport::empty(),
+                    gave_way: 0,
+                    withdrawn: Default::default(),
+                    flagged: Vec::new(),
+                };
+                drain.report.undelivered = self
+                    .core
+                    .queue()?
+                    .iter()
+                    .filter(|write| write.verdict.is_none())
+                    .count();
+                if let Some(event) =
+                    telling.passed(full, settings, scan, drain, PullReport::default())
+                {
+                    tell(event).map_err(WatchError::Told)?;
+                }
+            }
+            return Ok(None);
+        }
         let generation = health.lock().expect("follow health lock").generation;
         let drain = self.drain_in(true)?;
         if drain.gave_way > 0 {
@@ -708,8 +837,10 @@ impl Folder {
         }
         telling.pull_began = Some(crate::clock::now());
         let mark = self.mark()?;
+        let pulls = sends(health);
         let pull = match telling.pulled.take().filter(|last| {
-            last.from == mark
+            pulls
+                && last.from == mark
                 && quiet(&settings, &scan, &drain)
                 && !telling.unreachable
                 && !telling.selection.full_render_due()
@@ -729,6 +860,7 @@ impl Folder {
                 telling.pulled = Some(last);
                 pull
             }
+            None if !pulls => PullReport::default(),
             None => {
                 #[cfg(test)]
                 {
@@ -771,6 +903,7 @@ impl Folder {
         });
         telling.failing = problem.is_some();
         let complete = full
+            && pulls
             && progress.available()
             && progress.generation == generation
             && problem.is_none()
@@ -858,10 +991,9 @@ impl Folder {
 }
 
 #[cfg(test)]
-#[derive(Default)]
 pub(super) struct Passes {
     telling: Telling,
-    health: Mutex<FollowHealth>,
+    health: std::sync::Arc<Mutex<FollowHealth>>,
     pub(super) missed: Vec<String>,
     pub(super) reclaimed: Vec<WatchEvent>,
     ticks: u64,
@@ -870,8 +1002,33 @@ pub(super) struct Passes {
     stale: bool,
 }
 
+// No follow runs beside these passes, so its stream stands as checked.
+#[cfg(test)]
+impl Default for Passes {
+    fn default() -> Self {
+        Passes {
+            telling: Telling::default(),
+            health: std::sync::Arc::new(Mutex::new(FollowHealth {
+                checked: true,
+                ..FollowHealth::default()
+            })),
+            missed: Vec::new(),
+            reclaimed: Vec::new(),
+            ticks: 0,
+            every: None,
+            touched: None,
+            stale: false,
+        }
+    }
+}
+
 #[cfg(test)]
 impl Passes {
+    #[cfg(debug_assertions)]
+    fn health(&self) -> std::sync::Arc<Mutex<FollowHealth>> {
+        std::sync::Arc::clone(&self.health)
+    }
+
     pub(super) fn run(&mut self, folder: &Folder, full: bool) -> Result<(), CoreError> {
         let asked = AtomicBool::new(false);
         let missed = &mut self.missed;
@@ -1001,6 +1158,13 @@ impl Passes {
     }
 }
 
+/// A pass sends and writes only once the follow's stream passed its restore checks.
+fn sends(health: &Mutex<FollowHealth>) -> bool {
+    let mut health = health.lock().expect("follow health lock");
+    health.held_back |= !health.checked;
+    health.checked
+}
+
 fn unwatchable(failures: &[notify::Error]) -> Option<String> {
     let first = failures.first()?;
     Some(match failures.len() {
@@ -1011,14 +1175,18 @@ fn unwatchable(failures: &[notify::Error]) -> Option<String> {
 
 impl Folder {
     fn follow_ended<E>(&self, error: CoreError) -> WatchError<E> {
-        if is_instance_changed(&error) {
-            let server = self.core.http().map_or_else(
-                |_| "this folder's address".into(),
-                crate::http::Http::origin,
-            );
-            return WatchError::InstanceChanged { server };
+        match AddAgain::of(&error) {
+            Some(why) => self.add_again(why),
+            None => follow_ended(error),
         }
-        follow_ended(error)
+    }
+
+    pub(super) fn add_again<E>(&self, why: AddAgain) -> WatchError<E> {
+        let server = self.core.http().map_or_else(
+            |_| "this folder's address".into(),
+            crate::http::Http::origin,
+        );
+        WatchError::AddAgain { server, why }
     }
 }
 
@@ -1076,39 +1244,47 @@ fn follow(
                 .lock()
                 .expect("follow health lock")
                 .attempt_failed(error);
+            // A held pass sends nothing, so no drain learns the server is out of reach.
+            if error.is_unreachable() && !std::mem::replace(&mut unreachable, true) {
+                let _ = wakes.send(Wake::Reach(Some(error.to_string())));
+            }
         }
         let mut recovered = matches!(resumed, Ok(Some(_)));
         let resumed_ok = resumed.is_ok();
-        let followed = resumed.and_then(|hydrated| {
-            if hydrated.is_some() || was_failing {
-                let _ = wakes.send(Wake::Server(crate::clock::now(), None));
-            }
-            folder.core().follow_observed(
-                refill,
-                unreachable,
-                |change| {
-                    let _ = wakes.send(match &change.event {
-                        crate::ChangeEvent::ServerUnreachable(error) => {
-                            unreachable = true;
-                            if error.is_rate_limited() {
-                                Wake::Limited(error.retry_after())
-                            } else {
-                                Wake::Reach(Some(error.to_string()))
+        let followed = resumed
+            .and_then(|hydrated| {
+                if hydrated.is_some() || was_failing {
+                    let _ = wakes.send(Wake::Server(crate::clock::now(), None));
+                }
+                folder.core().follow_observed(
+                    refill,
+                    unreachable,
+                    |change| {
+                        let _ = wakes.send(match &change.event {
+                            crate::ChangeEvent::ServerUnreachable(error) => {
+                                unreachable = true;
+                                if error.is_rate_limited() {
+                                    Wake::Limited(error.retry_after())
+                                } else {
+                                    Wake::Reach(Some(error.to_string()))
+                                }
                             }
+                            crate::ChangeEvent::ServerReachable => {
+                                unreachable = false;
+                                Wake::Reach(None)
+                            }
+                            _ => Wake::Server(crate::clock::now(), change.item_id.clone()),
+                        });
+                    },
+                    |stream| {
+                        recovered |= stream.live();
+                        if health.lock().expect("follow health lock").observe(stream) {
+                            let _ = wakes.send(Wake::Checked);
                         }
-                        crate::ChangeEvent::ServerReachable => {
-                            unreachable = false;
-                            Wake::Reach(None)
-                        }
-                        _ => Wake::Server(crate::clock::now(), change.item_id.clone()),
-                    });
-                },
-                |live| {
-                    recovered |= live;
-                    health.lock().expect("follow health lock").observe(live);
-                },
-            )
-        });
+                    },
+                )
+            })
+            .map_err(|error| folder.stopped_if_rolled_back(error));
         if recovered {
             retry = RETRY_FIRST;
             said = None;
@@ -1119,7 +1295,7 @@ fn follow(
         match followed {
             Ok(_) => break,
             Err(CoreError::Canceled) if ended.load(Ordering::SeqCst) => break,
-            Err(error @ CoreError::CopyExpired { .. }) if !is_instance_changed(&error) => {}
+            Err(error @ CoreError::CopyExpired { .. }) if !needs_adding_again(&error) => {}
             Err(error) if error.is_environmental() || matches!(error, CoreError::StoreBusy(_)) => {
                 let (wait, next) = retry_schedule(retry, &error);
                 if said.is_none() || (said == Some(false) && refilling) {
@@ -1833,20 +2009,50 @@ mod tests {
     fn health_markers_are_consumed_once_and_invalidated_by_lost_or_incomplete_follow() {
         let mut health = super::FollowHealth::default();
         assert!(!health.available());
-        health.observe(true);
+        health.observe(crate::catch_up::Stream::Checked { live: true });
         assert!(health.available());
         health.consumed = health.generation;
         assert!(
             !health.available(),
             "quiet refresh cannot claim another success"
         );
-        health.observe(true);
+        health.observe(crate::catch_up::Stream::Checked { live: true });
         assert!(health.available());
-        health.observe(false);
+        health.observe(crate::catch_up::Stream::Behind);
         assert!(
             !health.available(),
             "a lost or incomplete follow cannot authorise success"
         );
+    }
+
+    #[test]
+    fn a_pass_sends_only_once_the_stream_open_now_passed_its_restore_checks() {
+        use crate::catch_up::Stream;
+        let mut health = super::FollowHealth::default();
+        assert!(!health.checked, "before any stream");
+        assert!(
+            !health.observe(Stream::Behind),
+            "an event before the checks"
+        );
+        assert!(!health.checked);
+        assert!(
+            !health.observe(Stream::Checked { live: false }),
+            "no pass was held back"
+        );
+        assert!(!health.observe(Stream::Closed));
+        health.held_back = true;
+        assert!(health.observe(Stream::Checked { live: false }), "told once");
+        assert!(health.checked);
+        assert!(
+            !health.observe(Stream::Checked { live: true }),
+            "not told again"
+        );
+        assert!(!health.observe(Stream::Behind));
+        assert!(health.checked, "an event after the checks keeps them");
+        assert!(!health.observe(Stream::Closed));
+        assert!(!health.checked, "a new stream is checked again");
+        health.held_back = true;
+        assert!(health.observe(Stream::Checked { live: true }));
     }
 
     use super::*;
@@ -2876,7 +3082,10 @@ mod backoff_tests {
         });
         let roots = server.seen("/").len();
         match watched {
-            Err(WatchError::InstanceChanged { server: said, .. }) => {
+            Err(WatchError::AddAgain {
+                server: said,
+                why: AddAgain::InstanceChanged,
+            }) => {
                 assert_eq!(said, server.url());
             }
             other => panic!("the watch did not stop for the other instance: {other:?}"),
@@ -2975,16 +3184,35 @@ mod backoff_tests {
     fn failing_then(folder: &Folder, touched: &OsStr, change: impl FnOnce()) -> (usize, usize) {
         let probe = Arc::new(Probe::default());
         let (stop, ended) = (AtomicBool::new(false), AtomicBool::new(false));
+        let watching = AtomicBool::new(false);
         let mut change = Some(change);
         let (mut before, mut after, mut ended_early) = (0, 0, false);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let _heard = probe.install();
                 let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
-                let _ = folder.watch(&stop, |_| Ok::<(), ()>(()));
+                let _ = folder.watch(&stop, |event| {
+                    if matches!(event, WatchEvent::Watching { .. }) {
+                        watching.store(true, Ordering::SeqCst);
+                    }
+                    Ok::<(), ()>(())
+                });
                 ended.store(true, Ordering::SeqCst);
             });
             let _stop = Raise(&stop);
+            // The file events of the folder's making arrive in order before this one, so none lands in the ten minutes.
+            // Written again each second: a loaded machine's FSEvents can fold one write into an event that does not name it.
+            let written = std::cell::Cell::new(None::<Instant>);
+            until("the watch never heard its folder", &ended, || {
+                let due = written
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+                if watching.load(Ordering::SeqCst) && due {
+                    std::fs::write(folder.root().join(".heard"), "").unwrap();
+                    written.set(Some(Instant::now()));
+                }
+                probe.heard(OsStr::new(".heard"))
+            });
             let mut taken_at = None;
             ten_minutes(&probe, &ended, |second| {
                 if second == 590 {
@@ -3009,7 +3237,7 @@ mod backoff_tests {
             (used.full_passes + used.quick_passes) as usize,
             probe.passes()
         );
-        // The witness: the passes ran and failed.
+        // The witness: the passes ran, and found the server cannot be reached.
         assert!(before >= 2, "{before} passes");
         assert!(
             before <= 12,
@@ -3043,6 +3271,17 @@ mod backoff_tests {
         assert!(
             after > before,
             "no pass ran within five seconds of a change on disk"
+        );
+        let item = crate::folder::test_support::bound_item(&folder, "Changed.md")
+            .expect("the change was not recorded");
+        assert!(
+            folder
+                .core
+                .queue()
+                .unwrap()
+                .iter()
+                .any(|write| write.item_id.as_deref() == Some(item.as_str())),
+            "the change was not queued to send"
         );
     }
 
@@ -3103,5 +3342,265 @@ mod backoff_tests {
             after > before,
             "no pass ran within five seconds of a program's write to a kept file"
         );
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod gate_tests {
+    use super::*;
+    use crate::catch_up::Stream;
+    use crate::folder::held_links_tests::{nothing_found, online_folder};
+    use crate::folder::test_support::watched_notes;
+    use crate::scripted::{self, Then};
+
+    fn posted(server: &crate::scripted::Scripted) -> usize {
+        server
+            .seen("/items")
+            .iter()
+            .filter(|seen| seen.method == "POST")
+            .count()
+    }
+
+    #[test]
+    fn a_stream_that_ends_while_a_pass_scans_holds_the_drain_and_keeps_the_edit_queued() {
+        let (dir, folder, server, mut passes) = watched_notes(&["a.md"]);
+        let added = dir.path().join("b.md");
+        std::fs::write(&added, "a note added while the stream ends\n").unwrap();
+        let health = passes.health();
+        crate::fault::observe(true);
+        crate::fault::arm("folder-quick-scan");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while crate::fault::waiting("folder-quick-scan") == 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                health.lock().unwrap().observe(Stream::Closed);
+                crate::fault::release("folder-quick-scan");
+            });
+            passes.touching(&folder, &[added.as_path()]).unwrap();
+        });
+        assert!(posted(&server) == 0, "a pass sent on a stream that ended");
+        let item = crate::folder::test_support::bound_item(&folder, "b.md")
+            .expect("the scan did not take the new note");
+        assert!(
+            folder
+                .core
+                .queue()
+                .unwrap()
+                .iter()
+                .any(|write| write.item_id.as_deref() == Some(item.as_str())),
+            "the new note was not queued to send"
+        );
+        // The witness: once a stream passes its checks, the next pass sends the note. The script answers it with no reach, which the pass refuses.
+        health
+            .lock()
+            .unwrap()
+            .observe(Stream::Checked { live: true });
+        let _ = passes.run(&folder, false);
+        assert_eq!(posted(&server), 1);
+    }
+
+    #[test]
+    fn a_stream_the_server_ends_cleanly_leaves_the_next_one_unchecked_until_it_passes_its_checks() {
+        let (_dir, folder, server) = online_folder(nothing_found());
+        server.on(
+            "/types",
+            vec![scripted::certified(scripted::types(&[("core.note", None)]))],
+        );
+        server.on(
+            "/edge-types",
+            vec![scripted::certified(scripted::edge_types(&[]))],
+        );
+        server.on(
+            "/items/bulk-get",
+            vec![scripted::certified(scripted::json(
+                200,
+                r#"{"data":[],"metadata":[],"listed":[]}"#,
+            ))],
+        );
+        server.on(
+            "/events",
+            vec![
+                crate::hydrate_refill_tests::replay(Vec::new(), "10"),
+                scripted::stream(
+                    vec![scripted::copy_marker("stream_cursor", "10")],
+                    Then::Hold {
+                        keepalive: None,
+                        lasting: None,
+                    },
+                ),
+            ],
+        );
+        let health = Mutex::new(FollowHealth::default());
+        let seen = Mutex::new(Vec::new());
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let following = scope.spawn(|| {
+                folder.core().follow_observed(
+                    &stop,
+                    false,
+                    |_| {},
+                    |stream| {
+                        seen.lock().unwrap().push(stream);
+                        health.lock().unwrap().observe(stream);
+                    },
+                )
+            });
+            server.wait_for("/events", 2, Duration::from_secs(30));
+            let checked = seen
+                .lock()
+                .unwrap()
+                .contains(&Stream::Checked { live: true });
+            let sends_now = sends(&health);
+            stop.store(true, Ordering::SeqCst);
+            following.join().unwrap().unwrap();
+            // The witness: the stream the server ended had passed its checks.
+            assert!(checked, "the first stream never passed its checks");
+            assert!(
+                !sends_now,
+                "a pass would send before the new stream passed its checks"
+            );
+        });
+    }
+
+    fn closed(passes: &Passes) {
+        passes.health().lock().unwrap().observe(Stream::Closed);
+    }
+
+    #[test]
+    fn a_held_watch_with_a_stale_key_look_runs_no_pass_at_every_tick() {
+        let key = |grant: &str| {
+            scripted::json(
+                200,
+                &format!(r#"{{"id":"key","edge_permissions":{{"{grant}":"write"}}}}"#),
+            )
+        };
+        let (_dir, folder, server, mut passes) = watched_notes(&["a.md", "b.md"]);
+        server.on("/keys/current", vec![key("references")]);
+        let id = crate::folder::test_support::id_at(&folder, "a.md");
+        folder.withhold(&id, "a.md").unwrap();
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute(
+                "DELETE FROM edges WHERE from_id = ?1 AND edge_type = ?2",
+                [&id, crate::folder::PLACEMENT_EDGE],
+            )
+            .unwrap();
+        passes.run(&folder, false).unwrap();
+        assert!(
+            passes.telling.key_due.is_some(),
+            "the witness: the watch rested waiting on a key read"
+        );
+
+        closed(&passes);
+        passes.elapse_key(&folder, Duration::from_secs(61));
+        let ran = (0..30).filter(|_| passes.tick(&folder).unwrap()).count();
+        assert!(ran <= 1, "a held watch ran {ran} passes in 30 ticks");
+    }
+
+    #[test]
+    fn a_held_watch_out_of_reach_rests_unless_writes_wait() {
+        let (dir, folder, _server, mut passes) = watched_notes(&["a.md"]);
+        closed(&passes);
+        passes
+            .reach(&folder, Some("the server could not be reached".into()))
+            .unwrap();
+        assert!(
+            !passes.telling.failing && passes.telling.at_rest,
+            "a held watch with nothing to send backed off as failing"
+        );
+        let ran = (0..30).filter(|_| passes.tick(&folder).unwrap()).count();
+        assert_eq!(ran, 0, "a held watch with nothing to send ran passes");
+
+        std::fs::write(dir.path().join("b.md"), "a note written while offline\n").unwrap();
+        passes.reach(&folder, None).unwrap();
+        passes
+            .reach(&folder, Some("the server could not be reached".into()))
+            .unwrap();
+        assert!(
+            folder.has_unanswered_writes(),
+            "the witness: the new note is queued"
+        );
+        assert!(
+            passes.telling.failing && !passes.telling.at_rest,
+            "a held watch with writes waiting did not back off"
+        );
+    }
+
+    #[test]
+    fn a_pass_held_back_still_asks_for_a_due_refill() {
+        let (_dir, folder, _server, mut passes) = watched_notes(&["a.md"]);
+        let base = serde_json::json!({ "query": { "types": ["core.note"] } });
+        crate::folder::test_support::settled_under(&folder, base);
+        assert!(
+            !folder.refill_due().unwrap(),
+            "the witness: settings the copy was built under ask for nothing"
+        );
+        crate::store::upsert_item(
+            &folder.core.conn().unwrap(),
+            &crate::store::testing::wire_item(
+                &folder.folder,
+                "system.folder",
+                "active",
+                "2026-01-01T00:00:00Z",
+                serde_json::json!({ "query": { "types": ["core.note"], "filter": "tags contains \"work\"" } }),
+            ),
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        assert!(folder.refill_due().unwrap(), "the witness: the slice moved");
+
+        closed(&passes);
+        let (asked, refill) = (AtomicBool::new(false), AtomicBool::new(false));
+        folder
+            .pass(
+                false,
+                Touched::reading(&None),
+                (&asked, &refill),
+                &mut passes.telling,
+                &mut |_| Ok::<(), ()>(()),
+                &passes.health,
+            )
+            .unwrap();
+        assert!(
+            refill.load(Ordering::SeqCst),
+            "a held pass did not ask the follow to refill"
+        );
+    }
+
+    #[test]
+    fn a_held_pass_out_of_reach_tells_what_it_took_and_what_waits() {
+        let (dir, folder, _server, mut passes) = watched_notes(&["a.md"]);
+        closed(&passes);
+        passes
+            .telling
+            .reach(Some("the server could not be reached".into()));
+        let added = dir.path().join("b.md");
+        std::fs::write(&added, "a note written while offline\n").unwrap();
+        let (asked, refill) = (AtomicBool::new(false), AtomicBool::new(false));
+        let mut told = Vec::new();
+        folder
+            .pass(
+                true,
+                Touched::reading(&None),
+                (&asked, &refill),
+                &mut passes.telling,
+                &mut |event| {
+                    if let WatchEvent::Passed(pass) = event {
+                        told.push((pass.scan.created, pass.drain.report.undelivered));
+                    }
+                    Ok::<(), ()>(())
+                },
+                &passes.health,
+            )
+            .unwrap();
+        let waiting = folder.core.queue().unwrap();
+        let waiting = waiting.iter().filter(|write| write.verdict.is_none());
+        // The new note's item and its placement.
+        assert_eq!(waiting.count(), 2);
+        assert_eq!(told, [(1, 2)]);
     }
 }

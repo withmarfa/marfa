@@ -204,6 +204,11 @@ impl Core {
         })
     }
 
+    pub(crate) fn restore_checked(&self, stop: &AtomicBool) -> Result<()> {
+        self.lock.refuse_unless_writer()?;
+        catch_up::restore_checked(self, self.http()?, stop)
+    }
+
     /// An unreadable head does not prevent sending the write.
     pub(crate) fn catch_up_before_rows(&self, stop: &AtomicBool) -> Result<()> {
         self.caught_up_to_head(CAUGHT_UP_WAIT, stop).map(drop)
@@ -364,7 +369,7 @@ impl Core {
         stop: &AtomicBool,
         told_unreachable: bool,
         on_change: impl FnMut(&Change),
-        on_live: impl FnMut(bool),
+        on_live: impl FnMut(catch_up::Stream),
     ) -> Result<FollowReport> {
         self.lock.refuse_unless_writer()?;
         let http = self.http.clone().ok_or(CoreError::NoServer)?;
@@ -457,7 +462,7 @@ impl Core {
         stop: &AtomicBool,
         how: catch_up::FollowAs,
         mut on_change: impl FnMut(&Change),
-        mut on_live: impl FnMut(bool),
+        mut on_live: impl FnMut(catch_up::Stream),
         mut on_contact: impl FnMut(),
     ) -> Result<FollowReport> {
         // A binding says the follow ended when this returns: a fault that

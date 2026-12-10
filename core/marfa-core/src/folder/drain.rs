@@ -260,6 +260,7 @@ impl Folder {
     }
 
     pub(super) fn drain_in(&self, watched: bool) -> Result<Drained> {
+        self.refuse_if_restored()?;
         self.drain_keeping(watched).map_err(|cut| cut.error)
     }
 

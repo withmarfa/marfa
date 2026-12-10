@@ -6,7 +6,7 @@ use std::thread::{Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
 use super::registry::Registry;
-use super::watch::{WatchEnd, WatchError, WatchEvent};
+use super::watch::{AddAgain, WatchEnd, WatchError, WatchEvent};
 use super::watch_record::{Observed, WatchRecord};
 use super::{Folder, STATE_DIR, StorageCause, first, handover};
 use crate::directory::Directory;
@@ -52,7 +52,7 @@ impl Unwatched {
         }
     }
 
-    fn ended<E>(error: WatchError<E>) -> Result<Unwatched, E> {
+    fn ended<E>(error: WatchError<E>, dir: &Path, folder: &str) -> Result<Unwatched, E> {
         Ok(match error {
             WatchError::CredentialRefused(error) | WatchError::Core(error)
                 if error.is_signed_out() =>
@@ -70,10 +70,17 @@ impl Unwatched {
                     "the server refused this folder's credential ({error}), so its watch stopped; its changes not yet sent wait until a working credential is kept"
                 ),
             },
-            WatchError::InstanceChanged { server, .. } => Unwatched {
+            WatchError::AddAgain {
+                why: AddAgain::InstanceChanged,
+                server,
+            } => Unwatched {
                 code: crate::http::INSTANCE_CHANGED.into(),
                 message: super::watch::instance_changed_said(&server),
             },
+            WatchError::AddAgain {
+                why: AddAgain::ServerRestored,
+                ..
+            } => Unwatched::restored(dir, folder),
             WatchError::FollowEnded(error) => Unwatched {
                 code: error.code().to_string(),
                 message: format!("the server's changes stopped reaching this directory: {error}"),
@@ -85,6 +92,13 @@ impl Unwatched {
             WatchError::Core(error) => Unwatched::of(&error),
             WatchError::Told(error) => return Err(error),
         })
+    }
+
+    pub fn restored(dir: &Path, folder: &str) -> Unwatched {
+        Unwatched {
+            code: crate::http::SERVER_RESTORED.into(),
+            message: super::watch::server_restored_said(dir, folder),
+        }
     }
 
     pub fn handed_over() -> Unwatched {
@@ -255,6 +269,8 @@ struct Recorded {
     origin: Option<String>,
     first_sync_waiting: bool,
     paused: bool,
+    /// The folder's ID, where its server was found rolled back.
+    restored: Option<String>,
     asked: bool,
 }
 
@@ -312,19 +328,24 @@ pub(super) fn paused_unopened(dir: &Path, error: &CoreError) -> bool {
 
 fn recorded(dir: &Path) -> crate::Result<Recorded> {
     let (root, state_dir) = state_of(dir)?;
-    let (origin, first_sync_waiting, paused) =
+    let (origin, first_sync_waiting, paused, restored) =
         match Core::read_directory(&state_dir, &root.join(STATE_DIR).join("core.sqlite")) {
             Ok(core) => {
                 let conn = core.conn()?;
+                let restored = match store::restored::found_rolled_back(&conn)? {
+                    true => store::meta_get(&conn, super::settings_file::META_FOLDER)?,
+                    false => None,
+                };
                 (
                     store::meta_get(&conn, store::META_SERVER_ORIGIN)?,
                     first::waiting(&conn)?,
                     super::paused(&conn)?,
+                    restored,
                 )
             }
             Err(error) if opened_by_writer(&error) => {
                 let held = super::refused::recorded(&state_dir)?;
-                (held.origin, held.first_sync_waiting, held.paused)
+                (held.origin, held.first_sync_waiting, held.paused, None)
             }
             Err(error) => return Err(error),
         };
@@ -332,6 +353,7 @@ fn recorded(dir: &Path) -> crate::Result<Recorded> {
         origin,
         first_sync_waiting,
         paused,
+        restored,
         asked: handover::asked_at(&state_dir),
     })
 }
@@ -381,6 +403,8 @@ impl Default for Timing {
 }
 
 trait Watched: Observed {
+    fn id(&self) -> &str;
+
     fn watch<E>(
         &self,
         stop: &AtomicBool,
@@ -389,6 +413,10 @@ trait Watched: Observed {
 }
 
 impl Watched for Folder {
+    fn id(&self) -> &str {
+        self.folder_id()
+    }
+
     fn watch<E>(
         &self,
         stop: &AtomicBool,
@@ -420,6 +448,9 @@ impl<W: EveryFolder> Supervised for Machine<'_, W> {
 
     fn open(&self, dir: &Path) -> Result<Folder, Unwatched> {
         let recorded = recorded(dir).map_err(|error| Unwatched::of(&error))?;
+        if let Some(folder) = &recorded.restored {
+            return Err(Unwatched::restored(dir, folder));
+        }
         if recorded.first_sync_waiting {
             return Err(Unwatched::of(&CoreError::FirstSyncWaiting));
         }
@@ -715,7 +746,12 @@ fn reap<S: Supervised>(
             Outcome::Unopened(reason) => (reason, timing.unopened),
             Outcome::Ended(reason) => {
                 every.ended(&dir, &reason);
-                (reason, timing.ended)
+                // A directory added again can replace a rolled-back one before the registry is read without it.
+                let wait = match reason.code == crate::http::SERVER_RESTORED {
+                    true => timing.unopened,
+                    false => timing.ended,
+                };
+                (reason, wait)
             }
             Outcome::Told(_) => unreachable!("a failed tell ended the watch above"),
             Outcome::HandedOver => unreachable!("a folder let go is parked above"),
@@ -896,7 +932,7 @@ fn run<S: Supervised>(
     match watched {
         Ok(WatchEnd::Stopped) => Outcome::Stopped,
         Ok(WatchEnd::HandedOver) => Outcome::HandedOver,
-        Err(error) => match Unwatched::ended(error) {
+        Err(error) => match Unwatched::ended(error, dir, folder.id()) {
             Ok(reason) => Outcome::Ended(reason),
             Err(told) => Outcome::Told(told),
         },
@@ -921,6 +957,7 @@ mod tests {
         EndsSynced(Unwatched),
         HandsOver,
         HandsOverAtOnce,
+        RolledBack,
     }
 
     struct Fake {
@@ -935,6 +972,10 @@ mod tests {
     }
 
     impl Watched for Fake {
+        fn id(&self) -> &str {
+            "01a00000-0000-7000-8000-000000000001"
+        }
+
         fn watch<E>(
             &self,
             stop: &AtomicBool,
@@ -960,6 +1001,12 @@ mod tests {
                     return Err(WatchError::Unwatchable(reason.message.clone()));
                 }
                 Goes::Panics => panic!("a folder's watch panicked"),
+                Goes::RolledBack => {
+                    return Err(WatchError::AddAgain {
+                        server: "https://one.test".into(),
+                        why: AddAgain::ServerRestored,
+                    });
+                }
                 Goes::Passes => {
                     tell(WatchEvent::Reach(None)).map_err(WatchError::Told)?;
                 }
@@ -2026,6 +2073,66 @@ mod tests {
             )
             .unwrap();
         assert!(recorded(&dir).unwrap().paused, "a pause was not read");
+    }
+
+    #[test]
+    fn a_folder_stopped_for_a_rollback_while_watched_is_tried_as_soon_as_one_not_opened() {
+        let machine = Machine::default();
+        machine.opens("/back", vec![Ok(Goes::RolledBack), Ok(Goes::Lasts)]);
+        let temp = tempfile::tempdir().unwrap();
+        let record = WatchRecord::at(temp.path().join("record.json"), 1, Duration::from_secs(5));
+        // An hour, so only the shorter wait opens it again within the test's bound.
+        let timing = Timing {
+            ended: Duration::from_secs(3600),
+            ..quick()
+        };
+        supervised_timed(&machine, &listed(&["/back"]), &record, timing, |machine| {
+            machine.opened("/back") == 2
+        })
+        .unwrap();
+        assert_eq!(*lock(&machine.ended), ["/back server_restored"]);
+    }
+
+    struct NeverOpens;
+
+    impl EveryFolder for NeverOpens {
+        type Error = ();
+
+        fn open(&self, dir: &Path, _: Option<&str>) -> Result<Folder, Unwatched> {
+            panic!("a stopped folder was opened: {}", dir.display());
+        }
+
+        fn tell(&self, _: Every<'_>) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn ended(&self, _: &Path, _: &Unwatched) {}
+    }
+
+    #[test]
+    fn the_watch_says_a_folder_stopped_for_a_rollback_is_server_restored() {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let registry = Registry::at(temp.path().join("folders.json"));
+        stored(&registry, temp.path(), "back", None);
+        let dir = temp.path().join("back");
+        let core = Core::open(dir.join(STATE_DIR).join(store::FOLDER_STORE), None).unwrap();
+        let folder = "01a00000-0000-7000-8000-0000000036b2";
+        super::super::settings_file::bind(&core, folder).unwrap();
+        store::restored::rolled_back(&core.conn().unwrap())
+            .unwrap()
+            .expect("a folder's store takes the mark");
+        drop(core);
+
+        // On a thread of its own: a read that locks the store twice never returns.
+        let (send, answered) = std::sync::mpsc::channel();
+        let asked = dir.clone();
+        std::thread::spawn(move || send.send(Machine(&NeverOpens).open(&asked).err()));
+        let said = answered
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the open of a stopped folder never returned")
+            .expect("a stopped folder opened");
+        assert_eq!(said, Unwatched::restored(&dir, folder));
+        assert_eq!(said.code, "server_restored");
     }
 
     #[test]

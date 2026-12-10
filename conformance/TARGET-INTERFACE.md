@@ -457,7 +457,13 @@ stays because that thing is what it checks.
   files a build before it wrote. It also leaves a folder's store as a build
   before fingerprints wrote it, at schema 18 (`asStoreBeforeFingerprints`), so
   that the next open upgrades a store whose answers kept no content an edit
-  sent. No command can make an earlier schema's store.
+  sent. No command can make an earlier schema's store. It also writes into a
+  folder's store the restore an earlier release found, or an edit it kept
+  blocked `server_restored` with its recovery (`asLeftPartWay`), as a release
+  that recovered a folder in place left it part way, and makes such a write of
+  a link put the link back over another writer's later version
+  (`asPuttingBack`). No command of this build makes any of these in a
+  folder's store.
 - `device/table-row-versions-live.test.ts` removes the row version columns, and
   the later `restored_at` column, from a store its device filled and sets the
   schema version back to 16, so that the next open upgrades a copy a live server

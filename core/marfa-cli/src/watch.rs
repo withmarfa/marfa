@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use marfa_core::folder::{
-    Every, EveryFolder, RETRY_MOST, Registry, TakeBack, Unwatched, WatchRecord,
+    AddAgain, Every, EveryFolder, RETRY_MOST, Registry, TakeBack, Unwatched, WatchRecord,
 };
 use marfa_core::{CoreError, Folder, Server, WatchEnd, WatchError, WatchEvent, WatchPass};
 use serde_json::Value;
@@ -399,6 +399,9 @@ const HANDED_OVER_LINE: &str =
 const TAKEN_BACK_LINE: &str = "taken back from the command it was let go to, and watched again";
 
 fn not_watched(reason: &Unwatched) -> String {
+    if reason.code == marfa_core::http::SERVER_RESTORED {
+        return format!("not watched: {}", output::printable_lines(&reason.message));
+    }
     let message = output::printable(&reason.message);
     if CREDENTIAL_ENDED.contains(&reason.code.as_str()) {
         format!(
@@ -532,6 +535,7 @@ fn keep_in_step(
     let mut begun = false;
     loop {
         let paused = begun && folder.is_paused()?;
+        let opened_at = folder.root().to_path_buf();
         let end = (if paused {
             Ok(WatchEnd::HandedOver)
         } else {
@@ -563,7 +567,7 @@ fn keep_in_step(
                 None => folder.watch_handing_over(stop, tell_event),
             }
         })
-        .map_err(|error| ended(url, error))?;
+        .map_err(|error| ended(url, &opened_at, error))?;
         if end == WatchEnd::Stopped {
             return Ok(());
         }
@@ -593,7 +597,7 @@ fn keep_in_step(
             || folders::reopening(&root, server, renew),
             || held_elsewhere(say, record, &root),
         )
-        .map_err(|error| ended(url, error))?;
+        .map_err(|error| ended(url, &root, error))?;
         folder = match taken {
             TakeBack::Folder { folder, held } => {
                 if held || !paused {
@@ -643,7 +647,7 @@ fn held_elsewhere(say: Say<'_>, record: Option<&WatchRecord>, root: &Path) -> Re
     )
 }
 
-fn ended(server: &str, error: WatchError<CliError>) -> CliError {
+fn ended(server: &str, dir: &Path, error: WatchError<CliError>) -> CliError {
     match error {
         WatchError::CredentialRefused(error) if error.is_signed_out() => signed_out(error),
         WatchError::CredentialRefused(error) => refused_credential(server, &error),
@@ -654,7 +658,14 @@ fn ended(server: &str, error: WatchError<CliError>) -> CliError {
             ),
             error.answer().map(Box::new),
         ),
-        WatchError::InstanceChanged { server, .. } => CliError::InstanceChanged(server),
+        WatchError::AddAgain {
+            why: AddAgain::InstanceChanged,
+            server,
+        } => CliError::InstanceChanged(server),
+        WatchError::AddAgain {
+            why: AddAgain::ServerRestored,
+            ..
+        } => folders::server_restored(dir),
         WatchError::Unwatchable(reason) => CliError::Watch(reason, None),
         WatchError::Core(error) => error.into(),
         WatchError::Told(error) => error,
@@ -993,6 +1004,22 @@ mod tests {
     use marfa_core::{Verdict, WriteKind};
 
     #[test]
+    fn a_folder_stopped_for_a_rollback_prints_each_step_on_its_own_line_naming_its_folder() {
+        let reason =
+            Unwatched::restored(Path::new("/notes"), "01a00000-0000-7000-8000-000000000001");
+        let said = prefixed(Path::new("/notes"), &not_watched(&reason));
+        assert!(!said.contains("\\u{a}"), "{said}");
+        assert!(!said.contains("trying again"), "{said}");
+        for step in 1..=5 {
+            assert!(
+                said.lines()
+                    .any(|line| line.starts_with(&format!("/notes:   {step}. "))),
+                "step {step}: {said}"
+            );
+        }
+    }
+
+    #[test]
     fn a_refusal_in_an_all_folders_watch_stays_one_line_naming_its_folder() {
         let reason = Unwatched {
             code: "unauthorized".into(),
@@ -1283,6 +1310,37 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_added_again_after_a_rollback_is_not_refused_from_memory() {
+        let machine = Machine {
+            named: Named::default(),
+            json: false,
+            registry: PathBuf::from("folders.json"),
+            folders: Mutex::default(),
+        };
+        let dir = Path::new("/notes");
+        // The mark in the folder's store is what stops it, and a directory added again has a new store, perhaps before the watch reads the registry without it.
+        machine.opened_with(dir, "https://one.test".into(), "first".into());
+        machine.ended(
+            dir,
+            &Unwatched::restored(dir, "01a00000-0000-7000-8000-000000000001"),
+        );
+        assert_eq!(
+            machine.still_refused(dir, "https://one.test", "first"),
+            None
+        );
+        // The witness: a refused credential is remembered.
+        let refused = Unwatched {
+            code: "unauthorized".into(),
+            message: "refused".into(),
+        };
+        machine.ended(dir, &refused);
+        assert_eq!(
+            machine.still_refused(dir, "https://one.test", "first"),
+            Some(refused)
+        );
+    }
+
+    #[test]
     fn a_folder_signed_out_is_not_opened_again_with_the_credential_that_ended() {
         let machine = Machine {
             named: Named::default(),
@@ -1381,12 +1439,20 @@ mod tests {
             signed_out.clone(),
             CoreError::RenewalFailed(Box::new(signed_out)),
         ] {
-            let ended = ended(&origin, WatchError::CredentialRefused(error));
+            let ended = ended(
+                &origin,
+                Path::new("/folder"),
+                WatchError::CredentialRefused(error),
+            );
             assert_eq!(ended.exit(), Exit::Credential, "{ended}");
             assert!(ended.to_string().contains("marfa login"), "{ended}");
         }
         // The witness: a follow that ends for another cause is still the environment's.
-        let other = ended(&origin, WatchError::FollowEnded(CoreError::NoServer));
+        let other = ended(
+            &origin,
+            Path::new("/folder"),
+            WatchError::FollowEnded(CoreError::NoServer),
+        );
         assert_ne!(other.exit(), Exit::Credential);
     }
 

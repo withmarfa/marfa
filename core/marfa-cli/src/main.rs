@@ -503,10 +503,11 @@ fn refused(error: &CliError, json: bool) -> ExitCode {
     ExitCode::from(error.exit() as u8)
 }
 
-/// An install's log tail keeps its line breaks; everything else is escaped as any other text is.
+/// An install's log tail and the steps after a rollback keep their line breaks; everything else is escaped as any other text is.
 fn refusal_text(error: &CliError) -> String {
     let mut text = match error {
         CliError::Install(log) => output::printable_lines(log),
+        CliError::ServerRestored { .. } => output::printable_lines(&error.to_string()),
         _ => output::printable(&error.to_string()),
     };
     if let Some(id) = error.request_id() {
@@ -837,6 +838,23 @@ mod tests {
             refusal_text(&error),
             "the server stopped. Its log ends:\nfirst\n\\u{1b}[2Jsecond"
         );
+    }
+
+    #[test]
+    fn the_stop_after_a_rollback_prints_each_step_on_its_own_line() {
+        let error = CliError::ServerRestored {
+            dir: "/notes".into(),
+            folder: "01a00000-0000-7000-8000-000000000001".into(),
+        };
+        let said = refusal_text(&error);
+        assert!(!said.contains("\\u{a}"), "{said}");
+        for step in 1..=5 {
+            assert!(
+                said.lines()
+                    .any(|line| line.starts_with(&format!("  {step}. "))),
+                "step {step}: {said}"
+            );
+        }
     }
 
     #[test]

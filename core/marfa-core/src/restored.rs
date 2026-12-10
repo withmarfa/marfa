@@ -63,6 +63,14 @@ impl Opening {
         }
     }
 
+    pub(crate) fn settled(&self) -> bool {
+        self.settled
+    }
+
+    pub(crate) fn checked(&self) -> bool {
+        self.checked
+    }
+
     pub(crate) fn anchored(&self) -> bool {
         self.anchor.is_some()
     }
@@ -132,6 +140,7 @@ pub(crate) fn went_back(
         return Ok(());
     }
     let receipts = store::restored::unseen_receipts(&*core.conn()?, opening.opened)?;
+    let folder = store::restored::in_folder(&*core.conn()?)?;
     let mut set_aside: HashSet<(Subject, String)> = HashSet::new();
     for receipt in receipts {
         if set_aside.contains(&(receipt.subject, receipt.id.clone()))
@@ -139,7 +148,7 @@ pub(crate) fn went_back(
         {
             continue;
         }
-        match judged(http, stop, &receipt)? {
+        match judged(http, stop, &receipt, folder)? {
             Some(true) => return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}"))),
             Some(false) => store::restored::receipt_confirmed(&*core.conn()?, &receipt)?,
             None => {
@@ -151,10 +160,10 @@ pub(crate) fn went_back(
     if crate::restored_rows::lost(core, http, stop, opening.opened)? {
         return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}")));
     }
-    Ok(())
+    store::restored::stream_checked(&*core.conn()?)
 }
 
-fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt) -> Result<Option<bool>> {
+fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Result<Option<bool>> {
     match receipt.subject {
         Subject::Item => {
             let Some(row) = heard(read_item(http, stop, &receipt.id))? else {
@@ -168,12 +177,17 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt) -> Result<Option<bo
                 trashed: row.item.state == ItemState::Trashed.as_str(),
                 fingerprint: row.item.fingerprint(),
             });
+            // In a folder, another client's purge leaves the same absence a rollback does.
+            if folder && server.is_none() && !receipt.removal {
+                return Ok(Some(false));
+            }
             let lost = item_lost(receipt, server.as_ref());
-            match (lost, server.is_some(), receipt.content_answered()) {
-                (true, true, Some((version, print))) => {
+            match (lost, server.as_ref(), receipt.content_answered()) {
+                // A folder takes a version the history no longer holds as no proof of a loss. The history holds only versions the item has left.
+                (true, Some(server), Some((version, print))) if server.stamp.version > version => {
                     Ok(
                         heard(history_holds(http, stop, &receipt.id, version, print))?
-                            .map(|held| !held),
+                            .map(|held| !held.unwrap_or(folder)),
                     )
                 }
                 _ => Ok(Some(lost)),
@@ -181,17 +195,21 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt) -> Result<Option<bo
         }
         Subject::Edge => heard(read_edge(http, stop, &receipt.id)).map(|edge| {
             edge.map(|edge| {
-                edge_lost(
-                    receipt,
-                    edge.map(|edge| HeldEdge {
-                        fingerprint: edge.fingerprint(),
-                        stamp: Stamp {
-                            version: edge.version,
-                            updated_at: edge.updated_at,
-                        },
-                    })
-                    .as_ref(),
-                )
+                let server = edge.map(|edge| HeldEdge {
+                    fingerprint: edge.fingerprint(),
+                    stamp: Stamp {
+                        version: edge.version,
+                        updated_at: edge.updated_at,
+                    },
+                });
+                // In a folder, another writer's delete leaves the same absence a rollback does, and an edge keeps no history, so a later version is another writer's.
+                let another_writers = match (&server, receipt.answered()) {
+                    (None, _) => true,
+                    (Some(server), Some((version, _))) => server.stamp.version > version,
+                    (Some(_), None) => false,
+                };
+                !(folder && another_writers && !receipt.removal)
+                    && edge_lost(receipt, server.as_ref())
             })
         }),
     }
@@ -208,14 +226,14 @@ struct HeldEdge {
     fingerprint: String,
 }
 
-/// Whether the server's history holds `version` with `fingerprint`, read oldest first up to it (`device/restored-same-content`).
+/// Whether the server's history holds `version` with `fingerprint`, read oldest first up to it (`device/restored-same-content`); `None` where it holds no snapshot of that version.
 fn history_holds(
     http: &Http,
     stop: &AtomicBool,
     id: &str,
     version: i64,
     fingerprint: &str,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let mut cursor: Option<String> = None;
     loop {
         let (id, after) = (id.to_string(), cursor.clone());
@@ -223,20 +241,20 @@ fn history_holds(
             http.version_page(&id, after.as_deref())
         })?;
         let Some(page) = page else {
-            return Ok(false);
+            return Ok(None);
         };
 
         for snapshot in &page.data {
             if snapshot.version == version {
-                return Ok(snapshot.fingerprint().as_deref() == Some(fingerprint));
+                return Ok(Some(snapshot.fingerprint().as_deref() == Some(fingerprint)));
             }
             if snapshot.version > version {
-                return Ok(false);
+                return Ok(None);
             }
         }
         match page.next_cursor {
             Some(next) => cursor = Some(next),
-            None => return Ok(false),
+            None => return Ok(None),
         }
     }
 }
@@ -319,6 +337,8 @@ enum Against {
     Later,
     Gone,
     Behind,
+    /// Behind as far as the server shows: its history no longer holds the version the copy held.
+    Unheld,
 }
 
 // `device/fingerprint-missing-compared`: a write that keeps the version changes no field, so a row at the same version with a later time and the same fields has moved on through another writer.
@@ -382,13 +402,13 @@ fn item_against(
         return Ok(Some(Against::Behind));
     }
     Ok(
-        heard(history_holds(http, stop, &held.id, held.version, &print))?.map(|holds| {
-            if holds {
-                Against::Later
-            } else {
-                Against::Behind
-            }
-        }),
+        heard(history_holds(http, stop, &held.id, held.version, &print))?.map(
+            |holds| match holds {
+                Some(true) => Against::Later,
+                Some(false) => Against::Behind,
+                None => Against::Unheld,
+            },
+        ),
     )
 }
 
@@ -446,10 +466,26 @@ enum LostEdge {
 
 pub(crate) struct Lost {
     items: Vec<LostItem>,
+    /// Items judged behind only because the history no longer holds the version the copy held.
+    unproven: HashSet<String>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
     taken_edges: Vec<Edge>,
+}
+
+impl Lost {
+    /// `folder-setup/restored-stops`: whether the server holds an item the copy held from it at a version it holds with other content, or none that high. An item the server lacks, as another client's purge leaves it, and a history that no longer holds the version, as the version thinner leaves it, prove nothing.
+    pub(crate) fn went_back(&self) -> bool {
+        self.items.iter().any(|item| match item {
+            LostItem::Update {
+                held,
+                content: true,
+                ..
+            } => held.version > 0 && !self.unproven.contains(&held.id),
+            _ => false,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -485,6 +521,7 @@ impl Lost {
     pub(crate) fn creating(items: Vec<Item>) -> Self {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),
+            unproven: HashSet::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -582,6 +619,13 @@ fn copy_edge(conn: &Connection, id: &str) -> Result<Option<Edge>> {
 }
 
 fn lost_item(lost: &mut Lost, against: Against, held: Item, server: Option<Item>) {
+    if against == Against::Unheld {
+        lost.unproven.insert(held.id.clone());
+    }
+    let against = match against {
+        Against::Unheld => Against::Behind,
+        against => against,
+    };
     match (against, server) {
         (Against::Gone, _) if matches!(held.state, ItemState::Active | ItemState::Archived) => {
             lost.items.push(LostItem::Create(held));
@@ -896,6 +940,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     };
     let mut lost = Lost {
         items: Vec::new(),
+        unproven: HashSet::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1104,6 +1149,17 @@ fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
                         && row.body.get("state").and_then(serde_json::Value::as_str)
                             == Some(ItemState::Trashed.as_str()))))
     }))
+}
+
+/// A folder's store queues nothing to put back (`folder-setup/restored-stops`): it takes what the server holds of rows the fill refused as older, and lets the rest go.
+pub(crate) fn keep_taken(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Result<()> {
+    for item in lost.iter().flat_map(|lost| &lost.taken_items) {
+        store::take_server_item(tx, &item.as_wire(), Some(&item.tags), catalog)?;
+    }
+    for edge in lost.iter().flat_map(|lost| &lost.taken_edges) {
+        store::take_server_edge(tx, &edge.as_wire())?;
+    }
+    keep(tx, catalog, None)
 }
 
 /// Queued in the transaction that completes the fill and before the queue is laid over the copy.

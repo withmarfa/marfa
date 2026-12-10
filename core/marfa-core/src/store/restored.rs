@@ -2359,9 +2359,91 @@ pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String,
     Ok(id)
 }
 
-/// A recovery write in a folder's store is left to the folder's own rules wherever it would become a conflicted copy, which no file is bound to.
 pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
+}
+
+const META_ROLLED_BACK: &str = "folder_server_restored";
+
+const META_STREAM_UNCHECKED: &str = "folder_stream_unchecked";
+
+/// `folder-setup/restored-checked-before-send`: in a folder's store, marks that the copy takes events from a stream whose restore checks have not passed.
+pub(crate) fn taking_unchecked(conn: &Connection) -> Result<(), CoreError> {
+    if in_folder(conn)? && super::meta_get(conn, META_STREAM_UNCHECKED)?.is_none() {
+        super::meta_set(conn, META_STREAM_UNCHECKED, "1")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn stream_checked(conn: &Connection) -> Result<(), CoreError> {
+    super::meta_delete(conn, META_STREAM_UNCHECKED)
+}
+
+/// Whether the copy holds events of a stream whose restore checks have not passed, which no pull writes into the directory.
+pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())
+}
+
+/// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
+pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {
+    if !in_folder(conn)? {
+        return Ok(None);
+    }
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() {
+        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    Ok(Some(server_restored()))
+}
+
+pub(crate) fn server_restored() -> CoreError {
+    CoreError::expired(crate::http::SERVER_RESTORED)
+}
+
+/// Whether the folder stopped for a rollback: the mark, or in a folder's store the copy a release before the mark set aside on proof that the log ended behind its cursor.
+pub(crate) fn found_rolled_back(conn: &Connection) -> Result<bool, CoreError> {
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_some() {
+        return Ok(true);
+    }
+    Ok(in_folder(conn)? && restore_held(conn)?)
+}
+
+/// `folder-setup/restored-upgrade-stops` and `folder-setup/restored-upgrade-discards`: in a folder's store, marks a proof a release before the mark left, and discards the writes its recovery blocked to put back, which a false alarm also queued. An edit blocked as unproven stays.
+pub(crate) fn mark_part_way(conn: &Connection) -> Result<(), CoreError> {
+    if !in_folder(conn)? {
+        return Ok(());
+    }
+    if super::meta_get(conn, META_ROLLED_BACK)?.is_none() && restore_held(conn)? {
+        super::meta_set(conn, META_ROLLED_BACK, &super::now_iso())?;
+    }
+    let recovering: Vec<String> = conn
+        .prepare_cached(
+            "SELECT queue.id FROM queue
+               JOIN recoveries ON recoveries.write_id = queue.id
+              WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'
+                AND recoveries.phase <> 'unproven'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in &recovering {
+        let Some(write) = super::queued_write(conn, id)? else {
+            continue;
+        };
+        // The copy takes back the row beneath the write and reads it from the server again, and the file is read again and sent where it differs.
+        if let Some(owed) = super::owed_of(conn, &write)? {
+            super::owe_read_back(conn, &owed)?;
+        }
+        if write.kind.carries_content()
+            && let Some(item) = write.item_id.as_deref()
+        {
+            conn.prepare_cached("UPDATE folder_files SET content_hash = ?2 WHERE item_id = ?1")?
+                .execute(params![item, crate::folder::state::UNTAKEN])?;
+        }
+        super::verdicts::stop_waiting_on(conn, id)?;
+        super::withdraw(conn, &write, &[])?;
+        conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
+            .execute([id])?;
+    }
+    Ok(())
 }
 
 /// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it. A `kind` turns the write into one of that kind, which no longer holds what waited on it.

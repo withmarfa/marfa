@@ -623,7 +623,7 @@ fn a_change_to_what_the_filter_or_beneath_takes_in_renders_as_a_full_pull_does()
     folder.core.conn().unwrap().execute("UPDATE items SET properties = json_set(json_remove(properties, '$.query.beneath'), '$.query.filter', 'properties.title eq \"c.md\"') WHERE id = ?1", [&folder.folder]).unwrap();
     settle_selecting(&folder, &mut selection);
     let c = &ids[2];
-    folder.core.conn().unwrap().execute("UPDATE items SET properties = json_set(properties, '$.title', 'different') WHERE id = ?1", [c]).unwrap();
+    folder.core.conn().unwrap().execute("UPDATE items SET properties = json_set(properties, '$.title', 'different'), version = version + 1 WHERE id = ?1", [c]).unwrap();
     assert!(
         !folder
             .members(&folder.settings().unwrap())

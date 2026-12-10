@@ -21,7 +21,7 @@ pub(crate) enum Decided {
     Send(String),
     /// `device/restored-release-same`: the server holds the content, so nothing is sent.
     Held,
-    /// Kept blocked `server_restored`: a folder's store makes no copy that no file is bound to, and a write to what the server lacks has nothing to go to.
+    /// Kept blocked `server_restored`: a write to what the server lacks has nothing to go to.
     Kept,
     /// Rebased on a fresh read, and sent on a later pass from the row as it now stands.
     Again,
@@ -272,10 +272,6 @@ fn decide_found(
 
 fn send(core: &Core, row: &QueuedWrite, phase: Phase, body: String) -> Result<Option<Decided>> {
     let conn = core.conn()?;
-    if phase == Phase::Copy && store::restored::in_folder(&conn)? {
-        store::restored::set_phase(&conn, &row.id, phase)?;
-        return Ok(Some(Decided::Kept));
-    }
     store::restored::set_phase(&conn, &row.id, phase)?;
     store::set_unsent_payload(&conn, &row.id, &body)?;
     Ok(Some(Decided::Send(body)))
@@ -580,9 +576,6 @@ pub(crate) fn answered(
         // `device/restored-release-collision`.
         (Phase::Exact | Phase::Merge, false, 409, "version_conflict" | "ancestor_unavailable") => {
             set(Phase::Copy)?;
-            if store::restored::in_folder(&conn)? {
-                return Ok(Answered::Blocked);
-            }
             again(&conn, row)
         }
         (Phase::Exact | Phase::Merge, false, 404, _) => {
@@ -873,15 +866,9 @@ fn rebased_body(row: &QueuedWrite, version: i64, state: Option<&str>) -> serde_j
     body
 }
 
-/// Runs in the step that blocks a recovery write, whether at its answer or before it is sent. Gives the writes it withdrew.
-pub(crate) fn blocked(tx: &Connection, row: &QueuedWrite) -> Result<Vec<String>> {
-    store::restored::take_next_base(tx, &row.id)?;
-    let copy = store::restored::recovery(tx, &row.id)?
-        .is_some_and(|recovery| recovery.phase == Phase::Copy && recovery.copy.is_some());
-    if copy && store::restored::in_folder(tx)? {
-        return crate::folder::judge_recovered(tx, row);
-    }
-    Ok(Vec::new())
+/// Runs in the step that blocks a recovery write, whether at its answer or before it is sent.
+pub(crate) fn blocked(tx: &Connection, row: &QueuedWrite) -> Result<()> {
+    store::restored::take_next_base(tx, &row.id)
 }
 
 /// The reason a blocked recovery write carries.

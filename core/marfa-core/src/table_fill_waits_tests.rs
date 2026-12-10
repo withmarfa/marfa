@@ -324,7 +324,7 @@ fn following(core: &Arc<Core>, observed: bool) -> Following {
         let tell = |change: &Change| into.lock().unwrap().push(change.clone());
         if observed {
             core.follow_observed(&flag, false, tell, |now| {
-                if now {
+                if now.live() {
                     went_live.store(true, Ordering::SeqCst);
                 }
             })

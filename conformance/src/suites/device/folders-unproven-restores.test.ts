@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { renameSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import {
@@ -57,6 +59,12 @@ async function pushed(harness: FolderHarness): Promise<void> {
   expect(result.ok, JSON.stringify(result)).toBe(true);
 }
 
+/** The folder stopped because its server was rolled back, as `folder-setup/restored-stops` says. */
+function stopped(answer: { ok: boolean }): void {
+  expect(answer.ok, JSON.stringify(answer)).toBe(false);
+  expect(JSON.stringify(answer)).toContain("server_restored");
+}
+
 /** Puts the server back to a point where it holds version 3 of the item with `properties`, as a restore does, and the device reads it again. */
 async function restoreTo(
   harness: FolderHarness,
@@ -83,7 +91,7 @@ describe("a folder across a restore", () => {
       true,
     ],
   ] as const)(
-    "sends an edit of a file whose version the restored server %s only where the content is the same",
+    "sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder",
     async (_label, properties, differs) => {
       const made = await restored(
         `restore-respelled-${differs ? "other" : "same"}`,
@@ -100,23 +108,28 @@ describe("a folder across a restore", () => {
         text.replaceAll('"count":1,', '"count":1.0,');
       await restoreTo(harness, made.rows, { ...properties });
       const pulled = await harness.folder.pull();
-      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
-      saveAtomically(
-        harness,
-        "Note.md",
-        read(harness, "Note.md").replace("three\n", "three, mine\n"),
-      );
-      await pushed(harness);
       if (differs) {
-        expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-          ID,
-        ]);
+        stopped(pulled);
+        saveAtomically(
+          harness,
+          "Note.md",
+          read(harness, "Note.md").replace("three\n", "three, mine\n"),
+        );
+        stopped(await harness.folder.push());
+        expect(copies(harness)).toEqual([]);
         expect(
           sentUpdates(harness),
           "the restored item was overwritten",
         ).toEqual([]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, restored\n");
       } else {
+        expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+        saveAtomically(
+          harness,
+          "Note.md",
+          read(harness, "Note.md").replace("three\n", "three, mine\n"),
+        );
+        await pushed(harness);
         expect(copies(harness), "a respelled item made a copy").toEqual([]);
         expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, mine\n");
@@ -128,7 +141,7 @@ describe("a folder across a restore", () => {
     ["the same content", "three\n", false],
     ["other content", "three, restored\n", true],
   ] as const)(
-    "keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number",
+    "keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number, stopping the folder where it differs",
     async (_label, body, differs) => {
       const made = await restored(
         `restore-unfilled-${differs ? "other" : "same"}`,
@@ -140,7 +153,8 @@ describe("a folder across a restore", () => {
       harness.server.fingerprintsWithheld = true;
       await restoreTo(harness, made.rows, { title: "Note", body });
       const pulled = await harness.folder.pull();
-      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+      if (differs) stopped(pulled);
+      else expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
       expect(
         read(harness, "Note.md"),
         "the restored copy was written over the file",
@@ -150,17 +164,16 @@ describe("a folder across a restore", () => {
         "Note.md",
         read(harness, "Note.md").replace("three\n", "three, mine\n"),
       );
-      await pushed(harness);
       if (differs) {
+        stopped(await harness.folder.push());
         expect(
           sentUpdates(harness),
           "the restored item was overwritten",
         ).toEqual([]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, restored\n");
-        expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
-          ID,
-        ]);
+        expect(copies(harness)).toEqual([]);
       } else {
+        await pushed(harness);
         expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
         expect(made.rows.get(ID)?.properties.body).toBe("three, mine\n");
         expect(copies(harness)).toEqual([]);
@@ -662,220 +675,190 @@ describe("a folder across a restore", () => {
       ).toEqual(shown);
     },
   );
+});
 
-  it("keeps the edge the copy-making save added, on a later save of an earlier buffer naming the original", async () => {
-    const LATER = "01a00000-0000-7000-8000-0000000c0e09";
-    const shelved = {
-      id: "01a00000-0000-7000-8000-0000000c0e02",
-      from_id: ID,
-      to_id: SHELF,
-      edge_type: "about",
+/** Leaves a folder's store as a release that recovered in place left it part way: the restore it found and had not yet compared, or an edit it kept blocked to put back. No command of this build can make either. */
+function asLeftPartWay(
+  store: string,
+  what: "found" | "kept" | "unproven",
+): void {
+  const db = new DatabaseSync(store);
+  try {
+    if (what === "found") {
+      db.exec("INSERT INTO meta (key, value) VALUES ('restore_found', 'true')");
+    } else {
+      const row = db
+        .prepare("SELECT id, item_id FROM queue ORDER BY seq DESC LIMIT 1")
+        .get() as { id: string; item_id: string };
+      db.prepare(
+        "UPDATE queue SET verdict = 'blocked', reason = 'server_restored' WHERE id = ?",
+      ).run(row.id);
+      db.prepare(
+        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase) VALUES (?, ?, NULL, ?, ?)",
+      ).run(row.id, row.item_id, randomUUID(), what);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+/** How many writes wait blocked `server_restored` with a recovery kept for them, as an earlier release left them. */
+function recovering(store: string): number {
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    const row = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM queue JOIN recoveries ON recoveries.write_id = queue.id WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'",
+      )
+      .get() as { n: number };
+    return row.n;
+  } finally {
+    db.close();
+  }
+}
+
+/** Makes the blocked write of `edge` put `properties` back at `version`, as the earlier release's recovery queued it over another writer's later version. */
+function asPuttingBack(
+  store: string,
+  edge: string,
+  version: number,
+  properties: Record<string, unknown>,
+): void {
+  const db = new DatabaseSync(store);
+  try {
+    const row = db
+      .prepare(
+        "SELECT id, payload FROM queue WHERE edge_id = ? AND kind = 'update_edge' AND reason = 'server_restored'",
+      )
+      .get(edge) as { id: string; payload: string };
+    const payload = JSON.parse(row.payload) as {
+      properties: Record<string, unknown>;
     };
-    const made = await restored("copy-saved-line", undefined, {
-      others: [
-        { id: SHELF, properties: { title: "Shelf", body: "" } },
-        { id: LATER, properties: { title: "Later", body: "" } },
-      ],
-      edges: [shelved],
-    });
-    const harness = kept(made.harness);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const restoredAs = { title: "Note", body: "three, restored\n" };
-    made.rows.set(ID, {
-      ...made.rows.get(ID)!,
-      properties: restoredAs,
-      version: 3,
-    });
-    harness.items["core.note"]![0]!.item = {
-      id: ID,
-      version: 3,
-      properties: restoredAs,
-      edges: {
-        about: {
-          data: [wireEdge(made.edges.edges.get(shelved.id)!)],
-          next_cursor: null,
-        },
-      },
-    };
-    expect((await harness.folder.hydrate()).ok).toBe(true);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const earlier = read(harness, "Note.md");
-    const added = earlier
-      .replace("three\n", "three, mine\n")
-      .replace('  - "[[Shelf]]"\n', `  - "[[Shelf]]"\n  - "[[${LATER}]]"\n`);
-    saveAtomically(harness, "Note.md", added);
-    await pushed(harness);
-    await pushed(harness);
-    const [asked] = copies(harness);
-    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
-    const copy = String(asked!.id);
-    const aboutOf = () =>
-      [...made.edges.edges.values()]
-        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
-        .map((edge) => edge.to_id)
-        .sort();
-    // The witness: the copy holds the edge the save added.
-    expect(aboutOf()).toContain(LATER);
-    const [copyName] =
-      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
-      [];
-    // An editor that followed the person's file to where the copy landed saves a buffer read before the save that became the copy.
-    saveAtomically(
-      harness,
-      copyName!,
-      earlier.replace("three\n", "three, earlier\n"),
+    db.prepare(
+      "UPDATE queue SET payload = ?, base_version = ? WHERE id = ?",
+    ).run(
+      JSON.stringify({
+        properties: { ...payload.properties, ...properties },
+        version,
+      }),
+      version,
+      row.id,
     );
+  } finally {
+    db.close();
+  }
+}
+
+/** The kinds of the writes that wait blocked `server_restored` with a recovery kept for them. */
+function recoveringKinds(store: string): string[] {
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    return (
+      db
+        .prepare(
+          "SELECT queue.kind AS kind FROM queue JOIN recoveries ON recoveries.write_id = queue.id WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'",
+        )
+        .all() as Array<{ kind: string }>
+    ).map((row) => row.kind);
+  } finally {
+    db.close();
+  }
+}
+
+describe("a folder an earlier release left part way through recovering from a rollback", () => {
+  it("stops when it opens holding the restore it found, and sends nothing", async () => {
+    const made = await restored("restore-part-way-found", undefined);
+    const harness = kept(made.harness);
+    // The witness: before the upgrade the folder pushes.
     await pushed(harness);
-    await pushed(harness);
-    expect(
-      aboutOf(),
-      "an earlier buffer naming the original took out the save's edge",
-    ).toContain(LATER);
+    edit(harness, "Note.md", "three\n", "mine\n");
+    asLeftPartWay(harness.folder.store, "found");
+    const before = harness.server.requests.length;
+    stopped(await harness.folder.push());
+    stopped(await harness.folder.status());
+    expect(harness.server.requests.slice(before)).toEqual([]);
+    expect(read(harness, "Note.md")).toContain("mine\n");
   });
 
-  it("keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer's save becomes a copy", async () => {
-    const made = await restored("copy-unshown-line", undefined, {
-      others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
-    });
+  it("discards a write its recovery kept to put back, goes on without stopping, and sends the file's text again", async () => {
+    const made = await restored("restore-part-way-kept", undefined);
     const harness = kept(made.harness);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const buffer = read(harness, "Note.md");
-    const shelved = {
-      id: "01a00000-0000-7000-8000-0000000c0e03",
-      from_id: ID,
-      to_id: SHELF,
-      edge_type: "about",
-    };
-    made.edges.create(shelved);
-    const edges = {
-      about: {
-        data: [wireEdge(made.edges.edges.get(shelved.id)!)],
-        next_cursor: null,
-      },
-    };
-    harness.items["core.note"]![0]!.item.edges = edges;
     await pushed(harness);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const pulled = read(harness, "Note.md");
-    expect(pulled, "the pull wrote the line").toContain("[[Shelf]]");
-    expect(pulled, "under the buffer's version line").toContain(
-      "marfa_version: 3\n",
-    );
-    const restoredAs = { title: "Note", body: "three, restored\n" };
-    made.rows.set(ID, {
-      ...made.rows.get(ID)!,
-      properties: restoredAs,
-      version: 3,
-    });
-    harness.items["core.note"]![0]!.item = {
-      id: ID,
-      version: 3,
-      properties: restoredAs,
-      edges,
-    };
-    expect((await harness.folder.hydrate()).ok).toBe(true);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    saveAtomically(
-      harness,
-      "Note.md",
-      buffer.replace("three\n", "three, mine\n"),
-    );
+    edit(harness, "Note.md", "three\n", "mine\n");
+    expect((await harness.folder.scan()).ok).toBe(true);
+    asLeftPartWay(harness.folder.store, "kept");
+    // The witness: the write waits blocked, as the earlier release left it.
+    expect(recovering(harness.folder.store)).toBe(1);
     await pushed(harness);
-    await pushed(harness);
-    const [asked] = copies(harness);
-    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
-    const copy = String(asked!.id);
-    // The witness that a save removes an edge of a copy whose line it takes out is `device/folders-unproven-moved.test.ts › removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`.
-    expect(
-      [...made.edges.edges.values()]
-        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
-        .map((edge) => edge.to_id),
-      "the copy's edge the buffer never showed",
-    ).toEqual([SHELF]);
-    const [name, file] =
-      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
-      [];
-    expect(file?.body).toBe("three, mine\n");
-    expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+    expect(recovering(harness.folder.store)).toBe(0);
+    // The file holds the person's text, which the scan sends again in place of the write.
+    expect(sentUpdates(harness).map((sent) => sent.body.properties)).toEqual([
+      { title: "Note", body: "mine\n" },
+    ]);
+    expect(read(harness, "Note.md")).toContain("mine\n");
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
   });
 
-  it("keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when an answered edit and a pull of only its version line came between and that buffer's save becomes a copy", async () => {
-    const made = await restored("copy-unshown-line-answered", undefined, {
-      others: [{ id: SHELF, properties: { title: "Shelf", body: "" } }],
+  it("discards a write of its in-folder link its recovery kept to put back over another writer's later version, reads the link again, and sends nothing over it", async () => {
+    // The title is in the file's front matter, so the first scan writes the file's form to its in-folder link.
+    const made = await restored("restore-part-way-link", lined(3, "three\n"), {
+      placed: "Note.md",
     });
     const harness = kept(made.harness);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const buffer = read(harness, "Note.md");
-    const shelved = {
-      id: "01a00000-0000-7000-8000-0000000c0e04",
-      from_id: ID,
-      to_id: SHELF,
-      edge_type: "about",
-    };
-    made.edges.create(shelved);
-    const edges = {
-      about: {
-        data: [wireEdge(made.edges.edges.get(shelved.id)!)],
-        next_cursor: null,
-      },
-    };
-    harness.items["core.note"]![0]!.item.edges = edges;
+    expect((await harness.folder.scan()).ok).toBe(true);
+    asLeftPartWay(harness.folder.store, "kept");
+    // Another writer moves the note, and the earlier release's recovery holds a write that puts the link back as this folder wrote it, over that version.
+    made.edges.relocate(ID, harness.settings.id, "Elsewhere.md");
+    const link = [...made.edges.edges.values()].find(
+      (edge) => edge.from_id === ID && edge.edge_type === "in-folder",
+    )!;
+    asPuttingBack(harness.folder.store, link.id, link.version, {
+      path: "Note.md",
+    });
+    // The witness: the link write waits blocked, as the earlier release left it.
+    expect(recoveringKinds(harness.folder.store)).toEqual(["update_edge"]);
+    const before = harness.server.requests.length;
     await pushed(harness);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const pulled = read(harness, "Note.md");
-    expect(pulled, "the pull wrote the line").toContain("[[Shelf]]");
-    expect(pulled, "under the buffer's version line").toContain(
-      "marfa_version: 3\n",
-    );
-    edit(harness, "Note.md", "three\n", "three, edited\n");
-    await pushed(harness);
-    const answered = made.rows.get(ID)!;
-    expect(answered.version, "the edit was answered").toBe(4);
-    harness.items["core.note"]![0]!.item = {
-      id: ID,
-      version: 4,
-      properties: answered.properties,
-      edges,
-    };
-    expect((await harness.folder.hydrate()).ok).toBe(true);
-    expect((await harness.folder.pull()).ok).toBe(true);
-    const landed = read(harness, "Note.md");
-    expect(landed, "the pull wrote only the version line").toBe(
-      pulled
-        .replace("three\n", "three, edited\n")
-        .replace("marfa_version: 3\n", "marfa_version: 4\n"),
-    );
-    const restoredAs = { title: "Note", body: "three, restored\n" };
-    made.rows.set(ID, { ...answered, properties: restoredAs, version: 3 });
-    harness.items["core.note"]![0]!.item = {
-      id: ID,
-      version: 3,
-      properties: restoredAs,
-      edges,
-    };
-    expect((await harness.folder.hydrate()).ok).toBe(true);
-    saveAtomically(
-      harness,
-      "Note.md",
-      buffer.replace("three\n", "three, mine\n"),
-    );
-    await pushed(harness);
-    await pushed(harness);
-    const [asked] = copies(harness);
-    expect(asked?.conflicted_copy_of, "the save became a copy").toBe(ID);
-    const copy = String(asked!.id);
-    // The witness that a save removes an edge of a copy whose line it takes out is `device/folders-unproven-moved.test.ts › removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`.
+    expect(recoveringKinds(harness.folder.store)).toEqual([]);
+    const after = harness.server.requests.slice(before);
     expect(
-      [...made.edges.edges.values()]
-        .filter((edge) => edge.from_id === copy && edge.edge_type === "about")
-        .map((edge) => edge.to_id),
-      "the copy's edge the buffer never showed",
-    ).toEqual([SHELF]);
-    const [name, file] =
-      Object.entries(filesIn(harness)).find(([, held]) => held.id === copy) ??
-      [];
-    expect(file?.body).toBe("three, mine\n");
-    expect(frontOf(harness, name!)).toContain("[[Shelf]]");
+      after.some(
+        (request) =>
+          request.method === "GET" && request.pathname === `/edges/${link.id}`,
+      ),
+      "the link was not read again",
+    ).toBe(true);
+    expect(
+      after.filter(
+        (request) =>
+          request.method === "PATCH" &&
+          request.pathname.startsWith("/edges/") &&
+          request.body.includes('"path"'),
+      ),
+      "a write put the link back over the other writer's",
+    ).toEqual([]);
+    expect(made.edges.placements(harness.settings.id).get(ID)).toBe(
+      "Elsewhere.md",
+    );
+    expect(Object.keys(filesIn(harness))).toEqual(["Elsewhere.md"]);
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
+    expect(status.ok && status.value.files.map((file) => file.status)).toEqual([
+      "in_step",
+    ]);
+  });
+
+  it("keeps an edit an earlier release blocked as unproven, and goes on without stopping", async () => {
+    const made = await restored("restore-part-way-unproven", undefined);
+    const harness = kept(made.harness);
+    await pushed(harness);
+    edit(harness, "Note.md", "three\n", "mine\n");
+    expect((await harness.folder.scan()).ok).toBe(true);
+    asLeftPartWay(harness.folder.store, "unproven");
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
+    expect(recovering(harness.folder.store)).toBe(1);
   });
 });
 

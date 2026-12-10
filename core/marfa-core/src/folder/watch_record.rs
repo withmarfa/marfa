@@ -341,7 +341,7 @@ impl WatchRecord {
         })
     }
 
-    /// Keeps the record of one folder's watch, as `folders watch DIR` does: a folder let go to a command is recorded as not watched with the reason `handed_over`, and one whose server now answers as another instance with `instance_changed`.
+    /// Keeps the record of one folder's watch, as `folders watch DIR` does: a folder let go to a command is recorded as not watched with the reason `handed_over`, one whose server now answers as another instance with `instance_changed`, and one whose server was rolled back with `server_restored`.
     pub fn watch_folder<E>(
         &self,
         folder: &Folder,
@@ -360,9 +360,7 @@ impl WatchRecord {
         });
         match &watched {
             Ok(WatchEnd::HandedOver) => self.unwatched(dir, Some(super::HANDED_OVER)),
-            Err(WatchError::InstanceChanged { .. }) => {
-                self.unwatched(dir, Some(crate::http::INSTANCE_CHANGED));
-            }
+            Err(WatchError::AddAgain { why, .. }) => self.unwatched(dir, Some(why.code())),
             _ => {}
         }
         watched

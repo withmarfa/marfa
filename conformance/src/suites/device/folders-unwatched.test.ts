@@ -185,6 +185,12 @@ describe("a watch that cannot watch part of a directory", () => {
       () => expect(problemCodes(made), watching.stderr).toContain("unwatched"),
       WAIT,
     );
+    // macOS can deliver the events of the directory's own making after the watch started, and they name the unwatched part. Events arrive in order, so once this file's is taken, those are spent.
+    put(made, "Heard.md", "---\ntitle: Heard\n---\nheard\n");
+    await vi.waitFor(
+      () => expect(sentTitles(made), watching.stderr).toContain("Heard"),
+      WAIT,
+    );
     const sent = sentTitles(made).length;
     put(
       made,

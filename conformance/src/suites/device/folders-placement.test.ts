@@ -42,7 +42,7 @@ import {
   type FolderSettings,
   type PushReport,
 } from "../../device/cli-adapter.js";
-import { ScriptedServer } from "../../device/scripted-server.js";
+import { ScriptedServer, StreamFeed } from "../../device/scripted-server.js";
 import {
   CONFLICTED_COPY_TAG,
   FolderDoor,
@@ -60,6 +60,7 @@ import type {
   WireItemOptions,
 } from "../../device/marfa-answers.js";
 import {
+  checkedThenCaught,
   EdgeDoor,
   isContentWrite,
   isFormOnly,
@@ -4281,14 +4282,9 @@ describe("writing", () => {
   it("does not read its own writes back as changes", async () => {
     const id = "01a00000-0000-7000-8000-00000000000a";
     const edges = new EdgeDoor();
+    const stream = new StreamFeed();
     harness = await folderHarness("folder-echo", {
-      // Close each replay so the watcher reconnects to the updated event log.
-      events: [
-        (request) => {
-          const answer = edges.stream()(request);
-          return answer.kind === "sse" ? { ...answer, hold: false } : answer;
-        },
-      ],
+      events: [edges.held(stream)],
       items: {
         "core.note": [
           {
@@ -4353,6 +4349,8 @@ describe("writing", () => {
           properties: { body: "changed remotely while watching\n" },
         }),
       );
+      // The watch reconnects and replays the change.
+      stream.end();
       await vi.waitFor(
         () =>
           expect(read(harness!, "Written.md")).toContain(
@@ -5390,8 +5388,12 @@ describe("writing", () => {
         ],
       },
       events: [
-        copyLiveReplay("2", [row(2, "as read\n", "2026-09-19T00:00:00.000Z")]),
-        copyLiveReplay("2", []),
+        ...checkedThenCaught(
+          copyLiveReplay("2", [
+            row(2, "as read\n", "2026-09-19T00:00:00.000Z"),
+          ]),
+        ),
+        ...checkedThenCaught(copyLiveReplay("2", [])),
         copyLiveReplay("4", [row(4, "theirs\n", "2026-09-19T00:00:00.000Z")]),
       ],
     });
@@ -5464,17 +5466,23 @@ describe("writing", () => {
         ],
       },
       events: [
-        copyLiveReplay("2", [
-          copyItemEvent(
-            "2",
-            "item.updated",
-            wireItem({
-              id,
-              version: 2,
-              properties: { title: "Note", body: "as read\n", extra: "theirs" },
-            }),
-          ),
-        ]),
+        ...checkedThenCaught(
+          copyLiveReplay("2", [
+            copyItemEvent(
+              "2",
+              "item.updated",
+              wireItem({
+                id,
+                version: 2,
+                properties: {
+                  title: "Note",
+                  body: "as read\n",
+                  extra: "theirs",
+                },
+              }),
+            ),
+          ]),
+        ),
         copyLiveReplay("3", []),
       ],
     });
@@ -5531,18 +5539,20 @@ describe("writing", () => {
     harness = await folderHarness("folder-version-pulled-over-waiting", {
       items: { "core.note": [{ item: { id, version: 1, properties } }] },
       events: [
-        copyLiveReplay("2", [
-          copyItemEvent(
-            "2",
-            "item.updated",
-            wireItem({
-              id,
-              version: 2,
-              properties: { ...properties, extra: "theirs" },
-            }),
-          ),
-        ]),
-        copyLiveReplay("2", []),
+        ...checkedThenCaught(
+          copyLiveReplay("2", [
+            copyItemEvent(
+              "2",
+              "item.updated",
+              wireItem({
+                id,
+                version: 2,
+                properties: { ...properties, extra: "theirs" },
+              }),
+            ),
+          ]),
+        ),
+        ...checkedThenCaught(copyLiveReplay("2", [])),
         copyLiveReplay("4", [
           copyItemEvent(
             "4",

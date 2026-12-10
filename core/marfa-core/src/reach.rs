@@ -225,6 +225,9 @@ impl Context {
     }
 
     pub(crate) fn expire_in(&self, tx: &Connection, reason: &str) -> Result<CoreError> {
+        if reason == crate::http::SERVER_RESTORED {
+            return Ok(store::restored::server_restored());
+        }
         if self.generation == revision(tx, GENERATION)? {
             // A first fill, or a fill that cleared the copy, holds a piece of
             // the slice, which no refill in place can make whole.
@@ -235,6 +238,9 @@ impl Context {
             if crate::catch_up::divergence(reason)
                 == Some(crate::model::HydrateRestart::HeadPastLog)
             {
+                if let Some(stopped) = store::restored::rolled_back(tx)? {
+                    return Ok(stopped);
+                }
                 store::restored::hold_copy(tx)?;
             }
             if in_place {
@@ -300,6 +306,9 @@ impl Before {
         let CoreError::CopyExpired { reason, server } = &error else {
             return Ok(error);
         };
+        if reason == crate::http::SERVER_RESTORED {
+            return Ok(error);
+        }
         if let Some(context) = &self.context {
             return context
                 .expire(core, reason)
@@ -315,6 +324,10 @@ impl Before {
             if crate::catch_up::divergence(reason)
                 == Some(crate::model::HydrateRestart::HeadPastLog)
             {
+                if let Some(stopped) = store::restored::rolled_back(&tx)? {
+                    tx.commit()?;
+                    return Ok(stopped);
+                }
                 store::restored::hold_copy(&tx)?;
             }
             expire_for(&tx, reason)?;

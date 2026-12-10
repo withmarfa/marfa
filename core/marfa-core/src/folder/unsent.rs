@@ -22,6 +22,9 @@ pub enum UnsentChange {
 pub struct UnsentChanges {
     pub writes: usize,
     pub files: Vec<UnsentFile>,
+    /// Why writes were left unsent: the folder must be added again.
+    #[serde(skip)]
+    pub why: Option<super::AddAgain>,
 }
 
 /// A file whose change the folder's server never received.

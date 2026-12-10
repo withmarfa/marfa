@@ -159,6 +159,7 @@ export class ScriptedServer {
   private held = new Set<NodeJS.Timeout>();
   private delayed = new Set<NodeJS.Timeout>();
   private stalled = new Set<ServerResponse>();
+  private holding = new Set<ServerResponse>();
 
   static async start(): Promise<ScriptedServer> {
     const server = createServer();
@@ -228,7 +229,14 @@ export class ScriptedServer {
     );
   }
 
+  /** Stops listening and drops every held stream, as a server that goes down does; an answer under way is still sent. */
   async offline(): Promise<void> {
+    for (const keepalive of this.held) clearInterval(keepalive);
+    this.held.clear();
+    for (const response of [...this.holding, ...this.stalled])
+      response.destroy();
+    this.holding.clear();
+    this.stalled.clear();
     await new Promise<void>((resolve) => {
       this.server.close(() => {
         resolve();
@@ -431,6 +439,8 @@ export class ScriptedServer {
       return;
     }
     answer.feed?.attach(response);
+    this.holding.add(response);
+    response.on("close", () => this.holding.delete(response));
     const pending = new Set<NodeJS.Timeout>();
     for (const batch of answer.delayedFrames ?? []) {
       const timer = setTimeout(() => {

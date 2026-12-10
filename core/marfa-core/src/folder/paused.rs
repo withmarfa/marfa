@@ -67,11 +67,43 @@ impl Folder {
         self.health_send();
     }
 
-    pub(super) fn refuse_while_paused(&self) -> Result<()> {
+    /// Refused `CopyExpired` with the reason `server_restored` once the folder's server was found rolled back, and `SyncPaused` while paused.
+    pub(super) fn refuse_while_stopped(&self) -> Result<()> {
+        self.refuse_if_restored()?;
         if self.is_paused()? {
             return Err(CoreError::SyncPaused);
         }
         Ok(())
+    }
+
+    /// Whether the folder stopped because its server was rolled back to an earlier point; only `folders remove` lets it go.
+    pub fn is_restored(&self) -> Result<bool> {
+        store::restored::found_rolled_back(&*self.core.conn()?)
+    }
+
+    pub(super) fn refuse_if_restored(&self) -> Result<()> {
+        if self.is_restored()? {
+            return Err(store::restored::server_restored());
+        }
+        Ok(())
+    }
+
+    /// Stops the folder for good where `error` says the server's event log went back to an earlier point.
+    pub(super) fn stopped_if_rolled_back(&self, error: CoreError) -> CoreError {
+        let CoreError::CopyExpired { reason, .. } = &error else {
+            return error;
+        };
+        if crate::catch_up::divergence(reason) != Some(crate::model::HydrateRestart::HeadPastLog) {
+            return error;
+        }
+        match self
+            .core
+            .conn()
+            .and_then(|conn| store::restored::rolled_back(&conn))
+        {
+            Ok(Some(stopped)) => stopped,
+            _ => error,
+        }
     }
 }
 

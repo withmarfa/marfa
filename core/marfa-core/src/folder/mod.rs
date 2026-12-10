@@ -47,7 +47,6 @@ pub use drain::Drained;
 pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
 pub(crate) use first::waiting;
 pub use first::{FirstSync, Synced};
-pub(crate) use judge::judge_recovered;
 pub(crate) use paused::paused;
 pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored};
@@ -84,8 +83,8 @@ pub use taking_back::TakeBack;
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{
-    RETRY_MOST, WatchEnd, WatchError, WatchEvent, WatchPass, credential_refused_said,
-    instance_changed_said, is_instance_changed,
+    AddAgain, RETRY_MOST, WatchEnd, WatchError, WatchEvent, WatchPass, credential_refused_said,
+    instance_changed_said, needs_adding_again, server_restored_said,
 };
 pub use watch_record::WatchRecord;
 pub mod state;
@@ -604,6 +603,12 @@ impl Folder {
         )?;
         let core = working(core)?;
         let folder = settings_file::bound(&core)?.ok_or_else(|| not_a_folder(&root))?;
+        {
+            let mut conn = core.conn()?;
+            let tx = conn.transaction()?;
+            crate::store::restored::mark_part_way(&tx)?;
+            tx.commit()?;
+        }
         let opened = Folder {
             root,
             root_dir,
@@ -643,6 +648,7 @@ impl Folder {
     /// watch and never keeps one from starting.
     pub fn status_of(root: impl AsRef<Path>) -> Result<StatusReport> {
         let folder = Folder::reading(root.as_ref())?;
+        folder.refuse_if_restored()?;
         let mut report = folder.status()?;
         report.sync_paused = folder.is_paused()?;
         report.unwatched = folder.observed_health().map_or(0, |observed| {
@@ -724,9 +730,9 @@ impl Folder {
     }
 
     /// Leaves the folder's files; refused while writes wait, unless the first
-    /// sync still waits to be confirmed, or another instance answered at its
-    /// server, which no write from it can reach, and its server does not now
-    /// answer as the copy's own instance.
+    /// sync still waits to be confirmed, the folder's server was rolled back,
+    /// or another instance answered at its server, which no write from it can
+    /// reach, and its server does not now answer as the copy's own instance.
     ///
     /// Answers the writes that waited unsent there, and the files that hold
     /// changes the server never received.
@@ -739,10 +745,18 @@ impl Folder {
                 .filter(state::unsent)
                 .collect()
         };
-        let unsent = if self.another_instance_answers()? {
+        let stopped = if self.is_restored()? {
+            Some(AddAgain::ServerRestored)
+        } else if self.another_instance_answers()? {
+            Some(AddAgain::InstanceChanged)
+        } else {
+            None
+        };
+        let unsent = if let Some(why) = stopped {
             UnsentChanges {
                 writes: waiting.len(),
                 files: self.unsent_files(&waiting)?,
+                why: Some(why),
             }
         } else if waiting.is_empty() {
             UnsentChanges::default()
@@ -922,11 +936,17 @@ impl Folder {
     }
 
     pub fn hydrate(&self) -> Result<crate::model::HydrateReport> {
-        self.refuse_while_paused()?;
+        self.refuse_while_stopped()?;
         self.hydrate_until(&crate::NEVER_STOPPED)
     }
 
     fn hydrate_until(&self, stop: &AtomicBool) -> Result<crate::model::HydrateReport> {
+        self.refuse_if_restored()?;
+        self.hydrating(stop)
+            .map_err(|error| self.stopped_if_rolled_back(error))
+    }
+
+    fn hydrating(&self, stop: &AtomicBool) -> Result<crate::model::HydrateReport> {
         let row = self.row_on_server()?;
         let settings = Settings::of_wire(&row.item)?;
         let fetched = self.core.http()?.catalog()?;
@@ -951,6 +971,7 @@ impl Folder {
     }
 
     fn resume_until(&self, stop: &AtomicBool) -> Result<Option<crate::model::HydrateReport>> {
+        self.refuse_if_restored()?;
         if crate::store::hydrated(&*self.core.conn()?)? && !self.slice_moved()? {
             return Ok(None);
         }
@@ -992,8 +1013,13 @@ impl Folder {
     }
 
     pub fn catch_up(&self) -> Result<CaughtUp> {
+        self.refuse_if_restored()?;
         self.seed_unseeded()?;
-        match self.core.catch_up() {
+        match self
+            .core
+            .catch_up()
+            .map_err(|error| self.stopped_if_rolled_back(error))
+        {
             Ok(report) if self.slice_moved()? => Ok(CaughtUp {
                 caught_up: Some(report),
                 hydrated: Some(self.hydrate()?),
@@ -1002,6 +1028,7 @@ impl Folder {
                 caught_up: Some(report),
                 hydrated: None,
             }),
+            Err(error @ CoreError::CopyExpired { .. }) if needs_adding_again(&error) => Err(error),
             Err(CoreError::CopyExpired { .. }) => Ok(CaughtUp {
                 caught_up: None,
                 hydrated: Some(self.hydrate()?),

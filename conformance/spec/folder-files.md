@@ -330,14 +330,6 @@ While a device holds a file under `folder-files/unproven-held`, when a program s
 
 **Tests:** `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`.
 
-### `folder-files/unproven-restore-held`
-
-If the copy holds the item at the version the folder last knew the file as with a different fingerprint, or holds the item at a lower version, then a device MUST hold the file under `folder-files/unproven-held` rather than write the item over it.
-
-**Reason:** the server was put back to an earlier point, so the file may hold the only copy of content the server lost; judging it keeps that content as a conflicted copy where no snapshot the restored server holds matches it. A write to the item that waits, from the file or from elsewhere, makes no exception, since the restored server, not the write, says what the item holds.
-
-**Tests:** `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`, `› holds a file whose server is put back %s while %s waits, keeps its text on disk, and sends the waiting write once the server answers`, `› keeps the text of a file whose own edit waits when its server is put back %s, as one copy, and leaves the edit blocked`, `device/folders-unproven-restores.test.ts › keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number`.
-
 ### `folder-files/unproven-same-adopted`
 
 When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals the content of the item the server last gave the copy, a device MUST bind the file to the item at that version and its fingerprint, sending no edit of the item's content.
@@ -360,7 +352,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 **Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and the person compares them. A file whose version line names a version the item never reached, or whose edit the server refused for its base, is judged the same way.
 
-**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `› keeps as a copy a file whose text differs from the item's at its number and now, its number %s than the item's`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`, `device/folders-unproven-copies.test.ts › makes a copy on each of two Macs whose files at one path differ, keeps every file's text, and asks for no third`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
+**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `› keeps as a copy a file whose text differs from the item's at its number and now, its number %s than the item's`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven-copies.test.ts › makes a copy on each of two Macs whose files at one path differ, keeps every file's text, and asks for no third`, `device/folders-readded-live.test.ts › overwrites no item and removes no tag, keeps each text the instance lacks as a conflicted copy, and adopts each file the instance holds the same`.
 
 ### `folder-files/unproven-copy-bound`
 
@@ -398,9 +390,9 @@ When the person withdraws the request for a conflicted copy a device asked for u
 
 While a conflicted copy a device asked for under `folder-files/unproven-copy-bound` has not landed, a device MUST NOT write the copy's original in the directory.
 
-**Reason:** the person sees the original in Marfa meanwhile. Once the copy lands, the ordinary order (`folder-files/placement-collision-order`) gives the path to one of the two and writes the other beside it, moving the person's file with its binding where the original takes the path. Where the original has no placement in the folder, or its placement names another path (`folder-files/unproven-copy-placed`), the person's file keeps its path, including where a restore lost this device's own move of the original's placement to that path (`folder-files/unproven-copy-kept-move`). In another directory, where the original's file is already written, the original keeps its path and the copy is written beside it. A program that holds a buffer of the file from before it became a copy and saves it at the old path saves an edit of whichever item's file is then there: where that is the original and the original's version equals the buffer's version line, as after a restore, the save replaces the original's text, which stays in its history, while the buffer's earlier text is in the copy; where the line differs, the save is judged and becomes another copy.
+**Reason:** the person sees the original in Marfa meanwhile. Once the copy lands, the ordinary order (`folder-files/placement-collision-order`) gives the path to one of the two and writes the other beside it, moving the person's file with its binding where the original takes the path. Where the original has no placement in the folder, or its placement names another path (`folder-files/unproven-copy-placed`), the person's file keeps its path. In another directory, where the original's file is already written, the original keeps its path and the copy is written beside it. A program that holds a buffer of the file from before it became a copy and saves it at the old path saves an edit of whichever item's file is then there: where that is the original and the original's version equals the buffer's version line, as after the directory is added again following a restore, the save replaces the original's text, which stays in its history, while the buffer's earlier text is in the copy; where the line differs, the save is judged and becomes another copy.
 
-**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`, `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `device/folders-unproven-copies.test.ts › leaves the person's file at its path and writes no original while a copy that never landed is held, though the original's placement names the path`, `› moves the person's file to a numbered path once its copy lands, and writes the original at the path its placement names`, `› keeps the person's file at its path once its copy lands where the original has no placement here, and writes the original beside it`, `› never moves the original on another Mac, whose old buffer of it then saves an edit of the original`, `device/folders-unproven.test.ts › places the copy of a file whose server is put back %s while %s waits at the numbered path it lands at, and leaves the original one placement`.
+**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`, `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `device/folders-unproven-copies.test.ts › leaves the person's file at its path and writes no original while a copy that never landed is held, though the original's placement names the path`, `› moves the person's file to a numbered path once its copy lands, and writes the original at the path its placement names`, `› keeps the person's file at its path once its copy lands where the original has no placement here, and writes the original beside it`, `› never moves the original on another Mac, whose old buffer of it then saves an edit of the original`, `device/folders-unproven.test.ts › places the copy of a file added again naming %s at the numbered path it lands at, and leaves the original one placement`.
 
 ### `folder-files/unproven-copy-placed`
 
@@ -408,15 +400,7 @@ When a conflicted copy a device asked for under `folder-files/unproven-copy-boun
 
 **Reason:** the server gives a copy the original's placement (`versions/copy-edges-own`), which names where the original stood, as at a point a restore put back, not where the person's file is. The answer to the copy's create carries that placement, so the device decides from the placement the copy holds once it lands, on whichever pass that is. The person's file is not moved to a number of the original's path. Once the copy's placement is settled, another device's later move of it is followed as for any item (`folder-files/placement-give-way-later`).
 
-**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path, while %s waits`, `› follows another Mac's later move of a settled copy's placement as it follows the original's, when the server was put back %s with the original placed at another path`, `device/folders-unproven-moved.test.ts › places its copy at the file's path in the directory it moved to while its request is unanswered, where the original is placed at another path`.
-
-### `folder-files/unproven-copy-kept-move`
-
-While a file in the directory is bound to a conflicted copy and the copy's original has no file of its own in the directory, a device MUST withdraw every write of the original's placement in the folder that it kept under `device/restored-kept`, in the step that binds the file to the copy and, before each pull decides where to write the folder's items, in the step that finds the original with no file of its own.
-
-**Reason:** such a write is this device's move of the original's file, or a form sent with the original's placement, which the restore lost, whether the restore was found before or after the file was bound to the copy. Each one moved the original's one file in the directory, and that file is now the copy's. A write kept after the original has a file of its own again is that file's, and stays for the person. While it waits, the device's local copy shows it over the original's placement, so the original would be written at the path it names: at the path of the copy's file, where it would rank ahead of the copy (`folder-files/placement-collision-order`), or at a path the person has since moved the file away from.
-
-**Tests:** `device/folders-restored-live.test.ts › keeps the person's file at the path it was moved to by %s as a conflicted copy, and writes the restored original at the path the image holds`, `› keeps the person's file at the path the person renames it to after the put-back, and writes the restored original only at the path the image holds`, `› keeps the person's file at its path and writes the original at the path the image holds when the server is put back after the file is bound to a copy and before the copy lands, losing this Mac's move of the original to that path`.
+**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when it is added again naming %s with the original placed at another path`, `› follows another Mac's later move of a settled copy's placement as it follows the original's, when it was added again naming %s with the original placed at another path`, `device/folders-unproven-moved.test.ts › places its copy at the file's path in the directory it moved to while its request is unanswered, where the original is placed at another path`.
 
 ### `folder-files/unproven-copy-placed-landed`
 
@@ -424,7 +408,7 @@ While a conflicted copy a device asked for under `folder-files/unproven-copy-bou
 
 **Reason:** a request asked before the copy lands is sent after it, where it meets the placement the server gave the copy from its original (`versions/copy-edges-own`) as a duplicate. Once the copy lands, the device asks once, for the path the file then has (`folder-files/unproven-copy-placed`).
 
-**Tests:** `device/folders-unproven.test.ts › sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when the server is put back %s with the original placed at another path`.
+**Tests:** `device/folders-unproven.test.ts › sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when it is added again naming %s with the original placed at another path`.
 
 ### `folder-files/unproven-copy-placed-held`
 
@@ -432,7 +416,7 @@ While a device has not shown that the placement of a conflicted copy it asked fo
 
 **Reason:** the device shows it by reading back a placement at that path with no request to place the copy unanswered, or by recording the placement as refused (`folder-files/unproven-copy-placed-newer`, `folder-files/placement-refused-file-kept`). The device records that the copy's placement is unshown in the same step as it binds the file to the copy, so a device that stops after binding the copy, or after the copy lands and before it asks to place it, keeps the file at its path on every later pass until it is shown. A file bound to a copy another directory or device asked for (`folder-files/unproven-copy-shared`) is not kept this way: it follows the copy's placement as any item's file does, since the device that asked for the copy places it, and a second device asking for its own path would undo the person's later move of the copy there.
 
-**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when the server is put back %s with the original placed at another path while %s waits, and the device ends after binding the copy and before sending it`, `› keeps the person's file at its path and places its copy there on the next pass when the server is put back %s with the original placed at another path while %s waits, and the device stops after the copy lands and before it moves the copy's placement`, `› sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when the server is put back %s with the original placed at another path`, `device/folders-unproven-copies.test.ts › moves a file it binds to a copy another directory made to the path the copy's placement names, and asks to place the copy nowhere`.
+**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and places its copy there when it is added again naming %s with the original placed at another path, and the device ends after binding the copy and before sending it`, `› keeps the person's file at its path and places its copy there on the next pass when it is added again naming %s with the original placed at another path, and the device stops after the copy lands and before it moves the copy's placement`, `› sends no placement write for a copy whose create is unanswered, and places it where the person moved its file once it lands, when it is added again naming %s with the original placed at another path`, `device/folders-unproven-copies.test.ts › moves a file it binds to a copy another directory made to the path the copy's placement names, and asks to place the copy nowhere`.
 
 ### `folder-files/unproven-copy-placed-newer`
 
@@ -440,7 +424,7 @@ If the server answers a request to place a conflicted copy whose file a device k
 
 **Reason:** the placement the device then reads may be another directory's number for the placement the server gave the copy, or a person's move on another Mac, and neither is shown to be the copy's own. Every request to place the copy that the device sends while it keeps the file names the path of the copy's file, so the answer to any of them shows the same thing. The device records the placement it read as refused, so once it changes the copy follows it as any item does (`folder-files/placement-refusal-cleared`).
 
-**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and asks nothing more when the server is put back %s with the original placed at another path, the server is unavailable for the copy's first move, and another Mac moves the copy's placement before the move is sent again`.
+**Tests:** `device/folders-unproven.test.ts › keeps the person's file at its path and asks nothing more when it is added again naming %s with the original placed at another path, the server is unavailable for the copy's first move, and another Mac moves the copy's placement before the move is sent again`.
 
 ### `folder-files/unproven-copy-later-save`
 
@@ -464,7 +448,7 @@ When a device keeps a file as a conflicted copy under `folder-files/unproven-dif
 
 **Reason:** the copy takes the original's edges (`versions/copy-edges-own`) and can take others later, and a pull writes their lines into the file, but a buffer read before then never showed them. Such a save only adds, as a file judging binds does (`folder-files/unproven-adds-only`), so it never takes away a line the person did not see. The person removes a line from the copy in Marfa, or in the copy's file once a pull writes the copy's ID into it. The device flags each line it leaves (`folder-documents/old-buffer-edges-flagged`).
 
-**Tests:** `device/folders-old-buffer-edges.test.ts › removes no edge, tag or state of a conflicted copy on a later save of a buffer naming the original, when the copy came from a save whose base the server refused, and says to make the change in Marfa`, `device/folders-unproven-moved.test.ts › keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› keeps the edges its copy took from the original when moved %s, on a later save of a buffer that never reloads`, `› keeps an edge another client gave the copy after the pull wrote its id, on a save of a buffer read before the copy was asked for`, `device/folders-unproven-restores.test.ts › keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer's save becomes a copy`, `› keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when an answered edit and a pull of only its version line came between and that buffer's save becomes a copy`, `› keeps the edge the copy-making save added, on a later save of an earlier buffer naming the original`, `device/folders-unproven-moved.test.ts › keeps an edge a save naming the original made on the copy, on a later save of an earlier buffer naming the original`.
+**Tests:** `device/folders-old-buffer-edges.test.ts › removes no edge, tag or state of a conflicted copy on a later save of a buffer naming the original, when the copy came from a save whose base the server refused, and says to make the change in Marfa`, `device/folders-unproven-moved.test.ts › keeps the edges a copy took from its original on a save of a buffer read before the copy was asked for, from a file left %s`, `› keeps the edges its copy took from the original when moved %s, on a later save of a buffer that never reloads`, `› keeps an edge another client gave the copy after the pull wrote its id, on a save of a buffer read before the copy was asked for`, `device/folders-unproven-moved.test.ts › keeps an edge a save naming the original made on the copy, on a later save of an earlier buffer naming the original`.
 
 ### `folder-files/unproven-copy-tags-kept`
 
@@ -496,7 +480,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 **Reason:** two directories or devices holding the same text the item never held then make one copy, not one each. The device catches up with the server before it judges, so it finds a copy another directory made since its last pass.
 
-**Tests:** `device/folders-unproven-copies.test.ts › makes one copy where two directories hold the same differing text`, `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
+**Tests:** `device/folders-unproven-copies.test.ts › makes one copy where two directories hold the same differing text`.
 
 ### `folder-files/unproven-copy-taken`
 
@@ -637,30 +621,6 @@ When a file a device holds under `folder-files/unproven-held` is gone before the
 **Reason:** a delete of a file whose base is unproven is no evidence about the item, so the item is not put in the bin; the next pull writes it again.
 
 **Tests:** `device/folders-unproven.test.ts › lets go of a file deleted while it waits to be judged, and moves nothing to the bin`.
-
-### `folder-files/unproven-recovery-judged`
-
-When a device would make a conflicted copy of a released recovery edit in a folder's store (`device/restored-release-copy`) and the record of a file in the directory bound to the item holds the edit's version with its fingerprint, a device MUST withdraw that edit and the unsent writes of the file and hold the file under `folder-files/unproven-held`, so that the file is judged, unless the file is held already.
-
-**Reason:** the file holds the person's content, and a copy made from the copy's item would be bound to no file, so a later scan would judge the file and make a second copy. A file held already keeps its hold, so a copy the person withdrew (`folder-files/unproven-copy-withdrawn`) is not asked for again. Where no file is bound to the item, or the file is not known to hold the edit, the edit stays blocked (`folder-files/unproven-recovery-unshown-kept`).
-
-**Tests:** `device/folders-restored-live.test.ts › judges the file of a released recovery edit in a folder's store into one conflicted copy bound to the file`.
-
-### `folder-files/unproven-recovery-replaced`
-
-When a device records its verdict on a file under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-different-copy`, a device MUST withdraw, in the same step, every edit of the file's item kept under `device/restored-kept` that waits blocked and whose content the file shows, by the version and fingerprint its record holds or by equal versioned content in which the file states each type, tier and time the edit sets.
-
-**Reason:** the file holds the person's content, so a kept edit released later would put back what the file already carries, as an edit over the restored item or as a second copy. While it waits, the copy shows the kept edit over the item, and a pull would write that text into the original's file under the restored server's version. A file that leaves out a type, tier or time line keeps the item's own value, so it does not show a value the edit sets, and after a restore the kept edit is the only record of that value.
-
-**Tests:** `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
-
-### `folder-files/unproven-recovery-unshown-kept`
-
-When a device judges a file, or would withdraw a released recovery edit under `folder-files/unproven-recovery-judged`, a device MUST NOT withdraw an edit of the file's item kept under `device/restored-kept` whose content the file is not shown to hold under `folder-files/unproven-recovery-replaced` or `folder-files/unproven-recovery-judged`.
-
-**Reason:** a file held while another writer's edit reached the copy never received that edit, and after a restore the kept edit is the only record of it, so it stays blocked for the person, as it does where no file is bound to the item.
-
-**Tests:** `device/folders-restored-live.test.ts › stays blocked for the person when the folder judges the file into a copy`, `› stays blocked for the person when its release would make a copy and the file is held`, `› stays blocked for the person when it sets %s the judged file does not state, though the file holds its text`.
 
 ## Placement
 
@@ -902,7 +862,7 @@ When the filesystem refuses one placement, a device MUST continue processing oth
 
 While a refused placement's path, settings, key ID, grant, and prior placement remain unchanged, a device MUST NOT resend that placement.
 
-**Tests:** `device/folders-placement.test.ts › sends a placement the server refused once, until the settings or the key change`, `device/folders-placement.test.ts › takes a key it could not read when a placement was refused as unchanged, and does not send the placement again`, `device/folders-unproven.test.ts › keeps the person's file at its path when the server is put back %s with the original placed at another path and refuses %s`.
+**Tests:** `device/folders-placement.test.ts › sends a placement the server refused once, until the settings or the key change`, `device/folders-placement.test.ts › takes a key it could not read when a placement was refused as unchanged, and does not send the placement again`, `device/folders-unproven.test.ts › keeps the person's file at its path when it is added again naming %s with the original placed at another path and the server refuses %s`.
 
 ### `folder-files/placement-refusal-new-path`
 
@@ -954,7 +914,7 @@ When a refused placement belongs to an item no longer held in the working copy, 
 
 While a file's placement move is refused, a device MUST leave the file at the person's chosen path.
 
-**Tests:** `device/folders-placement.test.ts › keeps a file where the person moved it when the server refuses the move`, `device/folders-unproven.test.ts › keeps the person's file at its path when the server is put back %s with the original placed at another path and refuses %s`.
+**Tests:** `device/folders-placement.test.ts › keeps a file where the person moved it when the server refuses the move`, `device/folders-unproven.test.ts › keeps the person's file at its path when it is added again naming %s with the original placed at another path and the server refuses %s`.
 
 ### `folder-files/placement-unplaced-count`
 
