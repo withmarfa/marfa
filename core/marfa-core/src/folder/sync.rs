@@ -292,6 +292,7 @@ impl Folder {
             report,
             gave_way: 0,
             withdrawn: HashSet::new(),
+            flagged: Vec::new(),
         })
     }
 

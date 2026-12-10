@@ -250,12 +250,14 @@ struct FollowHealth {
     live: bool,
     /// `folder-setup/restored-checked-before-send`: the stream open now passed its restore checks.
     checked: bool,
+    /// A pass found the stream unchecked and sent nothing.
+    held_back: bool,
     /// folder-sync/health-hydrating
     hydration_failing: bool,
 }
 
 impl FollowHealth {
-    /// Answers whether the stream passed its checks just now.
+    /// Answers whether the stream passed its checks just now, after a pass that it held back.
     fn observe(&mut self, stream: crate::catch_up::Stream) -> bool {
         use crate::catch_up::Stream;
         let was = self.checked;
@@ -268,7 +270,7 @@ impl FollowHealth {
         if self.live {
             self.generation = self.generation.saturating_add(1);
         }
-        self.checked && !was
+        self.checked && !was && std::mem::take(&mut self.held_back)
     }
 
     fn begin_attempt(&mut self) -> bool {
@@ -1116,7 +1118,9 @@ impl Passes {
 
 /// A pass sends and writes only once the follow's stream passed its restore checks.
 fn sends(health: &Mutex<FollowHealth>) -> bool {
-    health.lock().expect("follow health lock").checked
+    let mut health = health.lock().expect("follow health lock");
+    health.held_back |= !health.checked;
+    health.checked
 }
 
 fn unwatchable(failures: &[notify::Error]) -> Option<String> {
@@ -1985,6 +1989,12 @@ mod tests {
             "an event before the checks"
         );
         assert!(!health.checked);
+        assert!(
+            !health.observe(Stream::Checked { live: false }),
+            "no pass was held back"
+        );
+        assert!(!health.observe(Stream::Closed));
+        health.held_back = true;
         assert!(health.observe(Stream::Checked { live: false }), "told once");
         assert!(health.checked);
         assert!(
@@ -1995,6 +2005,7 @@ mod tests {
         assert!(health.checked, "an event after the checks keeps them");
         assert!(!health.observe(Stream::Closed));
         assert!(!health.checked, "a new stream is checked again");
+        health.held_back = true;
         assert!(health.observe(Stream::Checked { live: true }));
     }
 

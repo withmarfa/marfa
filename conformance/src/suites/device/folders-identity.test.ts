@@ -36,6 +36,7 @@ import { FolderDoor, type DoorCreate } from "../../device/folder-door.js";
 import type { FolderHarness } from "./harness.js";
 import type { Answer } from "../../device/scripted-server.js";
 import {
+  checkedThenCaught,
   EdgeDoor,
   idIn,
   itemVerdicts,
@@ -2203,8 +2204,9 @@ describe("what a pull does with a file whose item stops matching", () => {
     harness = await folderHarness("folder-narrowed-out", {
       items: { "core.note": [{ item: departed }] },
       events: [
-        (): Answer =>
+        ...checkedThenCaught((): Answer =>
           copyReplay("2", [copyItemEvent("2", "item.updated", changed)]),
+        ),
         copyHeadRead("3"),
         copyLiveReplay("3", []),
       ],
@@ -2231,9 +2233,11 @@ describe("what a pull does with a file whose item stops matching", () => {
     harness = await folderHarness("folder-retyped-out", {
       items: { "core.note": [{ item: departed }] },
       events: [
-        copyReplay("2", [
-          copyItemEvent("2", "item.updated", wireItem(retyped)),
-        ]),
+        ...checkedThenCaught(
+          copyReplay("2", [
+            copyItemEvent("2", "item.updated", wireItem(retyped)),
+          ]),
+        ),
         copyLiveReplay("2", []),
       ],
     });

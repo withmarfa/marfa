@@ -59,6 +59,7 @@ import type {
   WireItemOptions,
 } from "../../device/marfa-answers.js";
 import {
+  checkedThenCaught,
   EdgeDoor,
   isContentWrite,
   isFormOnly,
@@ -4911,8 +4912,12 @@ describe("writing", () => {
         ],
       },
       events: [
-        copyLiveReplay("2", [row(2, "as read\n", "2026-09-19T00:00:00.000Z")]),
-        copyLiveReplay("2", []),
+        ...checkedThenCaught(
+          copyLiveReplay("2", [
+            row(2, "as read\n", "2026-09-19T00:00:00.000Z"),
+          ]),
+        ),
+        ...checkedThenCaught(copyLiveReplay("2", [])),
         copyLiveReplay("4", [row(4, "theirs\n", "2026-09-19T00:00:00.000Z")]),
       ],
     });
@@ -4985,17 +4990,23 @@ describe("writing", () => {
         ],
       },
       events: [
-        copyLiveReplay("2", [
-          copyItemEvent(
-            "2",
-            "item.updated",
-            wireItem({
-              id,
-              version: 2,
-              properties: { title: "Note", body: "as read\n", extra: "theirs" },
-            }),
-          ),
-        ]),
+        ...checkedThenCaught(
+          copyLiveReplay("2", [
+            copyItemEvent(
+              "2",
+              "item.updated",
+              wireItem({
+                id,
+                version: 2,
+                properties: {
+                  title: "Note",
+                  body: "as read\n",
+                  extra: "theirs",
+                },
+              }),
+            ),
+          ]),
+        ),
         copyLiveReplay("3", []),
       ],
     });
@@ -5052,18 +5063,20 @@ describe("writing", () => {
     harness = await folderHarness("folder-version-pulled-over-waiting", {
       items: { "core.note": [{ item: { id, version: 1, properties } }] },
       events: [
-        copyLiveReplay("2", [
-          copyItemEvent(
-            "2",
-            "item.updated",
-            wireItem({
-              id,
-              version: 2,
-              properties: { ...properties, extra: "theirs" },
-            }),
-          ),
-        ]),
-        copyLiveReplay("2", []),
+        ...checkedThenCaught(
+          copyLiveReplay("2", [
+            copyItemEvent(
+              "2",
+              "item.updated",
+              wireItem({
+                id,
+                version: 2,
+                properties: { ...properties, extra: "theirs" },
+              }),
+            ),
+          ]),
+        ),
+        ...checkedThenCaught(copyLiveReplay("2", [])),
         copyLiveReplay("4", [
           copyItemEvent(
             "4",

@@ -177,6 +177,10 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Re
                 trashed: row.item.state == ItemState::Trashed.as_str(),
                 fingerprint: row.item.fingerprint(),
             });
+            // In a folder, another client's purge leaves the same absence a rollback does.
+            if folder && server.is_none() && !receipt.removal {
+                return Ok(Some(false));
+            }
             let lost = item_lost(receipt, server.as_ref());
             match (lost, server.as_ref(), receipt.content_answered()) {
                 // A folder takes a version the history no longer holds as no proof of a loss. The history holds only versions the item has left.
@@ -198,12 +202,14 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Re
                         updated_at: edge.updated_at,
                     },
                 });
-                // An edge keeps no history, so a folder takes a later version as another writer's.
-                let later = match (&server, receipt.answered()) {
+                // In a folder, another writer's delete leaves the same absence a rollback does, and an edge keeps no history, so a later version is another writer's.
+                let another_writers = match (&server, receipt.answered()) {
+                    (None, _) => true,
                     (Some(server), Some((version, _))) => server.stamp.version > version,
-                    _ => false,
+                    (Some(_), None) => false,
                 };
-                !(folder && later && !receipt.removal) && edge_lost(receipt, server.as_ref())
+                !(folder && another_writers && !receipt.removal)
+                    && edge_lost(receipt, server.as_ref())
             })
         }),
     }
@@ -469,10 +475,9 @@ pub(crate) struct Lost {
 }
 
 impl Lost {
-    /// `folder-setup/restored-stops`: whether the server lacks content of an item as this copy held it from the server, by proof the server gave: a version it holds with other content, or none that high. A history that no longer holds the version, as the version thinner leaves it, proves nothing.
+    /// `folder-setup/restored-stops`: whether the server holds an item the copy held from it at a version it holds with other content, or none that high. An item the server lacks, as another client's purge leaves it, and a history that no longer holds the version, as the version thinner leaves it, prove nothing.
     pub(crate) fn went_back(&self) -> bool {
         self.items.iter().any(|item| match item {
-            LostItem::Create(held) => held.version > 0,
             LostItem::Update {
                 held,
                 content: true,

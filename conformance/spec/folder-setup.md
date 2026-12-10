@@ -1146,7 +1146,7 @@ When `folders remove` removes a folder under `folder-setup/remove-instance-chang
 
 ### `folder-setup/restored-stops`
 
-When a device finds that a folder's own server no longer holds what the folder's copy took from it, because its event log ends behind the copy's cursor (`device/expire-log-behind`), holds another event at the last one the copy took (`device/expire-last-event-other`), or no longer holds a write it took from the copy (`device/expire-write-lost`), or because a fill finds the server lacks what the copy held, shown in each case by a version lower than the copy recorded or the same version with another fingerprint, a device MUST stop the folder, refusing its push, pull, scan and status with `copy_expired` and the reason `server_restored`.
+When a device finds that a folder's own server no longer holds what the folder's copy took from it, because its event log ends behind the copy's cursor (`device/expire-log-behind`), holds another event at the last one the copy took (`device/expire-last-event-other`), or no longer holds a write it took from the copy (`device/expire-write-lost`), or because a fill finds the server no longer holds an item as the copy held it, the last two shown only by a version lower than the copy recorded or the same version with another fingerprint, a device MUST stop the folder, refusing its push, pull, scan and status with `copy_expired` and the reason `server_restored`.
 
 **Reason:** a server restored to an earlier point gives version numbers and event ids again to other content, so a folder that carried on in place would judge, send and write from evidence that no longer holds. Removing the directory and adding it again judges each file by its text (`folder-files/id-checkout`), which overwrites nothing. The recovery a plain copy makes (`device/restored-kept`) never runs in a folder's store.
 
@@ -1194,11 +1194,19 @@ When a device opens a folder's store in which an earlier release found that the 
 
 ### `folder-setup/restored-upgrade-discards`
 
-When a device opens a folder's store that holds writes an earlier release's recovery blocked `server_restored` to put back, a device MUST discard those writes, put back in its copy what each write was laid over, read that row from the server again, and read each file bound to a discarded content write again at the next scan, without stopping the folder. A device MUST keep a write that an earlier release blocked as unproven.
+When a device opens a folder's store that holds writes an earlier release's recovery blocked `server_restored` to put back, a device MUST discard those writes, put back in its copy what each write was laid over, read that row from the server again and read each file bound to a discarded content write again at the next scan, without stopping the folder.
 
 **Reason:** the earlier release also queued such writes on a false alarm, where another writer's later version read as a loss, so they prove nothing; the folder's files hold the person's text, which the scan sends again where it differs from the server.
 
-**Tests:** `device/folders-unproven-restores.test.ts › discards a write its recovery kept to put back, goes on without stopping, and sends the file's text again`, `› keeps an edit an earlier release blocked as unproven, and goes on without stopping`.
+**Tests:** `device/folders-unproven-restores.test.ts › discards a write its recovery kept to put back, goes on without stopping, and sends the file's text again`.
+
+### `folder-setup/restored-upgrade-keeps-unproven`
+
+When a device opens a folder's store that holds an edit an earlier release blocked as unproven, a device MUST keep the edit, with the folder going on.
+
+**Reason:** the edit is the person's own, waiting on the proof `folder-documents/version-same-number-unproven` asks for, which this release still gives it.
+
+**Tests:** `device/folders-unproven-restores.test.ts › keeps an edit an earlier release blocked as unproven, and goes on without stopping`.
 
 ### `folder-setup/restored-said`
 
@@ -1228,9 +1236,9 @@ When a directory a device removed under `folder-setup/remove-restored` is filled
 
 While a folder's server holds every change the folder sent or received, a device MUST NOT stop the folder under `folder-setup/restored-stops`.
 
-**Reason:** a server that restarts or upgrades on the same data, another client that moves to the bin or purges an item the folder wrote, another writer's later version of an item or a link the folder wrote, a log that aged past the copy's cursor and a fingerprint withheld from the key each change nothing the folder took. A link keeps no history, so a later version with another fingerprint is another writer's change. The checks compare content by fingerprint, so the same values spelled another way are the same.
+**Reason:** a server that restarts or upgrades on the same data, another client that moves to the bin or purges an item the folder wrote, another writer's delete of a link the folder wrote or later version of an item or a link it wrote, a log that aged past the copy's cursor and a fingerprint withheld from the key each change nothing the folder took. A row the server lacks proves nothing, since a purge or a delete leaves the same absence, and a link keeps no history, so a later version with another fingerprint is another writer's change. The checks compare content by fingerprint, so the same values spelled another way are the same.
 
-**Tests:** `device/folders-rolled-back-live.test.ts › goes on after its server restarts on the same data`, `› goes on after another client moves a note this folder wrote to the bin and purges it`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`, `› goes on when another writer changes a note and its link after this folder sent them, and a refill runs before the folder takes its own events`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`.
+**Tests:** `device/folders-rolled-back-live.test.ts › goes on after its server restarts on the same data`, `› goes on after another client moves a note this folder wrote to the bin and purges it`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`, `› goes on when another writer changes a note and its link after this folder sent them, and a refill runs before the folder takes its own events`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`.
 
 ### `folder-setup/remove-names-folder`
 
