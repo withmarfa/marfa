@@ -521,9 +521,6 @@ impl Folder {
         {
             selection.name_pinned(self, pick, &catalog, &pinned)?;
         }
-        if planning.is_none() {
-            self.withdraw_kept_moves_of_copied_files()?;
-        }
         let withheld = self.withheld()?;
         let renaming = Renaming {
             reserved: self.placed_here()?,

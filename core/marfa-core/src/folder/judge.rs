@@ -11,7 +11,7 @@ use super::{
     carries_frontmatter, document, executable, fields, identity, is_document,
     local_admission_refusal, shown, state,
 };
-use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
+use crate::model::{QueuedWrite, Verdict};
 use crate::wire::WireSnapshot;
 
 /// The words a file shows while the conflicted copy asked for it is withdrawn.
@@ -90,27 +90,6 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
     })
 }
 
-/// Whether the file states each type, tier, time and source key a kept edit sets as the edit leaves them.
-// `same_content` lets an omitted line match, which keeps the item's own value: right for adoption, but a kept edit that sets the line would be lost.
-fn states_each_set(edit: &Value, held: &Item, file: &Scanned, edge_types: &EdgeTypes) -> bool {
-    let lines = if carries_frontmatter(&file.path) {
-        match fields::read(&file.document().front, edge_types) {
-            Ok(read) => read.lines,
-            Err(_) => return false,
-        }
-    } else {
-        fields::Lines::default()
-    };
-    let sets = |field: &str| edit.get(field).is_some_and(|value| !value.is_null());
-    let time = |at: &str| marfa_rules::time::projected(at);
-    !sets("source_id")
-        && (!sets(fields::TIER_FIELD) || lines.tier == held.tier)
-        && (!sets(fields::OCCURRED_AT_FIELD)
-            || lines.occurred_at.as_deref().map(time) == Some(time(&held.occurred_at)))
-        && (edit.get("retype") != Some(&Value::Bool(true))
-            || lines.r#type.as_deref() == Some(held.r#type.as_str()))
-}
-
 impl Folder {
     /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
     pub(super) fn judge_held(&self, watched: bool, flagged: &mut Vec<Flagged>) -> Result<bool> {
@@ -187,14 +166,12 @@ impl Folder {
         };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judging:{}", bound.path));
-        let carried = self.kept_carried(bound, &file, catalog, edge_types, names)?;
-        let judging = (bound, carried.as_slice());
         if let Some(item) = &held
             && self.shows(item, &file, catalog, edge_types, names)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
             return match self.bind_judged(
-                judging,
+                bound,
                 &file,
                 item,
                 (item.version, print),
@@ -214,7 +191,7 @@ impl Folder {
             };
             let print = super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
             return match self.bind_judged(
-                judging,
+                bound,
                 &file,
                 &copy,
                 (copy.version, print),
@@ -233,7 +210,7 @@ impl Folder {
                 self.behind_at(item, &file, catalog, edge_types, names, histories)?
         {
             return match self.bind_judged(
-                judging,
+                bound,
                 &file,
                 item,
                 (version, Some(print)),
@@ -248,51 +225,13 @@ impl Folder {
             };
         }
         self.make_copy(
-            judging,
+            bound,
             &file,
             (held.as_ref(), None),
             settings,
             (catalog, edge_types),
             flagged,
         )
-    }
-
-    /// folder-files/unproven-recovery-replaced: the edits of the file's item kept after a restore whose content the file shows, by its record or its text.
-    fn kept_carried(
-        &self,
-        bound: &state::Bound,
-        file: &Scanned,
-        catalog: &Catalog,
-        edge_types: &EdgeTypes,
-        names: &OnceCell<Names>,
-    ) -> Result<Vec<String>> {
-        let kept = {
-            let conn = self.core.conn()?;
-            let mut kept = Vec::new();
-            for write in crate::store::waiting_writes_for_item(&conn, &bound.item_id)? {
-                if write.kind != WriteKind::UpdateItem
-                    || write.blocked_reason() != Some(BlockedReason::ServerRestored)
-                {
-                    continue;
-                }
-                if let Some(held) = crate::store::restored::recovery(&conn, &write.id)?
-                    .and_then(|recovery| recovery.copy)
-                {
-                    kept.push((write.id, write.body, held));
-                }
-            }
-            kept
-        };
-        let mut carried = Vec::new();
-        for (write, edit, held) in kept {
-            if records(bound, &held)
-                || (states_each_set(&edit, &held, file, edge_types)
-                    && self.shows(&held, file, catalog, edge_types, names)?)
-            {
-                carried.push(write);
-            }
-        }
-        Ok(carried)
     }
 
     /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, except a line the item's record shows a pull took out, and records them on the binding.
@@ -359,12 +298,8 @@ impl Folder {
         Ok(mine)
     }
 
-    /// Withdraws the writes judging replaces, with the kept edits `carried` names, in the transaction that records the verdict.
-    fn withdraw_replaced(
-        conn: &rusqlite::Connection,
-        bound: &state::Bound,
-        carried: &[String],
-    ) -> Result<()> {
+    /// Withdraws the writes judging replaces, in the transaction that records the verdict.
+    fn withdraw_replaced(conn: &rusqlite::Connection, bound: &state::Bound) -> Result<()> {
         for queued in bound.writes.queued.iter().rev() {
             let Some(write) = crate::store::queued_write(conn, &queued.id)? else {
                 continue;
@@ -372,18 +307,6 @@ impl Folder {
             if !matches!(write.verdict, Some(Verdict::Blocked | Verdict::Dead)) {
                 continue;
             }
-            let held = crate::store::held_for(conn, &write.id)?;
-            crate::store::withdraw(conn, &write, &held)?;
-        }
-        // folder-files/unproven-recovery-replaced: an edit kept after a restore that the file never showed stays the person's to release.
-        for write in crate::store::waiting_writes_for_item(conn, &bound.item_id)? {
-            if write.kind != WriteKind::UpdateItem
-                || write.blocked_reason() != Some(BlockedReason::ServerRestored)
-                || !carried.contains(&write.id)
-            {
-                continue;
-            }
-            crate::store::restored::forget_recovery(conn, &write.id)?;
             let held = crate::store::held_for(conn, &write.id)?;
             crate::store::withdraw(conn, &write, &held)?;
         }
@@ -608,7 +531,7 @@ impl Folder {
     #[allow(clippy::too_many_arguments)]
     fn bind_judged(
         &self,
-        (bound, carried): (&state::Bound, &[String]),
+        bound: &state::Bound,
         file: &Scanned,
         item: &Item,
         at: (i64, Option<String>),
@@ -687,10 +610,7 @@ impl Folder {
         );
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
-        if let Some(original) = bases.copy_of.clone() {
-            self.withdraw_kept_moves(&tx, &original)?;
-        }
-        Self::withdraw_replaced(&tx, bound, carried)?;
+        Self::withdraw_replaced(&tx, bound)?;
         if bound.item_id != item.id {
             state::journal_clear(&tx, &bound.path, &bound.item_id)?;
         }
@@ -744,7 +664,7 @@ impl Folder {
     fn let_go_judged(&self, bound: &state::Bound) -> Result<()> {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
-        Self::withdraw_replaced(&tx, bound, &[])?;
+        Self::withdraw_replaced(&tx, bound)?;
         state::unbind(&tx, &bound.path)?;
         state::journal_clear(&tx, &bound.path, &bound.item_id)?;
         tx.commit()?;
@@ -776,7 +696,7 @@ impl Folder {
         };
         let held = self.core.get(&original)?;
         self.make_copy(
-            (&bound, &[]),
+            &bound,
             file,
             (held.as_ref(), Some(moved)),
             settings,
@@ -788,7 +708,7 @@ impl Folder {
     /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step.
     fn make_copy(
         &self,
-        (bound, carried): (&state::Bound, &[String]),
+        bound: &state::Bound,
         file: &Scanned,
         (held, again): (Option<&Item>, Option<&MovedCopy>),
         settings: &Settings,
@@ -871,8 +791,7 @@ impl Folder {
             .then(|| file.source.as_deref().map(crate::blob::name_of))
             .flatten();
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
-            self.withdraw_kept_moves(tx, &original)?;
-            Self::withdraw_replaced(tx, bound, carried)?;
+            Self::withdraw_replaced(tx, bound)?;
             if again.is_none() {
                 super::shown::keep(
                     tx,
@@ -1108,7 +1027,7 @@ impl Folder {
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
             self.bind_judged(
-                (&held, &[]),
+                &held,
                 file,
                 &item,
                 (item.version, print),
@@ -1181,78 +1100,6 @@ impl Folder {
         tx.commit()?;
         Ok(())
     }
-}
-
-/// folder-files/unproven-recovery-judged: in the transaction that blocks a recovery edit that would become a copy no file is bound to, withdraws it and the later unsent writes of the file bound to its item where that file's record holds it, and holds the file to be judged. Gives the withdrawn writes' ids.
-pub(crate) fn judge_recovered(
-    conn: &rusqlite::Connection,
-    row: &QueuedWrite,
-) -> Result<Vec<String>> {
-    let Some(item) = row.item_id.as_deref() else {
-        return Ok(Vec::new());
-    };
-    if row.kind != WriteKind::UpdateItem {
-        return Ok(Vec::new());
-    }
-    let Some(mut bound) = state::every_bound_to_item(conn, item)?.into_iter().next() else {
-        return Ok(Vec::new());
-    };
-    // An edit the file is not known to hold stays blocked for the person, as one with no file bound does.
-    let held = crate::store::restored::recovery(conn, &row.id)?.and_then(|recovery| recovery.copy);
-    if !held.is_some_and(|held| records(&bound, &held)) {
-        return Ok(Vec::new());
-    }
-    let mut withdrawn = Vec::new();
-    crate::store::restored::forget_recovery(conn, &row.id)?;
-    let ids: Vec<String> = std::iter::once(row.id.clone())
-        .chain(
-            bound
-                .writes
-                .queued
-                .iter()
-                .rev()
-                .map(|queued| queued.id.clone()),
-        )
-        .collect();
-    for id in ids {
-        let Some(write) = crate::store::queued_write(conn, &id)? else {
-            continue;
-        };
-        if id != row.id
-            && (!state::unsent(&write) || crate::store::last_sent_seq(conn, &id)?.is_some())
-        {
-            continue;
-        }
-        let held = crate::store::held_for(conn, &id)?;
-        crate::store::withdraw(conn, &write, &held)?;
-        withdrawn.push(id);
-    }
-    crate::row_writes::flush(conn)?;
-    bound
-        .writes
-        .queued
-        .retain(|queued| !withdrawn.contains(&queued.id));
-    for id in &withdrawn {
-        bound.bases.remove_sent(id);
-    }
-    // A file held for another reason, such as a withdrawn copy, keeps it: judging it now would undo what the person chose.
-    if !bound.unproven() {
-        bound.held = Some(unproven_hold());
-    }
-    state::bind(conn, &bound)?;
-    Ok(withdrawn)
-}
-
-/// Whether the file's record holds `held`'s version with its fingerprint, as a pull wrote it or an answer to an edit of the file gave it.
-fn records(bound: &state::Bound, held: &Item) -> bool {
-    let Some(print) = held.fingerprint() else {
-        return false;
-    };
-    bound.bases.held.iter().any(|generation| {
-        !generation.is_sent()
-            && generation.version == held.version
-            && generation.fingerprint.as_deref() == Some(print.as_str())
-    })
 }
 
 // folder-files/unproven-adds-taken-out

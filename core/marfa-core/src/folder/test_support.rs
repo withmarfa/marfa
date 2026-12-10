@@ -20,10 +20,6 @@ thread_local! {
     pub(super) static RENDERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-thread_local! {
-    pub(super) static COPIES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 pub(super) fn rendered() -> usize {
     RENDERED_ITEMS.with(|rendered| rendered.borrow_mut().clear());
     RENDERED.with(|rendered| rendered.replace(0))

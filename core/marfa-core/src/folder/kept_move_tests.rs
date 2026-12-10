@@ -1,4 +1,4 @@
-//! A restore found after a file is bound to a conflicted copy: the original's kept placement writes, withdrawn before a pull places it.
+//! Another writer's move onto the path of a file bound to a conflicted copy.
 
 use serde_json::json;
 
@@ -6,13 +6,15 @@ use super::placement::PLACEMENT_EDGE;
 use super::test_support::folder_with;
 use super::*;
 use crate::EdgeEdit;
-use crate::model::{BlockedReason, Verdict, WriteKind};
+use crate::model::WriteKind;
 use crate::store::{self, meta_set};
 
 const ORIGINAL: &str = "01a00000-0000-7000-8000-0000000000c1";
 const ORIGINAL_EDGE: &str = "01a00000-0000-7000-8000-0000000000e1";
 const OTHER: &str = "01a00000-0000-7000-8000-0000000000c2";
 const OTHER_EDGE: &str = "01a00000-0000-7000-8000-0000000000e2";
+/// A note whose copy a device made once.
+const ELSEWHERE: &str = "01a00000-0000-7000-8000-0000000000ff";
 
 /// Each Markdown file in the directory, with the item its version line names.
 fn files(dir: &std::path::Path) -> Vec<(String, String)> {
@@ -37,18 +39,6 @@ fn files(dir: &std::path::Path) -> Vec<(String, String)> {
 
 fn at(path: &str, id: &str) -> (String, String) {
     (path.to_string(), id.to_string())
-}
-
-fn kept(folder: &Folder, item: &str) -> Vec<String> {
-    store::queued_writes(&folder.core.conn().unwrap())
-        .unwrap()
-        .into_iter()
-        .filter(|row| {
-            row.item_id.as_deref() == Some(item)
-                && row.blocked_reason() == Some(BlockedReason::ServerRestored)
-        })
-        .map(|row| row.id)
-        .collect()
 }
 
 /// Two notes pulled into a folder: the original at `Lost.md`, placed before the other note at `Mine.md`.
@@ -100,142 +90,6 @@ fn bind_as_copy(folder: &Folder, path: &str, original: &str) {
     bound.bases.copy_of = Some(original.into());
     state::bind(&conn, &bound).unwrap();
 }
-
-/// This device's move of the original to `to`, kept blocked by a restore that lost it.
-fn kept_move(folder: &Folder, to: &str) {
-    folder
-        .core
-        .update_edge(
-            ORIGINAL_EDGE,
-            &EdgeEdit {
-                properties: json!({ "path": to }).as_object().unwrap().clone(),
-                base_version: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    store::block_unanswered(&folder.core.conn().unwrap(), BlockedReason::ServerRestored).unwrap();
-    assert_eq!(kept(folder, ORIGINAL).len(), 1);
-}
-
-/// The person's file at `Mine.md` is bound to a copy of the original, whose own file is gone from the directory, and this device's lost move of the original to `Mine.md` is kept.
-fn copied_and_kept() -> (tempfile::TempDir, Folder) {
-    let (dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ORIGINAL);
-    state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
-    std::fs::remove_file(dir.path().join("Lost.md")).unwrap();
-    kept_move(&folder, "Mine.md");
-    (dir, folder)
-}
-
-#[test]
-fn a_pull_withdraws_the_kept_moves_of_an_original_whose_file_is_its_copys() {
-    let (dir, folder) = copied_and_kept();
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), Vec::<String>::new());
-    assert_eq!(
-        files(dir.path()),
-        [at("Lost.md", ORIGINAL), at("Mine.md", OTHER)],
-        "the person's file stays at its path and the original is written where the server places it"
-    );
-}
-
-#[test]
-fn a_planned_pull_withdraws_nothing() {
-    let (dir, folder) = copied_and_kept();
-    let before = kept(&folder, ORIGINAL);
-    let mut plan = PullPlan::default();
-    folder
-        .pull_into(Some(&mut plan), &mut PullReport::default(), None)
-        .unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), before);
-    assert_eq!(files(dir.path()), [at("Mine.md", OTHER)]);
-    // The witness: the same pull, not planned, withdraws the move.
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), Vec::<String>::new());
-}
-
-#[test]
-fn an_original_with_a_file_of_its_own_keeps_its_kept_moves() {
-    let (_dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ORIGINAL);
-    kept_move(&folder, "Moved.md");
-    let before = kept(&folder, ORIGINAL);
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), before);
-    // The witness: once its file is gone, the same pull withdraws them.
-    state::unbind(&folder.core.conn().unwrap(), "Moved.md").unwrap();
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), Vec::<String>::new());
-}
-
-#[test]
-fn an_original_the_person_deleted_beside_an_old_copy_stays_deleted() {
-    let (dir, folder) = pulled();
-    bind_as_copy(&folder, "Mine.md", ORIGINAL);
-    kept_move(&folder, "Moved.md");
-    let deleted = folder.core.delete_item(ORIGINAL).unwrap();
-    state::unbind(&folder.core.conn().unwrap(), "Lost.md").unwrap();
-    std::fs::remove_file(dir.path().join("Lost.md")).unwrap();
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), Vec::<String>::new());
-    let delete = store::queued_writes(&folder.core.conn().unwrap())
-        .unwrap()
-        .into_iter()
-        .find(|row| row.id == deleted.id)
-        .expect("the person's delete stays queued");
-    assert_eq!(delete.kind, WriteKind::DeleteItem);
-    assert_eq!(delete.verdict, None::<Verdict>);
-    assert_eq!(files(dir.path()), [at("Mine.md", OTHER)]);
-}
-
-#[test]
-fn a_folder_of_copies_with_no_kept_writes_reads_no_bindings() {
-    let (_dir, folder) = pulled();
-    {
-        let mut conn = folder.core.conn().unwrap();
-        let tx = conn.transaction().unwrap();
-        let mine = state::bound_at(&tx, "Mine.md").unwrap().unwrap();
-        for n in 0..1_000 {
-            let mut copy = mine.clone();
-            copy.path = format!("Copy {n}.md");
-            copy.item_id = format!("01a00000-0000-7000-8000-{n:012}");
-            copy.bases.copy_of = Some(ORIGINAL.into());
-            state::bind(&tx, &copy).unwrap();
-        }
-        tx.commit().unwrap();
-    }
-    let read = || test_support::COPIES_READ.with(std::cell::Cell::get);
-    let before = read();
-    folder.withdraw_kept_moves_of_copied_files().unwrap();
-    assert_eq!(read(), before);
-    // The witness: one kept write makes the step read the copies.
-    kept_move(&folder, "Moved.md");
-    folder.withdraw_kept_moves_of_copied_files().unwrap();
-    assert_eq!(read(), before + 1);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn a_stop_between_reading_and_withdrawing_leaves_the_moves_for_the_next_pull() {
-    let (dir, folder) = copied_and_kept();
-    let before = kept(&folder, ORIGINAL);
-    {
-        let _stop = crate::fault::fail_on_this_thread("kept-moves-withdraw-stop");
-        assert!(folder.pull().is_err());
-    }
-    assert_eq!(kept(&folder, ORIGINAL), before);
-    assert_eq!(files(dir.path()), [at("Mine.md", OTHER)]);
-    folder.pull().unwrap();
-    assert_eq!(kept(&folder, ORIGINAL), Vec::<String>::new());
-    assert_eq!(
-        files(dir.path()),
-        [at("Lost.md", ORIGINAL), at("Mine.md", OTHER)]
-    );
-}
-
-/// A note whose copy a device made once, with no restore here.
-const ELSEWHERE: &str = "01a00000-0000-7000-8000-0000000000ff";
 
 fn moved_onto_mine(folder: &Folder) {
     folder

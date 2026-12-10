@@ -299,75 +299,6 @@ impl Folder {
         Ok(true)
     }
 
-    // folder-files/unproven-copy-kept-move: in the step that binds the file to the copy, so the original never ranks ahead at its path.
-    pub(super) fn withdraw_kept_moves(
-        &self,
-        tx: &rusqlite::Connection,
-        original: &str,
-    ) -> Result<()> {
-        let kept: Vec<String> = store::waiting_writes_for_item(tx, original)?
-            .into_iter()
-            .filter(|write| write.blocked_reason() == Some(BlockedReason::ServerRestored))
-            .map(|write| write.id)
-            .collect();
-        for id in kept.iter().rev() {
-            let Some(write) = store::queued_write(tx, id)? else {
-                continue;
-            };
-            if write.blocked_reason() != Some(BlockedReason::ServerRestored)
-                || !places_by(tx, &self.folder, &write)?
-            {
-                continue;
-            }
-            store::restored::forget_recovery(tx, id)?;
-            let held = store::held_for(tx, id)?;
-            store::withdraw(tx, &write, &held)?;
-        }
-        Ok(())
-    }
-
-    // folder-files/unproven-copy-kept-move, for a restore found after the bind: before a pull ranks the original at a path.
-    pub(super) fn withdraw_kept_moves_of_copied_files(&self) -> Result<()> {
-        let kept: BTreeSet<String> = store::read_writes(
-            &*self.core.conn()?,
-            "WHERE kind IN (?1, ?2) AND to_id = ?3 AND verdict = ?4 AND reason = ?5",
-            [
-                WriteKind::CreateEdge.as_str(),
-                WriteKind::UpdateEdge.as_str(),
-                self.folder.as_str(),
-                Verdict::Blocked.as_str(),
-                BlockedReason::ServerRestored.as_str(),
-            ],
-        )?
-        .into_iter()
-        .filter_map(|write| write.item_id)
-        .collect();
-        if kept.is_empty() {
-            return Ok(());
-        }
-        #[cfg(test)]
-        super::test_support::COPIES_READ.with(|read| read.set(read.get() + 1));
-        let copied: BTreeSet<String> = state::bound_to_copies(&*self.core.conn()?)?
-            .into_iter()
-            .filter_map(|bound| bound.bases.copy_of)
-            .filter(|original| kept.contains(original))
-            .collect();
-        for original in copied {
-            #[cfg(debug_assertions)]
-            if crate::fault::fails(|| "kept-moves-withdraw-stop") {
-                return Err(CoreError::Store("kept-moves-withdraw-stop".into()));
-            }
-            let mut conn = self.core.conn()?;
-            let tx = conn.transaction()?;
-            // The original's one file here is now its copy's; a file of its own makes these writes its own again.
-            if state::bound_to_item(&tx, &original)?.is_none() {
-                self.withdraw_kept_moves(&tx, &original)?;
-            }
-            tx.commit()?;
-        }
-        Ok(())
-    }
-
     fn placement_unanswered(&self, conn: &rusqlite::Connection, copy: &str) -> Result<bool> {
         let rows = store::read_writes(
             conn,
@@ -1053,40 +984,6 @@ mod tests {
         )
         .unwrap();
         (dir, folder)
-    }
-
-    #[test]
-    fn every_kept_move_of_the_original_is_withdrawn_whatever_path_it_names() {
-        let moves = [
-            "Second/Plan.md",
-            "Other.md",
-            "./Second/Plan.md",
-            "Second/Plan.md/",
-            "Second//Plan.md",
-        ];
-        for (reason, withdrawn) in [
-            (BlockedReason::ServerRestored, true),
-            // The witness: a write the restore did not keep stays for the person.
-            (BlockedReason::ConflictUnresolved, false),
-        ] {
-            for to in moves {
-                let (_dir, folder) = moved_and_blocked("http://127.0.0.1:9".into(), reason, to);
-                assert_eq!(held_path(&folder).as_deref(), Some(to));
-                {
-                    let mut conn = folder.core.conn().unwrap();
-                    let tx = conn.transaction().unwrap();
-                    folder.withdraw_kept_moves(&tx, "note").unwrap();
-                    tx.commit().unwrap();
-                }
-                let kept = store::queued_writes(&folder.core.conn().unwrap())
-                    .unwrap()
-                    .into_iter()
-                    .any(|row| row.edge_id.as_deref() == Some("placed"));
-                assert_eq!(kept, !withdrawn, "{reason:?} move to {to}");
-                let shown = if withdrawn { "Plan.md" } else { to };
-                assert_eq!(held_path(&folder).as_deref(), Some(shown), "{to}");
-            }
-        }
     }
 
     fn blocked(folder: &Folder) -> QueuedWrite {
