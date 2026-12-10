@@ -777,6 +777,10 @@ impl Folder {
         }
         // Read again here: the stream can end while the scan runs.
         if !sends(health) {
+            // The follow refills for changed settings whether or not a pass sends.
+            if self.refill_due()? {
+                refill.store(true, Ordering::SeqCst);
+            }
             // Out of reach with writes waiting, it backs off as a pass whose drain failed; otherwise the follow's `Wake::Checked` starts the next.
             telling.failing = telling.unreachable && self.has_unanswered_writes();
             telling.at_rest = !telling.failing;
