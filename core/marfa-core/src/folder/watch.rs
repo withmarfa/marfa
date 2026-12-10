@@ -1627,7 +1627,8 @@ impl Telling {
             scan.lookup_refused = before.lookup_refused.clone();
         }
         let happened = happened(&settings, &scan, &drain, &pull);
-        let flagged = super::merged_flagged(&scan.flagged, &pull.flagged);
+        let judged: Vec<Flagged> = drain.flagged.iter().chain(&scan.flagged).cloned().collect();
+        let flagged = super::merged_flagged(&judged, &pull.flagged);
         let mut embeds: Vec<Flagged> = Vec::new();
         for embed in scan.embeds.iter().chain(&pull.embeds) {
             if !embeds.iter().any(|said| same_line(said, embed)) {
@@ -2217,6 +2218,7 @@ mod tests {
             },
             gave_way: 0,
             withdrawn: std::collections::HashSet::new(),
+            flagged: Vec::new(),
         }
     }
 

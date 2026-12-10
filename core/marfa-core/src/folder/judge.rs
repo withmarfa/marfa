@@ -3,12 +3,13 @@ use std::collections::HashMap;
 
 use super::bases::{Bases, Generation, Since};
 use super::elsewhere::MovedCopy;
+use super::lines::{Unmade, Unsent};
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
     BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
     Resolver, Result, ScanReport, Scanned, Settings, Value, bytes_of, bytes_type,
     carries_frontmatter, document, executable, fields, identity, is_document,
-    local_admission_refusal, state,
+    local_admission_refusal, shown, state,
 };
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireSnapshot;
@@ -49,19 +50,6 @@ pub(super) fn unproven_hold() -> String {
 
 /// The history the server holds of each item read this pass; `None` where it holds none the key may read.
 type Histories = HashMap<String, Option<Vec<WireSnapshot>>>;
-
-/// The tags and state a file shows, which a later save of it is judged against.
-fn shown_own(item: &Item, lines: &fields::Lines) -> fields::Own {
-    let mut tags = lines.tags.clone().unwrap_or_default();
-    tags.sort();
-    fields::Own {
-        r#type: item.r#type.clone(),
-        tier: item.tier,
-        tags,
-        state: lines.state.unwrap_or(ItemState::Active),
-        occurred_at: marfa_rules::time::projected(&item.occurred_at),
-    }
-}
 
 fn snapshot_item(base: &Item, snapshot: &WireSnapshot) -> Result<Item> {
     Ok(Item {
@@ -125,7 +113,7 @@ fn states_each_set(edit: &Value, held: &Item, file: &Scanned, edge_types: &EdgeT
 
 impl Folder {
     /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
-    pub(super) fn judge_held(&self, watched: bool) -> Result<bool> {
+    pub(super) fn judge_held(&self, watched: bool, flagged: &mut Vec<Flagged>) -> Result<bool> {
         let mut queued = self.place_copies()?;
         let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
         if held.is_empty() {
@@ -151,6 +139,7 @@ impl Folder {
                 &settings,
                 (&catalog, &edge_types, &names),
                 &mut histories,
+                flagged,
             ) {
                 Ok(made) => queued |= made,
                 // Judged again on a later pass.
@@ -170,6 +159,7 @@ impl Folder {
         settings: &Settings,
         (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
         histories: &mut Histories,
+        flagged: &mut Vec<Flagged>,
     ) -> Result<bool> {
         super::landing::crash_if_named(&self.root.join(&bound.path), "crash-while-judging");
         let Some(file) = self.read_now(&bound.path, edge_types)? else {
@@ -199,9 +189,6 @@ impl Folder {
         crate::fault::hold(|| format!("folder-judging:{}", bound.path));
         let carried = self.kept_carried(bound, &file, catalog, edge_types, names)?;
         let judging = (bound, carried.as_slice());
-        let judged = |bound_to: &str, queued: bool| -> Result<bool> {
-            Ok(self.queue_judged_edges(&file, bound_to, catalog, edge_types)? || queued)
-        };
         if let Some(item) = &held
             && self.shows(item, &file, catalog, edge_types, names)?
         {
@@ -213,8 +200,11 @@ impl Folder {
                 (item.version, print),
                 None,
                 (catalog, edge_types, names),
+                flagged,
             )? {
-                Some(queued) => judged(&item.id, queued),
+                Some(queued) => Ok(self
+                    .queue_judged_edges(&file, &item.id, catalog, edge_types, flagged)?
+                    || queued),
                 None => Ok(false),
             };
         }
@@ -230,8 +220,11 @@ impl Folder {
                 (copy.version, print),
                 Some(bound.item_id.clone()),
                 (catalog, edge_types, names),
+                flagged,
             )? {
-                Some(queued) => judged(&copy.id, queued),
+                Some(queued) => Ok(self
+                    .queue_judged_edges(&file, &copy.id, catalog, edge_types, flagged)?
+                    || queued),
                 None => Ok(false),
             };
         }
@@ -246,8 +239,11 @@ impl Folder {
                 (version, Some(print)),
                 None,
                 (catalog, edge_types, names),
+                flagged,
             )? {
-                Some(queued) => judged(&item.id, queued),
+                Some(queued) => Ok(self
+                    .queue_judged_edges(&file, &item.id, catalog, edge_types, flagged)?
+                    || queued),
                 None => Ok(false),
             };
         }
@@ -256,8 +252,8 @@ impl Folder {
             &file,
             (held.as_ref(), None),
             settings,
-            catalog,
-            edge_types,
+            (catalog, edge_types),
+            flagged,
         )
     }
 
@@ -299,13 +295,14 @@ impl Folder {
         Ok(carried)
     }
 
-    /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, removing none, and records them on the binding.
+    /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, except a line the item's record shows a pull took out, and records them on the binding.
     fn queue_judged_edges(
         &self,
         file: &Scanned,
         item_id: &str,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
+        flagged: &mut Vec<Flagged>,
     ) -> Result<bool> {
         let Some(bound) = state::bound_at(&*self.core.conn()?, &file.key)? else {
             return Ok(false);
@@ -313,8 +310,8 @@ impl Folder {
         if bound.item_id != item_id || bound.blob.is_some() || !is_document(&file.path) {
             return Ok(false);
         }
-        // Nothing recorded, so every line the file holds only adds.
-        let pending = self.edge_work(file, item_id, Some(&bound));
+        // A binding judging made records no lines; only a copy's record of its original proves one taken out (folder-files/unproven-adds-taken-out).
+        let pending = self.edge_work(file, item_id, Some(&bound))?;
         let mut resolver = Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
         let names = pending.lookup_names(edge_types);
         let _ = resolver.prefetch(names.iter().map(String::as_str));
@@ -334,7 +331,9 @@ impl Folder {
         }
         let any = !queued.is_empty();
         let now = state::copy_moment(&*self.core.conn()?)?;
-        self.record_edges(&pending, judged, queued, &now, &mut ScanReport::default())?;
+        let mut report = ScanReport::default();
+        self.record_edges(&pending, judged, queued, &now, &mut report)?;
+        flagged.append(&mut report.flagged);
         Ok(any)
     }
 
@@ -605,7 +604,8 @@ impl Folder {
         Ok(None)
     }
 
-    /// Binds the file to `item` at `at`, a version the server holds with the file's content, and adds the tags and placement it holds that the item lacks. Answers whether it queued a write, or `None` where the file changed and nothing was bound.
+    /// Binds the file to `item` at `at`, a version the server holds with the file's content, and adds the tags and placement it holds that the item lacks, apart from a tag the item's record shows a pull took out, which it flags. Answers whether it queued a write, or `None` where the file changed and nothing was bound.
+    #[allow(clippy::too_many_arguments)]
     fn bind_judged(
         &self,
         (bound, carried): (&state::Bound, &[String]),
@@ -614,6 +614,7 @@ impl Folder {
         at: (i64, Option<String>),
         copy_of: Option<String>,
         (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
+        flagged: &mut Vec<Flagged>,
     ) -> Result<Option<bool>> {
         let blob = bytes_of(item, catalog).map(str::to_string);
         let lines = if carries_frontmatter(&file.path) && blob.is_none() {
@@ -640,10 +641,18 @@ impl Folder {
             refused: bound.writes.refused.clone(),
             ..state::Writes::default()
         };
-        // folder-files/unproven-adds-only
+        // folder-files/unproven-adds-only, folder-files/unproven-adds-taken-out
+        let recorded =
+            super::shown::shown(&*self.core.conn()?, &item.id)?.and_then(|shown| shown.tags);
+        let taken_out = |tag: &String| tag_taken_out(recorded.as_ref(), file.line, tag);
         let mut queued = false;
+        let mut unmade = Vec::new();
         for tag in lines.tags.iter().flatten() {
             if item.tags.contains(tag) {
+                continue;
+            }
+            if taken_out(tag) {
+                unmade.push(tag.clone());
                 continue;
             }
             match self.core.add_tag(&item.id, tag) {
@@ -663,6 +672,7 @@ impl Folder {
         if self.placement(&item.id)?.is_none() {
             queued |= self.place(&item.id, &file.key, &self.refused_placements()?)?;
         }
+        let copied = copy_of.is_some();
         let mut bases = Bases::fresh();
         bases.copy_of = copy_of;
         bases.executable = blob.as_ref().and(file.executable);
@@ -684,6 +694,14 @@ impl Folder {
         if bound.item_id != item.id {
             state::journal_clear(&tx, &bound.path, &bound.item_id)?;
         }
+        if let Some(original) = &bases.copy_of {
+            let mut record = super::shown::shown(&tx, &item.id)?.unwrap_or_default();
+            if record.original.is_none() {
+                record.original = Some(super::shown::snapshot_of(&tx, original, file.line)?);
+                record.original_tags = super::shown::tags_snapshot_of(&tx, original, file.line)?;
+            }
+            super::shown::keep(&tx, &item.id, &record)?;
+        }
         state::bind(
             &tx,
             &state::Bound {
@@ -699,16 +717,19 @@ impl Folder {
                 lines: Vec::new(),
                 edit_line: None,
                 held: None,
-                own: file.line.map(|line| fields::OwnBase {
-                    line,
-                    agreed: shown_own(item, &lines),
-                    moved: Default::default(),
-                }),
                 writes,
                 bases,
             },
         )?;
         tx.commit()?;
+        if !unmade.is_empty() {
+            flagged.push(unmade_flag(
+                &file.key,
+                &unmade,
+                recorded.as_ref(),
+                (file.line, copied),
+            ));
+        }
         Ok(Some(queued))
     }
 
@@ -749,7 +770,6 @@ impl Folder {
             content_hash: file.hash.clone(),
             written_hash: None,
             held: None,
-            own: None,
             writes: state::Writes::default(),
             bases: Bases::fresh(),
             ..moved.record.clone()
@@ -760,8 +780,8 @@ impl Folder {
             file,
             (held.as_ref(), Some(moved)),
             settings,
-            catalog,
-            edge_types,
+            (catalog, edge_types),
+            &mut Vec::new(),
         )
     }
 
@@ -772,8 +792,8 @@ impl Folder {
         file: &Scanned,
         (held, again): (Option<&Item>, Option<&MovedCopy>),
         settings: &Settings,
-        catalog: &Catalog,
-        edge_types: &EdgeTypes,
+        (catalog, edge_types): (&Catalog, &EdgeTypes),
+        flagged: &mut Vec<Flagged>,
     ) -> Result<bool> {
         let original = bound.item_id.clone();
         let copy_id = again.map_or_else(
@@ -832,28 +852,20 @@ impl Folder {
         if !self.unchanged(file) {
             return Ok(false);
         }
-        let own = match again {
-            Some(moved) => moved.record.own.clone(),
-            None => file.line.map(|line| {
-                let mut tags = draft.tags.clone();
-                tags.sort();
-                fields::OwnBase {
-                    line,
-                    agreed: fields::Own {
-                        r#type: draft.r#type.clone(),
-                        tier: draft.tier,
-                        tags,
-                        state: ItemState::Active,
-                        occurred_at: draft
-                            .occurred_at
-                            .as_deref()
-                            .map(marfa_rules::time::projected)
-                            .unwrap_or_default(),
-                    },
-                    moved: Default::default(),
-                }
-            }),
+        // folder-files/unproven-adds-taken-out: a copy asked for again keeps the tags it was first asked with.
+        let recorded = match again {
+            Some(_) => None,
+            None => {
+                super::shown::shown(&*self.core.conn()?, &original)?.and_then(|shown| shown.tags)
+            }
         };
+        let unmade: Vec<String> = draft
+            .tags
+            .iter()
+            .filter(|tag| tag_taken_out(recorded.as_ref(), file.line, tag))
+            .cloned()
+            .collect();
+        draft.tags.retain(|tag| !unmade.contains(tag));
         let presentation = (!bytes_item).then(|| file.document().presentation());
         let blob = bytes_item
             .then(|| file.source.as_deref().map(crate::blob::name_of))
@@ -861,6 +873,17 @@ impl Folder {
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
             self.withdraw_kept_moves(tx, &original)?;
             Self::withdraw_replaced(tx, bound, carried)?;
+            if again.is_none() {
+                super::shown::keep(
+                    tx,
+                    &copy_id,
+                    &super::shown::Shown {
+                        original: Some(super::shown::snapshot_of(tx, &original, file.line)?),
+                        original_tags: super::shown::tags_snapshot_of(tx, &original, file.line)?,
+                        ..super::shown::Shown::default()
+                    },
+                )?;
+            }
             let (bases, content_hash) = match again {
                 Some(moved) => moved_bases(moved, &queued.id),
                 None => {
@@ -895,7 +918,6 @@ impl Folder {
                     lines: Vec::new(),
                     edit_line: None,
                     held: None,
-                    own,
                     writes: state::Writes {
                         save: 1,
                         ..state::Writes::default()
@@ -921,6 +943,14 @@ impl Folder {
             }
             other => other?,
         };
+        if !unmade.is_empty() {
+            flagged.push(unmade_flag(
+                &file.key,
+                &unmade,
+                recorded.as_ref(),
+                (file.line, true),
+            ));
+        }
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-copy-bound:{}", file.key));
         super::landing::crash_if_named(&file.path, "crash-after-copy-bound");
@@ -929,7 +959,7 @@ impl Folder {
     }
 
     /// folder-files/unproven-copy-edges: adds the edge lines of each file bound to a copy that has landed since, against the edges the copy holds then.
-    pub(super) fn add_copy_edges(&self) -> Result<bool> {
+    pub(super) fn add_copy_edges(&self, flagged: &mut Vec<Flagged>) -> Result<bool> {
         let due: Vec<state::Bound> = state::bound_to_copies(&*self.core.conn()?)?
             .into_iter()
             .filter(|bound| bound.bases.edges_due && bound.held.is_none())
@@ -956,7 +986,8 @@ impl Folder {
             if file.unreadable.is_some() || file.hash != bound.content_hash {
                 continue;
             }
-            queued |= self.queue_judged_edges(&file, &bound.item_id, catalog, edge_types)?;
+            queued |=
+                self.queue_judged_edges(&file, &bound.item_id, catalog, edge_types, flagged)?;
             let conn = self.core.conn()?;
             if let Some(mut now) = state::bound_at(&conn, &bound.path)?
                 && now.item_id == bound.item_id
@@ -1066,7 +1097,6 @@ impl Folder {
             lines: Vec::new(),
             edit_line: None,
             held: Some(reason.clone()),
-            own: None,
             writes: state::Writes::default(),
             bases: Bases::fresh(),
         };
@@ -1084,10 +1114,11 @@ impl Folder {
                 (item.version, print),
                 None,
                 (catalog, edge_types, names),
+                flagged,
             )?;
             // With no line recorded, the edge lines it holds only add.
             let bound = state::bound_at(&*self.core.conn()?, &file.key)?;
-            work.push(self.edge_work(file, item_id, bound.as_ref()));
+            work.push(self.edge_work(file, item_id, bound.as_ref())?);
             return Ok(());
         }
         state::bind(
@@ -1105,7 +1136,6 @@ impl Folder {
                 lines: Vec::new(),
                 edit_line: None,
                 held: Some(reason.clone()),
-                own: None,
                 writes: state::Writes::default(),
                 bases: Bases::fresh(),
             },
@@ -1144,7 +1174,6 @@ impl Folder {
                 lines: Vec::new(),
                 edit_line: None,
                 held: Some(format!("{}{COPY_WITHDRAWN}", state::UNPROVEN)),
-                own: None,
                 writes: state::Writes::default(),
                 bases: Bases::fresh(),
             },
@@ -1224,4 +1253,33 @@ fn records(bound: &state::Bound, held: &Item) -> bool {
             && generation.version == held.version
             && generation.fingerprint.as_deref() == Some(print.as_str())
     })
+}
+
+// folder-files/unproven-adds-taken-out
+fn tag_taken_out(recorded: Option<&shown::TagRecord>, line: Option<i64>, tag: &String) -> bool {
+    recorded.is_some_and(|recorded| !recorded.makes(line, tag))
+}
+
+// folder-files/unproven-adds-taken-out-flagged: `copy` where the file becomes or is bound to a conflicted copy and names its original.
+fn unmade_flag(
+    path: &str,
+    tags: &[String],
+    recorded: Option<&shown::TagRecord>,
+    (line, copy): (Option<i64>, bool),
+) -> Flagged {
+    let unsent = match recorded {
+        _ if copy => Unsent::Original,
+        Some(recorded) if recorded.at(line).is_some() => Unsent::Changed,
+        _ => Unsent::of(line, recorded.map(shown::TagRecord::line)),
+    };
+    let unmade: Vec<Unmade> = tags
+        .iter()
+        .map(|tag| Unmade::Add(format!("the tag “{tag}”")))
+        .collect();
+    Flagged {
+        path: path.to_string(),
+        flag: "behind",
+        reason: unsent.flag(&unmade).unwrap_or_default(),
+        item: None,
+    }
 }

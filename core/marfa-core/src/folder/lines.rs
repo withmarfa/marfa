@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::edge_types::{self, EdgeTypes};
 use super::embeds::{self, ATTACHMENT_EDGE, Target};
+use super::shown::MovedLines;
 use super::state::{self, Line};
 use super::{
     FILE_TYPE, Folder, LINK_EDGE, PLACEMENT_EDGE, bytes_of, fields, local_admission_refusal,
@@ -27,8 +28,143 @@ pub(super) struct EdgeWork {
     pub had_embeds: Vec<String>,
     pub had_unattached: Vec<String>,
     pub had_lines: Vec<Line>,
+    pub shown: Shown,
+    pub names_original: bool,
     pub embeds: Vec<(String, Target)>,
     pub refused_lookups: BTreeMap<String, String>,
+}
+
+// folder-documents/old-buffer-edges
+#[derive(Default)]
+pub(super) struct Shown {
+    // None where what pulls wrote under the buffer's version line cannot be told.
+    pub moved: Option<MovedLines>,
+    pub dropped: BTreeSet<Line>,
+    // folder-files/unproven-copy-lines-taken-out: refused at any version line.
+    pub taken_from_copy: BTreeSet<Line>,
+    // Why a change goes unsent where `moved` is None.
+    pub unproven: Unsent,
+    // folder-files/unproven-copy-lines-kept: a buffer naming a copy's original removes no line.
+    pub adds_only: bool,
+}
+
+impl Shown {
+    pub fn new_file() -> Shown {
+        Shown {
+            moved: Some(MovedLines::default()),
+            ..Shown::default()
+        }
+    }
+
+    fn unshown(&self, line: &Line) -> bool {
+        self.adds_only || !super::shown::removable(self.moved.as_ref(), line)
+    }
+
+    fn taken_out(&self, line: &Line) -> bool {
+        self.taken_from_copy.contains(line)
+            || !super::shown::makeable(self.moved.as_ref(), &self.dropped, line)
+    }
+
+    pub(super) fn reason(&self, unsent: &[Unmade]) -> Option<String> {
+        let why = match self.moved {
+            _ if self.adds_only => Unsent::Original,
+            Some(_) => Unsent::Changed,
+            None => self.unproven,
+        };
+        why.flag(unsent)
+    }
+}
+
+// A change a document makes that Marfa did not make, as a flag names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Unmade {
+    Add(String),
+    Remove(String),
+    // What changes, and what the file sets it to.
+    Set(String, String),
+}
+
+impl Unmade {
+    pub(super) fn state(state: crate::model::ItemState) -> Unmade {
+        Unmade::Set("the state".into(), state.as_str().into())
+    }
+
+    fn said(&self) -> String {
+        match self {
+            Unmade::Add(what) => format!("add {what}"),
+            Unmade::Remove(what) => format!("remove {what}"),
+            Unmade::Set(what, to) => format!("change {what} to {to}"),
+        }
+    }
+}
+
+// Why a change a document makes goes unsent, as the flag tells the person.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Unsent {
+    // A pull or a save changed it under the version line the folder last wrote the file under.
+    Changed,
+    // The file carries the version line the folder last wrote it under, and the folder may not hold every file written under it.
+    Unrecorded,
+    // The file carries a version line below the one the folder last wrote it under.
+    Behind,
+    // The file carries no version line, or one the folder did not write it under.
+    #[default]
+    Unknown,
+    // The file is bound to a conflicted copy and its ID line still names the original.
+    Original,
+}
+
+impl Unsent {
+    // `file_line` against `written`, the version line the folder last wrote the file under.
+    pub(super) fn of(file_line: Option<i64>, written: Option<i64>) -> Unsent {
+        match (file_line, written) {
+            (Some(line), Some(written)) if line == written => Unsent::Unrecorded,
+            (Some(line), Some(written)) if line < written => Unsent::Behind,
+            _ => Unsent::Unknown,
+        }
+    }
+
+    // folder-documents/unsent-flag-marfa, folder-documents/unsent-flag-text
+    pub(super) fn flag(self, unmade: &[Unmade]) -> Option<String> {
+        let (change, them) = match unmade.len() {
+            0 => return None,
+            1 => ("change", "it"),
+            _ => ("changes", "them"),
+        };
+        let why = match self {
+            Unsent::Changed => "it can't tell this file apart from an older copy of it",
+            Unsent::Unrecorded => {
+                "it doesn't have a full record of this version of the file, so it can't tell the file apart from an older copy of it"
+            }
+            Unsent::Behind => "this file is older than the item in Marfa",
+            Unsent::Unknown => "it can't tell which version of the item this file shows",
+            Unsent::Original => {
+                "this file became a conflicted copy and still names the original item"
+            }
+        };
+        let way_out = match self {
+            Unsent::Changed | Unsent::Unrecorded => format!(
+                "Make the {change} in Marfa, or edit the file's text, save, and make {them} again once the file updates."
+            ),
+            Unsent::Behind | Unsent::Unknown | Unsent::Original => {
+                format!("Make the {change} in Marfa.")
+            }
+        };
+        let said: Vec<String> = unmade.iter().map(Unmade::said).collect();
+        Some(format!(
+            "Marfa didn't {}, because {why}. {way_out}",
+            listed(&said)
+        ))
+    }
+}
+
+fn listed(said: &[String]) -> String {
+    match said {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} or {two}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
 }
 
 impl EdgeWork {
@@ -69,6 +205,8 @@ pub(super) struct Outcome {
     pub embeds: Vec<String>,
     pub refused_lookups: BTreeMap<String, String>,
     pub unmatched: bool,
+    // folder-documents/old-buffer-edges-flagged
+    pub unsent: Option<String>,
 }
 
 struct Unresolved<'w> {
@@ -529,6 +667,8 @@ impl Folder {
 
         let mut unattached: Vec<String> = Vec::new();
         let mut lines: Vec<Line> = Vec::new();
+        let mut kept: BTreeSet<Line> = BTreeSet::new();
+        let mut unmade: BTreeSet<Line> = BTreeSet::new();
         let mut batch: Vec<Planned> = Vec::new();
         let mut shown_by_group: Vec<(String, End, Vec<String>)> = Vec::new();
         for ((edge_type, end), group) in &groups {
@@ -603,16 +743,39 @@ impl Folder {
                 }
             }
             let held: Vec<String> = current.iter().map(|edge| other_of(edge)).collect();
-            let adds: Vec<&String> = wanted.iter().filter(|id| !held.contains(id)).collect();
-            let may_remove = !links_group || links_resolved;
-            let mut removes: Vec<&Edge> = current
+            let adds: Vec<&String> = wanted
                 .iter()
-                .copied()
-                .filter(|edge| {
-                    let other = other_of(edge);
-                    may_remove && had.contains(&other) && !wanted.contains(&other)
+                .filter(|id| !held.contains(id))
+                .filter(|id| {
+                    let line = line_of(edge_type, end, id);
+                    let taken_out =
+                        !embeds_group && shown.contains(id) && work.shown.taken_out(&line);
+                    if taken_out {
+                        unmade.insert(line);
+                    }
+                    !taken_out
                 })
                 .collect();
+            let may_remove = !links_group || links_resolved;
+            let unshown = |other: &str| {
+                !embeds_group
+                    && recorded.iter().any(|shown| shown == other)
+                    && work.shown.unshown(&line_of(edge_type, end, other))
+            };
+            let droppable =
+                |other: &String| may_remove && had.contains(other) && !wanted.contains(other);
+            let mut removes: Vec<&Edge> = Vec::new();
+            for edge in current.iter().copied() {
+                let other = other_of(edge);
+                if !droppable(&other) {
+                    continue;
+                }
+                if unshown(&other) {
+                    kept.insert(line_of(edge_type, end, &other));
+                } else {
+                    removes.push(edge);
+                }
+            }
             let draft = |other: &str| match end {
                 End::From => EdgeDraft {
                     from_id: item_id.to_string(),
@@ -642,9 +805,18 @@ impl Folder {
             if moves && adds.len() == 1 && !current.is_empty() {
                 let Some(old) = current
                     .iter()
-                    .find(|edge| had.contains(&other_of(edge)) && !wanted.contains(&other_of(edge)))
+                    .find(|edge| droppable(&other_of(edge)) && !unshown(&other_of(edge)))
                     .copied()
                 else {
+                    if current.iter().any(|edge| droppable(&other_of(edge))) {
+                        unmade.insert(line_of(edge_type, end, adds[0]));
+                        lines.extend(recorded.into_iter().map(|other| Line {
+                            edge_type: edge_type.to_string(),
+                            end,
+                            other,
+                        }));
+                        continue;
+                    }
                     let held = self.title_or_id(&other_of(current[0]), catalog)?;
                     reasons.push(format!(
                         "its {} line names another item, and this one already has [[{held}]] from elsewhere, which the file has not shown yet; take the line out to see it",
@@ -740,7 +912,7 @@ impl Folder {
             }));
         }
 
-        let kept = |mut found: Vec<String>, had: &[String]| {
+        let kept_too = |mut found: Vec<String>, had: &[String]| {
             if !links_resolved {
                 for id in had {
                     if !found.contains(id) {
@@ -750,9 +922,30 @@ impl Folder {
             }
             found
         };
-        let links = kept(named, &work.had_links);
-        let embedded = kept(embedded, &work.had_embeds);
+        let links = kept_too(named, &work.had_links);
+        let embedded = kept_too(embedded, &work.had_embeds);
+        let mut unsent = Vec::new();
+        let removed = kept
+            .iter()
+            .map(|line| (line, Unmade::Remove as fn(String) -> Unmade));
+        let added = unmade
+            .iter()
+            .map(|line| (line, Unmade::Add as fn(String) -> Unmade));
+        for (line, unmade) in removed.chain(added) {
+            let title = self.title_or_id(&line.other, catalog)?;
+            if line.edge_type == LINK_EDGE {
+                unsent.push(unmade(format!("the link to “{title}”")));
+                continue;
+            }
+            let name = types
+                .get(&line.edge_type)
+                .and_then(|def| def.name_at(line.end))
+                .unwrap_or(line.edge_type.as_str());
+            unsent.push(unmade(format!("the “{name}” link to “{title}”")));
+        }
+        lines.extend(kept);
         lines.sort();
+        lines.dedup();
         let held = (!reasons.is_empty()).then(|| {
             let prefix = if unresolved.waiting {
                 state::EDGES_WAITING
@@ -771,6 +964,7 @@ impl Folder {
             embeds: embed_reasons,
             refused_lookups: unresolved.refused,
             unmatched: unresolved.unmatched,
+            unsent: work.shown.reason(&unsent),
         })
     }
 
@@ -1011,5 +1205,38 @@ impl Folder {
             unresolved.refused.insert(key, why.clone());
         }
         Ok(resolved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Unmade, Unsent};
+
+    #[test]
+    fn a_flag_names_every_change_and_gives_the_way_out_that_works() {
+        let one = [Unmade::Remove("the “about” link to “Shelf”".into())];
+        let three = [
+            Unmade::Add("the tag “t2”".into()),
+            Unmade::state(crate::model::ItemState::Archived),
+            Unmade::Remove("the “about” link to “Shelf”".into()),
+        ];
+        assert_eq!(Unsent::Changed.flag(&[]), None);
+        assert_eq!(
+            Unsent::Changed.flag(&one).unwrap(),
+            "Marfa didn't remove the “about” link to “Shelf”, because it can't tell this file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates."
+        );
+        assert_eq!(
+            Unsent::Behind.flag(&three).unwrap(),
+            "Marfa didn't add the tag “t2”, change the state to archived, or remove the “about” link to “Shelf”, because this file is older than the item in Marfa. Make the changes in Marfa."
+        );
+        assert_eq!(
+            Unsent::Original.flag(&one[..]).unwrap(),
+            "Marfa didn't remove the “about” link to “Shelf”, because this file became a conflicted copy and still names the original item. Make the change in Marfa."
+        );
+        assert_eq!(Unsent::of(Some(2), Some(2)), Unsent::Unrecorded);
+        assert_eq!(Unsent::of(Some(1), Some(2)), Unsent::Behind);
+        assert_eq!(Unsent::of(Some(3), Some(2)), Unsent::Unknown);
+        assert_eq!(Unsent::of(None, Some(2)), Unsent::Unknown);
+        assert_eq!(Unsent::of(Some(2), None), Unsent::Unknown);
     }
 }

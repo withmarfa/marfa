@@ -1327,8 +1327,9 @@ describe("edges in frontmatter", () => {
     ).toEqual([]);
     expect(heldEdges(door)).toEqual([`${project} parent-of ${child}`]);
 
-    // The witness: once the file shows the parent, the same change replaces it.
+    // The witness: once the file shows the parent, the same change replaces it. The text edit has the parent's line written under a new version line, which no buffer read before it carries (`folder-documents/old-buffer-edges`).
     edit(harness, "Child.md", 'child-of: "[[Two]]"\n', "");
+    edit(harness, "Child.md", /Child\n$/, "Child, edited\n");
     expect((await harness.folder.push()).ok).toBe(true);
     expect(frontOf(harness, "Child.md")).toContain('child-of: "[[One]]"');
     edit(harness, "Child.md", "[[One]]", "[[Two]]");
@@ -1379,8 +1380,9 @@ describe("edges in frontmatter", () => {
     expect(sentEdgeWrites(harness)).toEqual([]);
     expect(heldEdges(door)).toEqual([`${project} parent-of ${child}`]);
 
-    // The witness: once the file shows the parent, the same name moves it.
+    // The witness: once the file shows the parent, the same name moves it. The text edit has the parent's line written under a new version line, which no buffer read before it carries (`folder-documents/old-buffer-edges`).
     edit(harness, "Child.md", 'child-of: "[[Later]]"\n', "");
+    edit(harness, "Child.md", /Child\n$/, "Child, edited\n");
     expect((await harness.folder.push()).ok).toBe(true);
     edit(harness, "Child.md", "[[One]]", "[[Later]]");
     expect((await harness.folder.push()).ok).toBe(true);
@@ -2320,7 +2322,9 @@ describe("edges in frontmatter", () => {
     ).toEqual([]);
     expect(frontOf(harness, "Child.md")).toContain('child-of: "[[Two]]"');
 
-    // The witness: the door's history sees an end emptied where a write empties it.
+    // The witness: the door's history sees an end emptied where a write empties it. The text edit has the line the move wrote rewritten under a new version line, which no buffer read before the move carries (`folder-documents/old-buffer-edges`).
+    edit(harness, "Child.md", /Child\n$/, "Child, edited\n");
+    expect((await harness.folder.push()).ok).toBe(true);
     edit(harness, "Child.md", 'child-of: "[[Two]]"\n', "");
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toContain(`delete ${parentEdge}`);
@@ -6289,7 +6293,9 @@ describe("what frontmatter says", () => {
       pushed.value.scan.flagged.map((file) => [file.path, file.flag]),
       "the old buffer's own-field lines went unsent without a word",
     ).toEqual([["Link.md", "behind"]]);
-    expect(pushed.value.scan.flagged[0]?.reason).toMatch(/type, tags/);
+    expect(pushed.value.scan.flagged[0]?.reason).toMatch(
+      /^Marfa didn't change the type to “core\.note” or remove the tag “b”, because /,
+    );
     const [edit] = sentUpdates(harness).filter((sent) => sent.id === id);
     expect(
       edit?.body.version,
@@ -6469,7 +6475,11 @@ describe("what frontmatter says", () => {
     expect(
       pushed.ok && pushed.value.scan.flagged.map((file) => file.reason),
       "the old buffer's own-field lines went unsent without a word",
-    ).toEqual([expect.stringMatching(/tag b, state not sent/)]);
+    ).toEqual([
+      expect.stringMatching(
+        /^Marfa didn't remove the tag “b” or change the state to active, because /,
+      ),
+    ]);
   });
 
   it("keeps both body fields' text when a retype moves the body to another", async () => {
@@ -7028,7 +7038,7 @@ describe("what frontmatter says", () => {
     ).toEqual([[], []]);
   });
 
-  it("sends a tag the person adds and then takes out again at one version", async () => {
+  it("keeps a tag the person adds and then takes out again at one version, flagged", async () => {
     const id = "01a00000-0000-7000-8000-0000000014f1";
     harness = await folderHarness("folder-tag-add-remove", {
       items: {
@@ -7051,11 +7061,18 @@ describe("what frontmatter says", () => {
     writeFileSync(join(harness.dir, "T.md"), written);
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    // At one version line a buffer read before the save looks the same, so the removal waits for a later version.
+    expect(sentTags(harness)).toEqual([`add ${id} x`]);
     expect(
-      sentTags(harness),
-      "the person's own tag, added and taken out at one version, was not taken out",
-    ).toEqual([`add ${id} x`, `remove ${id} x`]);
-    expect(pushed.ok && pushed.value.scan.flagged).toEqual([]);
+      pushed.ok &&
+        pushed.value.scan.flagged
+          .filter((file) => file.flag === "behind")
+          .map((file) => file.reason),
+    ).toContainEqual(
+      expect.stringMatching(
+        /^Marfa didn't remove the tag “x”, because it can't tell this file apart from an older copy of it\./,
+      ),
+    );
   });
 
   it("does not re-archive from a buffer written before a restore elsewhere", async () => {
@@ -7237,7 +7254,11 @@ describe("what frontmatter says", () => {
       pushed.ok &&
         pushed.value.scan.flagged.find((file) => file.path === "A.md"),
       "a line ahead of the copy was not held as unproven",
-    ).toMatchObject({ flag: "unproven", reason: "its base is unproven" });
+    ).toMatchObject({
+      flag: "unproven",
+      reason:
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+    });
   });
 
   it("lets a file go once a later save lands after a refused one", async () => {

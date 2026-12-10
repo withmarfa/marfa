@@ -502,21 +502,151 @@ When a file behind the copy differs in own-field lines, a device MUST flag it `b
 
 ### `folder-documents/old-buffer-tags`
 
-When an old buffer would reverse tags received from another device at the same item version, a device MUST NOT send that tag change.
+When a saved document carries the version line a pull last wrote the file's own-field lines under, and lacks a tag that a pull or an earlier save added under that line, a device MUST NOT remove that tag.
 
-**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › sends no tag change from an old buffer however many tag writes came at one version`.
+**Reason:** a tag change leaves the item's version as it was, so a buffer read before that pull or save carries the same version line and never showed the tag. A person who takes out a tag they added at the same version, without changing the text, saves the same lines as such a buffer. The device knows what was written under each version line from the record the directory keeps for the item until the item is purged, apart from any file bound to it, so an item that leaves the directory and comes back at the same version keeps it.
+
+**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › sends no tag change from an old buffer however many tag writes came at one version`, `device/folders-old-buffer-edges.test.ts › keeps a tag another client added after its item came back from the bin, when a buffer read before the item left the folder is saved`, `› removes a tag the file showed before its item left the folder, when a buffer read after it came back takes it out`, `› keeps a tag a save added, flagged, when a save of a buffer read before it at the same version line lacks it, before the server answers the first save`, `device/folders-frontmatter.test.ts › keeps a tag the person adds and then takes out again at one version, flagged`.
+
+### `folder-documents/old-buffer-tags-removed`
+
+When a saved document carries the version line a pull last wrote the file's own-field lines under, and shows a tag that a pull or an earlier save took out under that line, a device MUST NOT add that tag.
+
+**Reason:** a buffer read before that pull or save still shows the tag, which the person did not add.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › does not add again a tag a pull took out under the same version line, when a buffer read before that pull still shows it`.
+
+### `folder-documents/behind-tags`
+
+When a saved document carries no version line, a version line other than the one a pull last wrote the file's own-field lines under, or a version line under which the device does not hold every tag line a pull or a save wrote, a device MUST NOT remove a tag because the document lacks it.
+
+**Reason:** such a buffer may have been read before a pull wrote the tag, so its lack is not the person's choice. Two files of one item at an upgrade from a release with no edge record, two records joined (`folder-documents/answered-record-joined`) and an item the record does not cover yet are cases where the device does not hold every tag line written.
+
+**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-old-buffer-edges.test.ts › keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`.
+
+### `folder-documents/behind-tags-dropped`
+
+When a saved document carries a version line other than the one a pull last wrote the file's own-field lines under, or one under which the device does not hold every tag line written, and shows a tag a pull took out of the file and no later pull wrote back, a device MUST NOT add that tag.
+
+**Reason:** a buffer read before that pull still shows the tag, which the person did not add (`folder-files/unproven-adds-taken-out`).
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › makes the tag a judged old buffer adds that no pull took out, and not one another client removed`.
+
+### `folder-documents/behind-state`
+
+When a saved document carries no version line, a version line other than the one a pull last wrote the file's own-field lines under, or a version line under which the device does not hold every state line a pull or a save wrote, a device MUST NOT send a state change.
+
+**Reason:** such a buffer may have been read before a pull moved the item's state, so the state it names is not the person's choice.
+
+**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`.
+
+### `folder-documents/old-buffer-tags-flagged`
+
+When a device leaves a tag or state line a document changed unsent under `folder-documents/old-buffer-tags`, `folder-documents/old-buffer-tags-removed`, `folder-documents/behind-tags`, `folder-documents/behind-tags-dropped`, `folder-documents/old-buffer-state`, `folder-documents/behind-state`, `folder-files/unproven-copy-tags-kept` or `folder-files/unproven-copy-state-kept`, a device MUST flag the file `behind` naming each line.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › keeps a tag a save added, flagged, when a save of a buffer read before it at the same version line lacks it, before the server answers the first save`, `device/folders-frontmatter.test.ts › keeps a tag the person adds and then takes out again at one version, flagged`, `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-old-buffer-edges.test.ts › does not add again a tag a pull took out under the same version line, when a buffer read before that pull still shows it`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`, `device/folders-old-buffer-edges.test.ts › removes no edge, tag or state of a conflicted copy on a later save of a buffer naming the original, when the copy came from a save whose base the server refused, and says to make the change in Marfa`.
+
+### `folder-documents/old-buffer-edges`
+
+When a saved document carries the version line a pull last wrote the file's edge lines under, and lacks an edge line a pull or an earlier save added under that line, a device MUST NOT delete the edge that line represents.
+
+**Reason:** an edge leaves the item's version as it was (`versions/update-edges-only`), so a buffer read before that pull or save carries the same version line and never showed the line. The device knows which lines were added under a version line from the record the directory keeps for the item until the item is purged, apart from any file bound to it, so binding the file again, judging it or the item leaving the directory and coming back loses none. The edge's line comes back into the file, so nothing is lost.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer is saved`, `› keeps the edge, flagged, when a buffer read after the pull at the same version line takes its line out`, `› keeps the edge a running watch pulled under a buffer's version line, and flags it, when that buffer is saved`, `› keeps the edge a save made, flagged, when a save of a buffer read before it at the same version line lacks its line`.
+
+### `folder-documents/old-buffer-edges-removed`
+
+When a saved document carries the version line a pull last wrote the file's edge lines under, and shows an edge line a pull removed under that line, a device MUST NOT create the edge that line represents.
+
+**Reason:** a buffer read before that pull still shows the line, which the person did not add.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › does not make again an edge a pull removed under the same version line, when a buffer read before that pull still shows it`, `› makes the edge a buffer adds once the item moved past the version line its edge was removed under`.
+
+### `folder-documents/behind-edges`
+
+When a saved document carries no version line, a version line other than the one a pull last wrote the file's edge lines under, or a version line under which the device does not hold every edge line a pull wrote, a device MUST NOT delete an edge because the document lacks its line.
+
+**Reason:** such a buffer may have been read before a pull wrote the line, so its lack is not the person's choice. The device holds every line written under a version line only from a pull that wrote the file under a line above every line it wrote before, so not under a version line it carried before it kept a record of the item, nor under one a file carried when it was bound to the item before any pull wrote that line here, such as a file judging adopted that came from another directory, a sync service or a git pull. Reloading the file does not help, since a buffer read before a pull and one read after it carry the same version line; changing the text moves the item to a new version.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › sends no edge removal from a buffer behind the version line a pull wrote an edge under, and flags it behind`, `› keeps an edge another client added after its item came back from the bin, when a buffer read before the item left the folder is saved`, `› keeps an edge another client added after its item came back from the bin, when a buffer read before an upgrade from a release with no edge record is saved`, `› removes an edge whose line a buffer takes out after its item came back, once the item is past the version it came back at`, `› keeps an edge another client added before its item left the folder twice, when a buffer read before the edge was added is saved`, `› deletes no edge another client added under a version line after a judged save, when a buffer read at that line before the edge was added is saved`.
+
+### `folder-documents/behind-edges-dropped`
+
+When a saved document carries a version line other than the one a pull last wrote the file's edge lines under, and shows an edge line a pull took out of the file and no later pull wrote back, a device MUST NOT create the edge that line represents.
+
+**Reason:** a buffer read before that pull still shows the line, which the person did not add. The record the directory keeps for the item until the item is purged holds the line as taken out until a pull writes it back. A save that leaves the line in the file unsent does not write it back, and judging the file does not clear the record, so saving the same buffer again is refused the same way (`folder-files/unproven-adds-taken-out`).
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › does not make again an edge a pull removed under a later version line, when a buffer read before that pull is saved`, `› does not make again a removed edge on a second save of the same old buffer before the next pull`.
+
+### `folder-documents/upgraded-lines-proven`
+
+When a document bound as its item's only file by a release that kept no record of the edge lines written under each version line is saved after the device upgrades the directory's store, carrying the version line that binding carried and lacking an edge line the binding held, and no pull has written the file under that version line since the upgrade, a device MUST delete the edge that line represents.
+
+**Reason:** the upgrade takes the binding's edge lines as every line written under the version line it carried, so a person who takes a link out of a file the upgrade found takes it out at once. That release kept no record of what a pull changed under a line, so a buffer read before the upgrade can still remove a link, or make one again, as it could under that release; every line a pull writes after the upgrade is recorded, and a removal under a line a pull wrote since is judged as `folder-documents/old-buffer-edges` says. Two files bound to one item, or a binding that cannot be read, may show different lines, so their item proves no line (`folder-documents/behind-edges`).
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › removes the edge whose line a buffer read after an upgrade from a release with no edge record takes out, at once`.
+
+### `folder-documents/upgraded-tags-proven`
+
+When a document bound as its item's only file by a release that kept no record of the edge lines written under each version line is saved after the device upgrades the directory's store, carrying the version line that binding's tag record carried and lacking a tag that record held, and no pull has written the file under that version line since the upgrade, a device MUST remove the tag.
+
+**Reason:** that release kept a record of the tags written under the file's version line for each binding, so one binding's record is every tag line written under that line while the file was bound. A binding that ended and came back started its record afresh, so a buffer read before it ended can still remove a tag, or add one again, as it could under that release (`folder-documents/upgraded-lines-proven`). Two files of one item may show different tags.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › removes the tag a buffer read after an upgrade from a release with no edge record takes out, at once`.
+
+### `folder-documents/upgraded-unbound-floor`
+
+When a document is saved under the version line its item was held at when the device upgraded the directory's store from a release that kept no record of the edge lines written under each version line, and no file of the directory was bound to the item at the upgrade, a device MUST NOT delete an edge or remove a tag because the document lacks its line, nor create an edge or add a tag the document shows that the item held at the upgrade and lost since.
+
+**Reason:** the item may have had a file in the directory before the upgrade, in the bin or out of it, and that release kept nothing of it once the file's binding ended, so a buffer read from that file may show the edges and tags the item held. The upgrade takes those as what such a buffer showed, for every item the store holds with no binding, and proves no version line the item is held at; it decides by what the store holds, never by a clock. The change goes once the folder writes the file at a later version. An item the store did not hold at the upgrade has no record, so the line its first pull writes is proven, even where that release evicted the item with its file and binding when it left the slice: a buffer read from that file before the upgrade can still remove a line, or make one again, as it could under that release (`folder-documents/upgraded-lines-proven`).
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`, `› makes again no edge or tag another client removed after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`.
+
+### `folder-documents/answered-record-joined`
+
+When the server answers a device's create of an item with the ID of another item, and the directory keeps a record of the edge or tag lines written for each of the two, a device MUST NOT delete an edge or remove a tag because a document carrying either record's version line lacks its line, until the folder writes the file at a version above both.
+
+**Reason:** each record stands for files of its own item, so neither proves what a buffer of the other's file showed. The device keeps every line either record showed and every line either shows taken out, and proves no version line until a pull writes one above both, including in what either keeps of a conflicted copy's original. Where the directory keeps a record for only one of the two, that record moves to the answered ID as it is. The server answers a create with another item only for a create naming a source ID, which a folder never sends, so this guards the device against an answer it does not expect.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › deletes no edge a buffer at the item's version line lacks, when a new file's create is answered with the item and that buffer is saved`, `› deletes the edge whose line a buffer takes out after the item's first write showed it, when a new file's create is answered with an item of its own`.
+
+### `folder-documents/old-buffer-edges-flagged`
+
+When a device leaves an edge line a document changed unsent under `folder-documents/old-buffer-edges`, `folder-documents/old-buffer-edges-removed`, `folder-documents/behind-edges`, `folder-documents/behind-edges-dropped` or `folder-files/unproven-copy-lines-kept`, a device MUST flag the file `behind` naming each line.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › keeps the edge whose line a pull wrote into the file under the same version line after a buffer was read, when that buffer is saved`, `› sends no edge removal from a buffer behind the version line a pull wrote an edge under, and flags it behind`, `› does not make again an edge a pull removed under the same version line, when a buffer read before that pull still shows it`, `› does not make again an edge a pull removed under a later version line, when a buffer read before that pull is saved`, `› keeps the edge a running watch pulled under a buffer's version line, and flags it, when that buffer is saved`, `device/folders-old-buffer-edges.test.ts › removes no edge, tag or state of a conflicted copy on a later save of a buffer naming the original, when the copy came from a save whose base the server refused, and says to make the change in Marfa`.
+
+### `folder-documents/unsent-flag-marfa`
+
+When a device flags a file under `folder-documents/old-buffer-edges-flagged`, `folder-documents/old-buffer-tags-flagged` or `folder-files/unproven-adds-taken-out-flagged`, a device MUST say in the flag that the change can be made in Marfa.
+
+**Reason:** a change made through the command line or an app is a write of its own, which is never judged against a copy of the file, so it always goes.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › sends the tag and edge changes it held at one version once they are made again after a save that changes the text moves the file to a new version, and not in that save`, `› keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`, `› gives a conflicted copy no edge line a pull took out of its original's file, when a second save of the same old buffer becomes the copy`, `› gives a conflicted copy no tag a pull took out of its original's file, when a second save of the same old buffer becomes the copy`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`, `device/folders-old-buffer-edges.test.ts › removes no edge, tag or state of a conflicted copy on a later save of a buffer naming the original, when the copy came from a save whose base the server refused, and says to make the change in Marfa`.
+
+### `folder-documents/unsent-flag-text`
+
+When a device flags a file under `folder-documents/old-buffer-edges-flagged`, `folder-documents/old-buffer-tags-flagged` or `folder-files/unproven-adds-taken-out-flagged`, the file carries the version line the folder last wrote it under, and its ID line names the item the file is bound to, a device MUST say in the flag that the change goes when it is made again after a save that changes the file's text and the folder writes the file again.
+
+**Reason:** a change of the text moves the item to a version above every one the folder wrote, and the folder holds every line written under such a version (`folder-documents/behind-edges`). A change made in the same save as the text is judged under the version line the buffer carries, so it waits too. Reloading the file alone does not help, since a buffer read before a pull and one read after it carry the same version line. A buffer whose ID line names the original of the conflicted copy its file is bound to only adds, whatever its text (`folder-files/unproven-copy-lines-kept`), so the flag offers only Marfa.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › sends the tag and edge changes it held at one version once they are made again after a save that changes the text moves the file to a new version, and not in that save`, `› keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
+
+### `folder-documents/unsent-flag-change`
+
+When a device flags a file under `folder-documents/behind-flags-lines`, `folder-documents/old-buffer-edges-flagged`, `folder-documents/old-buffer-tags-flagged` or `folder-files/unproven-adds-taken-out-flagged`, a device MUST say in the flag, for each line it names, whether it did not add it, did not remove it, or did not change it, and to what.
+
+**Reason:** the flag says what Marfa did not do, which is true whoever made the difference: a person's own change, or an older buffer that would bring a line back or take one out.
+
+**Tests:** `device/folders-old-buffer-edges.test.ts › sends the tag and edge changes it held at one version once they are made again after a save that changes the text moves the file to a new version, and not in that save`, `› does not add again a tag a pull took out under the same version line, when a buffer read before that pull still shows it`, `device/folders-frontmatter.test.ts › sends no own-field change from an old buffer, and flags the lines it would have changed`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
 ### `folder-documents/old-buffer-state`
 
-When an old buffer would reverse an archive or restore received from another device, a device MUST NOT send that state change.
+When a saved document carries the version line a pull last wrote the file's own-field lines under, and names a state that a pull or an earlier save moved the item away from under that line, a device MUST NOT send that state change.
 
-**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › does not re-archive from a buffer written before a restore elsewhere`, `device/folders-frontmatter.test.ts › does not re-archive from the buffer of an archive restored elsewhere`.
+**Reason:** an archive or a restore leaves the item's version as it was, so a buffer read before that pull or save carries the same version line and still names the state the item left. A person who undoes their own state change without changing the text saves the same lines as such a buffer, so their change waits for a newer version too.
 
-### `folder-documents/own-tag-reversal`
-
-When a person adds and then removes a tag through the same file at one item version, a device MUST send both changes.
-
-**Tests:** `device/folders-frontmatter.test.ts › sends a tag the person adds and then takes out again at one version`.
+**Tests:** `device/folders-frontmatter.test.ts › leaves a tag and an archive made elsewhere alone when an old buffer is saved`, `device/folders-frontmatter.test.ts › does not re-archive from a buffer written before a restore elsewhere`, `device/folders-frontmatter.test.ts › does not re-archive from the buffer of an archive restored elsewhere`, `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
 ### `folder-documents/successive-saves`
 
@@ -664,9 +794,11 @@ When an item advances to another version after a tag change was flagged as indis
 
 ### `folder-documents/successive-state-saves`
 
-When several state changes are scanned from one file version before a drain, a device MUST queue them in save order.
+When saves of one document change its state more than once, a device MUST send the state changes it sends in save order.
 
-**Tests:** `device/folders-contract-a.test.ts › queues successive state changes from one version in save order`.
+**Reason:** sent out of order, an earlier state change would overwrite a later one. A save that undoes a state change made at the same version line is not sent (`folder-documents/old-buffer-state`), so the later change goes only after a change of the text moves the item to a new version.
+
+**Tests:** `device/folders-contract-a.test.ts › sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order`.
 
 ### `folder-documents/preserve-moved-alias`
 
@@ -1790,9 +1922,11 @@ When resolving an edge's to item by title, a device MUST match the property that
 
 ### `folder-documents/edge-line-removal`
 
-When a document removes a previously rendered edge line, a device MUST delete the edge that line represented.
+When a document carrying the version line a pull last wrote the file's edge lines under removes an edge line the file showed that no pull or earlier save added under that line, a device MUST delete the edge that line represented.
 
-**Tests:** `device/folders-frontmatter.test.ts › removes the edge whose line was taken out`.
+**Reason:** a line taken out of any other buffer may never have been shown in it (`folder-documents/old-buffer-edges`, `folder-documents/behind-edges`).
+
+**Tests:** `device/folders-frontmatter.test.ts › removes the edge whose line was taken out`, `device/folders-old-buffer-edges.test.ts › deletes the edge whose line a buffer takes out after the file showed it under an earlier version line`, `› deletes the edge whose line a buffer takes out while a running watch follows the file, once the file showed it under an earlier version line`, `device/folders-unproven-moved.test.ts › removes an edge the copy took from its original when a save of the file the pull wrote takes its line out`, `device/folders-old-buffer-edges.test.ts › deletes the edge whose line a buffer takes out of the file its item's first pull wrote`.
 
 ### `folder-documents/edge-unshown-kept`
 

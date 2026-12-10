@@ -228,6 +228,9 @@ pub struct Drained {
     pub gave_way: usize,
     #[serde(skip)]
     pub(crate) withdrawn: HashSet<String>,
+    /// Files judging bound that keep a line their item's record shows a pull took out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flagged: Vec<super::Flagged>,
 }
 
 impl Drained {
@@ -235,6 +238,7 @@ impl Drained {
         self.report.absorb(later.report);
         self.gave_way += later.gave_way;
         self.withdrawn.extend(later.withdrawn);
+        self.flagged.extend(later.flagged);
         let withdrawn = &self.withdrawn;
         self.report
             .verdicts
@@ -265,21 +269,22 @@ impl Folder {
     ) -> std::result::Result<Drained, Cut<Drained>> {
         let one = self.core.one_drain();
         let mut report = crate::DrainReport::empty();
+        let mut flagged = Vec::new();
         let ended = self
             .clear_answered_if_due()
             .and_then(|_| self.drain_remaking(&one, &mut report))
             // After the drain, so writes the judging waits on have their answers.
-            .and_then(|()| match self.judge_held(watched)? {
+            .and_then(|()| match self.judge_held(watched, &mut flagged)? {
                 true => self.drain_remaking(&one, &mut report),
                 false => Ok(()),
             })
             // Before the pull writes a copy that just landed over its file.
-            .and_then(
-                |()| match self.add_copy_edges()? | self.place_landed_copies()? {
+            .and_then(|()| {
+                match self.add_copy_edges(&mut flagged)? | self.place_landed_copies()? {
                     true => self.drain_remaking(&one, &mut report),
                     false => Ok(()),
-                },
-            )
+                }
+            })
             .err();
         if let Some(drain_error) = ended {
             let error = self
@@ -294,6 +299,7 @@ impl Folder {
                     report,
                     gave_way: 0,
                     withdrawn: HashSet::new(),
+                    flagged,
                 }),
             });
         }
@@ -307,16 +313,17 @@ impl Folder {
             self.hold_refused()?;
             Ok(gave_way)
         })();
-        let drained = |report, (gave_way, withdrawn)| Drained {
+        let drained = |report, (gave_way, withdrawn), flagged| Drained {
             report,
             gave_way,
             withdrawn,
+            flagged,
         };
         match settled {
-            Ok(gave_way) => Ok(drained(report, gave_way)),
+            Ok(gave_way) => Ok(drained(report, gave_way, flagged)),
             Err(error) => Err(Cut {
                 error,
-                settled: Box::new(drained(report, (0, HashSet::new()))),
+                settled: Box::new(drained(report, (0, HashSet::new()), flagged)),
             }),
         }
     }

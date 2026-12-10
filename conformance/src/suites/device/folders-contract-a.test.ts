@@ -27,6 +27,7 @@ import { FolderDoor } from "../../device/folder-door.js";
 import { folderHarness, folderItem, scriptWrites } from "./harness.js";
 import type { FolderHarness, FolderItem } from "./harness.js";
 import { withFault } from "../../utils/device-faults.js";
+import { scriptFolderWrites } from "./folders.shared.js";
 
 function treeBytes(root: string): Record<string, string> {
   const entries: Record<string, string> = {};
@@ -116,6 +117,18 @@ it("materializes only readable copy items reached by a beneath query", async () 
     [root, child].sort(),
   );
 });
+
+function sentTransitions(harness: FolderHarness): string[] {
+  return harness.server.requests
+    .filter(
+      (request) =>
+        request.method === "POST" && request.pathname.endsWith("/transition"),
+    )
+    .map(
+      (request) =>
+        `${request.pathname.split("/").at(-2)} ${String((JSON.parse(request.body) as { state: string }).state)}`,
+    );
+}
 
 function settingsPath(folder: FolderHarness): string {
   return join(folder.dir, ".marfa", "folder.yaml");
@@ -1075,7 +1088,13 @@ describe("remaining document field boundaries", () => {
           file.flag,
           file.reason,
         ]),
-    ).toEqual([["Base.md", "unproven", "its base is unproven"]]);
+    ).toEqual([
+      [
+        "Base.md",
+        "unproven",
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+      ],
+    ]);
     const queue = await harness.folder.device().queue();
     expect(queue.ok, JSON.stringify(queue)).toBe(true);
     if (!queue.ok) return;
@@ -1254,7 +1273,7 @@ describe("remaining document field boundaries", () => {
     expect(current).toContain("  - new\n");
   });
 
-  it("queues successive state changes from one version in save order", async () => {
+  it("sends a state change that undoes one made at the same version only once the text moves the item to a new version, in save order", async () => {
     const id = "01a00000-0000-7000-8000-000000000ab3";
     harness = await folderHarness("contract-two-state-saves", {
       items: {
@@ -1263,24 +1282,54 @@ describe("remaining document field boundaries", () => {
         ],
       },
     });
+    scriptFolderWrites(harness);
     expect((await harness.folder.pull()).ok).toBe(true);
     const path = join(harness.dir, "State.md");
     const first = readFileSync(path, "utf8");
+    expect(first).toMatch(/^marfa_version: 1$/m);
     writeFileSync(
       path,
       first.replace("type: core.note", "state: archived\ntype: core.note"),
     );
-    expect((await harness.folder.scan()).ok).toBe(true);
-    writeFileSync(path, first);
-    expect((await harness.folder.scan()).ok).toBe(true);
-    const queue = await harness.folder.device().queue();
-    expect(queue.ok, JSON.stringify(queue)).toBe(true);
-    if (!queue.ok) return;
+    expect((await harness.folder.push()).ok).toBe(true);
+    const archived = readFileSync(path, "utf8");
+    expect(archived).toMatch(/^state: archived$/m);
+    expect(archived).toMatch(/^marfa_version: 1$/m);
+
+    writeFileSync(path, archived.replace(/^state: archived\n/m, ""));
+    const reversed = await harness.folder.push();
+    expect(reversed.ok, JSON.stringify(reversed)).toBe(true);
+    // A buffer read before the archive carries the same version line and shows the item active.
+    expect(sentTransitions(harness)).toEqual([`${id} archived`]);
     expect(
-      queue.value
-        .filter((entry) => entry.kind === "transition_item")
-        .map((entry) => (entry.body as { state: string }).state),
-    ).toEqual(["archived", "active"]);
+      reversed.ok &&
+        reversed.value.scan.flagged
+          .filter((file) => file.flag === "behind")
+          .map((file) => file.reason),
+    ).toContainEqual(
+      "Marfa didn't change the state to active, because it can't tell this file apart from an older copy of it. Make the change in Marfa, or edit the file's text, save, and make it again once the file updates.",
+    );
+
+    // The same change in the save that changes the text is judged at the old version too.
+    writeFileSync(
+      path,
+      archived
+        .replace(/^state: archived\n/m, "")
+        .replace("body", "body, edited"),
+    );
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(sentTransitions(harness)).toEqual([`${id} archived`]);
+    expect((await harness.folder.push()).ok).toBe(true);
+    const moved = readFileSync(path, "utf8");
+    expect(moved).toMatch(/^marfa_version: 2$/m);
+    expect(moved).toMatch(/^state: archived$/m);
+    writeFileSync(path, moved.replace(/^state: archived\n/m, ""));
+    const sent = await harness.folder.push();
+    expect(sent.ok, JSON.stringify(sent)).toBe(true);
+    expect(sentTransitions(harness)).toEqual([
+      `${id} archived`,
+      `${id} active`,
+    ]);
   });
 });
 

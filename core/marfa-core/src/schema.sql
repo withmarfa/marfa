@@ -633,7 +633,6 @@ CREATE TABLE IF NOT EXISTS folder_files (
   edge_lines TEXT NOT NULL,
   edit_line INTEGER,
   held TEXT,
-  own TEXT,
   writes TEXT NOT NULL DEFAULT '{}',
   seen_at TEXT NOT NULL,
   -- The file items the body's embeds named, apart from `links`, since only
@@ -643,6 +642,14 @@ CREATE TABLE IF NOT EXISTS folder_files (
   bases TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS folder_files_item ON folder_files (item_id);
+
+-- What a buffer of each item read from the folder could show: the edge and
+-- tag lines written under each version line. Kept apart from any binding and
+-- removed only with the item's purge.
+CREATE TABLE IF NOT EXISTS folder_shown (
+  item_id TEXT PRIMARY KEY,
+  record TEXT NOT NULL
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS folder_stats (
   path TEXT PRIMARY KEY,

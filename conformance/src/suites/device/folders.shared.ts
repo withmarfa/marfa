@@ -146,6 +146,12 @@ export function saveAtomically(
   renameSync(beside, join(harness.dir, name));
 }
 
+function createdItemId(answer: Answer): string | undefined {
+  if (answer.kind !== "json" || answer.status >= 300) return undefined;
+  const id = (answer.body as { item?: { id?: unknown } }).item?.id;
+  return typeof id === "string" ? id : undefined;
+}
+
 export function scriptFolderWrites(
   harness: FolderHarness,
   options: {
@@ -186,9 +192,20 @@ export function scriptFolderWrites(
     create: [
       (request) => {
         const asked = JSON.parse(request.body) as DoorCreate;
-        const { answer } = door.create(asked);
+        const { answer, minted } = door.create(asked);
         const sent = options.creating?.(answer, request) ?? answer;
-        edges.logItem("item.created", sent);
+        const answered = createdItemId(sent);
+        // An answer naming an item the door already holds is that item, so the pull must not hear it created again.
+        if (
+          answered !== undefined &&
+          minted !== undefined &&
+          answered !== minted &&
+          door.rows.has(answered)
+        ) {
+          door.rows.delete(minted);
+        } else {
+          edges.logItem("item.created", sent);
+        }
         return asked.conflicted_copy_of === undefined
           ? sent
           : edges.copyEdges(asked.conflicted_copy_of, sent);
@@ -350,6 +367,14 @@ export class EdgeDoor {
     this.edges.set(edge.id, edge);
     this.log("edge.created", edge);
     return writeAnswers.edge(edge, 201);
+  }
+
+  /** Another client deletes the edge. */
+  remove(id: string): void {
+    const held = this.edges.get(id);
+    if (held === undefined) throw new Error(`no edge ${id}`);
+    this.edges.delete(id);
+    this.log("edge.deleted", held);
   }
 
   script(server: ScriptedServer): void {

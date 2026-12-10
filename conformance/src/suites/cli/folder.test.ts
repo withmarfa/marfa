@@ -178,7 +178,7 @@ describe("a folder round trip", () => {
         try {
           return db
             .prepare(
-              "SELECT path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation FROM folder_files WHERE item_id = ?",
+              "SELECT path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, (SELECT record FROM folder_shown WHERE folder_shown.item_id = folder_files.item_id) AS shown FROM folder_files WHERE item_id = ?",
             )
             .get(id);
         } finally {

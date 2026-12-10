@@ -4417,7 +4417,13 @@ describe("writing", () => {
         file.flag,
         file.reason,
       ]),
-    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    ).toEqual([
+      [
+        "Note.md",
+        "unproven",
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+      ],
+    ]);
     expect(rows.get(id)?.properties.body).toBe("my edit\n");
     expect(
       [...rows.values()]
@@ -4625,7 +4631,13 @@ describe("writing", () => {
         file.flag,
         file.reason,
       ]),
-    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    ).toEqual([
+      [
+        "Note.md",
+        "unproven",
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+      ],
+    ]);
     expect(door?.rows.get(id)?.properties.body).toBe("as read\n");
     expect(
       door?.conflictedCopies().map(([, row]) => row.properties.body),
@@ -4776,7 +4788,13 @@ describe("writing", () => {
         file.reason,
       ]),
       "a buffer of the edit's own line, which the pull wrote content over, can be from before the edit",
-    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    ).toEqual([
+      [
+        "Note.md",
+        "unproven",
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+      ],
+    ]);
     expect(rows.get(id)?.properties.body).toBe("mine\n");
     expect(
       door!.conflictedCopies().map(([, row]) => row.properties.body),
@@ -5398,7 +5416,13 @@ describe("writing", () => {
         file.reason,
       ]),
       "a save after an edit that died was based on the line before it",
-    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    ).toEqual([
+      [
+        "Note.md",
+        "unproven",
+        "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches",
+      ],
+    ]);
     expect(sentUpdates(harness!).slice(sent)).toEqual([]);
     expect(
       door.conflictedCopies().map(([, row]) => row.properties.body),

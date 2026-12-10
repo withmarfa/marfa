@@ -1668,7 +1668,6 @@ mod tests {
             lines: Vec::new(),
             edit_line: None,
             held: None,
-            own: None,
             writes: state::Writes::default(),
             bases: Default::default(),
         }

@@ -593,7 +593,9 @@ pub enum FolderStore {
     Unnamed,
     /// The named table of the folder's own, or what it records, is of
     /// another shape, so this build cannot carry it.
-    Uncarried(String),
+    Uncarried(Box<str>),
+    /// As `Uncarried`, in a store a later build made, which that build reads as it is.
+    Newer(Box<str>),
 }
 
 /// A build no release stamped records `0.0.0`, which is nothing to install.
@@ -714,6 +716,21 @@ fn refused_directory(
     let changes = |count: u64| if count == 1 { "change" } else { "changes" };
     let build = saved.build();
     let holds = match (unsent, folder) {
+        (_, FolderStore::Newer(table)) => {
+            let update = match saved {
+                SavedBy::Release(release) => format!(
+                    "Update Marfa on this machine to release {release} or later (`MARFA_VERSION={release}` with the install script)"
+                ),
+                _ => "Update Marfa on this machine to the build that made it or a later one".to_string(),
+            };
+            let push = match unsent {
+                Some(0) => "",
+                _ => " push the folder (`marfa folders push`) and",
+            };
+            format!(
+                "Its table {table}, part of what is recorded of the directory's files, is in a shape a later build made, so this build leaves it and the directory's files as they are. {update}, which reads it as it is and keeps everything it records. Only where that cannot be done: with that build,{push} stop the directory following its folder (`marfa folders remove`, which leaves its files), then add it again (`marfa folders add`) with this build. The removal drops everything recorded of the directory's files and any change still waiting in it, so the directory is synced again as if new: a file whose text the server holds is taken up, one whose text it lacks is kept as a conflicted copy, and no tag or link is removed"
+            )
+        }
         (_, FolderStore::Upgradable) => "The directory's next push, pull, scan or watch upgrades it in place to the shape this build reads, keeping everything it records and changing none of the directory's files, so nothing needs to be removed or added again; until then, a command that only reads the directory, such as `marfa folders status`, cannot read it".to_string(),
         (Some(0), FolderStore::Replaceable) => "Nothing in it waits to be sent and no answer from the server is yet to be recorded, so the next push, pull, scan or watch replaces it with saved state this build reads, keeps what is recorded of each file, and fills it again from the server; the replacement changes none of the directory's files".to_string(),
         (Some(0), FolderStore::Unnamed) => "Nothing in it waits to be sent, but it does not say which folder the directory follows, so no push, pull, scan or watch replaces it: add the directory again (`marfa folders add`), which replaces it".to_string(),
@@ -1077,6 +1094,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_folder_a_later_build_made_leads_with_updating_marfa() {
+        let mut said = Vec::new();
+        for (unsent, release) in [
+            (Some(0), Some("0.0.90")),
+            (Some(2), None),
+            (None, Some("0.0.90")),
+        ] {
+            said.push(
+                CoreError::WrongSchema {
+                    path: "/notes/.marfa/core.sqlite".into(),
+                    reason: "it is at schema version 5, and this build reads schema version 4"
+                        .into(),
+                    unsent,
+                    folder: Some(FolderStore::Newer("folder_files".into())),
+                    release: release.map(str::to_string),
+                }
+                .to_string(),
+            );
+        }
+        for said in &said {
+            let update = said
+                .find("Update Marfa on this machine")
+                .unwrap_or(usize::MAX);
+            let remove = said.find("`marfa folders remove`").unwrap_or(0);
+            assert!(update < remove, "{said}");
+            assert!(said.contains("conflicted copy"), "{said}");
+            for word in ["core", "store", "hydrat", "queue", "write"] {
+                assert!(!said.to_lowercase().contains(word), "{word}: {said}");
+            }
+        }
+        assert!(
+            said[0].contains("release 0.0.90 or later (`MARFA_VERSION=0.0.90`"),
+            "{}",
+            said[0]
+        );
+        assert!(!said[0].contains("folders push"), "{}", said[0]);
+        assert!(
+            said[1].contains("the build that made it or a later one"),
+            "{}",
+            said[1]
+        );
+        assert!(said[1].contains("push the folder"), "{}", said[1]);
+        // The witness: a store an earlier build made is not one to update to.
+        let earlier = refused_folder(Some(0), FolderStore::Uncarried("folder_files".into()));
+        assert!(!earlier.contains("Update Marfa"), "{earlier}");
     }
 
     #[test]

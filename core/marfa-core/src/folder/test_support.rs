@@ -226,6 +226,22 @@ pub(super) fn read(dir: &Path, name: &str) -> Option<String> {
     std::fs::read_to_string(dir.join(name)).ok()
 }
 
+// Records the bound file's edge lines as a pull that wrote them would.
+pub(super) fn as_pulled(folder: &Folder, path: &str) {
+    let conn = folder.core.conn().unwrap();
+    let bound = state::bound_at(&conn, path).unwrap().unwrap();
+    let line = bound
+        .presentation
+        .as_ref()
+        .and_then(|shown| line_of(shown.front()))
+        .expect("the file carries a version line");
+    let mut record = shown::shown(&conn, &bound.item_id)
+        .unwrap()
+        .unwrap_or_default();
+    record.edges = Some(shown::EdgeRecord::first(None, &[], line, &bound.lines));
+    shown::keep(&conn, &bound.item_id, &record).unwrap();
+}
+
 pub(super) fn landed(folder: &Folder, path: &str) -> String {
     use crate::store::{self, meta_set};
     let conn = folder.core.conn().unwrap();

@@ -386,3 +386,30 @@ fn a_landed_item_says_whether_the_server_gives_fingerprints() {
     assert!(landed(None), "an answer with no member says nothing");
     assert!(!landed(Some(Some("f".into()))));
 }
+
+#[test]
+fn a_create_answered_with_another_id_moves_the_folders_record_of_the_item_onto_it() {
+    use crate::folder::shown::{EdgeRecord, Shown, keep, shown};
+    let conn = conn();
+    upsert_item(
+        &conn,
+        &note("local", "local", "b", "2026-01-01T00:00:00Z"),
+        None,
+        &Indexing::default(),
+    )
+    .unwrap();
+    let record = Shown {
+        original: Some(EdgeRecord::first(None, &[], 2, &[])),
+        ..Shown::default()
+    };
+    keep(&conn, "local", &record).unwrap();
+
+    adopt_answered_id(&conn, "local", "server").unwrap();
+
+    assert_eq!(shown(&conn, "server").unwrap(), Some(record));
+    assert_eq!(
+        shown(&conn, "local").unwrap(),
+        None,
+        "the refused id keeps a record"
+    );
+}

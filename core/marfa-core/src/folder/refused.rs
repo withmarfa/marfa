@@ -82,6 +82,7 @@ mod tests {
           VALUES ('Gone.md', 'gone', '2026-01-01T00:00:00Z', 'arriving');
         INSERT INTO folder_stats (path, stat) VALUES ('Note.md', '12:34');
         INSERT INTO pins (item_id) VALUES ('note'), ('gone');
+        INSERT INTO folder_shown (item_id, record) VALUES ('gone', '{\"tags\":{\"line\":2}}');
         INSERT INTO meta (key, value) VALUES ('folder_paused_disk', '[\"Gone.md\"]');
     ";
 
@@ -126,6 +127,7 @@ mod tests {
             "SELECT path || ' ' || item_id || ' ' || kept FROM folder_journal",
             "SELECT path || ' ' || stat FROM folder_stats",
             "SELECT item_id FROM pins ORDER BY item_id",
+            "SELECT item_id || ' ' || record FROM folder_shown WHERE item_id = 'gone'",
             "SELECT value FROM meta WHERE key = 'folder_paused_disk'",
         ]
         .into_iter()
@@ -153,7 +155,7 @@ mod tests {
     fn a_folder_store_holding_nothing_unsent_is_replaced_keeping_what_the_folder_records() {
         let (dir, path) = refused_folder(true, RECORD);
         let record = recorded(&path);
-        assert_eq!(record.len(), 6, "{record:?}");
+        assert_eq!(record.len(), 7, "{record:?}");
         // The witness: this build refuses the store as it is.
         assert!(matches!(
             Core::open(&path, None),
@@ -350,13 +352,44 @@ mod tests {
                     unsent: Some(0),
                     folder: Some(FolderStore::Uncarried(table)),
                     ..
-                } if table == "folder_journal"
+                } if &**table == "folder_journal"
             ),
             "{refused:?}"
         );
         let said = refused.to_string();
         assert!(!said.contains("next push"), "{said}");
         assert!(said.contains("marfa folders remove"), "{said}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_store_a_later_build_made_whose_record_this_build_cannot_keep_says_to_update_first() {
+        let (dir, path) = refused_folder(
+            true,
+            &format!("{RECORD} ALTER TABLE folder_files ADD COLUMN later TEXT;"),
+        );
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", store::SCHEMA_VERSION + 1)
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let refused = Folder::open(dir.path(), None).err().unwrap();
+        assert!(
+            matches!(
+                &refused,
+                CoreError::WrongSchema {
+                    unsent: Some(0),
+                    folder: Some(FolderStore::Newer(table)),
+                    ..
+                } if &**table == "folder_files"
+            ),
+            "{refused:?}"
+        );
+        let said = refused.to_string();
+        assert!(
+            said.find("Update Marfa on this machine") < said.find("marfa folders remove"),
+            "{said}"
+        );
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
@@ -815,7 +848,7 @@ mod tests {
                         unsent: Some(0),
                         folder: Some(FolderStore::Uncarried(table)),
                         ..
-                    } if table == "folder_files"
+                    } if &**table == "folder_files"
                 ),
                 "{refused:?}"
             );

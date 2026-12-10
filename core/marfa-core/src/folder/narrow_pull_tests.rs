@@ -991,7 +991,6 @@ fn a_watch_pass_takes_a_departed_file_away_once_the_folder_around_it_is_gone() {
                 lines: Vec::new(),
                 edit_line: None,
                 held: None,
-                own: None,
                 writes: state::Writes::default(),
                 bases: Default::default(),
             },

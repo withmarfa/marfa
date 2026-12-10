@@ -1411,7 +1411,6 @@ impl Folder {
                                     content_hash: file.hash.clone(),
                                     writes: state::Writes::default(),
                                     written_hash: None,
-                                    own: None,
                                     ..theirs
                                 },
                             )?;
@@ -1425,7 +1424,6 @@ impl Folder {
                             identity: file.recorded_mark(),
                             writes: state::Writes::default(),
                             written_hash: None,
-                            own: None,
                             ..theirs
                         };
                         let updated = self.queue_update(
@@ -1499,15 +1497,15 @@ impl Folder {
                                     line.edge_type == embeds::ATTACHMENT_EDGE
                                         && line.end == marfa_rules::catalog::End::To
                                 }));
-                        let unchanged = || {
-                            let mut pending = self.edge_work(file, &item_id, Some(&bound));
+                        let unchanged = || -> Result<EdgeWork> {
+                            let mut pending = self.edge_work(file, &item_id, Some(&bound))?;
                             pending.refused_lookups = bound.writes.refused_lookups.clone();
-                            pending
+                            Ok(pending)
                         };
                         match edges_again(&bound) {
-                            Again::Now => work.push(unchanged()),
-                            _ if reread => work.push(unchanged()),
-                            Again::IfMoved(at) => moved_since.push((at, unchanged())),
+                            Again::Now => work.push(unchanged()?),
+                            _ if reread => work.push(unchanged()?),
+                            Again::IfMoved(at) => moved_since.push((at, unchanged()?)),
                             Again::No => {}
                         }
                         // An editor's atomic save gives the same bytes a new inode, so a stale record would lose the next rename.
@@ -1761,6 +1759,7 @@ impl Folder {
             embeds: Vec::new(),
             refused_lookups: pending.refused_lookups.clone(),
             unmatched: false,
+            unsent: None,
         });
         report.embeds.extend(
             outcome
@@ -1773,6 +1772,26 @@ impl Folder {
             if let Some(held) = &outcome.held {
                 report.flagged.push(Flagged::of(&pending.path, held));
             }
+            if let Some(reason) = &outcome.unsent {
+                report.flagged.push(Flagged {
+                    path: pending.path.clone(),
+                    flag: "behind",
+                    reason: reason.clone(),
+                    item: None,
+                });
+            }
+            // folder-documents/old-buffer-edges: what an edge work that could not run left proves nothing new.
+            let record = match super::shown::shown(&conn, &bound.item_id)? {
+                Some(mut record) if rejudged => {
+                    let kept = match pending.names_original {
+                        true => &mut record.original,
+                        false => &mut record.edges,
+                    };
+                    *kept = kept.as_ref().map(|kept| kept.saved(&outcome.lines));
+                    Some(record)
+                }
+                _ => None,
+            };
             let mut writes = bound.writes.clone();
             writes.rejudge = outcome.held.as_ref().map(|_| {
                 if outcome.unmatched {
@@ -1815,8 +1834,12 @@ impl Folder {
                     reason,
                 });
             }
+            let tx = conn.unchecked_transaction()?;
+            if let Some(record) = &record {
+                super::shown::keep(&tx, &bound.item_id, record)?;
+            }
             state::bind(
-                &conn,
+                &tx,
                 &state::Bound {
                     links: outcome.links,
                     embeds: outcome.embedded,
@@ -1826,6 +1849,7 @@ impl Folder {
                     ..bound
                 },
             )?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -2480,7 +2504,6 @@ impl Folder {
                             lines: Vec::new(),
                             edit_line: None,
                             held: Some(super::judge::unproven_hold()),
-                            own: None,
                             writes: state::Writes::default(),
                             bases: super::bases::Bases::fresh(),
                         }),
@@ -2514,7 +2537,6 @@ impl Folder {
                         lines: Vec::new(),
                         edit_line: None,
                         held: None,
-                        own: None,
                         writes: state::Writes::default(),
                         bases: super::bases::Bases {
                             executable: runs,
@@ -3416,7 +3438,7 @@ impl Folder {
                         state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
                     }
                     return Ok(Missing::Changed(
-                        "it is held, not sent: its base is unproven",
+                        "it is held, not sent, until the file is settled",
                     ));
                 }
                 Look::Nowhere => {

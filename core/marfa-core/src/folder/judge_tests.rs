@@ -51,7 +51,7 @@ fn a_copys_lines_stay_due_while_its_file_holds_bytes_the_binding_does_not_record
 
     // Different bytes at the check, which no scan has read.
     std::fs::write(dir.path().join("Copy.md"), format!("{recorded}more\n")).unwrap();
-    assert!(!folder.add_copy_edges().unwrap());
+    assert!(!folder.add_copy_edges(&mut Vec::new()).unwrap());
     assert_eq!(queued_edge_writes(&folder), []);
     assert!(
         edges_due(&folder, "Copy.md"),
@@ -60,7 +60,7 @@ fn a_copys_lines_stay_due_while_its_file_holds_bytes_the_binding_does_not_record
 
     // The bytes are back before any scan, so only the flag can still add the line.
     std::fs::write(dir.path().join("Copy.md"), &recorded).unwrap();
-    assert!(folder.add_copy_edges().unwrap());
+    assert!(folder.add_copy_edges(&mut Vec::new()).unwrap());
     assert_eq!(
         queued_edge_writes(&folder),
         [("create", copy, LINK_EDGE.to_string(), shelf)]
