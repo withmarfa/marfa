@@ -400,6 +400,9 @@ const HANDED_OVER_LINE: &str =
 const TAKEN_BACK_LINE: &str = "taken back from the command it was let go to, and watched again";
 
 fn not_watched(reason: &Unwatched) -> String {
+    if reason.code == marfa_core::http::SERVER_RESTORED {
+        return format!("not watched: {}", output::printable_lines(&reason.message));
+    }
     let message = output::printable(&reason.message);
     if CREDENTIAL_ENDED.contains(&reason.code.as_str()) {
         format!(
@@ -1000,6 +1003,22 @@ mod tests {
     use super::*;
     use crate::output::tests::{pass, verdict};
     use marfa_core::{Verdict, WriteKind};
+
+    #[test]
+    fn a_folder_stopped_for_a_rollback_prints_each_step_on_its_own_line_naming_its_folder() {
+        let reason =
+            Unwatched::restored(Path::new("/notes"), "01a00000-0000-7000-8000-000000000001");
+        let said = prefixed(Path::new("/notes"), &not_watched(&reason));
+        assert!(!said.contains("\\u{a}"), "{said}");
+        assert!(!said.contains("trying again"), "{said}");
+        for step in 1..=5 {
+            assert!(
+                said.lines()
+                    .any(|line| line.starts_with(&format!("/notes:   {step}. "))),
+                "step {step}: {said}"
+            );
+        }
+    }
 
     #[test]
     fn a_refusal_in_an_all_folders_watch_stays_one_line_naming_its_folder() {

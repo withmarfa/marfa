@@ -295,6 +295,12 @@ describe("a folder whose own server is rolled back to an earlier point", () => {
       ]) {
         expect(words, step).toContain(step);
       }
+      expect(words).not.toContain("\\u{a}");
+      for (const step of [1, 2, 3, 4, 5]) {
+        expect(words, `step ${String(step)}`).toMatch(
+          new RegExp(`^ +${String(step)}\\. `, "m"),
+        );
+      }
       const removed = value(await a.remove());
       expect(removed).toMatchObject({ removed: true, folder });
       expect(JSON.stringify(removed)).toContain("Note.md");
