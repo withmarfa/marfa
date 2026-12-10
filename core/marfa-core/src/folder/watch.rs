@@ -781,9 +781,13 @@ impl Folder {
             if self.refill_due()? {
                 refill.store(true, Ordering::SeqCst);
             }
-            // Out of reach with writes waiting, it backs off as a pass whose drain failed; otherwise the follow's `Wake::Checked` starts the next.
+            // Out of reach with writes waiting, it backs off as a pass whose drain failed; otherwise it rests until a file event or the follow's `Wake::Checked`. The checked path sets these looks again.
             telling.failing = telling.unreachable && self.has_unanswered_writes();
             telling.at_rest = !telling.failing;
+            telling.key_due = None;
+            telling.kept_look = None;
+            telling.writer_look = None;
+            telling.writer_wait = Duration::ZERO;
             let problem = telling
                 .unreachable
                 .then(|| CoreError::Network("unavailable".into()));
@@ -3428,5 +3432,113 @@ mod gate_tests {
                 "a pass would send before the new stream passed its checks"
             );
         });
+    }
+
+    fn closed(passes: &Passes) {
+        passes.health().lock().unwrap().observe(Stream::Closed);
+    }
+
+    #[test]
+    fn a_held_watch_with_a_stale_key_look_runs_no_pass_at_every_tick() {
+        let key = |grant: &str| {
+            scripted::json(
+                200,
+                &format!(r#"{{"id":"key","edge_permissions":{{"{grant}":"write"}}}}"#),
+            )
+        };
+        let (_dir, folder, server, mut passes) = watched_notes(&["a.md", "b.md"]);
+        server.on("/keys/current", vec![key("references")]);
+        let id = crate::folder::test_support::id_at(&folder, "a.md");
+        folder.withhold(&id, "a.md").unwrap();
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute(
+                "DELETE FROM edges WHERE from_id = ?1 AND edge_type = ?2",
+                [&id, crate::folder::PLACEMENT_EDGE],
+            )
+            .unwrap();
+        passes.run(&folder, false).unwrap();
+        assert!(
+            passes.telling.key_due.is_some(),
+            "the witness: the watch rested waiting on a key read"
+        );
+
+        closed(&passes);
+        passes.elapse_key(&folder, Duration::from_secs(61));
+        let ran = (0..30).filter(|_| passes.tick(&folder).unwrap()).count();
+        assert!(ran <= 1, "a held watch ran {ran} passes in 30 ticks");
+    }
+
+    #[test]
+    fn a_held_watch_out_of_reach_rests_unless_writes_wait() {
+        let (dir, folder, _server, mut passes) = watched_notes(&["a.md"]);
+        closed(&passes);
+        passes
+            .reach(&folder, Some("the server could not be reached".into()))
+            .unwrap();
+        assert!(
+            !passes.telling.failing && passes.telling.at_rest,
+            "a held watch with nothing to send backed off as failing"
+        );
+        let ran = (0..30).filter(|_| passes.tick(&folder).unwrap()).count();
+        assert_eq!(ran, 0, "a held watch with nothing to send ran passes");
+
+        std::fs::write(dir.path().join("b.md"), "a note written while offline\n").unwrap();
+        passes.reach(&folder, None).unwrap();
+        passes
+            .reach(&folder, Some("the server could not be reached".into()))
+            .unwrap();
+        assert!(
+            folder.has_unanswered_writes(),
+            "the witness: the new note is queued"
+        );
+        assert!(
+            passes.telling.failing && !passes.telling.at_rest,
+            "a held watch with writes waiting did not back off"
+        );
+    }
+
+    #[test]
+    fn a_pass_held_back_still_asks_for_a_due_refill() {
+        let (_dir, folder, _server, mut passes) = watched_notes(&["a.md"]);
+        let base = serde_json::json!({ "query": { "types": ["core.note"] } });
+        crate::folder::test_support::settled_under(&folder, base);
+        assert!(
+            !folder.refill_due().unwrap(),
+            "the witness: settings the copy was built under ask for nothing"
+        );
+        crate::store::upsert_item(
+            &folder.core.conn().unwrap(),
+            &crate::store::testing::wire_item(
+                &folder.folder,
+                "system.folder",
+                "active",
+                "2026-01-01T00:00:00Z",
+                serde_json::json!({ "query": { "types": ["core.note"], "filter": "tags contains \"work\"" } }),
+            ),
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        assert!(folder.refill_due().unwrap(), "the witness: the slice moved");
+
+        closed(&passes);
+        let (asked, refill) = (AtomicBool::new(false), AtomicBool::new(false));
+        folder
+            .pass(
+                false,
+                Touched::reading(&None),
+                (&asked, &refill),
+                &mut passes.telling,
+                &mut |_| Ok::<(), ()>(()),
+                &passes.health,
+            )
+            .unwrap();
+        assert!(
+            refill.load(Ordering::SeqCst),
+            "a held pass did not ask the follow to refill"
+        );
     }
 }
