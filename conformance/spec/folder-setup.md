@@ -1198,7 +1198,7 @@ When a device opens a folder's store that holds writes an earlier release's reco
 
 **Reason:** the earlier release also queued such writes on a false alarm, where another writer's later version read as a loss, so they prove nothing; the folder's files hold the person's text, which the scan sends again where it differs from the server.
 
-**Tests:** `device/folders-unproven-restores.test.ts › discards a write its recovery kept to put back, goes on without stopping, and sends the file's text again`.
+**Tests:** `device/folders-unproven-restores.test.ts › discards a write its recovery kept to put back, goes on without stopping, and sends the file's text again`, `› discards a write of its in-folder link its recovery kept to put back over another writer's later version, reads the link again, and sends nothing over it`.
 
 ### `folder-setup/restored-upgrade-keeps-unproven`
 
@@ -1236,7 +1236,7 @@ When a directory a device removed under `folder-setup/remove-restored` is filled
 
 While a folder's server holds every change the folder sent or received, a device MUST NOT stop the folder under `folder-setup/restored-stops`.
 
-**Reason:** a server that restarts or upgrades on the same data, another client that moves to the bin or purges an item the folder wrote, another writer's delete of a link the folder wrote or later version of an item or a link it wrote, a log that aged past the copy's cursor and a fingerprint withheld from the key each change nothing the folder took. A row the server lacks proves nothing, since a purge or a delete leaves the same absence, and a link keeps no history, so a later version with another fingerprint is another writer's change. The checks compare content by fingerprint, so the same values spelled another way are the same.
+**Reason:** a server that restarts on the same data, another client that moves to the bin or purges an item the folder wrote, another writer's delete of a link the folder wrote or later version of an item or a link it wrote, a log that aged past the copy's cursor and a fingerprint withheld from the key each change nothing the folder took. A row the server lacks proves nothing, since a purge or a delete leaves the same absence, and a link keeps no history, so a later version with another fingerprint is another writer's change. The checks compare content by fingerprint, so the same values spelled another way are the same.
 
 **Tests:** `device/folders-rolled-back-live.test.ts › goes on after its server restarts on the same data`, `› goes on after another client moves a note this folder wrote to the bin and purges it`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`, `› goes on when another writer changes a note and its link after this folder sent them, and a refill runs before the folder takes its own events`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`.
 

@@ -717,6 +717,54 @@ function recovering(store: string): number {
   }
 }
 
+/** Makes the blocked write of `edge` put `properties` back at `version`, as the earlier release's recovery queued it over another writer's later version. */
+function asPuttingBack(
+  store: string,
+  edge: string,
+  version: number,
+  properties: Record<string, unknown>,
+): void {
+  const db = new DatabaseSync(store);
+  try {
+    const row = db
+      .prepare(
+        "SELECT id, payload FROM queue WHERE edge_id = ? AND kind = 'update_edge' AND reason = 'server_restored'",
+      )
+      .get(edge) as { id: string; payload: string };
+    const payload = JSON.parse(row.payload) as {
+      properties: Record<string, unknown>;
+    };
+    db.prepare(
+      "UPDATE queue SET payload = ?, base_version = ? WHERE id = ?",
+    ).run(
+      JSON.stringify({
+        properties: { ...payload.properties, ...properties },
+        version,
+      }),
+      version,
+      row.id,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** The kinds of the writes that wait blocked `server_restored` with a recovery kept for them. */
+function recoveringKinds(store: string): string[] {
+  const db = new DatabaseSync(store, { readOnly: true });
+  try {
+    return (
+      db
+        .prepare(
+          "SELECT queue.kind AS kind FROM queue JOIN recoveries ON recoveries.write_id = queue.id WHERE queue.verdict = 'blocked' AND queue.reason = 'server_restored'",
+        )
+        .all() as Array<{ kind: string }>
+    ).map((row) => row.kind);
+  } finally {
+    db.close();
+  }
+}
+
 describe("a folder an earlier release left part way through recovering from a rollback", () => {
   it("stops when it opens holding the restore it found, and sends nothing", async () => {
     const made = await restored("restore-part-way-found", undefined);
@@ -750,6 +798,55 @@ describe("a folder an earlier release left part way through recovering from a ro
     expect(read(harness, "Note.md")).toContain("mine\n");
     const status = await harness.folder.status();
     expect(status.ok, JSON.stringify(status)).toBe(true);
+  });
+
+  it("discards a write of its in-folder link its recovery kept to put back over another writer's later version, reads the link again, and sends nothing over it", async () => {
+    // The title is in the file's front matter, so the first scan writes the file's form to its in-folder link.
+    const made = await restored("restore-part-way-link", lined(3, "three\n"), {
+      placed: "Note.md",
+    });
+    const harness = kept(made.harness);
+    expect((await harness.folder.scan()).ok).toBe(true);
+    asLeftPartWay(harness.folder.store, "kept");
+    // Another writer moves the note, and the earlier release's recovery holds a write that puts the link back as this folder wrote it, over that version.
+    made.edges.relocate(ID, harness.settings.id, "Elsewhere.md");
+    const link = [...made.edges.edges.values()].find(
+      (edge) => edge.from_id === ID && edge.edge_type === "in-folder",
+    )!;
+    asPuttingBack(harness.folder.store, link.id, link.version, {
+      path: "Note.md",
+    });
+    // The witness: the link write waits blocked, as the earlier release left it.
+    expect(recoveringKinds(harness.folder.store)).toEqual(["update_edge"]);
+    const before = harness.server.requests.length;
+    await pushed(harness);
+    expect(recoveringKinds(harness.folder.store)).toEqual([]);
+    const after = harness.server.requests.slice(before);
+    expect(
+      after.some(
+        (request) =>
+          request.method === "GET" && request.pathname === `/edges/${link.id}`,
+      ),
+      "the link was not read again",
+    ).toBe(true);
+    expect(
+      after.filter(
+        (request) =>
+          request.method === "PATCH" &&
+          request.pathname.startsWith("/edges/") &&
+          request.body.includes('"path"'),
+      ),
+      "a write put the link back over the other writer's",
+    ).toEqual([]);
+    expect(made.edges.placements(harness.settings.id).get(ID)).toBe(
+      "Elsewhere.md",
+    );
+    expect(Object.keys(filesIn(harness))).toEqual(["Elsewhere.md"]);
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
+    expect(status.ok && status.value.files.map((file) => file.status)).toEqual([
+      "in_step",
+    ]);
   });
 
   it("keeps an edit an earlier release blocked as unproven, and goes on without stopping", async () => {
