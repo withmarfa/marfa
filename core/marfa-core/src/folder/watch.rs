@@ -3184,6 +3184,7 @@ mod backoff_tests {
     fn failing_then(folder: &Folder, touched: &OsStr, change: impl FnOnce()) -> (usize, usize) {
         let probe = Arc::new(Probe::default());
         let (stop, ended) = (AtomicBool::new(false), AtomicBool::new(false));
+        let watching = AtomicBool::new(false);
         let mut change = Some(change);
         let (mut before, mut after, mut ended_early) = (0, 0, false);
         std::thread::scope(|scope| {
@@ -3192,7 +3193,7 @@ mod backoff_tests {
                 let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
                 let _ = folder.watch(&stop, |event| {
                     if matches!(event, WatchEvent::Watching { .. }) {
-                        std::fs::write(folder.root().join(".heard"), "").unwrap();
+                        watching.store(true, Ordering::SeqCst);
                     }
                     Ok::<(), ()>(())
                 });
@@ -3200,7 +3201,16 @@ mod backoff_tests {
             });
             let _stop = Raise(&stop);
             // The file events of the folder's making arrive in order before this one, so none lands in the ten minutes.
+            // Written again each second: a loaded machine's FSEvents can fold one write into an event that does not name it.
+            let written = std::cell::Cell::new(None::<Instant>);
             until("the watch never heard its folder", &ended, || {
+                let due = written
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+                if watching.load(Ordering::SeqCst) && due {
+                    std::fs::write(folder.root().join(".heard"), "").unwrap();
+                    written.set(Some(Instant::now()));
+                }
                 probe.heard(OsStr::new(".heard"))
             });
             let mut taken_at = None;
