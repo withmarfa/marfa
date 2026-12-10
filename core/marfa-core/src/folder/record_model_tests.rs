@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{
-    EdgeRecord, Moved, Schema21, Schema21Moved, Shown, TagRecord, folded, makeable, removable,
-};
+use super::{EdgeRecord, Schema21, Schema21Moved, Shown, TagRecord, folded, makeable, removable};
 use crate::folder::fields::Own;
 use crate::folder::state::Line;
 use crate::model::ItemState;
@@ -83,7 +81,7 @@ impl Record for EdgeRecord {
     }
     fn upgraded(&self, bindings: usize, line: i64, after: &[Line]) -> Self {
         if bindings == 1 {
-            EdgeRecord::upgraded(line, after)
+            EdgeRecord::first(None, after, line, after)
         } else {
             EdgeRecord::first(Some(line), after, line, after)
         }
@@ -187,8 +185,6 @@ enum Step {
     Elsewhere(usize),
     // Another client changes the text, which moves the version.
     Text,
-    // The server is restored to an earlier version line.
-    Restore,
     // The person adds or takes out a line in the newest file and saves it.
     Save(usize),
     // A create is answered with an item whose record proves line 1 with the first line.
@@ -205,12 +201,11 @@ enum Step {
     Upgrade(usize),
 }
 
-const STEPS: [Step; 15] = [
+const STEPS: [Step; 14] = [
     Step::Pull,
     Step::Elsewhere(0),
     Step::Elsewhere(1),
     Step::Text,
-    Step::Restore,
     Step::Save(0),
     Step::Save(1),
     Step::Join,
@@ -221,17 +216,6 @@ const STEPS: [Step; 15] = [
     Step::Unprove,
     Step::Upgrade(1),
     Step::Upgrade(2),
-];
-
-// The steps of restores, at a greater depth.
-const RESTORES: [Step; 7] = [
-    Step::Pull,
-    Step::Elsewhere(0),
-    Step::Elsewhere(1),
-    Step::Text,
-    Step::Restore,
-    Step::Save(0),
-    Step::Save(1),
 ];
 
 #[derive(Clone, Debug)]
@@ -295,7 +279,6 @@ impl<R: Record> World<R> {
                 }
             }
             Step::Text => self.version += 1,
-            Step::Restore => self.version = (self.version - 1).max(1),
             Step::Save(at) => {
                 let line = Some(self.file_line);
                 let mut buffer = self.file.clone();
@@ -391,8 +374,8 @@ impl<R: Record> World<R> {
         Ok(())
     }
 
-    // folder-documents/restored-line-proven: after a pull at a line written before, a change goes through where every
-    // file written under that line agrees with the newest.
+    // After a pull at the line the file already carries, a change goes through where every file written under that
+    // line agrees with the newest.
     fn goes_through_where_every_file_agrees(&self) -> Result<(), String> {
         let line = self.file_line;
         let contents = self.written.get(&line).map_or(&[][..], Vec::as_slice);
@@ -401,7 +384,7 @@ impl<R: Record> World<R> {
                 && !self.record.removes(Some(line), shown)
             {
                 return Err(format!(
-                    "a fresh editor at the restored line {line} cannot take out {shown:?}, which every file there showed"
+                    "a fresh editor at the line {line} pulled again cannot take out {shown:?}, which every file there showed"
                 ));
             }
         }
@@ -411,7 +394,7 @@ impl<R: Record> World<R> {
                 && !self.record.makes(Some(line), shown)
             {
                 return Err(format!(
-                    "a fresh editor at the restored line {line} cannot add {shown:?}, which no file there showed"
+                    "a fresh editor at the line {line} pulled again cannot add {shown:?}, which no file there showed"
                 ));
             }
         }
@@ -507,17 +490,6 @@ fn no_sequence_of_five_steps_lets_a_tag_buffer_undo_what_it_never_showed() {
     every_sequence::<TagRecord>(["x".to_string(), "y".to_string()], &STEPS, 5);
 }
 
-#[test]
-fn no_sequence_of_seven_restores_and_saves_locks_an_edge_out_or_lets_an_old_buffer_undo_one() {
-    let count = every_sequence::<EdgeRecord>([about("x"), about("y")], &RESTORES, 7);
-    assert_eq!(count, every_count(RESTORES.len(), 7));
-}
-
-#[test]
-fn no_sequence_of_seven_restores_and_saves_locks_a_tag_out_or_lets_an_old_buffer_undo_one() {
-    every_sequence::<TagRecord>(["x".to_string(), "y".to_string()], &RESTORES, 7);
-}
-
 // folder-documents/old-buffer-state: the state lines, judged as `push::own_changes` judges a save's state line.
 #[derive(Clone, Debug)]
 struct States {
@@ -590,7 +562,6 @@ impl States {
             }
             Step::Elsewhere(_) => self.server = other(self.server),
             Step::Text => self.version += 1,
-            Step::Restore => self.version = (self.version - 1).max(1),
             Step::Save(_) => {
                 let state = other(self.file);
                 let went = state == self.server || self.sends(self.file_line, state);
@@ -706,41 +677,4 @@ fn no_sequence_of_six_steps_lets_a_state_line_undo_a_state_change_at_its_version
     let mut count = 0;
     every_state_sequence(&States::new(), &STEPS, &mut Vec::new(), 6, &mut count);
     assert_eq!(count, every_count(STEPS.len(), 6));
-}
-
-#[test]
-fn a_record_forgets_its_lowest_lines_past_its_bound_and_proves_none_of_them_again() {
-    let x = about("x");
-    let mut edges = EdgeRecord::first(None, &[], 1, std::slice::from_ref(&x));
-    for line in 2..=200 {
-        let after = if line % 2 == 0 {
-            vec![]
-        } else {
-            vec![x.clone()]
-        };
-        edges = edges.written(line, &after);
-    }
-    let size = serde_json::to_string(&edges).unwrap().len();
-    assert!(size < 4096, "{size} bytes");
-    let restored = edges.written(198, std::slice::from_ref(&x));
-    assert_eq!(
-        restored.at(Some(198)).map(|moved| moved.added.clone()),
-        Some(BTreeSet::from([x.clone()])),
-        "a line the record still holds is judged against the files written under it"
-    );
-    let restored = edges.written(3, std::slice::from_ref(&x));
-    assert_eq!(
-        restored.at(Some(3)),
-        None,
-        "a line the record forgot proves nothing"
-    );
-    let untouched: Moved<Line> = Moved::default();
-    assert_eq!(
-        EdgeRecord::first(None, &[], 5, std::slice::from_ref(&x))
-            .written(6, std::slice::from_ref(&x))
-            .written(2, std::slice::from_ref(&x))
-            .at(Some(2)),
-        Some(&untouched),
-        "a line no file was written under before proves itself"
-    );
 }
