@@ -746,7 +746,12 @@ fn reap<S: Supervised>(
             Outcome::Unopened(reason) => (reason, timing.unopened),
             Outcome::Ended(reason) => {
                 every.ended(&dir, &reason);
-                (reason, timing.ended)
+                // A directory added again can replace a rolled-back one before the registry is read without it.
+                let wait = match reason.code == crate::http::SERVER_RESTORED {
+                    true => timing.unopened,
+                    false => timing.ended,
+                };
+                (reason, wait)
             }
             Outcome::Told(_) => unreachable!("a failed tell ended the watch above"),
             Outcome::HandedOver => unreachable!("a folder let go is parked above"),
@@ -952,6 +957,7 @@ mod tests {
         EndsSynced(Unwatched),
         HandsOver,
         HandsOverAtOnce,
+        RolledBack,
     }
 
     struct Fake {
@@ -995,6 +1001,12 @@ mod tests {
                     return Err(WatchError::Unwatchable(reason.message.clone()));
                 }
                 Goes::Panics => panic!("a folder's watch panicked"),
+                Goes::RolledBack => {
+                    return Err(WatchError::AddAgain {
+                        server: "https://one.test".into(),
+                        why: AddAgain::ServerRestored,
+                    });
+                }
                 Goes::Passes => {
                     tell(WatchEvent::Reach(None)).map_err(WatchError::Told)?;
                 }
@@ -2061,6 +2073,24 @@ mod tests {
             )
             .unwrap();
         assert!(recorded(&dir).unwrap().paused, "a pause was not read");
+    }
+
+    #[test]
+    fn a_folder_stopped_for_a_rollback_while_watched_is_tried_as_soon_as_one_not_opened() {
+        let machine = Machine::default();
+        machine.opens("/back", vec![Ok(Goes::RolledBack), Ok(Goes::Lasts)]);
+        let temp = tempfile::tempdir().unwrap();
+        let record = WatchRecord::at(temp.path().join("record.json"), 1, Duration::from_secs(5));
+        // An hour, so only the shorter wait opens it again within the test's bound.
+        let timing = Timing {
+            ended: Duration::from_secs(3600),
+            ..quick()
+        };
+        supervised_timed(&machine, &listed(&["/back"]), &record, timing, |machine| {
+            machine.opened("/back") == 2
+        })
+        .unwrap();
+        assert_eq!(*lock(&machine.ended), ["/back server_restored"]);
     }
 
     struct NeverOpens;
