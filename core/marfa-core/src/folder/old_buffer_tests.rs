@@ -361,23 +361,14 @@ fn a_restart_between_the_fold_and_the_other_notes_new_file_counts_nothing_missin
 
 #[test]
 fn a_copy_of_one_note_made_over_another_notes_file_is_a_copy_and_the_note_keeps_its_file() {
-    let mut world = two_notes();
+    let world = two_notes();
     let copy = world.read("Other.md").unwrap();
     world.save("Y.md", &copy, false);
     let report = world.folder.scan().unwrap();
     assert_eq!(report.created, 1, "{report:?}");
     assert_eq!(world.body(X), "x one");
     assert_eq!(world.body(Y), "y one");
-    eprintln!(
-        "bound {:?}",
-        state::every_bound(&world.folder.core.conn().unwrap())
-            .unwrap()
-            .into_iter()
-            .map(|b| (b.path, b.item_id))
-            .collect::<Vec<_>>()
-    );
-    let pulled = world.folder.pull().unwrap();
-    eprintln!("pulled {pulled:?}");
+    world.folder.pull().unwrap();
     world.settle();
     let files = world.files();
     assert_eq!(files.len(), 3, "{files:?}");
@@ -389,7 +380,6 @@ fn a_copy_of_one_note_made_over_another_notes_file_is_a_copy_and_the_note_keeps_
         .unwrap();
     y_has_its_file(&world, &again);
     nothing_lost(&world);
-    world.place(X, "Other.md");
 }
 
 #[test]
