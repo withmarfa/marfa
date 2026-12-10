@@ -2327,9 +2327,14 @@ impl Folder {
             let id = file.id.as_deref()?;
             let bound = by_path.get(file.key.as_str()).copied()?;
             (bound.item_id != id
-                && by_item
-                    .get(id)
-                    .is_none_or(|row| has_own_file(row, &file.key))
+                && by_item.get(id).map_or_else(
+                    || {
+                        self.core
+                            .conn()
+                            .is_ok_and(|conn| crate::store::in_bin(&conn, id).unwrap_or(false))
+                    },
+                    |row| has_own_file(row, &file.key),
+                )
                 && bound.bases.copy_of.as_deref() != Some(id)
                 && self
                     .core
