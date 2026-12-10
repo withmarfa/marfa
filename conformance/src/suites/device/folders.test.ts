@@ -2628,7 +2628,7 @@ describe("files and items", () => {
             return answer;
           }
           changed = true;
-          // The server ends an open copy stream whose reach changed (`events/frames`).
+          // The server ends an open copy stream whose reach changed with this frame.
           stream.push({
             event: "reach_changed",
             data: { event_type: "reach_changed" },
