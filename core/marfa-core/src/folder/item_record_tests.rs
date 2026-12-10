@@ -1223,3 +1223,129 @@ fn a_line_put_back_at_the_version_line_a_pull_took_it_out_under_is_refused_as_an
         "{flagged:?}"
     );
 }
+
+// A file another device wrote under version 2, before the edge to SHELF2 existed, arrives through a git pull or a
+// sync service once the store holds version 2, and judging adopts it. Another client then links SHELF2 under
+// version 2 and a pull writes it. With `moved_on`, a text change moves the item to version 3 first and the file the
+// pull wrote is saved without the line, in place of the arrived buffer.
+fn adopted_from_elsewhere(moved_on: bool, let_go: bool) -> (usize, Vec<Flagged>) {
+    let (dir, folder) = setup();
+    let ours = read(dir.path(), "n.md").unwrap();
+    assert!(ours.contains("marfa_version: 1"), "{ours}");
+    let arrived = ours
+        .replace("first\n", "second\n")
+        .replace("marfa_version: 1", "marfa_version: 2");
+    changed_elsewhere(&folder, NOTE, "second\n");
+    std::fs::write(dir.path().join("n.md"), &arrived).unwrap();
+    folder.scan().unwrap();
+    forget_queue(&folder);
+    folder.judge_held(true, &mut Vec::new()).unwrap();
+    let bound = state::bound_at(&folder.core.conn().unwrap(), "n.md")
+        .unwrap()
+        .unwrap();
+    assert!(bound.held.is_none(), "judging adopted the file: {bound:?}");
+    forget_queue(&folder);
+    if let_go {
+        // The binding ends before any pull writes version 2, so no binding carries the line when one does.
+        state::unbind(&folder.core.conn().unwrap(), "n.md").unwrap();
+        std::fs::remove_file(dir.path().join("n.md")).unwrap();
+        add_edge(&folder, EDGE2, SHELF2);
+    }
+    folder.scan().unwrap();
+    folder.pull().unwrap();
+    add_edge(&folder, EDGE2, SHELF2);
+    folder.pull().unwrap();
+    forget_queue(&folder);
+    let after = read(dir.path(), "n.md").unwrap();
+    assert!(
+        after.contains(SHELF2) && after.contains("marfa_version: 2"),
+        "{after}"
+    );
+    let saved = if moved_on {
+        changed_elsewhere(&folder, NOTE, "third\n");
+        folder.pull().unwrap();
+        let moved = read(dir.path(), "n.md").unwrap();
+        assert!(moved.contains("marfa_version: 3"), "{moved}");
+        without_line(&moved, SHELF2)
+    } else {
+        arrived
+    };
+    std::fs::write(dir.path().join("n.md"), &saved).unwrap();
+    let flagged = folder.scan().unwrap().flagged;
+    (deletes_of(&folder, EDGE2), flagged)
+}
+
+#[test]
+fn a_buffer_of_a_file_judging_adopted_at_a_line_this_folder_never_wrote_deletes_no_edge() {
+    let (deleted, flagged) = adopted_from_elsewhere(false, false);
+    assert_eq!(
+        deleted, 0,
+        "the arrived file's buffer deleted another client's edge: {flagged:?}"
+    );
+    assert!(
+        flagged
+            .iter()
+            .any(|file| file.flag == "behind" && file.reason.contains(SHELF2)),
+        "{flagged:?}"
+    );
+}
+
+#[test]
+fn a_file_judging_adopted_removes_the_edge_it_takes_out_once_a_text_change_moves_its_version() {
+    // The witness: once the folder writes a version of its own, a buffer read from it deletes the same edge.
+    let (deleted, flagged) = adopted_from_elsewhere(true, false);
+    assert_eq!(deleted, 1, "{flagged:?}");
+}
+
+#[test]
+fn a_buffer_of_a_file_judging_adopted_deletes_no_edge_after_its_binding_ends_and_a_pull_writes_its_line()
+ {
+    let (deleted, flagged) = adopted_from_elsewhere(false, true);
+    assert_eq!(deleted, 0, "{flagged:?}");
+    let (deleted, flagged) = adopted_from_elsewhere(true, true);
+    assert_eq!(deleted, 1, "the witness: {flagged:?}");
+}
+
+// A binding that carries version 2 while the store holds 1, as a file from elsewhere does, so binding it cannot
+// raise the record to 2: the pull that writes version 2 must prove nothing there. Without `carried`, no file but
+// the folder's own carried 2.
+fn bound_ahead_of_the_store(carried: bool) -> (usize, Vec<Flagged>) {
+    let (dir, folder) = setup();
+    let ahead = read(dir.path(), "n.md")
+        .unwrap()
+        .replace("marfa_version: 1", "marfa_version: 2");
+    if carried {
+        let conn = folder.core.conn().unwrap();
+        let mut bound = state::bound_at(&conn, "n.md").unwrap().unwrap();
+        bound.bases.add_written(
+            super::bases::Generation {
+                read_back: true,
+                ..super::bases::Generation::written(2, None, Some(2))
+            },
+            super::bases::Since::Nothing,
+        );
+        state::bind(&conn, &bound).unwrap();
+    }
+    // Linked before the first pull at version 2, after the file from elsewhere was written there.
+    changed_elsewhere(&folder, NOTE, "first\n");
+    add_edge(&folder, EDGE2, SHELF2);
+    folder.pull().unwrap();
+    forget_queue(&folder);
+    let after = read(dir.path(), "n.md").unwrap();
+    assert!(
+        after.contains(SHELF2) && after.contains("marfa_version: 2"),
+        "{after}"
+    );
+    std::fs::write(dir.path().join("n.md"), &ahead).unwrap();
+    let flagged = folder.scan().unwrap().flagged;
+    (deletes_of(&folder, EDGE2), flagged)
+}
+
+#[test]
+fn a_pull_proves_no_line_a_binding_carried_before_the_store_held_it() {
+    let (deleted, flagged) = bound_ahead_of_the_store(true);
+    assert_eq!(deleted, 0, "{flagged:?}");
+    // The witness: where no binding carried the line first, the same save deletes the edge.
+    let (deleted, flagged) = bound_ahead_of_the_store(false);
+    assert_eq!(deleted, 1, "{flagged:?}");
+}

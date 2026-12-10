@@ -1118,18 +1118,25 @@ impl Folder {
             })
         };
         let record = shown::shown(&*self.core.conn()?, &item.id)?;
+        // folder-documents/behind-edges: a binding that carries this line, which the record never wrote, may have had other lines under it.
+        let carried = bound
+            .as_ref()
+            .and_then(|bound| shown::carried(bound, None))
+            .map(|line| line.min(item.version));
         // folder-documents/old-buffer-edges: `floor` and `before` count only where the item has no record yet.
         let written_record = |floor: Option<i64>, before: &[state::Line]| {
             carries_frontmatter(Path::new(&want)).then(|| shown::Shown {
                 edges: Some(
                     match record.as_ref().and_then(|record| record.edges.as_ref()) {
-                        Some(edges) => edges.written(item.version, &lines),
+                        Some(edges) => edges.raised(carried).written(item.version, &lines),
                         None => shown::EdgeRecord::first(floor, before, item.version, &lines),
                     },
                 ),
                 tags: Some(
                     match record.as_ref().and_then(|record| record.tags.as_ref()) {
-                        Some(tags) => tags.written(item.version, fields::Own::of(item)),
+                        Some(tags) => tags
+                            .raised(carried)
+                            .written(item.version, fields::Own::of(item)),
                         None => shown::TagRecord::first(
                             record.as_ref().and_then(shown::Shown::floor).or(floor),
                             item.version,

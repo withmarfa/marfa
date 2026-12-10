@@ -141,6 +141,14 @@ impl<T: Ord + Clone> Proof<T> {
         }
     }
 
+    // folder-documents/behind-edges: a file bound at `line` with lines this record never saw.
+    fn raised(&self, line: Option<i64>) -> Proof<T> {
+        Proof {
+            passed: line.map_or(self.passed, |line| self.passed.max(line)),
+            ..self.clone()
+        }
+    }
+
     // folder-documents/answered-record-joined: what either shows taken out counts, and neither proves the other's file.
     fn joined(&self, other: &Proof<T>) -> Proof<T> {
         Proof {
@@ -197,6 +205,13 @@ impl EdgeRecord {
     pub fn unproven(&self) -> EdgeRecord {
         EdgeRecord {
             proof: self.proof.unproven(),
+            lines: self.lines.clone(),
+        }
+    }
+
+    pub fn raised(&self, line: Option<i64>) -> EdgeRecord {
+        EdgeRecord {
+            proof: self.proof.raised(line),
             lines: self.lines.clone(),
         }
     }
@@ -317,6 +332,13 @@ impl TagRecord {
         }
     }
 
+    pub fn raised(&self, line: Option<i64>) -> TagRecord {
+        TagRecord {
+            proof: self.proof.raised(line),
+            ..self.clone()
+        }
+    }
+
     fn joined(&self, other: &TagRecord) -> TagRecord {
         let high = if self.proof.line >= other.proof.line {
             self
@@ -336,6 +358,10 @@ impl TagRecord {
 
     pub fn line(&self) -> i64 {
         self.proof.line
+    }
+
+    pub fn passed(&self) -> i64 {
+        self.proof.passed
     }
 
     pub fn agreed(&self) -> &Own {
@@ -373,9 +399,18 @@ impl Shown {
     pub fn floor(&self) -> Option<i64> {
         self.edges.as_ref().map(EdgeRecord::passed)
     }
+
+    fn raised(&self, line: i64) -> Shown {
+        Shown {
+            edges: self.edges.as_ref().map(|edges| edges.raised(Some(line))),
+            tags: self.tags.as_ref().map(|tags| tags.raised(Some(line))),
+            ..self.clone()
+        }
+    }
 }
 
-// folder-documents/behind-edges: once a binding ends, a buffer read from its file proves no line the binding carried.
+// folder-documents/behind-edges: a buffer read from a bound file proves no line the binding carried that this record never saw a pull write,
+// then or once the binding ends.
 pub(super) fn floor(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     if !carries_frontmatter(Path::new(&bound.path)) {
         return Ok(());
@@ -391,8 +426,8 @@ pub(super) fn floor(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
         record.original_tags = tags_snapshot_of(conn, original, None)?;
         return keep(conn, &bound.item_id, &record);
     }
-    if record.as_ref().is_some_and(|record| record.edges.is_some()) {
-        return Ok(());
+    if let Some(record) = record.as_ref().filter(|record| record.edges.is_some()) {
+        return raise(conn, &bound.item_id, record, carried(bound, None));
     }
     let tags_line = record
         .as_ref()
@@ -414,6 +449,33 @@ pub(super) fn floor(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             ..record.unwrap_or_default()
         },
     )
+}
+
+// A line above the item as held is no version a pull can write until the item reaches it.
+fn raise(
+    conn: &Connection,
+    item_id: &str,
+    record: &Shown,
+    line: Option<i64>,
+) -> Result<(), CoreError> {
+    let passed = [
+        record.edges.as_ref().map(EdgeRecord::passed),
+        record.tags.as_ref().map(TagRecord::passed),
+    ];
+    let Some(line) = line.filter(|line| passed.into_iter().flatten().any(|passed| *line > passed))
+    else {
+        return Ok(());
+    };
+    let held: Option<i64> = conn
+        .prepare_cached("SELECT version FROM items WHERE id = ?1")?
+        .query_row([item_id], |row| row.get(0))
+        .optional()?;
+    let line = held.map_or(line, |held| line.min(held));
+    let raised = record.raised(line);
+    if raised == *record {
+        return Ok(());
+    }
+    keep(conn, item_id, &raised)
 }
 
 // The upgrade from schema 21, whose bindings recorded no edge lines.
