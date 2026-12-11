@@ -66,8 +66,25 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before its items held their own read-only mark left it, at schema 22. */
+export function asStoreBeforeReadOnlyMark(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "ALTER TABLE items DROP COLUMN read_only_marked",
+        "ALTER TABLE items DROP COLUMN read_only_reason",
+        "PRAGMA user_version = 22",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before folders kept a record of each item's edge and tag lines left it, at schema 21, where each binding held its item's tag record and nothing recorded edge lines. */
 export function asStoreBeforeItemRecord(store: string): void {
+  asStoreBeforeReadOnlyMark(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(
