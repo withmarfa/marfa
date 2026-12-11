@@ -196,10 +196,11 @@ describe("a plugin's connector key removing its own items", () => {
     expect(resolved.status, JSON.stringify(resolved.error)).toBe(200);
     const resolution = resolved.data.conflict_resolution?.conflicted_copy_id;
     expect(resolution).toBeTruthy();
+    const untouched = await issue(own, { body: "the connector's text" });
     const copies = [
       resolution!,
-      await askedCopy(owner, original.id),
-      await askedCopy(own, original.id),
+      await askedCopy(owner, untouched.id),
+      await askedCopy(own, untouched.id),
     ];
     for (const id of copies) {
       const copy = await owner.getItem(id);
@@ -210,14 +211,18 @@ describe("a plugin's connector key removing its own items", () => {
     }
 
     // Witness: each copy is in the bin and the owner purges it, as the key
-    // purges its original.
+    // purges the original no one else wrote. The original the owner's write
+    // reached is the owner's to purge.
     for (const id of copies) {
       expect((await owner.purgeItem(id)).status, id).toBe(200);
       expect(await stateOf(id), id).toBeNull();
     }
+    expect((await own.deleteItem(untouched.id)).status).toBe(200);
+    expect((await own.purgeItem(untouched.id)).status).toBe(200);
+    expect(await stateOf(untouched.id)).toBeNull();
     expect((await own.deleteItem(original.id)).status).toBe(200);
-    expect((await own.purgeItem(original.id)).status).toBe(200);
-    expect(await stateOf(original.id)).toBeNull();
+    refusedWithoutPurge(await own.purgeItem(original.id));
+    expect((await owner.purgeItem(original.id)).status).toBe(200);
   });
 
   it("refuses a purge of its own item another writer wrote a version of 403 forbidden naming items.purge, after its own writes too, where the owner purges it", async () => {
