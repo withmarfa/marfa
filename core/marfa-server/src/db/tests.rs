@@ -3211,7 +3211,7 @@ async fn a_schema_38_database_upgrades_through_39_leaving_purgeable_only_what_ke
     .unwrap();
     type Wrote = Option<(&'static str, &'static str)>;
     // (id, source, current writer, earlier writers)
-    let items: [(&str, &str, Wrote, &[Wrote]); 10] = [
+    let items: [(&str, &str, Wrote, &[Wrote]); 11] = [
         (
             "alone",
             "rss",
@@ -3242,6 +3242,12 @@ async fn a_schema_38_database_upgrades_through_39_leaving_purgeable_only_what_ke
         ("copy", "rss", Some(("key", "held")), &[]),
         ("asked", "rss", Some(("key", "held")), &[]),
         ("by app", "rss", Some(("app", "held")), &[]),
+        (
+            "thinned",
+            "rss",
+            Some(("key", "held")),
+            &[Some(("key", "held")), Some(("key", "held"))],
+        ),
     ];
     for (seq, (id, source, writer, earlier)) in (1_i64..).zip(items) {
         conn.execute(
@@ -3280,6 +3286,13 @@ async fn a_schema_38_database_upgrades_through_39_leaving_purgeable_only_what_ke
          SELECT seq, 'conflicted-copy', 0 FROM items WHERE id = 'copy'; \
          INSERT INTO asked_copies (item_seq, original_id) \
          SELECT seq, 'alone' FROM items WHERE id = 'asked';",
+    )
+    .unwrap();
+    // A thinned history no longer names every writer.
+    conn.execute(
+        "DELETE FROM item_versions WHERE version = 1 AND item_seq = \
+         (SELECT seq FROM items WHERE id = 'thinned')",
+        [],
     )
     .unwrap();
     drop(conn);

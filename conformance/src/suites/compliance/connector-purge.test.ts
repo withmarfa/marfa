@@ -424,6 +424,107 @@ describe("a plugin's connector key removing its own items", () => {
     expect(again.data).toEqual(first.data);
   });
 
+  it("refuses a purge of its own item a person tagged 403 forbidden naming items.purge, where its own tag leaves it purgeable and the owner purges it", async () => {
+    // Witness: the key's own tag leaves the item its connector's alone.
+    const mine = await issue(own);
+    const ownTag = await own.addTags(mine.id, ["synced"]);
+    expect(ownTag.status, JSON.stringify(ownTag.error)).toBe(200);
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    expect((await own.purgeItem(mine.id)).status).toBe(200);
+    expect(await stateOf(mine.id)).toBeNull();
+
+    const tagged = await issue(own);
+    const theirTag = await owner.addTags(tagged.id, [`kept-${fresh()}`]);
+    expect(theirTag.status, JSON.stringify(theirTag.error)).toBe(200);
+    expect((await own.deleteItem(tagged.id)).status).toBe(200);
+    refusedWithoutPurge(await own.purgeItem(tagged.id));
+    expect(await stateOf(tagged.id)).toBe("trashed");
+    expect((await owner.purgeItem(tagged.id)).status).toBe(200);
+  });
+
+  it("refuses a purge of its own item another app wrote extension data on 403 forbidden naming items.purge, where its own extension data leaves it purgeable and the owner purges it", async () => {
+    const namespace = `purge-${fresh()}.notes`;
+    const app = await mint(
+      server,
+      `purge-app-${fresh()}`,
+      [],
+      { [plugin.issue]: "write" },
+      { extension_permissions: { [namespace]: "write" } },
+    );
+
+    // Witness: the key's own extension data leaves the item its connector's alone.
+    const mine = await issue(own);
+    const grant = await local(server).updateKey(key.id, {
+      extension_permissions: { [namespace]: "write" },
+    });
+    expect(grant.status, JSON.stringify(grant.error)).toBe(200);
+    try {
+      const ownData = await own.setItemExtension(mine.id, namespace, {
+        synced: true,
+      });
+      expect(ownData.status, JSON.stringify(ownData.error)).toBe(200);
+    } finally {
+      const ungrant = await local(server).updateKey(key.id, {
+        extension_permissions: {},
+      });
+      expect(ungrant.status, JSON.stringify(ungrant.error)).toBe(200);
+    }
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    expect((await own.purgeItem(mine.id)).status).toBe(200);
+    expect(await stateOf(mine.id)).toBeNull();
+
+    const annotated = await issue(own);
+    const theirData = await app.client.setItemExtension(
+      annotated.id,
+      namespace,
+      { note: `the app's note ${fresh()}` },
+    );
+    expect(theirData.status, JSON.stringify(theirData.error)).toBe(200);
+    expect((await own.deleteItem(annotated.id)).status).toBe(200);
+    refusedWithoutPurge(await own.purgeItem(annotated.id));
+    expect(await stateOf(annotated.id)).toBe("trashed");
+    expect((await owner.purgeItem(annotated.id)).status).toBe(200);
+  });
+
+  it("refuses a purge of its own item a person wrote a table row on 403 forbidden naming items.purge, where its own rows leave it purgeable and the owner purges it", async () => {
+    const tabled = await installed(owner, (bundle, made) => {
+      const issueType = bundle.types.find(
+        (type: { id: string }) => type.id === made.issue,
+      );
+      issueType.tables = { log: { columns: { line: { type: "string" } } } };
+    });
+    const tracker = (await hostMinted(server, tabled)).client;
+    const tabledIssue = async () => {
+      const made = await tracker.createItem({
+        type: tabled.issue,
+        properties: { title: "an issue with a log" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      const id = made.data.item.id;
+      const ownRow = await tracker.writeRows(id, "log", {
+        operations: [{ op: "put", values: { line: "synced" } }],
+      });
+      expect(ownRow.status, JSON.stringify(ownRow.error)).toBe(200);
+      return id;
+    };
+
+    // Witness: the key's own rows leave the item its connector's alone.
+    const mine = await tabledIssue();
+    expect((await tracker.deleteItem(mine)).status).toBe(200);
+    expect((await tracker.purgeItem(mine)).status).toBe(200);
+    expect(await stateOf(mine)).toBeNull();
+
+    const logged = await tabledIssue();
+    const theirRow = await owner.writeRows(logged, "log", {
+      operations: [{ op: "put", values: { line: `the person's line ${fresh()}` } }],
+    });
+    expect(theirRow.status, JSON.stringify(theirRow.error)).toBe(200);
+    expect((await tracker.deleteItem(logged)).status).toBe(200);
+    refusedWithoutPurge(await tracker.purgeItem(logged));
+    expect(await stateOf(logged)).toBe("trashed");
+    expect((await owner.purgeItem(logged)).status).toBe(200);
+  });
+
   // Last: its host mints again, which revokes the key the tests above use.
   it("purges an item only keys holding its source wrote, the key its host minted before included", async () => {
     const mine = await issue(own, { body: `older key's text ${fresh()}` });
