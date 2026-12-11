@@ -1051,6 +1051,49 @@ fn read_only_bench_times_a_flip_and_a_read_beside_it() {
     );
 }
 
+#[test]
+fn read_only_bench_times_a_look_that_moves_nothing() {
+    let rows: usize = std::env::var("MARFA_READ_BENCH_ROWS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(300);
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::read_bench_tests::large_copy(dir.path(), rows);
+    for marked in [false, true] {
+        if marked {
+            core.conn()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE items SET read_only_reason = 'marked', read_only_marked = 1
+                      WHERE seq % 1000 = 0",
+                )
+                .unwrap();
+        }
+        let started = std::time::Instant::now();
+        let samples = store::read_only_samples(&core.conn().unwrap(), 0).unwrap();
+        let sampled = started.elapsed();
+        assert_eq!(samples.len(), 1 + usize::from(marked && rows >= 1000));
+        let known: store::ReadOnlyKnown = samples
+            .into_iter()
+            .map(|sample| {
+                let answer = store::ReadOnlyAnswer {
+                    read_only: Some(false),
+                    marks: Some(true),
+                };
+                ((sample.source, sample.r#type), answer)
+            })
+            .collect();
+        let context = Context::capture(&core.conn().unwrap()).unwrap();
+        let started = std::time::Instant::now();
+        let mut moved = 0;
+        read_only::hold(&core, &context, &AtomicBool::new(false), 1_000, &known, &mut moved)
+            .unwrap();
+        let held = started.elapsed();
+        assert_eq!(moved, 0);
+        println!("{rows} rows, marked {marked}: samples {sampled:?}, hold {held:?}");
+    }
+}
+
 const REASON: &str = "Synced from the calendar";
 const LATER: &str = "2026-02-01T00:00:00Z";
 

@@ -35,6 +35,7 @@ pub(super) const UPGRADES: &[&str] = &[
 const ITEM_READ_ONLY_MARK: &str = "
 ALTER TABLE items ADD COLUMN read_only_marked INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE items ADD COLUMN read_only_reason TEXT;
+CREATE INDEX IF NOT EXISTS items_marked ON items (source, type) WHERE read_only_reason IS NOT NULL;
 ";
 
 // Each item's bindings' tag records, which `folder::shown::upgrade` folds into one in the same transaction.

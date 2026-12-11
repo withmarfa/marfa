@@ -66,7 +66,8 @@ pub fn as_schema_22(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
         .execute_batch(
-            "ALTER TABLE items DROP COLUMN read_only_marked;
+            "DROP INDEX items_marked;
+             ALTER TABLE items DROP COLUMN read_only_marked;
              ALTER TABLE items DROP COLUMN read_only_reason;
              PRAGMA user_version = 22;",
         )

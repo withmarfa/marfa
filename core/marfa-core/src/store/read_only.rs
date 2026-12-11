@@ -116,17 +116,6 @@ macro_rules! mark_held {
               ELSE (read_only_reason IS NOT NULL AND :marks) END"
     };
 }
-macro_rules! moves {
-    () => {
-        concat!(
-            "(read_only IS NOT ",
-            part_held!(),
-            " OR read_only_marked IS NOT ",
-            mark_held!(),
-            ")"
-        )
-    };
-}
 macro_rules! shown_moves {
     () => {
         concat!(
@@ -138,36 +127,80 @@ macro_rules! shown_moves {
         )
     };
 }
-macro_rules! group_page {
-    () => {
-        "source = :source AND type = :type AND rowid > :after AND rowid <= :last
-           AND version > 0 AND id NOT IN (SELECT id FROM beneath WHERE subject = 'item')"
+
+/// Which column of a source and type's rows a page holds to a look's answer, each read through its own index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadOnlyPart {
+    SourceAndType,
+    Marks,
+}
+
+struct PageSql {
+    last: &'static str,
+    shown: &'static str,
+    hold: &'static str,
+}
+
+// A part the answer leaves NULL matches no row.
+macro_rules! page_sql {
+    ($moving:literal) => {
+        PageSql {
+            last: concat!(
+                "SELECT max(at) FROM (
+                   SELECT rowid AS at FROM items
+                    WHERE source = :source AND type = :type AND ",
+                $moving,
+                " AND rowid > :after ORDER BY rowid LIMIT :page)"
+            ),
+            shown: concat!(
+                "SELECT count(*) FROM items
+                  WHERE source = :source AND type = :type AND ",
+                $moving,
+                " AND rowid > :after AND rowid <= :last AND version > 0
+                    AND id NOT IN (SELECT id FROM beneath WHERE subject = 'item') AND ",
+                shown_moves!()
+            ),
+            hold: concat!(
+                "UPDATE items SET read_only = ",
+                part_held!(),
+                ", read_only_marked = ",
+                mark_held!(),
+                " WHERE source = :source AND type = :type AND ",
+                $moving,
+                " AND rowid > :after AND rowid <= :last AND version > 0
+                    AND id NOT IN (SELECT id FROM beneath WHERE subject = 'item')"
+            ),
+        }
     };
 }
+
+const SOURCE_AND_TYPE_PAGE: PageSql = page_sql!("read_only = NOT :read_only");
+const MARKS_PAGE: PageSql =
+    page_sql!("read_only_reason IS NOT NULL AND read_only_marked = NOT :marks");
 
 /// Counts only the rows whose `read_only` as an app reads it moved.
 pub(crate) fn hold_read_only_page(
     conn: &Connection,
     (source, r#type): (&str, &str),
     answer: ReadOnlyAnswer,
+    part: ReadOnlyPart,
     after: i64,
     page: usize,
 ) -> Result<(u64, Option<i64>), CoreError> {
-    let last: Option<i64> = conn
-        .prepare_cached(concat!(
-            "SELECT max(at) FROM (
-               SELECT rowid AS at FROM items
-                WHERE source = :source AND type = :type AND rowid > :after AND ",
-            moves!(),
-            " ORDER BY rowid LIMIT :page)"
-        ))?
-        .query_row(
-            named_params! {
-                ":source": source, ":type": r#type, ":after": after, ":page": page as i64,
-                ":read_only": answer.read_only, ":marks": answer.marks,
-            },
-            |row| row.get(0),
-        )?;
+    let (sql, moving) = match part {
+        ReadOnlyPart::SourceAndType => (SOURCE_AND_TYPE_PAGE, (":read_only", answer.read_only)),
+        ReadOnlyPart::Marks => (MARKS_PAGE, (":marks", answer.marks)),
+    };
+    let last: Option<i64> = conn.prepare_cached(sql.last)?.query_row(
+        &[
+            (":source", &source as &dyn rusqlite::ToSql),
+            (":type", &r#type),
+            (":after", &after),
+            (":page", &(page as i64)),
+            (moving.0, &moving.1),
+        ],
+        |row| row.get(0),
+    )?;
     let Some(last) = last else {
         return Ok((0, None));
     };
@@ -176,24 +209,9 @@ pub(crate) fn hold_read_only_page(
         ":read_only": answer.read_only, ":marks": answer.marks,
     };
     let shown: i64 = conn
-        .prepare_cached(concat!(
-            "SELECT count(*) FROM items WHERE ",
-            group_page!(),
-            " AND ",
-            shown_moves!()
-        ))?
+        .prepare_cached(sql.shown)?
         .query_row(held, |row| row.get(0))?;
-    conn.prepare_cached(concat!(
-        "UPDATE items SET read_only = ",
-        part_held!(),
-        ", read_only_marked = ",
-        mark_held!(),
-        " WHERE ",
-        group_page!(),
-        " AND ",
-        moves!()
-    ))?
-    .execute(held)?;
+    conn.prepare_cached(sql.hold)?.execute(held)?;
     Ok((shown as u64, Some(last)))
 }
 

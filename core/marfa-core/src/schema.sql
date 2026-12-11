@@ -63,6 +63,7 @@ CREATE INDEX IF NOT EXISTS items_last_activity ON items (last_activity_at, id);
 CREATE INDEX IF NOT EXISTS items_state_last_activity ON items (state, last_activity_at, id);
 CREATE INDEX IF NOT EXISTS items_tier ON items (tier);
 CREATE INDEX IF NOT EXISTS items_read_only ON items (source, type, read_only);
+CREATE INDEX IF NOT EXISTS items_marked ON items (source, type) WHERE read_only_reason IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS edges (
   id TEXT PRIMARY KEY,

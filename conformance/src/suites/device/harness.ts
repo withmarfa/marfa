@@ -72,6 +72,7 @@ export function asStoreBeforeReadOnlyMark(store: string): void {
   try {
     db.exec(
       [
+        "DROP INDEX items_marked",
         "ALTER TABLE items DROP COLUMN read_only_marked",
         "ALTER TABLE items DROP COLUMN read_only_reason",
         "PRAGMA user_version = 22",

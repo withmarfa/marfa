@@ -114,15 +114,17 @@ pub(crate) fn hold(
     held: &mut u64,
 ) -> Result<()> {
     for ((source, r#type), answer) in known {
-        let mut after = 0;
-        loop {
-            let (changed, last) = in_a_page(core, context, stop, |conn| {
-                store::hold_read_only_page(conn, (source, r#type), *answer, after, page)
-            })?;
-            *held += changed;
-            let Some(last) = last else { break };
-            after = last;
-            between_pages(source)?;
+        for part in [store::ReadOnlyPart::SourceAndType, store::ReadOnlyPart::Marks] {
+            let mut after = 0;
+            loop {
+                let (changed, last) = in_a_page(core, context, stop, |conn| {
+                    store::hold_read_only_page(conn, (source, r#type), *answer, part, after, page)
+                })?;
+                *held += changed;
+                let Some(last) = last else { break };
+                after = last;
+                between_pages(source)?;
+            }
         }
     }
     let mut after = String::new();
