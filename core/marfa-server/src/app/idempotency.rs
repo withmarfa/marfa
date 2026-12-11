@@ -49,6 +49,9 @@ pub enum Need {
         id: String,
         type_id: String,
         write: bool,
+        // Judges a replay after the item is gone, as `items/source-fixed` keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     Type {
         name: String,
@@ -412,9 +415,17 @@ pub(crate) fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Ne
                     return Err(may_not_read());
                 }
             }
-            Need::Item { id, type_id, write } => {
+            Need::Item {
+                id,
+                type_id,
+                write,
+                source: recorded,
+            } => {
                 let current = items::type_and_source_of(tx, &id)?;
-                let source = current.as_ref().map(|(_, source)| source.as_str());
+                let source = current
+                    .as_ref()
+                    .map(|(_, source)| source.as_str())
+                    .or(recorded.as_deref());
                 let types = std::iter::once(&type_id).chain(current.iter().map(|(held, _)| held));
                 let reads = |held: &str| match source {
                     Some(source) => caller.may_read_item(held, source),
@@ -629,6 +640,10 @@ fn visit(tx: &Transaction<'_>, claim: &Claim, value: &Value) -> Result<()> {
             id: id.to_string(),
             type_id: type_id.to_string(),
             write: false,
+            source: row
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         });
     }
     if let (Some(name), true, true) = (
@@ -661,16 +676,18 @@ fn visit(tx: &Transaction<'_>, claim: &Claim, value: &Value) -> Result<()> {
                         id: with.clone(),
                         type_id,
                         write: false,
+                        source: items::type_and_source_of(tx, with)?.map(|(_, source)| source),
                     },
                     None => Need::ItemRef { id: with.clone() },
                 });
             }
             ("item_id" | "existing_id", Value::String(id)) => {
-                claim.note(match items::type_of(tx, id)? {
-                    Some(type_id) => Need::Item {
+                claim.note(match items::type_and_source_of(tx, id)? {
+                    Some((type_id, source)) => Need::Item {
                         id: id.clone(),
                         type_id,
                         write: false,
+                        source: Some(source),
                     },
                     None => Need::ItemRef { id: id.clone() },
                 });

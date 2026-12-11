@@ -55,7 +55,7 @@ pub(super) fn invalid_transition(from: &str, to: &str) -> Refusal {
 struct Carried<'g, 'a, 'c> {
     gate: &'g Gate<'a, 'c>,
     bound: bool,
-    own_source_only: bool,
+    source_alone_only: bool,
 }
 
 impl Carried<'_, '_, '_> {
@@ -63,7 +63,7 @@ impl Carried<'_, '_, '_> {
         let mut kept = Vec::with_capacity(links.len());
         for link in links {
             match carried(&link) {
-                Some(id) if self.bound && !self.gate.carries(id, self.own_source_only)? => {}
+                Some(id) if self.bound && !self.gate.carries(id, self.source_alone_only)? => {}
                 _ => kept.push(link),
             }
         }
@@ -123,13 +123,13 @@ impl<'c> Gate<'_, 'c> {
         Ok(Carried {
             gate: self,
             bound: self.connector_key()?,
-            own_source_only: false,
+            source_alone_only: false,
         })
     }
 
-    fn purge_carried(&self, own_source_only: bool) -> Result<Carried<'_, '_, 'c>> {
+    fn purge_carried(&self, source_alone_only: bool) -> Result<Carried<'_, '_, 'c>> {
         Ok(Carried {
-            own_source_only,
+            source_alone_only,
             ..self.carried()?
         })
     }
@@ -146,9 +146,9 @@ impl<'c> Gate<'_, 'c> {
     }
 
     /// For a connector key, only an item it could write itself, decided on the state this write commits.
-    fn carries(&self, id: &str, own_source_only: bool) -> Result<bool> {
+    fn carries(&self, id: &str, source_alone_only: bool) -> Result<bool> {
         Ok(rows::by_id(self.tx, id)?.is_none_or(|row| {
-            (!own_source_only || row.source == self.caller.own_source())
+            (!source_alone_only || self.source_alone(&row))
                 && !is_system(&row.type_id)
                 && self.caller.may_read_item(&row.type_id, &row.source)
                 && self
@@ -156,6 +156,10 @@ impl<'c> Gate<'_, 'c> {
                     .require_item_type(&row.type_id, &row.source, Level::Write)
                     .is_ok()
         }))
+    }
+
+    fn source_alone(&self, row: &Item) -> bool {
+        row.source == self.caller.own_source() && row.only_source_wrote
     }
 
     pub fn note(&self, need: Need) {
@@ -205,6 +209,7 @@ impl<'c> Gate<'_, 'c> {
             id: row.id.clone(),
             type_id: row.type_id.clone(),
             write: false,
+            source: Some(row.source.clone()),
         });
         Ok(())
     }
@@ -214,6 +219,7 @@ impl<'c> Gate<'_, 'c> {
             id: row.id.clone(),
             type_id: row.type_id.clone(),
             write: true,
+            source: Some(row.source.clone()),
         });
     }
 
@@ -245,6 +251,7 @@ impl<'c> Gate<'_, 'c> {
                 id: row.id.clone(),
                 type_id: row.type_id.clone(),
                 write: false,
+                source: Some(row.source.clone()),
             });
             return Err(Door::Write.in_the_bin());
         }
@@ -270,7 +277,7 @@ impl<'c> Gate<'_, 'c> {
     /// takes it from there.
     fn purgeable(&self, asked: &Asked) -> Result<Item> {
         let row = if self.caller.purges_by_source() {
-            self.own_source_row(&asked.id)?
+            self.source_alone_row(&asked.id)?
         } else {
             self.note(Need::Purge);
             self.caller.require(Permission::ItemsPurge)?;
@@ -290,13 +297,13 @@ impl<'c> Gate<'_, 'c> {
     }
 
     // Any other ID is refused as a key without `items.purge` is, so the answer says nothing of it.
-    fn own_source_row(&self, id: &str) -> Result<Item> {
+    fn source_alone_row(&self, id: &str) -> Result<Item> {
         let own = self.caller.own_source();
         self.note(Need::PurgeUnder {
             source: own.to_string(),
         });
         match self.readable_row(id) {
-            Ok(row) if row.source == own => Ok(row),
+            Ok(row) if self.source_alone(&row) => Ok(row),
             Ok(_) => Err(self.caller.purge_refused()),
             Err(refusal) if refusal.code == Code::ItemNotFound => Err(self.caller.purge_refused()),
             Err(refusal) => Err(refusal),
@@ -592,7 +599,7 @@ fn purge_walk(
     gate: &Gate<'_, '_>,
     named: &[Item],
     cap: usize,
-    own_source_only: bool,
+    source_alone_only: bool,
 ) -> Result<Vec<Purging>> {
     let mut going: HashSet<String> = named.iter().map(|row| row.id.clone()).collect();
     let too_many = || {
@@ -609,7 +616,7 @@ fn purge_walk(
     let mut purging = Vec::new();
     while let Some(item) = waiting.pop_front() {
         let edges = edges_taken(gate.tx, &item.id, &mut taken)?;
-        for link in gate.purge_carried(own_source_only)?.inbound(&item.id)? {
+        for link in gate.purge_carried(source_alone_only)?.inbound(&item.id)? {
             if with_hosts(gate, &link.edge_type)
                 && !going.contains(&link.from)
                 && let Some(part) = rows::by_id(gate.tx, &link.from)?

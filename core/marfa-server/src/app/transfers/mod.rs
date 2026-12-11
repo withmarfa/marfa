@@ -649,10 +649,11 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
             }),
             Place::Rows { item, .. } => {
                 needs.push(match super::items::type_and_source_of(tx, item)? {
-                    Some((type_id, _)) => Need::Item {
+                    Some((type_id, source)) => Need::Item {
                         id: item.clone(),
                         type_id,
                         write: true,
+                        source: Some(source),
                     },
                     None => Need::ItemRef { id: item.clone() },
                 })

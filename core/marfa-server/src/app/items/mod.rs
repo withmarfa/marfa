@@ -115,6 +115,7 @@ pub struct Item {
     state_writer: Option<Writer>,
     mark: Option<Mark>,
     fingerprint: Option<Digest>,
+    only_source_wrote: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

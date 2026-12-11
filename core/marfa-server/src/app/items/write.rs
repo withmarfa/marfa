@@ -1529,6 +1529,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: put.capture_latitude,
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
+                by_source: self.unit.caller.writes_as_source(source),
             },
         )?;
         decided.apply(tx, Referencing::Item(item.seq))?;
@@ -1547,6 +1548,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             id: original.id.clone(),
             type_id: original.type_id.clone(),
             write: false,
+            source: Some(original.source.clone()),
         });
         self.gate()
             .type_gate_under(&put.type_id, Some(&original.source))?;
@@ -1645,6 +1647,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: put.capture_latitude,
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
+                by_source: false,
             },
         )?;
         decided.apply(self.unit.tx(), Referencing::Item(copy.seq))?;
@@ -2172,6 +2175,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: None,
                 capture_longitude: None,
                 writer: writer.as_ref(),
+                by_source: false,
             },
         )?;
         decided.apply(tx, Referencing::Item(copy.seq))?;
@@ -2319,6 +2323,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 occurred_at: fields.occurred_at.as_deref().unwrap_or(&row.occurred_at),
                 at,
                 writer: writer.as_ref(),
+                by_source: self.unit.caller.writes_as_source(&row.source),
             },
         )
     }
