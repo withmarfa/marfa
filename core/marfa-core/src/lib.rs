@@ -97,6 +97,8 @@ mod replace_tests;
 mod request_limit_tests;
 #[cfg(test)]
 mod resend_tests;
+#[cfg(test)]
+mod restore_while_filling_tests;
 mod restored;
 #[cfg(test)]
 mod restored_purge_tests;

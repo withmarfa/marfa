@@ -9,7 +9,7 @@ use crate::{Completeness, Core, CoreError, Edit, HydrateReport, SliceTier, store
 
 const TOO_OLD: &str = "event: catchup_too_old\ndata: {\"event_type\":\"catchup_too_old\",\"min_retained_id\":\"50\",\"requested\":\"10\"}\n\n";
 
-fn row(id: &str, version: i64, edges: &[(&str, &str)]) -> Value {
+pub(crate) fn row(id: &str, version: i64, edges: &[(&str, &str)]) -> Value {
     let payload: Value = serde_json::from_str(&scripted::item_payload(
         "item.updated",
         id,
@@ -36,7 +36,7 @@ fn edge_of(id: &str, source: &str, target: &str) -> Value {
     })
 }
 
-fn page(rows: Vec<Value>, next: Option<&str>) -> Answer {
+pub(crate) fn page(rows: Vec<Value>, next: Option<&str>) -> Answer {
     page_under(rows, next, scripted::FENCE)
 }
 
@@ -98,7 +98,7 @@ fn edge_held(core: &Core, id: &str) -> bool {
         .is_some()
 }
 
-fn put(core: &Core, rows: &[Value]) {
+pub(crate) fn put(core: &Core, rows: &[Value]) {
     let conn = core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
     for row in rows {
@@ -493,7 +493,7 @@ fn a_write_while_the_copy_is_stale_is_queued_on_the_held_version_and_sent_after_
     );
 }
 
-fn first_fill_interrupted(server: &Scripted) -> Arc<Core> {
+pub(crate) fn first_fill_interrupted(server: &Scripted) -> Arc<Core> {
     let core = Core::open_in_memory(Some(crate::Server {
         url: server.url(),
         key: "k".into(),

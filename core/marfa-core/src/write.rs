@@ -878,27 +878,30 @@ impl Core {
         }
     }
 
-    /// A row the copy does not hold, such as one read from the bin, is restored by id and shown nowhere until the server answers (`queue-and-verdicts/restore-by-id`, `queue-and-verdicts/restore-not-entered`, `queue-and-verdicts/restore-once`).
+    /// A row the copy does not hold, such as one read from the bin, or any row while the copy is expired, is restored by id and left as it is until the server answers (`queue-and-verdicts/restore-by-id`, `queue-and-verdicts/restore-not-entered`, `queue-and-verdicts/restore-once`, `queue-and-verdicts/restore-expired-by-id`).
     pub fn restore_item(&self, id: &str) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
-        let completeness = store::refuse_unless_writable(&conn)?;
+        let expired = store::completeness_unless_expired(&conn)?.is_none();
         // Looked at and queued under one lock, so a row a held stream brings
         // in meanwhile is restored as a held row is.
         let tx = conn.transaction()?;
         store::refuse_removing(&tx, id)?;
-        if !store::items_by_ids(&tx, &[id.to_string()])?.is_empty() {
+        let held = store::items_by_ids(&tx, &[id.to_string()])?.pop();
+        if let Some(held) = held.clone().filter(|_| !expired) {
             drop(tx);
-            drop(conn);
-            return self.transition_locally(
-                id,
+            return self.transition_held(
+                conn,
+                held,
                 WriteKind::RestoreItem,
                 ItemState::Active,
                 None,
                 "{}",
             );
         }
-        store::refuse_unless_held(completeness)?;
+        if let Some(held) = &held {
+            refuse_system_type(&held.r#type)?;
+        }
         if store::waiting_writes_for_item(&tx, id)?
             .iter()
             .any(|row| row.kind == WriteKind::RestoreItem)
@@ -907,6 +910,7 @@ impl Core {
                 "a restore of {id} already waits to be sent"
             )));
         }
+        let depends_on = store::untaken_creates_for_item(&tx, id)?;
         let queued = store::enqueue(
             &tx,
             &store::NewWrite {
@@ -919,7 +923,7 @@ impl Core {
                 blob: None,
                 base_version: None,
                 payload: "{}",
-                depends_on: &[],
+                depends_on: &depends_on,
             },
         )?;
         store::note_trash_scope(&tx, id, queued.kind)?;

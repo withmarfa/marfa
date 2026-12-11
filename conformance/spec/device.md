@@ -570,11 +570,11 @@ While a hydration has started and not completed, or its copy is stale, a device 
 
 ### `device/write-refused-unheld`
 
-While a hydration has started and not completed, or its copy is stale, if a local write, or a file attached to an item, names an item its copy does not hold, then a device MUST refuse the write `hydration_incomplete`.
+While a hydration has started and not completed, or its copy is stale, if a local write other than a restore, or a file attached to an item, names an item its copy does not hold, then a device MUST refuse the write `hydration_incomplete`.
 
-**Reason:** a write takes its base version from the item the copy holds, and the item may be one a page still to arrive brings.
+**Reason:** a write takes its base version from the item the copy holds, and the item may be one a page still to arrive brings. A restore names no version, so it is queued by the item's id (`queue-and-verdicts/restore-by-id`).
 
-**Tests:** `device/working-copy.test.ts › takes writes to new items only after an interrupted hydration, and sends none`, `device/refill.test.ts › takes writes to the items it holds and new ones, sending none until it is whole`, `› takes files added alone or attached to an item it holds, sending none until it is whole`.
+**Tests:** `device/working-copy.test.ts › takes writes to new items only after an interrupted hydration, and sends none`, `device/refill.test.ts › takes writes to the items it holds and new ones, sending none until it is whole`, `› takes files added alone or attached to an item it holds, sending none until it is whole`, `› queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole`, `› queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole`.
 
 ### `device/write-edge-refused-incomplete`
 
@@ -586,11 +586,11 @@ While a hydration has started and not completed, or its copy is stale, a device 
 
 ### `device/write-refused-expired`
 
-While its copy is expired and not stale, a device MUST refuse a local write `hydration_incomplete`.
+While its copy is expired and not stale, a device MUST refuse a local write other than a restore `hydration_incomplete`.
 
-**Reason:** the version a write would take is one read from a log the server no longer continues.
+**Reason:** the version a write would take is one read from a log the server no longer continues. A restore names no version, so it is queued by the item's id (`queue-and-verdicts/restore-expired-by-id`).
 
-**Tests:** `device/refill.test.ts › refuses reads and clears before it fills again`.
+**Tests:** `device/refill.test.ts › refuses reads and clears before it fills again`, `› queues a restore by id while the copy is expired, of an item it holds or not, and sends it once the copy is whole`.
 
 ### `device/write-laid-over-page`
 
@@ -6332,7 +6332,7 @@ If a read a device makes under its copy's reach answers a body the device cannot
 
 If a hydration, a catch-up or a follow ends `decoding` on an answer the device cannot parse as JSON, then a device MUST NOT expire the copy.
 
-**Reason:** the answer says nothing against the copy's reach, and an expired copy refuses local reads and writes, or answers them stale, until a hydration the caller asks for completes. A hydration that ends `decoding` has not completed, so its copy refuses a write to an item it does not hold (`device/write-refused-unheld`) and marks its listings and searches partial (`device/read-partial-says`).
+**Reason:** the answer says nothing against the copy's reach, and an expired copy refuses local reads and writes other than a restore, or answers them stale, until a hydration the caller asks for completes. A hydration that ends `decoding` has not completed, so its copy refuses a write other than a restore to an item it does not hold (`device/write-refused-unheld`) and marks its listings and searches partial (`device/read-partial-says`).
 
 **Tests:** `device/hydration.test.ts › ends a hydration decoding, and does not expire the copy, where the reader cannot decode an answer`, `device/catch-up.test.ts › ends a catch-up decoding, keeping the copy and the cursor it had, where the reader cannot decode an event`, `› ends a follow decoding, keeping the copy and the cursor it had, where the reader cannot decode an event`.
 

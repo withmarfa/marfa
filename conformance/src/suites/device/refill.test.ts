@@ -1271,6 +1271,178 @@ describe("a copy a first hydration is filling", () => {
   });
 });
 
+describe("a restore while the copy is not whole", () => {
+  type Refusable = Promise<{ ok: boolean; refusal?: { code: string } }>;
+
+  async function queuedById(h: Harness, id: string): Promise<void> {
+    const restored = await h.device.restoreItem(id);
+    expect(
+      restored.ok,
+      `a copy that is not whole refused a restore of ${id}: ${JSON.stringify(restored)}`,
+    ).toBe(true);
+    if (!restored.ok) return;
+    expect(restored.value).toMatchObject({
+      kind: "restore_item",
+      item_id: id,
+      base_version: null,
+      body: {},
+    });
+    const twice = await h.device.restoreItem(id);
+    expect(
+      twice.ok ? "queued" : twice.refusal.code,
+      `a second restore of ${id} was queued while the first waits`,
+    ).toBe("invalid");
+  }
+
+  async function refused(call: string, run: () => Refusable): Promise<void> {
+    const answer = await run();
+    expect(
+      answer.ok ? "taken" : answer.refusal?.code,
+      `the witness: ${call} was taken`,
+    ).toBe("hydration_incomplete");
+  }
+
+  async function unsent(h: Harness, refusedWith: string): Promise<void> {
+    const asked = h.server.requests.length;
+    const drained = await h.device.drain();
+    expect(drained.ok ? "drained" : drained.refusal.code).toBe(refusedWith);
+    expect(
+      h.server.requests.length,
+      "a drain of a copy that is not whole asked the server",
+    ).toBe(asked);
+  }
+
+  async function sentOnce(h: Harness, ids: string[]): Promise<void> {
+    for (const id of ids) {
+      const answered = answers.updated(wireItem({ id, version: 2 }));
+      h.server.answer("POST", `/items/${id}/restore`, answered);
+      h.server.copyAnswer("GET", `/items/${id}`, answered);
+    }
+    const drained = await h.device.drain();
+    expect(drained.ok, JSON.stringify(drained)).toBe(true);
+    if (!drained.ok) return;
+    expect(drained.value.verdicts.map((verdict) => verdict.verdict)).toEqual(
+      ids.map(() => "accepted"),
+    );
+    for (const id of ids)
+      expect(
+        h.server.requests
+          .filter(
+            (request) =>
+              request.method === "POST" &&
+              request.pathname === `/items/${id}/restore`,
+          )
+          .map((request) => JSON.parse(request.body) as unknown),
+        `the restore of ${id} was not sent once, by id`,
+      ).toEqual([{}]);
+  }
+
+  it("queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole", async () => {
+    harness = await startHarness("restore-first-fill");
+    const h = harness;
+    let dropping = true;
+    scriptHydration(h.server, {
+      head: "10",
+      pageSize: 1,
+      items: {
+        "core.note": [{ item: { id: "held" } }, { item: { id: "later" } }],
+      },
+      drop: () => {
+        if (!dropping) return false;
+        dropping = false;
+        return true;
+      },
+    });
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(false);
+    expect(await hydration(h)).toBe("in_progress");
+    await refused("a tag on an item the copy does not hold", () =>
+      h.device.addTag("later", "mine"),
+    );
+
+    await queuedById(h, "binned");
+    const filling = await h.device.listAnswer({ allStates: true });
+    expect(
+      filling.ok && filling.value.items.map((item) => item.id),
+      "the restore entered an item the copy does not hold",
+    ).toEqual(["held"]);
+    await unsent(h, "hydration_incomplete");
+
+    const whole = await h.device.hydrate(["core.note"], "library");
+    expect(whole.ok, JSON.stringify(whole)).toBe(true);
+    await sentOnce(h, ["binned"]);
+  });
+
+  it("queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole", async () => {
+    const { h } = await agedOut("restore-stale", {
+      "core.note": [{ item: { id: "kept" } }],
+    });
+    await refused("a tag on an item the copy does not hold", () =>
+      h.device.addTag("binned", "mine"),
+    );
+
+    await queuedById(h, "binned");
+    expect(
+      (await ids(h)).ids,
+      "the restore entered an item the copy does not hold",
+    ).toEqual(["kept"]);
+    await unsent(h, "copy_expired");
+
+    const refilled = await h.device.hydrate(["core.note"], "library");
+    expect(refilled.ok, JSON.stringify(refilled)).toBe(true);
+    await sentOnce(h, ["binned"]);
+  });
+
+  it("queues a restore by id while the copy is expired, of an item it holds or not, and sends it once the copy is whole", async () => {
+    harness = await startHarness("restore-expired");
+    const h = harness;
+    scriptHydration(h.server, {
+      head: "10",
+      items: {
+        "core.note": [
+          { item: { id: "first" } },
+          {
+            item: {
+              id: "held",
+              state: "trashed",
+              trashed_at: "2026-09-18T00:00:00.000Z",
+            },
+          },
+        ],
+      },
+    });
+    h.server.copyAnswer(
+      "GET",
+      "/events",
+      {
+        kind: "sse",
+        frames: [connected, copyStreamCursor("7"), cursorAhead("10", "7")],
+      },
+      copyHeadRead("7"),
+      copyReplay("7", []),
+    );
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(true);
+    expect((await h.device.catchUp()).ok).toBe(false);
+    expect(await hydration(h)).toBe("expired");
+    await refused("a delete of an item the copy holds", () =>
+      h.device.deleteItem("first"),
+    );
+
+    await queuedById(h, "held");
+    await queuedById(h, "binned");
+    await unsent(h, "copy_expired");
+
+    const again = await h.device.hydrate(["core.note"], "library");
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(again.ok && again.value.in_place).toBe(false);
+    const shown = await h.device.get("held");
+    expect(
+      shown.ok && shown.value.state,
+      "the waiting restore was not laid over the item the fill brought back",
+    ).toBe("active");
+    await sentOnce(h, ["held", "binned"]);
+  });
+});
+
 describe("a fill asked to happen only in place", () => {
   async function kept(h: Harness): Promise<unknown> {
     const status = await h.device.status();

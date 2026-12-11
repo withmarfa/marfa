@@ -3210,15 +3210,23 @@ When a folder gives way to another machine's placement of a file (`folder-files/
 
 **Tests:** `device/folders-placement.test.ts › follows the placement another Mac made first, and leaves no refusal behind`, `› follows another Mac's move of the same file, giving its own way`, `› keeps a move made after the one it gives way from`.
 
-## A restore of an item the copy does not hold
+## A restore by id
 
 ### `queue-and-verdicts/restore-by-id`
 
 When a caller restores an item the copy does not hold, a device MUST queue the restore by the item's id.
 
-**Reason:** an item read from the bin (`device/bin-unheld`) is not held, and nor is one the slice never took, yet the person restoring it is restoring an item the server holds. Queued, the restore waits out a network as any write does and goes after a restart.
+**Reason:** an item read from the bin (`device/bin-unheld`) is not held, and nor is one the slice never took or a page still to arrive brings, yet the person restoring it is restoring an item the server holds. Queued, the restore waits out a network, a copy that is not whole and a restart as any write does.
 
-**Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`.
+**Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`, `device/refill.test.ts › queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole`, `› queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole`.
+
+### `queue-and-verdicts/restore-expired-by-id`
+
+While its copy is expired and not stale, when a caller restores an item its copy holds, a device MUST queue the restore by the item's id.
+
+**Reason:** the row such a copy holds was read from a log the server no longer continues, so it gives the restore no version to trust. The next hydration fills the copy from empty and lays the waiting restore over the item where a page brings it (`device/write-laid-over-page`).
+
+**Tests:** `device/refill.test.ts › queues a restore by id while the copy is expired, of an item it holds or not, and sends it once the copy is whole`.
 
 ### `queue-and-verdicts/restore-not-entered`
 
@@ -3226,15 +3234,15 @@ When a caller restores an item the copy does not hold, a device MUST NOT enter t
 
 **Reason:** an item entered before the answer would be one the copy holds no read of, and a refusal would leave nothing to put it back to. The item enters as any item does, by the read after the answer or its `item.restored` event where the slice or a pin takes it.
 
-**Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`.
+**Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`, `device/refill.test.ts › queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole`, `› queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole`.
 
 ### `queue-and-verdicts/restore-once`
 
-If a caller restores an item the copy does not hold while a restore of it already waits, then a device MUST refuse it `invalid`, queueing nothing.
+If a caller restores an item the copy does not hold, or any item while the copy is expired and not stale, while a restore of it already waits, then a device MUST refuse it `invalid`, queueing nothing.
 
 **Reason:** the bin goes on listing the item until the restore is answered, so a person can ask twice, and the second restore would come back a refusal for an item that was restored.
 
-**Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`.
+**Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`, `device/refill.test.ts › queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole`, `› queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole`, `› queues a restore by id while the copy is expired, of an item it holds or not, and sends it once the copy is whole`.
 
 ## An edit that moves an edge's end
 

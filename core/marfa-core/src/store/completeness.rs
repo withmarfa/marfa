@@ -200,15 +200,20 @@ pub fn refuse_unless_usable(conn: &Connection) -> Result<(), CoreError> {
 }
 
 pub fn read_completeness(conn: &Connection) -> Result<Completeness, CoreError> {
-    if hydrated(conn)? || never_synced(conn)? {
-        Ok(Completeness::Complete)
+    completeness_unless_expired(conn)?.ok_or(CoreError::HydrationIncomplete)
+}
+
+/// `None` where the copy is expired and not stale.
+pub fn completeness_unless_expired(conn: &Connection) -> Result<Option<Completeness>, CoreError> {
+    Ok(if hydrated(conn)? || never_synced(conn)? {
+        Some(Completeness::Complete)
     } else if refilling(conn)? {
-        Ok(Completeness::Stale)
+        Some(Completeness::Stale)
     } else if !hydration_complete(conn)? {
-        Ok(Completeness::Partial)
+        Some(Completeness::Partial)
     } else {
-        Err(CoreError::HydrationIncomplete)
-    }
+        None
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
