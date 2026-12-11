@@ -19,9 +19,9 @@ use serde_json::Value;
 macro_rules! upsert_item_sql {
     ($server:literal) => {
         concat!(
-            "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at, server_last_activity_at, last_activity_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, max(?18, ?11),
-           max(?18, ?11, coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), '')))
+            "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at, server_last_activity_at, last_activity_at, read_only_marked, read_only_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, coalesce(?16, 0), ?17, max(?18, ?11),
+           max(?18, ?11, coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), '')), ?19, ?20)
          ON CONFLICT (id) DO UPDATE SET
            type = excluded.type, state = excluded.state, tier = excluded.tier,
            version = excluded.version, schema_version = excluded.schema_version,
@@ -31,7 +31,9 @@ macro_rules! upsert_item_sql {
            capture_latitude = excluded.capture_latitude,
            capture_longitude = excluded.capture_longitude,
            trashed_at = excluded.trashed_at,
-           read_only = excluded.read_only,
+           read_only = coalesce(?16, read_only),
+           read_only_marked = excluded.read_only_marked,
+           read_only_reason = excluded.read_only_reason,
            restored_at = excluded.restored_at,
            server_last_activity_at = ",
             $server,
@@ -93,6 +95,10 @@ fn upsert_any_item(
     crate::body::rule::rows_changed(conn)?;
     crate::body::rule::item_changing(conn, &item.id, Some(item))?;
     let before = attachments_before(conn, &[&item.id])?;
+    // An answer that carries a reason says `true` for the mark whatever the
+    // part for the source and type is, so that part is kept as held.
+    let marked = item.read_only && item.read_only_reason.is_some();
+    let source_and_type = (!marked).then_some(item.read_only);
     conn.prepare_cached(sql)?.execute(params![
         item.id,
         item.r#type,
@@ -109,9 +115,11 @@ fn upsert_any_item(
         item.capture_latitude,
         item.capture_longitude,
         item.trashed_at,
-        item.read_only,
+        source_and_type,
         item.restored_at,
         item.last_activity_at,
+        marked,
+        item.read_only_reason,
     ])?;
     if let Some(tags) = tags {
         conn.prepare_cached("DELETE FROM tags WHERE item_id = ?1")?

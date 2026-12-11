@@ -17,6 +17,7 @@ export interface BindingItem {
   version: number;
   tags: string[];
   readOnly: boolean;
+  readOnlyReason?: string | null;
   updatedAt: string;
   lastActivityAt: string;
 }

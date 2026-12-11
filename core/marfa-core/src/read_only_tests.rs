@@ -43,11 +43,20 @@ fn replay(events: &[(&str, String)]) -> Answer {
 }
 
 fn asked(rows: &[(&str, &str, Option<bool>)]) -> Answer {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|&(id, source, read_only)| (id, source, read_only, None))
+        .collect();
+    asked_marked(&rows)
+}
+
+fn asked_marked(rows: &[(&str, &str, Option<bool>, Option<&str>)]) -> Answer {
     let items: Vec<Value> = rows
         .iter()
-        .map(|(id, source, read_only)| {
+        .map(|(id, source, read_only, reason)| {
             let mut item = row(id, 1, *read_only);
             item["source"] = json!(source);
+            item["read_only_reason"] = json!(reason);
             item
         })
         .collect();
@@ -68,9 +77,14 @@ fn an_answer_may_carry_web_url_and_app_url() {
 }
 
 fn put(core: &Core, id: &str, source: &str, read_only: bool) {
+    put_marked(core, id, source, read_only, None);
+}
+
+fn put_marked(core: &Core, id: &str, source: &str, read_only: bool, reason: Option<&str>) {
     let mut row: crate::wire::WireItem =
         serde_json::from_value(row(id, 1, Some(read_only))).unwrap();
     row.source = source.into();
+    row.read_only_reason = reason.map(Into::into);
     let conn = core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
     crate::reach::set_listed(&conn, &row.id, true).unwrap();
@@ -177,7 +191,11 @@ fn bench_answers(core: &Core) -> store::ReadOnlyKnown {
 }
 
 fn sample_of(core: &Core, source: &str) -> String {
-    store::read_only_samples(&core.conn().unwrap(), 0)
+    sample_of_skipping(core, source, 0)
+}
+
+fn sample_of_skipping(core: &Core, source: &str, skip: usize) -> String {
+    store::read_only_samples(&core.conn().unwrap(), skip)
         .unwrap()
         .into_iter()
         .find(|sample| sample.source == source)
@@ -1025,4 +1043,160 @@ fn read_only_bench_times_a_flip_and_a_read_beside_it() {
         waits[waits.len() / 2],
         waits[waits.len() - 1],
     );
+}
+
+const REASON: &str = "Synced from the calendar";
+
+#[test]
+fn a_marked_row_is_never_the_row_asked_of() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    put(&core, "a", "connector", false);
+    put(&core, "b", "connector", false);
+    // The witness: the first row stands for its source and type while it holds no mark.
+    assert_eq!(sample_of(&core, "connector"), "a");
+
+    put_marked(&core, "a", "connector", true, Some(REASON));
+
+    assert_eq!(sample_of(&core, "connector"), "b");
+    put_marked(&core, "b", "connector", true, Some(REASON));
+    assert!(
+        store::read_only_samples(&core.conn().unwrap(), 0)
+            .unwrap()
+            .iter()
+            .all(|sample| sample.source != "connector"),
+        "a group of marked rows was asked of"
+    );
+}
+
+#[test]
+fn an_answer_that_carries_a_reason_is_unanswered_and_the_next_row_is_asked() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    put(&core, "a", "connector", false);
+    put(&core, "b", "connector", false);
+    put(&core, "c", "connector", false);
+    put(&core, "z", "other", false);
+    owed(&core);
+    let first = sample_of(&core, "connector");
+    let second = sample_of_skipping(&core, "connector", 1);
+    server.on(
+        "/items/bulk-get",
+        vec![
+            asked_marked(&[
+                (&first, "connector", Some(true), Some(REASON)),
+                ("z", "other", Some(false), None),
+            ]),
+            asked(&[(&second, "connector", Some(false))]),
+        ],
+    );
+
+    core.catch_up().unwrap();
+
+    assert_eq!(
+        asked_ids(&server),
+        [vec![first.clone(), "z".to_string()], vec![second.clone()]],
+        "the row the server answered with its mark stood for its source and type"
+    );
+    for id in ["a", "b", "c"] {
+        assert!(!flag(&core, id), "{id} took the mark of {first}");
+    }
+    assert!(!looked_for(&core));
+
+    // The witness: the same row answered without a reason stands for the rest.
+    owed(&core);
+    server.on(
+        "/items/bulk-get",
+        vec![asked(&[
+            (&first, "connector", Some(true)),
+            ("z", "other", Some(false)),
+        ])],
+    );
+    core.catch_up().unwrap();
+    for id in ["a", "b", "c"] {
+        assert!(
+            flag(&core, id),
+            "{id} did not take its source and type's flag"
+        );
+    }
+}
+
+#[test]
+fn a_hold_sets_the_source_and_types_part_and_keeps_each_rows_own_mark() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    put_marked(&core, "a", "connector", true, Some(REASON));
+    put(&core, "b", "connector", false);
+    put_marked(&core, "w", "connector", true, Some(REASON));
+    core.update_item("w", &titled("waiting")).unwrap();
+    assert!(flag(&core, "a") && flag(&core, "w") && !flag(&core, "b"));
+
+    for (read_only, unmarked) in [(true, true), (false, false)] {
+        owed(&core);
+        server.on(
+            "/items/bulk-get",
+            vec![asked(&[("b", "connector", Some(read_only))])],
+        );
+        core.catch_up().unwrap();
+        assert_eq!(asked_ids(&server).last().unwrap(), &["b"]);
+        assert_eq!(flag(&core, "b"), unmarked);
+        for id in ["a", "w"] {
+            let item = held(&core, id);
+            assert!(
+                item.read_only,
+                "{id} lost its own mark to a hold of {read_only}"
+            );
+            assert_eq!(item.read_only_reason.as_deref(), Some(REASON));
+        }
+        assert_eq!(beneath(&core, "w")["read_only"], json!(true));
+        assert_eq!(beneath(&core, "w")["read_only_reason"], json!(REASON));
+        assert_eq!(title(&held(&core, "w")), "waiting");
+    }
+}
+
+#[test]
+fn an_event_holds_the_rows_mark_and_one_that_clears_it_leaves_its_source_and_types_part() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    let marked = |version, read_only, reason: Option<&str>| {
+        let mut item = row("a", version, Some(read_only));
+        item["read_only_reason"] = json!(reason);
+        item
+    };
+
+    server.on(
+        "/events",
+        vec![replay(&[(
+            "11",
+            frame("item.created", marked(1, true, Some(REASON))),
+        )])],
+    );
+    core.catch_up().unwrap();
+    let item = held(&core, "a");
+    assert!(item.read_only);
+    assert_eq!(item.read_only_reason.as_deref(), Some(REASON));
+
+    server.on(
+        "/events",
+        vec![replay(&[(
+            "12",
+            frame("item.updated", marked(2, false, None)),
+        )])],
+    );
+    core.catch_up().unwrap();
+    let item = held(&core, "a");
+    assert!(!item.read_only, "a cleared mark left the row read only");
+    assert_eq!(item.read_only_reason, None);
+
+    server.on(
+        "/events",
+        vec![replay(&[(
+            "13",
+            frame("item.updated", marked(3, false, Some(REASON))),
+        )])],
+    );
+    core.catch_up().unwrap();
+    let item = held(&core, "a");
+    assert!(!item.read_only, "a mark out of force read true");
+    assert_eq!(item.read_only_reason.as_deref(), Some(REASON));
 }

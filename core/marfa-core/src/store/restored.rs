@@ -1262,7 +1262,9 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
     let mut ids = Vec::new();
     for row in conn
-        .prepare("SELECT id, read_only FROM items WHERE type NOT LIKE 'system.%'")?
+        .prepare(
+            "SELECT id, read_only OR read_only_marked FROM items WHERE type NOT LIKE 'system.%'",
+        )?
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
         })?

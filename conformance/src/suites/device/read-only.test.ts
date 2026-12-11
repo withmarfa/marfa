@@ -498,4 +498,148 @@ describe("an item's read_only in a working copy", () => {
     const open = await bound.device.get("open");
     expect(open.ok && open.value?.readOnly).toBe(false);
   });
+
+  it("answers an item's read_only_reason to a binding as the server gave it", async () => {
+    bound = await bindingHarness("read-only-reason-binding", {
+      items: {
+        "core.note": [
+          { item: { id: "marked", read_only: true, read_only_reason: REASON } },
+          { item: { id: "open", read_only: false } },
+        ],
+      },
+    });
+    const marked = await bound.device.get("marked");
+    expect(marked.ok && marked.value?.readOnly).toBe(true);
+    expect(marked.ok && marked.value?.readOnlyReason).toBe(REASON);
+    const open = await bound.device.get("open");
+    expect(open.ok && (open.value?.readOnlyReason ?? null)).toBeNull();
+  });
+});
+
+const REASON = "Synced from the calendar";
+
+async function markOf(
+  device: Harness["device"],
+  id: string,
+): Promise<[boolean, string | null]> {
+  const row = await device.get(id);
+  if (!row.ok) throw new Error(JSON.stringify(row.refusal));
+  return [row.value.read_only, row.value.read_only_reason ?? null];
+}
+
+describe("an item's own read-only mark in a working copy", () => {
+  it("takes an item's read_only_reason from a hydration and from a later frame", async () => {
+    harness = await followedBy(
+      "read-only-reason-frames",
+      [{ id: "marked", ...NOTE, read_only: true, read_only_reason: REASON }],
+      copyReplay("3", [
+        copyItemEvent(
+          "2",
+          "item.updated",
+          wireItem({ id: "marked", ...NOTE, version: 2, read_only: false }),
+        ),
+        copyItemEvent(
+          "3",
+          "item.updated",
+          wireItem({
+            id: "marked",
+            ...NOTE,
+            version: 3,
+            read_only: false,
+            read_only_reason: REASON,
+          }),
+        ),
+      ]),
+    );
+    const { device } = harness;
+    expect(await markOf(device, "marked")).toEqual([true, REASON]);
+
+    const caught = await device.catchUp();
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+    expect(await markOf(device, "marked")).toEqual([false, REASON]);
+  });
+
+  it("reads no item that holds a read_only_reason, and holds its source and type without moving its mark", async () => {
+    harness = await hydratedHarness("read-only-reason-hold", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id: "marked",
+              ...NOTE,
+              read_only: true,
+              read_only_reason: REASON,
+            },
+          },
+          { item: { id: "n1", ...NOTE, read_only: true } },
+          { item: { id: "n2", ...NOTE, read_only: true } },
+        ],
+      },
+    });
+    const { server, device } = harness;
+    lastRead(device, 16);
+    readAnswers(server, wireItem({ id: "n1", ...NOTE, read_only: false }));
+
+    const caught = await device.catchUp();
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+
+    const asked = looks(server);
+    expect(asked).toHaveLength(1);
+    expect(asked[0], "the look read the marked item").not.toContain("marked");
+    // The witness that the hold reached the source and type: both unmarked items moved.
+    expect(await readOnlyOf(device, "n1")).toBe(false);
+    expect(await readOnlyOf(device, "n2")).toBe(false);
+    expect(await markOf(device, "marked")).toEqual([true, REASON]);
+  });
+
+  it("reads the next item of a source and type whose read answers an item with its read_only_reason, and marks no other item", async () => {
+    harness = await hydratedHarness("read-only-reason-omitted", {
+      items: {
+        "core.note": [
+          { item: { id: "n1", ...NOTE } },
+          { item: { id: "n2", ...NOTE } },
+          { item: { id: "n3", ...NOTE } },
+        ],
+      },
+    });
+    const { server, device } = harness;
+    // One responder reads its answers in turn: a scripted door repeats its last answer.
+    const reads = [
+      wireItem({
+        id: "n1",
+        ...NOTE,
+        read_only: true,
+        read_only_reason: REASON,
+      }),
+      wireItem({ id: "n2", ...NOTE, read_only: false }),
+      wireItem({ id: "n1", ...NOTE, read_only: true }),
+    ];
+    server.answer("POST", "/items/bulk-get", () =>
+      bulkGetOf(
+        [certifiedRead(answers.updated(reads.shift() ?? {}), BUILT_FOR)],
+        {
+          withReach: true,
+          hidden: false,
+        },
+      ),
+    );
+    lastRead(device, 16);
+
+    expect((await device.catchUp()).ok).toBe(true);
+
+    const asked = looks(server).flat();
+    expect(asked).toHaveLength(2);
+    expect(new Set(asked).size, "the same item was read twice").toBe(2);
+    for (const id of ["n2", "n3"]) {
+      expect(await readOnlyOf(device, id), id).toBe(false);
+    }
+
+    // The witness: the same answer without a reason holds the source and type to it.
+    lastRead(device, 16);
+    expect((await device.catchUp()).ok).toBe(true);
+    expect(looks(server)).toHaveLength(3);
+    for (const id of ["n2", "n3"]) {
+      expect(await readOnlyOf(device, id), id).toBe(true);
+    }
+  });
 });

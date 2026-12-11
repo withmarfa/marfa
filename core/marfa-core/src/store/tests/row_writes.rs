@@ -55,6 +55,7 @@ fn every_column_lands_in_its_own_field() {
         trashed_at: Some("2032-04-04T04:04:04Z".into()),
         restored_at: Some("2032-05-05T05:05:05Z".into()),
         read_only: true,
+        read_only_reason: None,
         edges: None,
         fingerprint: None,
     };

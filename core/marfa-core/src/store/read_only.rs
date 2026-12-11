@@ -39,6 +39,7 @@ pub(crate) fn read_only_samples(
                 (SELECT id FROM items AS row
                   WHERE row.source = held.source AND row.type = held.type
                     AND row.version > 0 AND row.state <> 'trashed'
+                    AND row.read_only_reason IS NULL
                     AND row.id NOT IN (SELECT id FROM beneath WHERE subject = 'item')
                   LIMIT 1 OFFSET ?1)
            FROM (SELECT DISTINCT source, type FROM items) AS held",
@@ -126,8 +127,9 @@ pub(crate) fn hold_read_only_beneath(
         let Some(&read_only) = known.get(&(held.source.clone(), held.r#type.clone())) else {
             continue;
         };
-        if held.read_only != read_only {
-            held.read_only = read_only;
+        let shown = read_only || (held.read_only && held.read_only_reason.is_some());
+        if held.read_only != shown {
+            held.read_only = shown;
             set_beneath(conn, Subject::Item, &id, &serde_json::to_string(&held)?)?;
         }
         changed += row.execute(params![read_only, id])? as u64;

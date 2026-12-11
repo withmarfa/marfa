@@ -43,7 +43,7 @@ pub(crate) fn refresh(
     in_a_page(core, context, stop, store::mark_read_only_read)
 }
 
-/// A row it leaves out says nothing of the others, so a source and type it has not answered for is asked of again with its next row. A row answered without the field has been answered for.
+/// A row it leaves out, or answers with the row's own mark, says nothing of the others, so a source and type it has not answered for is asked of again with its next row. A row answered without the field has been answered for.
 pub(crate) fn ask(
     core: &Core,
     context: &Context,
@@ -67,6 +67,9 @@ pub(crate) fn ask(
             let ids = ids.to_vec();
             let answers = ask_unless_stopped(stop, http, move |http| http.read_only_of(&ids))?;
             for answer in answers {
+                if answer.read_only_reason.is_some() {
+                    continue;
+                }
                 let group = (answer.source, answer.r#type);
                 if let Some(read_only) = answer.read_only {
                     known.insert(group.clone(), read_only);

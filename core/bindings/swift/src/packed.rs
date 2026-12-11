@@ -18,8 +18,8 @@
 //!   `occurred_at`, `created_at`, `updated_at` and `last_activity_at`; `tags`
 //!   as a `u32` count and that many texts; `capture_latitude` and `capture_longitude` as optional
 //!   `f64`; `trashed_at` and `restored_at` as optional texts; `read_only`
-//!   as one byte (0 false, 1 true); `title`, `body` and `unreadable_properties` as optional
-//!   texts.
+//!   as one byte (0 false, 1 true); `title`, `body`, `unreadable_properties` and
+//!   `read_only_reason` as optional texts.
 //! - A text: a `u32` length in bytes, then its UTF-8.
 //! - An optional: one byte, 0 for none or 1 followed by the value.
 //! - An `f64`: its IEEE 754 bits as a `u64`.
@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 /// The layout's version.
 /// A change to the layout, or to `Item` or `JsonValue`, changes it, and the Swift package refuses a buffer of another version.
-pub(crate) const FORMAT: u32 = 5;
+pub(crate) const FORMAT: u32 = 6;
 
 pub(crate) fn pack(rows: &[(Item, Shown)]) -> Vec<u8> {
     let mut packer = Packer(Vec::with_capacity(8 + rows.len() * 256));
@@ -126,6 +126,7 @@ impl Packer {
         self.optional_text(shown.title.as_deref());
         self.optional_text(shown.body.as_deref());
         self.optional_text(shown.unreadable_properties.as_deref());
+        self.optional_text(item.read_only_reason.as_deref());
     }
 
     fn object(&mut self, object: &Map<String, Value>) {
@@ -265,6 +266,7 @@ impl Reader<'_> {
             title: self.optional(Self::text),
             body: self.optional(Self::text),
             unreadable_properties: self.optional(Self::text),
+            read_only_reason: self.optional(Self::text),
         }
     }
 
@@ -348,6 +350,7 @@ mod tests {
             trashed_at: Some("2026-01-04T00:00:00Z".into()),
             restored_at: Some("2026-01-05T00:00:00Z".into()),
             read_only: true,
+            read_only_reason: Some("View only".into()),
         };
         let shown = Shown {
             title: Some("Title".into()),
@@ -372,6 +375,7 @@ mod tests {
             trashed_at: None,
             restored_at: None,
             read_only: false,
+            read_only_reason: None,
             ..item
         };
         let shown = Shown {
@@ -435,7 +439,7 @@ mod tests {
     /// The bytes the Swift package's `PackedListing.agreed` holds.
     #[test]
     fn the_layout_of_a_plain_item_is_the_one_the_swift_package_reads() {
-        let mut expected = vec![5, 0, 0, 0, 1, 0, 0, 0];
+        let mut expected = vec![6, 0, 0, 0, 1, 0, 0, 0];
         text(&mut expected, "id");
         text(&mut expected, "core.note");
         expected.extend([1, 0, 0, 0, 1, 0, 0, 0, b'k', 3, 1, 0, 0, 0, 0, 0, 0, 0]);
@@ -446,14 +450,14 @@ mod tests {
         expected.push(0);
         times(&mut expected);
         expected.extend([0, 0, 0, 0]);
-        expected.extend([0, 0, 0, 0, 0, 0, 0, 0]);
+        expected.extend([0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(pack(&[plain()]), expected);
     }
 
     /// The bytes the Swift package's `PackedListing.fullBytes` holds: every value tag, every optional present, `f64`s, tags, and the state and tier codes the plain item leaves out.
     #[test]
     fn the_layout_of_a_full_item_is_the_one_the_swift_package_reads() {
-        let mut expected = vec![5, 0, 0, 0, 1, 0, 0, 0];
+        let mut expected = vec![6, 0, 0, 0, 1, 0, 0, 0];
         text(&mut expected, "a");
         text(&mut expected, "core.note");
         expected.extend([8, 0, 0, 0]);
@@ -501,6 +505,8 @@ mod tests {
         text(&mut expected, "");
         expected.push(1);
         text(&mut expected, "why");
+        expected.push(1);
+        text(&mut expected, "View only");
         assert_eq!(pack(&[every_field()]), expected);
     }
 

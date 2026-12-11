@@ -74,6 +74,7 @@ pub(crate) fn item(item: marfa_core::Item, shown: marfa_core::Shown) -> Item {
         title: shown.title,
         body: shown.body,
         unreadable_properties: shown.unreadable_properties,
+        read_only_reason: item.read_only_reason,
     }
 }
 

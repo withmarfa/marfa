@@ -6184,15 +6184,31 @@ When the preview text is blank, a device MUST answer that the item has no previe
 
 ## An item's read_only
 
-An item's `read_only` is advice to an app, which the server works out as it answers an item from the item's `source` and `type` and the connector registrations and keys as they stand (`items/read-only-current`). The server refuses no write for it (`items/read-only-writable`). A registration or a key that changes moves no item and sends no event, so a working copy asks.
+An item's `read_only` is advice to an app, which the server works out as it answers an item from the item's `source` and `type` and the connector registrations and keys as they stand (`items/read-only-current`), and from the item's own `read_only_reason` (`items/read-only-reason-true`). The server refuses no write for it (`items/read-only-writable`). A registration or a key that changes moves no item and sends no event, so a working copy asks.
 
 ### `device/read-only-held`
 
-When an app reads an item from a working copy, a device MUST answer the `read_only` the server last gave for the item or, by `device/read-only-hold`, for its `source` and `type`.
+When an app reads an item from a working copy, a device MUST answer the `read_only` the server last gave for the item or, by `device/read-only-hold`, for its `source` and `type`, except as `device/read-only-marked` says.
 
 **Reason:** an app shows a read-only item as not editable from its copy, online or not.
 
 **Tests:** `device/read-only.test.ts › takes read_only from a hydration and from a later frame`, `› answers read_only to a binding as the server gave it`.
+
+### `device/read-only-marked`
+
+While the server last answered an item `read_only` `true` with a `read_only_reason`, a device MUST answer the item's `read_only` as `true`.
+
+**Reason:** the server answers that pair only while the item's own mark is in force (`items/read-only-reason-true`), which says nothing of the other items of its `source` and `type`, so a hold of them does not lower it. A registration or a key that takes the mark out of force sends no event, and the device reads no marked item (`device/read-only-marked-item`), so the device answers the mark until a later answer for the item.
+
+**Tests:** `device/read-only.test.ts › takes an item's read_only_reason from a hydration and from a later frame`, `› reads no item that holds a read_only_reason, and holds its source and type without moving its mark`.
+
+### `device/read-only-reason-held`
+
+When an app reads an item from a working copy, a device MUST answer the `read_only_reason` the server last gave for the item.
+
+**Reason:** an app tells the person why an item is read only, online or not.
+
+**Tests:** `device/read-only.test.ts › takes an item's read_only_reason from a hydration and from a later frame`, `› answers an item's read_only_reason to a binding as the server gave it`.
 
 ### `device/read-only-unanswered`
 
@@ -6204,7 +6220,7 @@ Where a device holds no answer from the server for an item's `read_only`, a devi
 
 ### `device/read-only-refresh`
 
-When a device has finished a catch-up, or holds a stream at the server's head, and 15 minutes or more have gone by since it last read `read_only`, a device MUST read one item of each `source` and `type` it holds outside the bin and that the server has taken, choosing by `device/read-only-waiting-item`, where it holds such an item.
+When a device has finished a catch-up, or holds a stream at the server's head, and 15 minutes or more have gone by since it last read `read_only`, a device MUST read one item of each `source` and `type` it holds outside the bin and that the server has taken, choosing by `device/read-only-waiting-item` and `device/read-only-marked-item`, where it holds such an item.
 
 **Reason:** no event and no version tells a copy that the server's answer changed, and one item answers for all those that share its `source` and `type`, so what a copy asks the server does not grow with the items it holds.
 
@@ -6218,13 +6234,21 @@ When a device chooses an item to read by `device/read-only-refresh`, a device MU
 
 **Tests:** `device/read-only.test.ts › reads no item a write is waiting on`.
 
+### `device/read-only-marked-item`
+
+When a device chooses an item to read by `device/read-only-refresh`, a device MUST NOT choose an item that holds a `read_only_reason`.
+
+**Reason:** the server answers such an item `read_only` `true` by its own mark (`items/read-only-reason-true`), so the answer may not stand for the other items of its `source` and `type`. A `source` and `type` whose every item holds a mark is not read.
+
+**Tests:** `device/read-only.test.ts › reads no item that holds a read_only_reason, and holds its source and type without moving its mark`.
+
 ### `device/read-only-omitted`
 
-If a read by `device/read-only-refresh` answers no item of a `source` and `type`, then a device MUST read another item of them, until it has read three items of them or holds no other.
+If a read by `device/read-only-refresh` answers no item of a `source` and `type`, or answers one only with a `read_only_reason`, then a device MUST read another item of them, until it has read three items of them or holds no other.
 
-**Reason:** the server leaves out an item it no longer holds (`items/bulk-get-omits`), which says nothing of the items beside it. Three items bound what one read asks, and a `source` and `type` still unanswered keeps its values until the next read.
+**Reason:** the server leaves out an item it no longer holds (`items/bulk-get-omits`), which says nothing of the items beside it, and an item marked since the copy last heard of it answers by its own mark (`device/read-only-marked-item`). Three items bound what one read asks, and a `source` and `type` still unanswered keeps its values until the next read.
 
-**Tests:** `device/read-only.test.ts › reads another item of a source and type whose item the server leaves out`, `› stops at three items of a source and type the server keeps leaving out`.
+**Tests:** `device/read-only.test.ts › reads another item of a source and type whose item the server leaves out`, `› stops at three items of a source and type the server keeps leaving out`, `› reads the next item of a source and type whose read answers an item with its read_only_reason, and marks no other item`.
 
 ### `device/read-only-hold`
 
@@ -6232,7 +6256,7 @@ When a read by `device/read-only-refresh` answers an item, a device MUST hold ev
 
 **Reason:** the server works the answer out from the `source` and `type`, not the item, and a waiting write can retype the item here, so the item beneath it is the server's. The items can be as many as the copy holds, so a device holds them a page at a time, reads of the copy get through between two pages, and a read counts as made only once every page is written, so one cut short is made again.
 
-**Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› holds items to the answer once a held stream reaches the head`, `› keeps an edit waiting on an item whose read_only moves`.
+**Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› holds items to the answer once a held stream reaches the head`, `› keeps an edit waiting on an item whose read_only moves`, `› reads no item that holds a read_only_reason, and holds its source and type without moving its mark`.
 
 ### `device/read-only-moves-nothing`
 

@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 22;
+pub const SCHEMA_VERSION: i64 = 23;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -29,7 +29,13 @@ pub(super) const UPGRADES: &[&str] = &[
     FOLDER_BASES,
     LAST_ACTIVITY,
     FOLDER_SHOWN,
+    ITEM_READ_ONLY_MARK,
 ];
+
+const ITEM_READ_ONLY_MARK: &str = "
+ALTER TABLE items ADD COLUMN read_only_marked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE items ADD COLUMN read_only_reason TEXT;
+";
 
 // Each item's bindings' tag records, which `folder::shown::upgrade` folds into one in the same transaction.
 pub(super) const FOLDER_SHOWN: &str = "
@@ -341,9 +347,9 @@ fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
 }
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if found == SCHEMA_VERSION {
+    if (22..=SCHEMA_VERSION).contains(&found) {
         Some((&[], ""))
-    } else if (19..SCHEMA_VERSION).contains(&found) {
+    } else if (19..22).contains(&found) {
         Some((&[], fill_read_last_activity!()))
     } else if (15..19).contains(&found) {
         Some((&["base_fingerprint"], fill_read_last_activity!()))

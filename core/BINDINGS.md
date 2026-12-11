@@ -76,6 +76,8 @@ Both bindings expose it as `item_displays` (`itemDisplays` in Node). `conformanc
 
 `Item::read_only` is what the server answered for the row (`items/read-only-answered`): advice that an app shows the item as not editable. The core refuses no write for it, and sends an edit of a read-only row as any other. A row the server has not answered, such as one saved here and not yet sent, holds `false`.
 
+`Item::read_only_reason` is the reason the connector that holds the item gave when it marked that one item read only, as the server last answered it, for an app to show beside the item. A marked item stays read only through a read of its `source` and `type` (`device/read-only-marked`).
+
 The copy reads the value again as `device/read-only-refresh` and the statements after it say. It moves the rows `PACE.read_only_page` at a time, one transaction each, so a read gets through between two pages. The rows that moved show in `changes_since`, and a follow tells one `item.updated` change that names no row. `CatchUpReport` and `FollowReport` count them as `read_only_held`, apart from `applied`, which counts events (`device/read-only-report`).
 
 To time a flip of many rows and a read beside it, run from `core/`:

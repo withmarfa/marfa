@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 22] = [
+const SHAPES: [&str; 23] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -878,6 +878,7 @@ const SHAPES: [&str; 22] = [
     "3248f0a2baa811c8",
     "054f6bd88c6f52fd",
     "56de57c1153f3699",
+    "9be05609ecf1c1f1",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2023,4 +2024,45 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         None,
         "a store made at this schema keeps no record of an item no pull wrote"
     );
+}
+
+#[test]
+fn a_copy_upgraded_from_schema_22_keeps_each_items_read_only_and_owes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+    built_copy(&path);
+    {
+        let conn = open(&path).unwrap();
+        for (id, read_only) in [("held", true), ("open", false)] {
+            let mut item = wire_item(
+                id,
+                "core.note",
+                "active",
+                "2026-01-01T00:00:00.000Z",
+                serde_json::json!({}),
+            );
+            item.read_only = read_only;
+            upsert_item(&conn, &item, None, &Default::default()).unwrap();
+        }
+    }
+    as_schema_22(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(version(&conn).unwrap(), 22);
+        assert_eq!(
+            crate::folder::state::hash(shape_of(&conn).as_bytes()),
+            SHAPES[21]
+        );
+    }
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    assert_eq!(refill(&conn).unwrap(), None);
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+    for (id, read_only) in [("held", true), ("open", false)] {
+        let item = item_by_id(&conn, id).unwrap().unwrap();
+        assert_eq!((item.read_only, item.read_only_reason), (read_only, None));
+    }
 }

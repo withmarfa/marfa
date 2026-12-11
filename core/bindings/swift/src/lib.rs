@@ -136,6 +136,9 @@ pub struct Item {
     /// Every other field is as the copy holds it. A hydration replaces the stored properties from the server.
     #[uniffi(default = None)]
     pub unreadable_properties: Option<String>,
+    /// Why the connector that holds the item marked it read only, as the server last answered it.
+    #[uniffi(default = None)]
+    pub read_only_reason: Option<String>,
 }
 
 /// An item to name and preview: its type and properties, and its id where the copy may hold it, so a part is named after its host.

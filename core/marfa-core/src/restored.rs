@@ -2086,6 +2086,7 @@ mod tests {
             trashed_at: None,
             restored_at: None,
             read_only: false,
+            read_only_reason: None,
             tags: Vec::new(),
         };
         let create = keep_create(&conn, &catalog, &held, &[], &mut Vec::new()).unwrap();
