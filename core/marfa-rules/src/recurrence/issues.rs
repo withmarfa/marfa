@@ -73,14 +73,16 @@ fn task_start(properties: &Map<String, Value>) -> Option<&Value> {
         .or_else(|| properties.get("starts_at"))
 }
 
-pub(super) fn task_input(properties: &Map<String, Value>) -> Input<'_> {
+/// A whole-day start reads as a calendar day only where `dates_written`; a stored rule that repeats by hours on one is otherwise read as a timed series.
+pub(super) fn task_input(properties: &Map<String, Value>, dates_written: bool) -> Input<'_> {
     Input {
         starts_at: "",
         ends_at: None,
         duration: None,
-        all_day: task_start(properties)
-            .and_then(Value::as_str)
-            .is_some_and(is_bare_day),
+        all_day: dates_written
+            && task_start(properties)
+                .and_then(Value::as_str)
+                .is_some_and(is_bare_day),
         timezone: properties
             .get("timezone")
             .and_then(Value::as_str)
@@ -89,21 +91,32 @@ pub(super) fn task_input(properties: &Map<String, Value>) -> Input<'_> {
     }
 }
 
-/// A task's rule starts at its `due_at`, or its `starts_at`, and advances in its `timezone`, or in UTC without one. `judge_zone` is true where the write sets the `timezone`; a stored one that names no zone is otherwise read as none.
-pub fn task_issues(properties: &Map<String, Value>, judge_zone: bool) -> Vec<Issue> {
-    if judge_zone
+fn changed(name: &str, written: &Map<String, Value>, held: &Map<String, Value>) -> bool {
+    written.contains_key(name) && written.get(name) != held.get(name)
+}
+
+/// A task's rule starts at its `due_at`, or its `starts_at`, and advances in its `timezone`, or in UTC without one. A `timezone` is judged only where `written` changes it from `held`, and a whole-day start only where `written` changes the `recurrence`, `due_at` or `starts_at`.
+pub fn task_issues(
+    properties: &Map<String, Value>,
+    written: &Map<String, Value>,
+    held: &Map<String, Value>,
+) -> Vec<Issue> {
+    if changed("timezone", written, held)
         && properties
             .get("timezone")
             .is_some_and(|held| !held.is_null() && !held.as_str().is_some_and(is_event_time_zone))
     {
         return vec![issue("timezone", UNKNOWN_ZONE)];
     }
+    let dates_written = ["recurrence", "due_at", "starts_at"]
+        .iter()
+        .any(|name| changed(name, written, held));
     recurrence_issues(
         properties,
         task_start(properties),
         true,
         "A recurrence rule needs due_at or starts_at to unfold from",
-        task_input(properties),
+        task_input(properties, dates_written),
     )
 }
 

@@ -1623,23 +1623,86 @@ describe("a task's recurrence", () => {
 
   it("refuses a rule that repeats by hours on a task whose due_at is a day with no time", async () => {
     const hourly = ["RRULE:FREQ=HOURLY"];
-    for (const timezone of [undefined, "America/Los_Angeles"]) {
-      const refused = await createTask({
-        due_at: "2041-03-04",
-        timezone,
-        recurrence: hourly,
-      });
-      expect(refused.status).toBe(400);
+    for (const [dates, recurrence, timezone] of [
+      [{ due_at: "2041-03-04" }, hourly, undefined],
+      [{ due_at: "2041-03-04" }, hourly, "America/Los_Angeles"],
+      [{ due_at: "2041-03-04" }, ["RRULE:FREQ=DAILY;BYHOUR=9"], undefined],
+      [{ starts_at: "2041-03-04" }, hourly, undefined],
+      [
+        { starts_at: "2041-03-04" },
+        ["RRULE:FREQ=DAILY;BYMINUTE=30"],
+        undefined,
+      ],
+    ] as const) {
+      const refused = await createTask({ ...dates, timezone, recurrence });
+      expect(refused.status, JSON.stringify(dates)).toBe(400);
       expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
     }
-    // The witness: a rule by days on the same date is taken, in the same zone.
-    const taken = await createTask({
-      due_at: "2041-03-04",
-      timezone: "America/Los_Angeles",
-      recurrence: ["RRULE:FREQ=DAILY"],
+    // The witness: a rule by days on the same dates is taken, in the same zone.
+    for (const dates of [
+      { due_at: "2041-03-04" },
+      { starts_at: "2041-03-04" },
+    ]) {
+      const taken = await createTask({
+        ...dates,
+        timezone: "America/Los_Angeles",
+        recurrence: ["RRULE:FREQ=DAILY"],
+      });
+      expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+      trackItem(ctx, taken.data.item.id);
+    }
+  });
+
+  it("judges a stored whole-day task's rule by hours only where a write changes its rule or its dates", async () => {
+    const stored = uuidv7();
+    const owner = getOwnerClient();
+    const restored = await owner.restoreArchive(
+      itemsArchive([
+        {
+          id: stored,
+          type: "core.task",
+          source: ctx.source,
+          properties: {
+            title: `stored hours ${ctx.runId}`,
+            due_at: "2041-03-04",
+            recurrence: ["RRULE:FREQ=DAILY;BYHOUR=9"],
+          },
+        },
+      ]),
+    );
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    trackItem(ctx, stored);
+
+    const held = await client.getItem(stored);
+    expect(held.data.item.properties.recurrence).toEqual([
+      "RRULE:FREQ=DAILY;BYHOUR=9",
+    ]);
+    const done = await client.updateItem(stored, {
+      version: held.data.item.version,
+      properties: { status: "completed" },
     });
-    expect(taken.status, JSON.stringify(taken.error)).toBe(201);
-    trackItem(ctx, taken.data.item.id);
+    expect(done.status, JSON.stringify(done.error)).toBe(200);
+
+    const hourly = await client.updateItem(stored, {
+      version: done.data.item.version,
+      properties: { recurrence: ["RRULE:FREQ=HOURLY"] },
+    });
+    expect(hourly.status).toBe(400);
+    expect(fields(hourly.error?.error.details)).toEqual(["recurrence"]);
+
+    const moved = await client.updateItem(stored, {
+      version: done.data.item.version,
+      properties: { due_at: "2041-03-05" },
+    });
+    expect(moved.status).toBe(400);
+    expect(fields(moved.error?.error.details)).toEqual(["recurrence"]);
+
+    // The witness: the same change to a rule by days is taken.
+    const daily = await client.updateItem(stored, {
+      version: done.data.item.version,
+      properties: { recurrence: ["RRULE:FREQ=DAILY"] },
+    });
+    expect(daily.status, JSON.stringify(daily.error)).toBe(200);
   });
 
   it("judges a stored task time zone that names no zone only where a write changes it", async () => {

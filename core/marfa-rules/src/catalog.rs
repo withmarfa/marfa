@@ -1041,9 +1041,7 @@ impl Catalog {
         crate::validation::changed_properties(&fields, properties, complete, written)?;
         self.judge_kept_columns(type_id, written, held, Naming::Registered)?;
         if complete {
-            let zone_set =
-                written.contains_key("timezone") && written.get("timezone") != held.get("timezone");
-            self.judge_schedule(type_id, properties, zone_set)?;
+            self.judge_schedule(type_id, properties, written, held)?;
             if written.contains_key(OWN_ORDER) || written.contains_key(OWN_COLUMNS) {
                 self.judge_own_order(type_id, properties)?;
             }
@@ -1146,17 +1144,18 @@ impl Catalog {
             })
     }
 
-    /// An event's schedule and a task's `recurrence` are judged on the item a write leaves. A task's `timezone` is judged only where `zone_set` says the write sets it.
+    /// An event's schedule and a task's `recurrence` are judged on the item a write leaves; a task's `timezone` and whole-day dates only where `written` changes them from `held`.
     pub fn judge_schedule(
         &self,
         type_id: &str,
         properties: &Map<String, Value>,
-        zone_set: bool,
+        written: &Map<String, Value>,
+        held: &Map<String, Value>,
     ) -> Result<(), RuleError> {
         let issues = if self.matches("core.event", type_id) {
             crate::recurrence::event_issues(properties)
         } else if self.matches("core.task", type_id) {
-            crate::recurrence::task_issues(properties, zone_set)
+            crate::recurrence::task_issues(properties, written, held)
         } else {
             return Ok(());
         };
@@ -2258,5 +2257,49 @@ mod tests {
             assert!(judged(&item("the garage"), &held).is_err());
             assert!(judged(&item("Europe/Berlin"), &held).is_ok());
         }
+    }
+
+    #[test]
+    fn a_stored_whole_day_hourly_rule_is_judged_where_a_write_changes_the_schedule() {
+        let catalog = Catalog::from_wire(&crate::builtin::catalog().unwrap().types, None);
+        let task = |due: &str, rule: &str| {
+            json!({"title": "T", "due_at": due, "recurrence": [rule]})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let held = task("2026-03-08", "RRULE:FREQ=DAILY;BYHOUR=9");
+        let judged = |result: &Map<String, Value>, written: Value| {
+            catalog.validate_merged(
+                "core.task",
+                result,
+                true,
+                written.as_object().unwrap(),
+                &held,
+            )
+        };
+        assert!(judged(&held, json!({})).is_ok());
+        assert!(judged(&held, json!({"status": "completed"})).is_ok());
+        let hourly = task("2026-03-08", "RRULE:FREQ=HOURLY");
+        let refused = judged(&hourly, json!({"recurrence": ["RRULE:FREQ=HOURLY"]})).unwrap_err();
+        assert_eq!(refused.fields[0].path, "recurrence");
+        let moved = task("2026-03-09", "RRULE:FREQ=DAILY;BYHOUR=9");
+        assert!(judged(&moved, json!({"due_at": "2026-03-09"})).is_err());
+        let mut starting = held.clone();
+        starting.insert("starts_at".into(), json!("2026-03-07"));
+        assert!(judged(&starting, json!({"starts_at": "2026-03-07"})).is_err());
+        let daily = task("2026-03-08", "RRULE:FREQ=DAILY");
+        assert!(judged(&daily, json!({"recurrence": ["RRULE:FREQ=DAILY"]})).is_ok());
+        assert!(
+            catalog
+                .validate_merged("core.task", &held, true, &held, &Map::new())
+                .is_err()
+        );
+        let none = Map::new();
+        assert!(
+            catalog
+                .judge_schedule("core.task", &held, &none, &none)
+                .is_ok()
+        );
     }
 }

@@ -383,7 +383,7 @@ fn shape(
         }
         rules.validate_merged(type_id, properties, true, &written, properties)
     } else if rules.known(type_id) {
-        rules.judge_schedule(type_id, properties, false)
+        rules.judge_schedule(type_id, properties, &Map::new(), &Map::new())
     } else {
         Ok(())
     };

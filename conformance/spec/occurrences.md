@@ -590,11 +590,19 @@ Where a task carries a `timezone`, the server MUST judge its `recurrence` agains
 
 ### `occurrences/schedule-task-allday-hours`
 
-If the date a task's rule starts at is a day with no time and its `recurrence` repeats by hours, minutes or seconds, or names hours, minutes or seconds, then the server MUST refuse the write and name `recurrence`.
+If a write changes a task's `recurrence`, `due_at` or `starts_at`, the date the task's rule starts at is a day with no time, and its `recurrence` repeats by hours, minutes or seconds, or names hours, minutes or seconds, then the server MUST refuse the write and name `recurrence`.
 
 **Reason:** a whole-day series repeats by days or longer.
 
-**Tests:** `compliance/recurrence.test.ts › refuses a rule that repeats by hours on a task whose due_at is a day with no time`.
+**Tests:** `compliance/recurrence.test.ts › refuses a rule that repeats by hours on a task whose due_at is a day with no time`, `› judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
+
+### `occurrences/schedule-task-allday-hours-held`
+
+If a task holds a `recurrence` that repeats by hours, minutes or seconds, or names them, on a date that is a day with no time, then the server MUST take a write that leaves its `recurrence`, `due_at` and `starts_at` as they stand, and a restored archive that holds it.
+
+**Reason:** a task stored before the rule above is still editable and restorable, as a stored `timezone` that names no zone is.
+
+**Tests:** `compliance/recurrence.test.ts › judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
 
 ### `occurrences/schedule-end-zone`
 

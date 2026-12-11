@@ -606,11 +606,19 @@ fn a_write_is_judged_by_its_schedule() {
         );
     }
     let task = event(serde_json::json!({"title": "t", "recurrence": ["RRULE:FREQ=DAILY"]}));
-    assert_eq!(task_issues(&task, true).len(), 1);
+    assert_eq!(written(&task).len(), 1);
 }
 
 fn task(value: serde_json::Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap()
+}
+
+fn written(properties: &Map<String, Value>) -> Vec<Issue> {
+    task_issues(properties, properties, &Map::new())
+}
+
+fn carried(properties: &Map<String, Value>) -> Vec<Issue> {
+    task_issues(properties, &Map::new(), &Map::new())
 }
 
 #[test]
@@ -626,7 +634,7 @@ fn a_task_keeps_its_local_hour_across_a_clock_change() {
         let schedule = compile(&Input {
             starts_at: "2026-03-07T14:00:00Z",
             recurrence: &["RRULE:FREQ=DAILY;COUNT=3"],
-            ..task_input(held)
+            ..task_input(held, true)
         })
         .unwrap();
         between(&schedule, "2026-03-07T00:00:00Z", "2026-03-12T00:00:00Z")
@@ -661,9 +669,9 @@ fn a_rule_is_judged_against_the_start_in_the_tasks_zone() {
             "recurrence": ["RRULE:FREQ=HOURLY;INTERVAL=24;BYHOUR=5"]
         }))
     };
-    assert!(task_issues(&held(serde_json::json!("America/Halifax")), true).is_empty());
+    assert!(written(&held(serde_json::json!("America/Halifax"))).is_empty());
     for refused in [serde_json::Value::Null, serde_json::json!("Europe/Berlin")] {
-        let issues = task_issues(&held(refused), true);
+        let issues = written(&held(refused));
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].field, "recurrence");
     }
@@ -675,13 +683,13 @@ fn a_task_zone_is_judged_where_a_write_sets_it() {
         "title": "t", "due_at": "2026-03-08T23:00:00Z", "timezone": "Mars/Olympus",
         "recurrence": ["RRULE:FREQ=DAILY"]
     }));
-    let issues = task_issues(&held, true);
+    let issues = written(&held);
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].field, "timezone");
-    assert!(task_issues(&held, false).is_empty());
+    assert!(carried(&held).is_empty());
     let number = task(serde_json::json!({"title": "t", "timezone": 3}));
-    assert_eq!(task_issues(&number, true)[0].field, "timezone");
-    assert!(task_issues(&number, false).is_empty());
+    assert_eq!(written(&number)[0].field, "timezone");
+    assert!(carried(&number).is_empty());
 }
 
 #[test]
@@ -692,10 +700,27 @@ fn a_task_date_names_a_day_in_its_zone() {
             "recurrence": ["RRULE:FREQ=DAILY;COUNT=2", "RDATE;VALUE=DATE:20260309"]
         }))
     };
-    assert!(task_issues(&held(serde_json::json!("America/Los_Angeles")), true).is_empty());
-    assert!(task_issues(&held(serde_json::Value::Null), true).is_empty());
+    assert!(written(&held(serde_json::json!("America/Los_Angeles"))).is_empty());
+    assert!(written(&held(serde_json::Value::Null)).is_empty());
     let hourly = task(serde_json::json!({
         "title": "t", "due_at": "2026-03-08", "recurrence": ["RRULE:FREQ=HOURLY"]
     }));
-    assert_eq!(task_issues(&hourly, true)[0].field, "recurrence");
+    assert_eq!(written(&hourly)[0].field, "recurrence");
+}
+
+#[test]
+fn a_stored_whole_day_task_reads_an_hourly_rule_as_timed_until_a_write_changes_it() {
+    let hourly = task(serde_json::json!({
+        "title": "t", "due_at": "2026-03-08", "recurrence": ["RRULE:FREQ=DAILY;BYHOUR=9"]
+    }));
+    assert_eq!(written(&hourly)[0].field, "recurrence");
+    assert!(carried(&hourly).is_empty());
+    let unrelated = task(serde_json::json!({"status": "completed"}));
+    assert!(task_issues(&hourly, &unrelated, &hourly).is_empty());
+    let moved = task(serde_json::json!({"due_at": "2026-03-09"}));
+    assert_eq!(task_issues(&hourly, &moved, &hourly)[0].field, "recurrence");
+    let broken = task(serde_json::json!({
+        "title": "t", "due_at": "2026-03-08", "recurrence": ["RRULE:INTERVAL=2"]
+    }));
+    assert_eq!(carried(&broken)[0].field, "recurrence");
 }
