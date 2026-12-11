@@ -736,7 +736,7 @@ If `POST /types`, or a `PUT /types/{id}` from a key holding `schema.write` that 
 
 The server MUST let a subtype add fields, redeclare an inherited field unchanged or with a new `description` or `label`, make an inherited field required, and redeclare an inherited status field with only the words it adds or none.
 
-**Tests:** `compliance/type-inheritance.test.ts › accepts a child type that adds a field not present on the parent`, `› accepts a child that redeclares an inherited field without changing it`, `› lets a child tighten an inherited field to required, and refuses one that loosens it`, `compliance/type-label.test.ts › answers the nearest field label a type above names, and a child's own in its place`.
+**Tests:** `compliance/type-inheritance.test.ts › accepts a child type that adds a field not present on the parent`, `› accepts a child that redeclares an inherited field without changing it`, `› accepts a type under core.task that declares its own time zone as text, and refuses one that declares it as a number`, `› lets a child tighten an inherited field to required, and refuses one that loosens it`, `compliance/type-label.test.ts › answers the nearest field label a type above names, and a child's own in its place`.
 
 ### `types/child-shape`
 

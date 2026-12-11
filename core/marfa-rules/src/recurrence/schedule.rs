@@ -58,6 +58,11 @@ fn bare_day(value: &str) -> Option<i64> {
     Some(ms.div_euclid(1000).div_euclid(DAY))
 }
 
+/// Whether `value` is a calendar day with no time.
+pub fn is_bare_day(value: &str) -> bool {
+    bare_day(value).is_some()
+}
+
 fn day_of_value(value: &str, zone: &Zone) -> Option<i64> {
     match bare_day(value) {
         Some(day) => Some(day),

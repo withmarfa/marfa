@@ -1041,7 +1041,9 @@ impl Catalog {
         crate::validation::changed_properties(&fields, properties, complete, written)?;
         self.judge_kept_columns(type_id, written, held, Naming::Registered)?;
         if complete {
-            self.judge_schedule(type_id, properties)?;
+            let zone_set =
+                written.contains_key("timezone") && written.get("timezone") != held.get("timezone");
+            self.judge_schedule(type_id, properties, zone_set)?;
             if written.contains_key(OWN_ORDER) || written.contains_key(OWN_COLUMNS) {
                 self.judge_own_order(type_id, properties)?;
             }
@@ -1144,16 +1146,17 @@ impl Catalog {
             })
     }
 
-    /// An event's schedule and a task's `recurrence` are judged on the item a write leaves.
+    /// An event's schedule and a task's `recurrence` are judged on the item a write leaves. A task's `timezone` is judged only where `zone_set` says the write sets it.
     pub fn judge_schedule(
         &self,
         type_id: &str,
         properties: &Map<String, Value>,
+        zone_set: bool,
     ) -> Result<(), RuleError> {
         let issues = if self.matches("core.event", type_id) {
             crate::recurrence::event_issues(properties)
         } else if self.matches("core.task", type_id) {
-            crate::recurrence::task_issues(properties)
+            crate::recurrence::task_issues(properties, zone_set)
         } else {
             return Ok(());
         };
@@ -2225,5 +2228,35 @@ mod tests {
         };
         assert!(judged(&left(json!({"a": {"type": "string"}}))).is_ok());
         assert!(judged(&left(json!({"a": {"type": "money"}}))).is_err());
+    }
+
+    #[test]
+    fn a_task_zone_is_judged_where_a_write_changes_it() {
+        let mut shipped = crate::builtin::catalog().unwrap().types;
+        shipped.push(
+            serde_json::from_value(json!({
+                "id": "app.acme.chore", "parent": "core.task",
+                "fields": {"timezone": {"type": "string", "description": "Where it is done"}}
+            }))
+            .unwrap(),
+        );
+        let catalog = Catalog::from_wire(&shipped, None);
+        let item = |zone: &str| {
+            json!({"title": "T", "timezone": zone, "due_at": "2026-03-08T09:00:00Z"})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        for type_id in ["core.task", "app.acme.chore"] {
+            let judged = |properties: &Map<String, Value>, held: &Map<String, Value>| {
+                catalog.validate_merged(type_id, properties, true, properties, held)
+            };
+            let held = item("the shed");
+            let refused = judged(&item("the shed"), &Map::new()).unwrap_err();
+            assert_eq!(refused.fields[0].path, "timezone");
+            assert!(judged(&item("the shed"), &held).is_ok());
+            assert!(judged(&item("the garage"), &held).is_err());
+            assert!(judged(&item("Europe/Berlin"), &held).is_ok());
+        }
     }
 }

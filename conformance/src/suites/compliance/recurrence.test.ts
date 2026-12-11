@@ -1544,6 +1544,142 @@ describe("a task's recurrence", () => {
     expect(fields(patch.error?.error.details)).toEqual(["recurrence"]);
   });
 
+  it("takes a task's time zone and reads it back, on a date, an instant and a type under core.task", async () => {
+    const declared = `task-zone-${ctx.runId}.chore`;
+    const registered = await client.registerType({
+      id: declared,
+      parent: "core.task",
+      fields: {
+        timezone: { type: "string", description: "Where it is done." },
+      },
+    });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    for (const [type, dates] of [
+      ["core.task", { due_at: "2041-03-04" }],
+      ["core.task", { starts_at: "2041-03-04T09:00:00.000Z" }],
+      [declared, { due_at: "2041-03-04T09:00:00.000Z" }],
+    ] as const) {
+      const r = await createTask(
+        { ...dates, timezone: "Europe/Berlin", recurrence: WEEKLY },
+        type,
+      );
+      expect(r.status, JSON.stringify(r.error)).toBe(201);
+      trackItem(ctx, r.data.item.id);
+      const read = await client.getItem(r.data.item.id);
+      expect(read.data.item.properties.timezone).toBe("Europe/Berlin");
+    }
+  });
+
+  it.each(["europe/berlin", "+01:00", "Mars/Olympus", "", 3])(
+    "refuses the task time zone %j on a create and an update, naming timezone",
+    async (zone) => {
+      const refused = await createTask({ ...DUE, timezone: zone });
+      expect(refused.status).toBe(400);
+      expect(refused.error?.error.code).toBe("invalid_properties");
+      expect(fields(refused.error?.error.details)).toEqual(["timezone"]);
+
+      const made = await createTask(DUE);
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      trackItem(ctx, made.data.item.id);
+      const patch = await client.updateItem(made.data.item.id, {
+        version: made.data.item.version,
+        properties: { timezone: zone },
+      });
+      expect(patch.status).toBe(400);
+      expect(fields(patch.error?.error.details)).toEqual(["timezone"]);
+
+      // The witness: the same update naming a zone the database spells is taken.
+      const taken = await client.updateItem(made.data.item.id, {
+        version: made.data.item.version,
+        properties: { timezone: "Europe/Berlin" },
+      });
+      expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+    },
+  );
+
+  it("judges a task's rule against its first date in the task's zone, and in UTC without one", async () => {
+    // 09:00 UTC is 05:00 in Halifax in March, so the rule repeats at the hour its first date holds.
+    const rule = ["RRULE:FREQ=HOURLY;INTERVAL=24;BYHOUR=5"];
+    const refused = await createTask({ ...DUE, recurrence: rule });
+    expect(refused.status).toBe(400);
+    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+
+    const elsewhere = await createTask({
+      ...DUE,
+      timezone: "Europe/Berlin",
+      recurrence: rule,
+    });
+    expect(elsewhere.status).toBe(400);
+    expect(fields(elsewhere.error?.error.details)).toEqual(["recurrence"]);
+
+    const taken = await createTask({
+      ...DUE,
+      timezone: "America/Halifax",
+      recurrence: rule,
+    });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+    trackItem(ctx, taken.data.item.id);
+  });
+
+  it("refuses a rule that repeats by hours on a task whose due_at is a day with no time", async () => {
+    const hourly = ["RRULE:FREQ=HOURLY"];
+    for (const timezone of [undefined, "America/Los_Angeles"]) {
+      const refused = await createTask({
+        due_at: "2041-03-04",
+        timezone,
+        recurrence: hourly,
+      });
+      expect(refused.status).toBe(400);
+      expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    }
+    // The witness: a rule by days on the same date is taken, in the same zone.
+    const taken = await createTask({
+      due_at: "2041-03-04",
+      timezone: "America/Los_Angeles",
+      recurrence: ["RRULE:FREQ=DAILY"],
+    });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+    trackItem(ctx, taken.data.item.id);
+  });
+
+  it("judges a stored task time zone that names no zone only where a write changes it", async () => {
+    const stored = uuidv7();
+    const owner = getOwnerClient();
+    const restored = await owner.restoreArchive(
+      itemsArchive([
+        {
+          id: stored,
+          type: "core.task",
+          source: ctx.source,
+          properties: {
+            title: `stored zone ${ctx.runId}`,
+            ...DUE,
+            timezone: "the shed",
+            recurrence: WEEKLY,
+          },
+        },
+      ]),
+    );
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    trackItem(ctx, stored);
+
+    const held = await client.getItem(stored);
+    expect(held.data.item.properties.timezone).toBe("the shed");
+    const unrelated = await client.updateItem(stored, {
+      version: held.data.item.version,
+      properties: { title: `stored zone renamed ${ctx.runId}` },
+    });
+    expect(unrelated.status, JSON.stringify(unrelated.error)).toBe(200);
+
+    // The witness: the same text, written afresh, is refused.
+    const changed = await client.updateItem(stored, {
+      version: unrelated.data.item.version,
+      properties: { timezone: "the garage" },
+    });
+    expect(changed.status).toBe(400);
+    expect(fields(changed.error?.error.details)).toEqual(["timezone"]);
+  });
+
   it("refuses a task's rule removed from its dates by a replacing write, naming recurrence", async () => {
     const made = await createTask({ ...DUE, recurrence: WEEKLY });
     expect(made.status, JSON.stringify(made.error)).toBe(201);
