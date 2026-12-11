@@ -598,9 +598,17 @@ If a write changes a task's `recurrence`, `due_at` or `starts_at`, the date the 
 
 ### `occurrences/schedule-task-allday-hours-held`
 
-If a task holds a `recurrence` that repeats by hours, minutes or seconds, or names them, on a date that is a day with no time, then the server MUST take a write that leaves its `recurrence`, `due_at` and `starts_at` as they stand, and a restored archive that holds it.
+If a task holds a `recurrence` that repeats by hours, minutes or seconds, or names them, on a date that is a day with no time, then the server MUST take a write that leaves its `recurrence`, `due_at` and `starts_at` as they stand.
 
-**Reason:** a task stored before the rule above is still editable and restorable, as a stored `timezone` that names no zone is.
+**Reason:** a stored rule is judged only where a write changes it or the dates it starts at, as a stored `timezone` that names no zone is (`occurrences/schedule-task-zone`).
+
+**Tests:** `compliance/recurrence.test.ts › judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
+
+### `occurrences/schedule-task-allday-hours-restore`
+
+If an archive holds a task whose `recurrence` repeats by hours, minutes or seconds, or names them, on a date that is a day with no time, then the server MUST take a restore of that archive.
+
+**Reason:** a restore carries what was stored, and the rule is judged only where a write changes it (`occurrences/schedule-task-allday-hours-held`).
 
 **Tests:** `compliance/recurrence.test.ts › judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
 
