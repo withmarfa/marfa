@@ -885,7 +885,7 @@ marfa items transition [OPTIONS] --state <STATE> <ID>
 
 ### marfa items purge
 
-Destroy an item in the bin irrecoverably. Needs `items.purge`. With `--socket`, name its `--version` from `items bin list`.
+Destroy an item in the bin irrecoverably. Needs `items.purge`, or a plugin's connector key and an item of its own source. With `--socket`, name its `--version` from `items bin list`.
 
 ```text
 marfa items purge [OPTIONS] <ID>
@@ -4136,7 +4136,7 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
 ### marfa device items purge
 
-Destroy an item in the bin on the server now, and take it out of the local copy. Never queued: it needs the server, a key holding `items.purge` and write on the item's type, and an item the copy holds in the bin with no write to it waiting.
+Destroy an item in the bin on the server now, and take it out of the local copy. Never queued: it needs the server, a key holding `items.purge` (or a plugin's connector key, for an item of its own source) and write on the item's type, and an item the copy holds in the bin with no write to it waiting.
 
 ```text
 marfa device items purge [OPTIONS] <ID>
