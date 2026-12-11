@@ -44,7 +44,7 @@ When `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id
 
 **Reason:** a write that changes nothing gives the item nothing a later writer could be stale against, so a repeated or retried save does not move its version.
 
-**Tests:** `correctness/item-versioning.test.ts › answers an update whose properties are empty or equal to the item's as unchanged at the version held, and writes no version`, `› answers an update that carries only edges the item holds, or only the item's own type, as unchanged at the version held`, `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves last_activity_at as it was`.
+**Tests:** `correctness/item-versioning.test.ts › answers an update whose properties are empty or equal to the item's as unchanged at the version held, and writes no version`, `› answers an update that carries only edges the item holds, or only the item's own type, as unchanged at the version held`, `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
 
 ### `versions/unchanged-stores-nothing`
 
@@ -308,7 +308,7 @@ The server MUST NOT carry a `fingerprint` member in an answer of `GET /items/sum
 
 The server MUST answer as an item's `fingerprint` the fingerprint of the `type`, `tier`, `occurred_at`, `source_id` and `properties` it stores at the version answered beside it, and of nothing else.
 
-**Reason:** these are the content fields whose change moves the version (`versions/update-step`). Tags, extensions, the state, edges, `updated_at` and the writer move no version (`versions/metadata-keeps-version`, `versions/state-keeps-version`), and `read_only_reason` moves the version but is not content (`items/read-only-reason-version`), so they leave the fingerprint as it is. Whatever path makes a version, a create, an update, a merge, a resolution, a conflicted copy, a move to another type, a job or a restore, the fingerprint is that of what it stored.
+**Reason:** these are the content fields whose change moves the version (`versions/update-step`). Tags, extensions, the state, edges, `updated_at` and the writer move no version (`versions/metadata-keeps-version`, `versions/state-keeps-version`), and `read_only_reason` moves the version but is not content (`items/read-only-reason-version`, `items/read-only-reason-fingerprint`), so they leave the fingerprint as it is. Whatever path makes a version, a create, an update, a merge, a resolution, a conflicted copy, a move to another type, a job or a restore, the fingerprint is that of what it stored.
 
 **Tests:** `compliance/version-fingerprints.test.ts › answers an item's fingerprint, the digest of its type, tier, occurred_at, source_id and properties, on its create, read, listing and hydration`, `› keeps an item's fingerprint when only its tags or its state change, and moves it with a property`, `› tells a property holding null from an absent one, and not keys sent in another order or a time sent with an offset`.
 

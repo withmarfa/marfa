@@ -640,7 +640,7 @@ describe("read_only_reason on one item", () => {
     });
   });
 
-  it("advances the version on a change to the mark alone and leaves last_activity_at as it was", async () => {
+  it("advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were", async () => {
     const connector = await connectorKey("versioned");
     expect((await declare(connector.client)).status).toBe(201);
     const note = await write(
@@ -664,14 +664,16 @@ describe("read_only_reason on one item", () => {
 
     const cleared = await mark(connector.client, marked, null);
     expect(cleared.version).toBe(marked.version + 1);
+    expect(cleared.fingerprint).toBe(note.fingerprint);
     expect(cleared.last_activity_at).toBe(note.last_activity_at);
 
-    // The witness: a change to the content moves last_activity_at.
+    // The witness: a change to the content moves the fingerprint and last_activity_at.
     const edited = await connector.client.updateItem(note.id, {
       properties: { body: `${ctx.runId} versioned edit` },
       version: cleared.version,
     });
     expect(edited.status).toBe(200);
+    expect(edited.data.item.fingerprint).not.toBe(note.fingerprint);
     expect(edited.data.item.last_activity_at).not.toBe(note.last_activity_at);
   });
 

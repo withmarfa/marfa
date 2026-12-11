@@ -178,11 +178,19 @@ If a write names `read_only_reason` as anything other than `null` or text of 1 t
 
 ### `items/read-only-reason-version`
 
-When a write changes only an item's `read_only_reason`, the server MUST write the item at its next `version` and leave its `fingerprint` as it was.
+When a write changes only an item's `read_only_reason`, the server MUST write the item at its next `version`.
 
-**Reason:** a device learns a mark from the item's next version, and the mark is not content, so the fingerprint of the item's content stays the same.
+**Reason:** a device learns a mark from the item's next version.
 
-**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves last_activity_at as it was`.
+**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
+
+### `items/read-only-reason-fingerprint`
+
+When a write changes only an item's `read_only_reason`, the server MUST leave the item's `fingerprint` as it was.
+
+**Reason:** the mark is not content, so the fingerprint of the item's content stays the same (`versions/fingerprint-fields`).
+
+**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
 
 ### `items/read-only-reason-activity`
 
@@ -190,7 +198,7 @@ When a write changes only an item's `read_only_reason`, the server MUST leave th
 
 **Reason:** a mark is the service's state and not something a person did, so it does not move the item in the feed.
 
-**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves last_activity_at as it was`.
+**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
 
 ### `items/read-only-reason-merge`
 

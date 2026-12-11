@@ -517,6 +517,7 @@ describe("an item's read_only in a working copy", () => {
 });
 
 const REASON = "Synced from the calendar";
+const ACTIVE = "2026-09-18T12:00:00.000Z";
 
 async function markOf(
   device: Harness["device"],
@@ -559,13 +560,21 @@ describe("an item's own read-only mark in a working copy", () => {
     expect(await markOf(device, "marked")).toEqual([false, REASON]);
   });
 
-  it("reads no item that holds a read_only_reason, and holds its source and type without moving its mark", async () => {
+  it("reads one item that holds a read_only_reason and one that holds none of each source and type, and holds the others without moving a mark in force", async () => {
     harness = await hydratedHarness("read-only-reason-hold", {
       items: {
         "core.note": [
           {
             item: {
-              id: "marked",
+              id: "m1",
+              ...NOTE,
+              read_only: true,
+              read_only_reason: REASON,
+            },
+          },
+          {
+            item: {
+              id: "m2",
               ...NOTE,
               read_only: true,
               read_only_reason: REASON,
@@ -578,18 +587,144 @@ describe("an item's own read-only mark in a working copy", () => {
     });
     const { server, device } = harness;
     lastRead(device, 16);
-    readAnswers(server, wireItem({ id: "n1", ...NOTE, read_only: false }));
+    readAnswers(
+      server,
+      wireItem({ id: "n1", ...NOTE, read_only: false }),
+      wireItem({
+        id: "m1",
+        ...NOTE,
+        read_only: true,
+        read_only_reason: REASON,
+      }),
+    );
 
     const caught = await device.catchUp();
-    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+    if (!caught.ok) throw new Error(JSON.stringify(caught.refusal));
 
     const asked = looks(server);
     expect(asked).toHaveLength(1);
-    expect(asked[0], "the look read the marked item").not.toContain("marked");
+    expect(
+      asked[0]?.filter((id) => id.startsWith("m")),
+      "the look did not read one marked item",
+    ).toHaveLength(1);
+    expect(asked[0]?.filter((id) => id.startsWith("n"))).toHaveLength(1);
     // The witness that the hold reached the source and type: both unmarked items moved.
     expect(await readOnlyOf(device, "n1")).toBe(false);
     expect(await readOnlyOf(device, "n2")).toBe(false);
+    expect(await markOf(device, "m1")).toEqual([true, REASON]);
+    expect(await markOf(device, "m2")).toEqual([true, REASON]);
+    expect(
+      caught.value.read_only_held,
+      "an item whose read_only stayed was counted",
+    ).toBe(2);
+  });
+
+  it("drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true", async () => {
+    harness = await hydratedHarness("read-only-reason-dropped", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id: "m1",
+              ...NOTE,
+              read_only: true,
+              read_only_reason: REASON,
+            },
+          },
+          {
+            item: {
+              id: "m2",
+              ...NOTE,
+              read_only: true,
+              read_only_reason: REASON,
+            },
+          },
+        ],
+      },
+    });
+    const { server, device } = harness;
+    let inForce = true;
+    server.answer("POST", "/items/bulk-get", () =>
+      bulkGetOf(
+        [
+          certifiedRead(
+            answers.updated(
+              wireItem({
+                id: "m1",
+                ...NOTE,
+                read_only: inForce,
+                read_only_reason: REASON,
+              }),
+            ),
+            BUILT_FOR,
+          ),
+        ],
+        { withReach: true, hidden: false },
+      ),
+    );
+    const look = async (): Promise<number> => {
+      lastRead(device, 16);
+      const caught = await device.catchUp();
+      if (!caught.ok) throw new Error(JSON.stringify(caught.refusal));
+      return caught.value.read_only_held;
+    };
+
+    // The witness: a source and type whose every item holds a mark is read, and a mark in force stays.
+    expect(await look()).toBe(0);
+    expect(looks(server)).toHaveLength(1);
+    expect(await markOf(device, "m2")).toEqual([true, REASON]);
+
+    inForce = false;
+    expect(await look()).toBe(2);
+    expect(await markOf(device, "m1")).toEqual([false, REASON]);
+    expect(await markOf(device, "m2")).toEqual([false, REASON]);
+
+    inForce = true;
+    expect(await look()).toBe(2);
+    expect(await markOf(device, "m1")).toEqual([true, REASON]);
+    expect(await markOf(device, "m2")).toEqual([true, REASON]);
+    expect(looks(server)).toHaveLength(3);
+  });
+
+  it("holds an item's last_activity_at as the server gave it through a change to its read_only_reason alone", async () => {
+    harness = await followedBy(
+      "read-only-reason-activity",
+      [
+        {
+          id: "marked",
+          ...NOTE,
+          updated_at: "2026-09-19T00:00:00.000Z",
+          last_activity_at: ACTIVE,
+        },
+      ],
+      copyReplay("2", [
+        copyItemEvent(
+          "2",
+          "item.updated",
+          wireItem({
+            id: "marked",
+            ...NOTE,
+            version: 2,
+            updated_at: "2026-09-20T00:00:00.000Z",
+            last_activity_at: ACTIVE,
+            read_only: true,
+            read_only_reason: REASON,
+          }),
+        ),
+      ]),
+    );
+    const { device } = harness;
+    const activity = async (): Promise<string> => {
+      const row = await device.get("marked");
+      if (!row.ok) throw new Error(JSON.stringify(row.refusal));
+      return row.value.last_activity_at;
+    };
+    expect(await activity(), "an item new to the copy").toBe(ACTIVE);
+
+    const caught = await device.catchUp();
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
     expect(await markOf(device, "marked")).toEqual([true, REASON]);
+    expect(await activity(), "an item at a later version").toBe(ACTIVE);
   });
 
   it("reads the next item of a source and type whose read answers an item with its read_only_reason, and marks no other item", async () => {
