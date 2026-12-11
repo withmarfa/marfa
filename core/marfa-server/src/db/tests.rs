@@ -3314,3 +3314,91 @@ async fn a_schema_38_database_upgrades_through_39_leaving_purgeable_only_what_ke
         .unwrap();
     assert_eq!(alone, ["alone", "claimed", "enriched"]);
 }
+
+#[tokio::test]
+async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_another_writer_moved() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..40]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    for (id, source) in [("held", "rss"), ("claims", "mail")] {
+        conn.execute(
+            "INSERT INTO api_keys (id, hash, label, source, permissions, type_permissions, \
+             edge_permissions, extension_permissions, metadata_permissions, profile_permissions, \
+             created_at) VALUES (?1, ?1, ?1, ?2, '[]', '{}', '{}', '{}', '{}', '{}', 'a')",
+            [id, source],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO api_key_sources (key_id, source, position) VALUES ('claims', 'rss', 0)",
+        [],
+    )
+    .unwrap();
+    type By = Option<(&'static str, &'static str)>;
+    // (id, source, flag, last state mover, binned by)
+    let items: [(&str, &str, bool, By, By); 9] = [
+        ("unmoved", "rss", true, None, None),
+        ("own move", "rss", true, Some(("key", "held")), None),
+        (
+            "claimed move",
+            "rss",
+            true,
+            Some(("key", "claims")),
+            Some(("key", "claims")),
+        ),
+        ("restored", "rss", true, Some(("browser", "session")), None),
+        (
+            "binned",
+            "rss",
+            true,
+            Some(("key", "held")),
+            Some(("local", "local")),
+        ),
+        ("by app", "rss", true, Some(("app", "held")), None),
+        ("gone key", "rss", true, Some(("key", "reaped")), None),
+        ("elsewhere", "news", true, Some(("key", "held")), None),
+        ("written", "rss", false, Some(("key", "held")), None),
+    ];
+    for (seq, (id, source, alone, moved, binned)) in (1_i64..).zip(items) {
+        conn.execute(
+            "INSERT INTO items (seq, id, type, state, tier, source, version, schema_version, \
+             occurred_at, created_at, updated_at, last_activity_at, properties, writer_kind, \
+             writer_id, only_source_wrote, state_writer_kind, state_writer_id, trashed_by_kind, \
+             trashed_by_id) VALUES (?1, ?2, 'core.note', 'trashed', 'library', ?3, 1, 1, 'a', \
+             'a', 'a', 'a', X'7B7D', 'key', 'held', ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                seq,
+                id,
+                source,
+                alone,
+                moved.map(|(kind, _)| kind),
+                moved.map(|(_, by)| by),
+                binned.map(|(kind, _)| kind),
+                binned.map(|(_, by)| by)
+            ],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..41]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 41);
+    let conn = Connection::open(&place.file).unwrap();
+    let alone: Vec<String> = conn
+        .prepare("SELECT id FROM items WHERE only_source_wrote = 1 ORDER BY seq")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(alone, ["unmoved", "own move", "claimed move"]);
+}

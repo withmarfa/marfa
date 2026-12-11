@@ -236,20 +236,102 @@ describe("a plugin's connector key removing its own items", () => {
     refusedWithoutPurge(await own.purgeItem(edited.id));
     expect(await stateOf(edited.id)).toBe("trashed");
 
-    // Witness: an item the owner only moved through the bin holds no version
-    // of theirs, so the key purges it.
-    const moved = await issue(own);
-    expect((await owner.deleteItem(moved.id)).status).toBe(200);
-    const back = await owner.rawRequest(`/items/${moved.id}/restore`, {
-      method: "POST",
-    });
-    expect(back.status, JSON.stringify(back.error)).toBe(200);
-    expect((await own.deleteItem(moved.id)).status).toBe(200);
-    expect((await own.purgeItem(moved.id)).status).toBe(200);
-    expect(await stateOf(moved.id)).toBeNull();
+    // Witness: an item whose every version the key wrote is purgeable by it.
+    const mine = await issue(own, { body: "the connector's text" });
+    await updated(own, mine.id, { properties: { body: "locked" } });
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    expect((await own.purgeItem(mine.id)).status).toBe(200);
+    expect(await stateOf(mine.id)).toBeNull();
 
     expect((await owner.purgeItem(edited.id)).status).toBe(200);
     expect(await stateOf(edited.id)).toBeNull();
+  });
+
+  it("refuses a purge of its own item a person restored from the bin 403 forbidden naming items.purge, through the restore door and a bulk action, where its own restore leaves it purgeable and the owner purges it", async ({
+    signal,
+  }) => {
+    // Witness: the key's own restore leaves the item its connector's alone.
+    const mine = await issue(own);
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    expect((await own.restoreItem(mine.id)).status).toBe(200);
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    expect((await own.purgeItem(mine.id)).status).toBe(200);
+    expect(await stateOf(mine.id)).toBeNull();
+
+    const restored = await issue(own);
+    expect((await own.deleteItem(restored.id)).status).toBe(200);
+    const back = await owner.restoreItem(restored.id);
+    expect(back.status, JSON.stringify(back.error)).toBe(200);
+
+    const tag = `restore-job-${fresh()}`;
+    const made = await own.createItem({
+      type: plugin.issue,
+      properties: { title: "an issue a job restores" },
+      tags: [tag],
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const byJob = made.data.item.id;
+    expect((await own.deleteItem(byJob)).status).toBe(200);
+    const job = await owner.bulkAction({
+      action: "transition",
+      state: "active",
+      filter: { tags: [tag], state: "trashed" },
+    });
+    expect(job.status, JSON.stringify(job.error)).toBe(202);
+    const done = await owner.pollBulkActionToTerminal(
+      (job.data as { id: string }).id,
+      signal,
+    );
+    expect(done.status).toBe("completed");
+
+    for (const id of [restored.id, byJob]) {
+      expect(await stateOf(id), id).toBe("active");
+      expect((await own.deleteItem(id)).status, id).toBe(200);
+      refusedWithoutPurge(await own.purgeItem(id));
+      expect(await stateOf(id), id).toBe("trashed");
+      expect((await owner.purgeItem(id)).status, id).toBe(200);
+    }
+  });
+
+  it("refuses a purge of its own item a person archived and unarchived 403 forbidden naming items.purge, where its own archive and unarchive leave it purgeable and the owner purges it", async () => {
+    const archivedAndBack = async (by: MarfaClient) => {
+      const item = await issue(own);
+      for (const state of ["archived", "active"]) {
+        const moved = await by.transitionItem(item.id, state);
+        expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+      }
+      expect((await own.deleteItem(item.id)).status).toBe(200);
+      return item.id;
+    };
+
+    // Witness: the key's own archive and unarchive leave the item its connector's alone.
+    const mine = await archivedAndBack(own);
+    expect((await own.purgeItem(mine)).status).toBe(200);
+    expect(await stateOf(mine)).toBeNull();
+
+    const theirs = await archivedAndBack(owner);
+    refusedWithoutPurge(await own.purgeItem(theirs));
+    expect(await stateOf(theirs)).toBe("trashed");
+    expect((await owner.purgeItem(theirs)).status).toBe(200);
+  });
+
+  it("refuses a purge of its own item a person moved to the bin 403 forbidden naming items.purge, where its own move to the bin leaves it purgeable and the owner purges it", async () => {
+    // Witness: the key's own move to the bin leaves the item its connector's alone.
+    const mine = await issue(own);
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    expect((await own.purgeItem(mine.id)).status).toBe(200);
+    expect(await stateOf(mine.id)).toBeNull();
+
+    const deleted = await issue(own);
+    const trashed = await issue(own);
+    expect((await owner.deleteItem(deleted.id)).status).toBe(200);
+    const trash = await owner.trashItems([trashed.id]);
+    expect(trash.status, JSON.stringify(trash.error)).toBe(200);
+    for (const { id } of [deleted, trashed]) {
+      refusedWithoutPurge(await own.purgeItem(id));
+      expect(await stateOf(id), id).toBe("trashed");
+      expect((await owner.purgeItem(id)).status, id).toBe(200);
+    }
   });
 
   it("refuses a purge of its own item of a type it may only read 403 type_not_permitted, and purges it once it may write the type", async () => {
