@@ -28,6 +28,38 @@ fn a_pinned_rows_purge_is_remembered_until_it_is_let_go() {
     assert!(!purged(&conn, "pinned").unwrap());
 }
 
+#[test]
+fn a_change_at_the_same_version_that_moves_updated_at_takes_the_servers_last_activity_at() {
+    let conn = conn();
+    let catalog = marfa_rules::catalog::Catalog::empty();
+    let held_last_activity = |conn: &Connection| -> String {
+        conn.query_row(
+            "SELECT last_activity_at FROM items WHERE id = 'a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let mut held = wire_item(
+        "a",
+        "core.note",
+        "active",
+        "2026-01-01T00:00:00Z",
+        json!({}),
+    );
+    held.version = 2;
+    held.last_activity_at = "2026-02-01T00:00:00Z".into();
+    put_server_item(&conn, &held, Some(&[]), &catalog).unwrap();
+    assert_eq!(held_last_activity(&conn), "2026-02-01T00:00:00Z");
+
+    let mut archived = held.clone();
+    archived.state = "archived".into();
+    archived.updated_at = "2026-03-01T00:00:00Z".into();
+    archived.last_activity_at = "2026-03-01T00:00:00Z".into();
+    put_server_item(&conn, &archived, None, &catalog).unwrap();
+    assert_eq!(held_last_activity(&conn), "2026-03-01T00:00:00Z");
+}
+
 /// Every value distinct: the helpers repeat a timestamp, which would hide
 /// a positional read shifted by one.
 #[test]

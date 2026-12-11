@@ -2956,7 +2956,7 @@ When a device takes an item the server gave in a read, an event or a write's ans
 
 ### `device/last-activity-same-version`
 
-When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave, counting a value equal to the item's `updated_at` as earlier than any other.
+When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave, counting as earlier than any other the value it held where it equals the `updated_at` it held, and the value the server gave where it and the `updated_at` the server gave both equal the `updated_at` it held.
 
 **Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer. A change to the mark alone moves `updated_at` past `last_activity_at` (`items/read-only-reason-activity`), so a copy that held `updated_at` in its place (`device/schema-upgrade-refill`) would otherwise keep the time of the mark.
 
