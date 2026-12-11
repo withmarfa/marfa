@@ -1086,8 +1086,15 @@ fn read_only_bench_times_a_look_that_moves_nothing() {
         let context = Context::capture(&core.conn().unwrap()).unwrap();
         let started = std::time::Instant::now();
         let mut moved = 0;
-        read_only::hold(&core, &context, &AtomicBool::new(false), 1_000, &known, &mut moved)
-            .unwrap();
+        read_only::hold(
+            &core,
+            &context,
+            &AtomicBool::new(false),
+            1_000,
+            &known,
+            &mut moved,
+        )
+        .unwrap();
         let held = started.elapsed();
         assert_eq!(moved, 0);
         println!("{rows} rows, marked {marked}: samples {sampled:?}, hold {held:?}");

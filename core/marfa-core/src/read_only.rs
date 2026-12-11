@@ -114,7 +114,10 @@ pub(crate) fn hold(
     held: &mut u64,
 ) -> Result<()> {
     for ((source, r#type), answer) in known {
-        for part in [store::ReadOnlyPart::SourceAndType, store::ReadOnlyPart::Marks] {
+        for part in [
+            store::ReadOnlyPart::SourceAndType,
+            store::ReadOnlyPart::Marks,
+        ] {
             let mut after = 0;
             loop {
                 let (changed, last) = in_a_page(core, context, stop, |conn| {
