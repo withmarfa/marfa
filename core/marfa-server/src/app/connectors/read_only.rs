@@ -135,11 +135,14 @@ impl Registry {
                 map: map.clone(),
                 mapped: None,
             };
-            holdings.entry(key.source.clone()).or_default().push(Holding {
-                end,
-                declared: own,
-                writes,
-            });
+            holdings
+                .entry(key.source.clone())
+                .or_default()
+                .push(Holding {
+                    end,
+                    declared: own,
+                    writes,
+                });
             let claimed: HashSet<&String> = key
                 .grants
                 .sources
@@ -303,7 +306,11 @@ mod tests {
     fn a_source_nobody_registered_is_never_read_only() {
         assert!(!registry(&[]).of("other", "rss.entry", None).unwrap());
         assert!(!registry(&[]).of("rss", "rss.entry", None).unwrap());
-        assert!(!registry(&[]).of("rss", "rss.entry", Some("Synced")).unwrap());
+        assert!(
+            !registry(&[])
+                .of("rss", "rss.entry", Some("Synced"))
+                .unwrap()
+        );
     }
 
     #[test]
