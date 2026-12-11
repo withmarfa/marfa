@@ -1529,6 +1529,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: put.capture_latitude,
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
+                by_source: self.unit.caller.writes_as_source(source),
             },
         )?;
         decided.apply(tx, Referencing::Item(item.seq))?;
@@ -1547,6 +1548,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             id: original.id.clone(),
             type_id: original.type_id.clone(),
             write: false,
+            source: Some(original.source.clone()),
         });
         self.gate()
             .type_gate_under(&put.type_id, Some(&original.source))?;
@@ -1645,6 +1647,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: put.capture_latitude,
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
+                by_source: false,
             },
         )?;
         decided.apply(self.unit.tx(), Referencing::Item(copy.seq))?;
@@ -2172,6 +2175,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: None,
                 capture_longitude: None,
                 writer: writer.as_ref(),
+                by_source: false,
             },
         )?;
         decided.apply(tx, Referencing::Item(copy.seq))?;
@@ -2319,6 +2323,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 occurred_at: fields.occurred_at.as_deref().unwrap_or(&row.occurred_at),
                 at,
                 writer: writer.as_ref(),
+                by_source: self.unit.caller.writes_as_source(&row.source),
             },
         )
     }
@@ -2330,6 +2335,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn tags_touched(&self, row: &Item, details: Value) -> Result<Item> {
+        super::note_writer(self.unit.tx(), self.caller(), row.seq, &row.source)?;
         let item = rows::touch(self.unit.tx(), row, &self.unit.at)?;
         self.unit.audit("item", &item.id, Some(details))?;
         self.announce_metadata(&item)?;
@@ -2407,6 +2413,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn extensions_landed(&self, row: &Item, namespace: &str) -> Result<Done> {
         let tx = self.unit.tx();
+        super::note_writer(tx, self.caller(), row.seq, &row.source)?;
         self.unit
             .audit("item", &row.id, Some(json!({ "namespace": namespace })))?;
         self.announce_metadata(row)?;

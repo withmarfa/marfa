@@ -257,6 +257,28 @@ impl Caller {
         matches!(self, Caller::Key(key) if key.mapped.is_some())
     }
 
+    pub fn purges_by_source(&self) -> bool {
+        self.is_plugin_connector() && !self.holds(Permission::ItemsPurge)
+    }
+
+    pub fn require_purge_door(&self) -> Result<()> {
+        if self.is_plugin_connector() {
+            return Ok(());
+        }
+        self.require(Permission::ItemsPurge)
+    }
+
+    pub fn require_purge_under(&self, source: &str) -> Result<()> {
+        if self.purges_by_source() && source == self.own_source() {
+            return Ok(());
+        }
+        self.require(Permission::ItemsPurge)
+    }
+
+    pub fn purge_refused(&self) -> Refusal {
+        super::requires(Permission::ItemsPurge)
+    }
+
     pub(super) fn mapping_reaches_any(&self) -> bool {
         matches!(self, Caller::Key(key)
             if key.mapped.as_ref().is_some_and(Mapped::reaches_any))

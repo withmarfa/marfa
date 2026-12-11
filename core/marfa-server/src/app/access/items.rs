@@ -152,6 +152,17 @@ impl Caller {
         }
     }
 
+    // The server's own writes derive from what the item holds, so they leave it its source's alone.
+    pub fn writes_as_source(&self, source: &str) -> bool {
+        match self {
+            Caller::Server => true,
+            Caller::Local(_) | Caller::Owner(_) => false,
+            Caller::Key(key) | Caller::App { key, .. } => {
+                key.grants.holds_source(&key.source, source)
+            }
+        }
+    }
+
     /// The server's own work answers to no lever: a job that could not see a row could never clear it.
     pub fn levers(&self) -> Result<&Holding> {
         const NOTHING: &Holding = &Holding::NOTHING;

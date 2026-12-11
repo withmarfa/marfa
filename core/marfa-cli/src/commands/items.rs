@@ -122,7 +122,8 @@ pub enum ItemsCommand {
         #[command(flatten)]
         idempotency: IdempotencyArgs,
     },
-    /// Destroy an item in the bin irrecoverably. Needs `items.purge`. With
+    /// Destroy an item in the bin irrecoverably. Needs `items.purge`, or a
+    /// plugin's connector key and an item only its connector wrote. With
     /// `--socket`, name its `--version` from `items bin list`.
     Purge {
         /// The item id.

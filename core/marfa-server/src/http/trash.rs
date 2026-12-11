@@ -120,7 +120,7 @@ pub async fn purge(
     if caller.is_local() {
         return Ok(owner_act(&app, &caller, id, &uri, OwnerAct::Purge).await?);
     }
-    caller.require(Permission::ItemsPurge)?;
+    caller.require_purge_door()?;
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, _| async move {
         let base = named_base(&uri)?;

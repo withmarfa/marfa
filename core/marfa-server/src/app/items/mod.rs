@@ -115,6 +115,7 @@ pub struct Item {
     state_writer: Option<Writer>,
     mark: Option<Mark>,
     fingerprint: Option<Digest>,
+    only_source_wrote: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -469,6 +470,18 @@ pub(crate) fn host_of(tx: &Transaction<'_>, id: &str) -> Result<Option<Host>> {
 
 pub(crate) fn mark_activity(tx: &Transaction<'_>, seq: i64, at: &str) -> Result<()> {
     rows::mark_activity(tx, seq, at)
+}
+
+pub(crate) fn note_writer(
+    tx: &Transaction<'_>,
+    caller: &Caller,
+    seq: i64,
+    source: &str,
+) -> Result<()> {
+    if caller.writes_as_source(source) {
+        return Ok(());
+    }
+    rows::others_wrote(tx, seq)
 }
 
 pub(crate) fn readable_of(

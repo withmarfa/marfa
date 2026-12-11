@@ -372,6 +372,7 @@ impl<'c> Writing<'_, '_, 'c> {
             id: row.id.clone(),
             type_id: row.type_id.clone(),
             write: true,
+            source: Some(row.source.clone()),
         });
         self.caller()
             .require_item_type(&row.type_id, &row.source, Level::Write)
@@ -396,6 +397,7 @@ impl<'c> Writing<'_, '_, 'c> {
             id: row.id.clone(),
             type_id: row.type_id.clone(),
             write: false,
+            source: Some(row.source.clone()),
         });
         Ok(row)
     }

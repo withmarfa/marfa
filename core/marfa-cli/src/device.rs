@@ -584,8 +584,9 @@ pub enum ItemsCommand {
     },
     /// Destroy an item in the bin on the server now, and take it out of the
     /// local copy. Never queued: it needs the server, a key holding
-    /// `items.purge` and write on the item's type, and an item the copy holds
-    /// in the bin with no write to it waiting.
+    /// `items.purge` (or a plugin's connector key, for an item only its
+    /// connector wrote) and write on the item's type, and an item the copy holds in the
+    /// bin with no write to it waiting.
     Purge {
         /// The item id.
         id: String,

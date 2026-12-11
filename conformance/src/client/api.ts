@@ -442,7 +442,7 @@ export class MarfaClient {
 
   async purgeItem(
     id: string,
-    options?: { version?: number },
+    options?: { version?: number; idempotencyKey?: string },
   ): Promise<ApiResponse<{ ok: boolean }>> {
     const query =
       options?.version !== undefined
@@ -450,6 +450,9 @@ export class MarfaClient {
         : "";
     return this.request<{ ok: boolean }>(`/items/${id}/purge${query}`, {
       method: "POST",
+      ...(options?.idempotencyKey && {
+        headers: { "Idempotency-Key": options.idempotencyKey },
+      }),
     });
   }
 
