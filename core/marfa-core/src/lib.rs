@@ -103,6 +103,8 @@ mod restored_purge_tests;
 mod restored_rows;
 #[cfg(test)]
 mod restored_trash_tests;
+#[cfg(test)]
+mod restore_while_filling_tests;
 mod row_writes;
 mod scaffold;
 #[cfg(test)]
