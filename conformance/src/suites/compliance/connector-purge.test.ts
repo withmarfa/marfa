@@ -250,39 +250,47 @@ describe("a plugin's connector key removing its own items", () => {
   it("refuses a purge of its own item a person restored from the bin 403 forbidden naming items.purge, through the restore door and a bulk action, where its own restore leaves it purgeable and the owner purges it", async ({
     signal,
   }) => {
-    // Witness: the key's own restore leaves the item its connector's alone.
+    const restoredByJob = async (by: MarfaClient): Promise<string> => {
+      const tag = `restore-job-${fresh()}`;
+      const made = await own.createItem({
+        type: plugin.issue,
+        properties: { title: "an issue a job restores" },
+        tags: [tag],
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      const id = made.data.item.id;
+      expect((await own.deleteItem(id)).status).toBe(200);
+      const job = await by.bulkAction({
+        action: "transition",
+        state: "active",
+        filter: { tags: [tag], state: "trashed" },
+      });
+      expect(job.status, JSON.stringify(job.error)).toBe(202);
+      const done = await by.pollBulkActionToTerminal(
+        (job.data as { id: string }).id,
+        signal,
+      );
+      expect(done.status).toBe("completed");
+      return id;
+    };
+
+    // Witness: the key's own restore, by either door, leaves the item its own.
     const mine = await issue(own);
     expect((await own.deleteItem(mine.id)).status).toBe(200);
     expect((await own.restoreItem(mine.id)).status).toBe(200);
-    expect((await own.deleteItem(mine.id)).status).toBe(200);
-    expect((await own.purgeItem(mine.id)).status).toBe(200);
-    expect(await stateOf(mine.id)).toBeNull();
+    const mineByJob = await restoredByJob(own);
+    for (const id of [mine.id, mineByJob]) {
+      expect(await stateOf(id), id).toBe("active");
+      expect((await own.deleteItem(id)).status, id).toBe(200);
+      expect((await own.purgeItem(id)).status, id).toBe(200);
+      expect(await stateOf(id), id).toBeNull();
+    }
 
     const restored = await issue(own);
     expect((await own.deleteItem(restored.id)).status).toBe(200);
     const back = await owner.restoreItem(restored.id);
     expect(back.status, JSON.stringify(back.error)).toBe(200);
-
-    const tag = `restore-job-${fresh()}`;
-    const made = await own.createItem({
-      type: plugin.issue,
-      properties: { title: "an issue a job restores" },
-      tags: [tag],
-    });
-    expect(made.status, JSON.stringify(made.error)).toBe(201);
-    const byJob = made.data.item.id;
-    expect((await own.deleteItem(byJob)).status).toBe(200);
-    const job = await owner.bulkAction({
-      action: "transition",
-      state: "active",
-      filter: { tags: [tag], state: "trashed" },
-    });
-    expect(job.status, JSON.stringify(job.error)).toBe(202);
-    const done = await owner.pollBulkActionToTerminal(
-      (job.data as { id: string }).id,
-      signal,
-    );
-    expect(done.status).toBe("completed");
+    const byJob = await restoredByJob(owner);
 
     for (const id of [restored.id, byJob]) {
       expect(await stateOf(id), id).toBe("active");
@@ -316,11 +324,17 @@ describe("a plugin's connector key removing its own items", () => {
   });
 
   it("refuses a purge of its own item a person moved to the bin 403 forbidden naming items.purge, where its own move to the bin leaves it purgeable and the owner purges it", async () => {
-    // Witness: the key's own move to the bin leaves the item its connector's alone.
+    // Witness: the key's own trash, by either door, leaves the item its own.
     const mine = await issue(own);
+    const mineTrashed = await issue(own);
     expect((await own.deleteItem(mine.id)).status).toBe(200);
-    expect((await own.purgeItem(mine.id)).status).toBe(200);
-    expect(await stateOf(mine.id)).toBeNull();
+    const ownTrash = await own.trashItems([mineTrashed.id]);
+    expect(ownTrash.status, JSON.stringify(ownTrash.error)).toBe(200);
+    for (const { id } of [mine, mineTrashed]) {
+      expect(await stateOf(id), id).toBe("trashed");
+      expect((await own.purgeItem(id)).status, id).toBe(200);
+      expect(await stateOf(id), id).toBeNull();
+    }
 
     const deleted = await issue(own);
     const trashed = await issue(own);
