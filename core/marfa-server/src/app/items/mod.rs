@@ -59,6 +59,11 @@ pub(crate) fn text_property_of(tx: &Connection, id: &str, name: &str) -> Result<
 }
 
 const UNTITLED: &str = "Untitled";
+const MAX_READ_ONLY_REASON: usize = 500;
+
+pub(crate) fn holds_reason(text: &str) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= MAX_READ_ONLY_REASON
+}
 
 #[derive(Clone, Debug)]
 pub enum Keys {
@@ -116,6 +121,7 @@ pub struct Item {
     mark: Option<Mark>,
     fingerprint: Option<Digest>,
     only_source_wrote: bool,
+    read_only_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +204,7 @@ struct ItemHead<'a> {
     trashed_with_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     read_only: Option<bool>,
+    read_only_reason: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     web_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,13 +280,18 @@ impl Item {
                 .filter(|_| matches!(shown, Marks::Logged))
                 .map(|mark| mark.with_type.as_str()),
             read_only,
+            read_only_reason: self.read_only_reason.as_deref(),
             web_url: links.map(|links| links.web_url(&self.id)),
             app_url: links.map(|links| links.app_url(&self.id)),
         }
     }
 
     pub fn answered(&self, read_only: &ReadOnly, caller: &Caller, links: &Links) -> Result<String> {
-        let read_only = read_only.of(&self.source, &self.type_id)?;
+        let read_only = read_only.of(
+            &self.source,
+            &self.type_id,
+            self.read_only_reason.as_deref(),
+        )?;
         with_properties(
             &self.head(Some(read_only), Some(links), Marks::To(caller)),
             &self.properties,

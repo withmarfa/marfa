@@ -2914,6 +2914,7 @@
   "occurred_at",
   "properties",
   "read_only",
+  "read_only_reason",
   "restored_at",
   "schema_version",
   "source",

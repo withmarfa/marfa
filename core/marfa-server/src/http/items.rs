@@ -29,7 +29,7 @@ use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::types::{check_id, missing_field};
 use crate::app::whole::{whole_of, whole_range};
 
-const CREATE_FIELDS: [&str; 16] = [
+const CREATE_FIELDS: [&str; 17] = [
     "type",
     "properties",
     "id",
@@ -46,8 +46,9 @@ const CREATE_FIELDS: [&str; 16] = [
     "tags",
     "edges",
     "read_edges",
+    "read_only_reason",
 ];
-const UPDATE_FIELDS: [&str; 13] = [
+const UPDATE_FIELDS: [&str; 14] = [
     "properties",
     "clear_properties",
     "type",
@@ -61,6 +62,7 @@ const UPDATE_FIELDS: [&str; 13] = [
     "source_id",
     "edges",
     "read_edges",
+    "read_only_reason",
 ];
 const TAG_FIELDS: [&str; 1] = ["tags"];
 const REPLACE_TAG_FIELDS: [&str; 2] = ["tags", "read_tags"];
@@ -257,6 +259,18 @@ pub(super) fn text_of(body: &Map<String, Value>, field: &str) -> Result<Option<S
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
         Some(_) => Err(invalid_field(field, format!("{field} must be a string."))),
+    }
+}
+
+pub(super) fn read_only_reason_of(body: &Map<String, Value>) -> Result<Option<Option<String>>> {
+    match body.get("read_only_reason") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text)) if items::holds_reason(text) => Ok(Some(Some(text.clone()))),
+        Some(_) => Err(invalid_field(
+            "read_only_reason",
+            "read_only_reason is null or text of 1 to 500 characters, not only spaces.",
+        )),
     }
 }
 
@@ -536,6 +550,7 @@ pub(super) fn put_from(
         tags: sent.get("tags").map(tags_of).transpose()?,
         read_tags: None,
         edges: inline_of(&sent)?,
+        read_only_reason: read_only_reason_of(&sent)?,
     })
 }
 
@@ -624,6 +639,7 @@ pub(super) fn update_from(
         sent.get("occurred_at").cloned(),
         text_of(&sent, "source_id")?,
     );
+    let read_only_reason = read_only_reason_of(&sent)?;
     let mut edges = edges_of(&sent)?;
     if properties.is_none()
         && clear.is_empty()
@@ -631,11 +647,12 @@ pub(super) fn update_from(
         && tier.is_none()
         && occurred.is_none()
         && source_id.is_none()
+        && read_only_reason.is_none()
         && !retype
     {
         return Err(Refusal::validation(
             "At least one of `properties`, `clear_properties`, `edges`, `tier`, `occurred_at`, \
-             `source_id`, or `retype` is required.",
+             `source_id`, `read_only_reason`, or `retype` is required.",
         ));
     }
     let read = read_edges_of(&sent, edges.as_ref())?;
@@ -683,6 +700,7 @@ pub(super) fn update_from(
         source_id,
         settle,
         edges,
+        read_only_reason,
     })
 }
 

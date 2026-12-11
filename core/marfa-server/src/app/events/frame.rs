@@ -180,7 +180,14 @@ impl Judge<'_> {
         }
         let with_type = item.remove("trashed_with_type");
         self.named_to_readers(item, "trashed_with", with_type);
-        let read_only = match self.read_only.of(entry.source, entry.type_id) {
+        let reason = item
+            .get("read_only_reason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let read_only = match self
+            .read_only
+            .of(entry.source, entry.type_id, reason.as_deref())
+        {
             Ok(read_only) => read_only,
             Err(refused) if refused.unread => return Ok(None),
             Err(refused) => return Err(refused),
@@ -218,7 +225,7 @@ impl Judge<'_> {
 }
 
 fn before_properties(
-    item: Map<String, Value>,
+    mut item: Map<String, Value>,
     read_only: bool,
     links: &Links,
 ) -> Map<String, Value> {
@@ -229,6 +236,7 @@ fn before_properties(
         .to_string();
     let web_url = Value::String(links.web_url(&id));
     let app_url = Value::String(links.app_url(&id));
+    let reason = item.remove("read_only_reason").unwrap_or(Value::Null);
     let mut out = Map::new();
     let mut stamped = false;
     for (key, value) in item {
@@ -237,6 +245,7 @@ fn before_properties(
         }
         if key == "properties" {
             out.insert("read_only".into(), read_only.into());
+            out.insert("read_only_reason".into(), reason.clone());
             out.insert("web_url".into(), web_url.clone());
             out.insert("app_url".into(), app_url.clone());
             stamped = true;
@@ -245,6 +254,7 @@ fn before_properties(
     }
     if !stamped {
         out.insert("read_only".into(), read_only.into());
+        out.insert("read_only_reason".into(), reason);
         out.insert("web_url".into(), web_url);
         out.insert("app_url".into(), app_url);
     }
