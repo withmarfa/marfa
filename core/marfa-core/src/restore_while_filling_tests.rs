@@ -273,3 +273,22 @@ fn a_restore_queued_while_the_copy_is_expired_outlives_a_restart_and_goes_once_i
     hydrate(&core).unwrap();
     drains_restores(&core, &server, &[BINNED]);
 }
+
+#[test]
+fn a_restore_by_id_in_an_expired_copy_waits_on_the_items_untaken_create() {
+    let server = Scripted::start();
+    let core = crate::stop_tests::copy(&server);
+    let created = core
+        .create_item(&crate::Draft {
+            r#type: "core.note".into(),
+            properties: serde_json::from_value(json!({"title": "x"})).unwrap(),
+            ..Default::default()
+        })
+        .unwrap();
+    let id = created.item_id.clone().unwrap();
+    core.delete_item(&id).unwrap();
+    crate::reach::expire(&core.conn().unwrap()).unwrap();
+    let restore = core.restore_item(&id).unwrap();
+    assert_by_id(&restore, &id);
+    assert_eq!(restore.depends_on, vec![created.id]);
+}
