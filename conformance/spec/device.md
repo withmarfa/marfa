@@ -2956,11 +2956,11 @@ When a device takes an item the server gave in a read, an event or a write's ans
 
 ### `device/last-activity-same-version`
 
-When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave.
+When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave, counting a value equal to the item's `updated_at` as earlier than any other.
 
-**Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer.
+**Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer. A change to the mark alone moves `updated_at` past `last_activity_at` (`items/read-only-reason-activity`), so a copy that held `updated_at` in its place (`device/schema-upgrade-refill`) would otherwise keep the time of the mark.
 
-**Tests:** `device/binding-last-activity.test.ts › keeps the later last_activity_at when it takes an item at the version it holds`.
+**Tests:** `device/binding-last-activity.test.ts › keeps the later last_activity_at when it takes an item at the version it holds`, `device/read-only-mark-live.test.ts › holds the server's last_activity_at for a marked item on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
 ### `device/last-activity-moves`
 
@@ -5134,11 +5134,11 @@ When a device opens as a writer a store that records an earlier schema version t
 
 ### `device/schema-upgrade-refill`
 
-When a device upgrades a store, other than a folder's, whose items held no `last_activity_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
+When a device upgrades a store, other than a folder's, whose items held no `last_activity_at` or no `read_only_reason` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
 
-**Reason:** until the copy reads an item again, the device holds the item's `updated_at` as its `last_activity_at`, which is earlier than the server's for an item whose rows changed since. The same holds for `restored_at`, which such a store also lacks when it is older still: an item reads it as `null`, which says it never left the bin. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from either field, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
+**Reason:** until the copy reads an item again, the device holds the item's `updated_at` as its `last_activity_at`, which is earlier than the server's for an item whose rows changed since. The same holds for `restored_at`, which such a store also lacks when it is older still: an item reads it as `null`, which says it never left the bin. A store whose items held no `read_only_reason` holds none of the marks a connector set while an older build ran, and the version each such item holds is the one the server holds, so no catch-up brings the mark. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from either field, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
 
-**Tests:** `device/last-activity-live.test.ts › holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
+**Tests:** `device/last-activity-live.test.ts › holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/read-only-mark-live.test.ts › reads an item's read_only_reason on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
 ### `device/schema-upgrade-refill-compares`
 
@@ -5150,11 +5150,11 @@ If the server's event log holds, at the id of the last event a copy took before 
 
 ### `device/schema-upgrade-restarts-fill`
 
-When a device hydrates a store, other than a folder's, upgraded from one whose items held no `last_activity_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
+When a device hydrates a store, other than a folder's, upgraded from one whose items held no `last_activity_at` or no `read_only_reason`, holding a hydration that had not completed, a device MUST read each listing from its first page.
 
-**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it with their `updated_at` as their `last_activity_at`, and, from a store older still, without `restored_at`. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
+**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without their `read_only_reason`, from a store older still with their `updated_at` as their `last_activity_at`, and from one older again without `restored_at`. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
 
-**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held last_activity_at`.
+**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held last_activity_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held read_only_reason`.
 
 ### `device/schema-upgrade-keeps-queue`
 

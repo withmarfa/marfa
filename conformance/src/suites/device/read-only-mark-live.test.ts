@@ -14,7 +14,11 @@ import {
   getOwnerClient,
   trackItem,
 } from "../../utils/setup.js";
-import { requireBinary } from "./harness.js";
+import {
+  asStoreBeforeLastActivity,
+  asStoreBeforeReadOnlyMark,
+  requireBinary,
+} from "./harness.js";
 
 const REASON = "Shared with view access only";
 
@@ -127,4 +131,66 @@ it("clears an item's mark in a working copy once the connector that marked it is
     true,
     REASON,
   ]);
+});
+
+async function markedNote(label: string) {
+  const made = await client.createItem({
+    type: "core.note",
+    tier: "library",
+    properties: { title: `${ctx.runId} ${label}`, body: "" },
+  });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  trackItem(ctx, made.data.item.id);
+  const marking = await claimant(label);
+  await register(marking, label);
+  const marked = await marking.client.updateItem(made.data.item.id, {
+    read_only_reason: REASON,
+    version: made.data.item.version,
+  });
+  expect(marked.status, JSON.stringify(marked.error)).toBe(200);
+  const copy = new CliDevice({
+    binary: requireBinary(),
+    store: newStore(label),
+    url: apiUrl,
+    key: apiKey,
+  });
+  value(await copy.hydrate(["core.note"], "library"));
+  return { item: marked.data.item, copy };
+}
+
+it("reads an item's read_only_reason on a copy upgraded from before it held it, once the refill the upgrade owes has run", async () => {
+  const { item, copy } = await markedNote("read-only-mark-upgrade");
+  const markOf = async () => {
+    const held = value(await copy.get(item.id));
+    return [held.read_only, held.read_only_reason ?? null];
+  };
+  expect(await markOf()).toEqual([true, REASON]);
+  asStoreBeforeReadOnlyMark(copy.store);
+
+  expect(value(await copy.status()).hydration).toBe("stale");
+  // The witness: the upgraded copy holds no mark until it reads the item again.
+  expect(await markOf()).toEqual([false, null]);
+  const refill = value(await copy.hydrate(["core.note"], "library"));
+  expect(refill.in_place).toBe(true);
+  expect(await markOf()).toEqual([true, REASON]);
+});
+
+it("holds the server's last_activity_at for a marked item on a copy upgraded from before it held it, once the refill the upgrade owes has run", async () => {
+  const { item, copy } = await markedNote("read-only-mark-activity-upgrade");
+  const updatedAt = item.updated_at ?? "";
+  const lastActivityAt = item.last_activity_at ?? "";
+  expect(lastActivityAt).not.toBe("");
+  expect(lastActivityAt < updatedAt).toBe(true);
+  expect(value(await copy.get(item.id)).last_activity_at).toBe(lastActivityAt);
+  asStoreBeforeLastActivity(copy.store);
+
+  expect(value(await copy.status()).hydration).toBe("stale");
+  // The witness: the upgraded copy stands in with the time of the mark until it reads the item again.
+  expect(value(await copy.get(item.id)).last_activity_at).toBe(updatedAt);
+  const refill = value(await copy.hydrate(["core.note"], "library"));
+  expect(refill.in_place).toBe(true);
+  expect(
+    value(await copy.get(item.id)).last_activity_at,
+    "the copy kept the time of the mark",
+  ).toBe(lastActivityAt);
 });
