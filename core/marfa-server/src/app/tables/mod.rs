@@ -1074,6 +1074,7 @@ impl Batch<'_, '_> {
         store::summarize(tx, table, self.count, self.bytes, &self.batch_id, at)?;
         // The item's own write moves the backup counter, once for the batch.
         items::mark_activity(tx, host.seq, at)?;
+        items::note_writer(tx, &unit.caller, host.seq, &host.source)?;
         events::announce(
             unit,
             &events::Announced {

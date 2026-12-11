@@ -785,6 +785,12 @@ pub(super) fn mark_activity(tx: &Transaction<'_>, seq: i64, at: &str) -> Result<
     Ok(())
 }
 
+pub(super) fn others_wrote(tx: &Transaction<'_>, seq: i64) -> Result<()> {
+    tx.prepare_cached("UPDATE items SET only_source_wrote = 0 WHERE seq = ?1")?
+        .execute([seq])?;
+    Ok(())
+}
+
 pub(super) fn touch(tx: &Transaction<'_>, item: &Item, at: &str) -> Result<Item> {
     tx.execute(
         "UPDATE items SET updated_at = ?2, last_activity_at = MAX(last_activity_at, ?2) \

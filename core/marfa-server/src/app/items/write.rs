@@ -2335,6 +2335,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn tags_touched(&self, row: &Item, details: Value) -> Result<Item> {
+        super::note_writer(self.unit.tx(), self.caller(), row.seq, &row.source)?;
         let item = rows::touch(self.unit.tx(), row, &self.unit.at)?;
         self.unit.audit("item", &item.id, Some(details))?;
         self.announce_metadata(&item)?;
@@ -2412,6 +2413,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn extensions_landed(&self, row: &Item, namespace: &str) -> Result<Done> {
         let tx = self.unit.tx();
+        super::note_writer(tx, self.caller(), row.seq, &row.source)?;
         self.unit
             .audit("item", &row.id, Some(json!({ "namespace": namespace })))?;
         self.announce_metadata(row)?;
