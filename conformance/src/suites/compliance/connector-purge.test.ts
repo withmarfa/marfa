@@ -516,7 +516,9 @@ describe("a plugin's connector key removing its own items", () => {
 
     const logged = await tabledIssue();
     const theirRow = await owner.writeRows(logged, "log", {
-      operations: [{ op: "put", values: { line: `the person's line ${fresh()}` } }],
+      operations: [
+        { op: "put", values: { line: `the person's line ${fresh()}` } },
+      ],
     });
     expect(theirRow.status, JSON.stringify(theirRow.error)).toBe(200);
     expect((await tracker.deleteItem(logged)).status).toBe(200);
