@@ -20,8 +20,8 @@ macro_rules! upsert_item_sql {
     ($server:literal) => {
         concat!(
             "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at, server_last_activity_at, last_activity_at, read_only_marked, read_only_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, coalesce(?16, 0), ?17, max(?18, ?11),
-           max(?18, ?11, coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), '')), ?19, ?20)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, coalesce(?16, 0), ?17, coalesce(nullif(?18, ''), ?11),
+           max(coalesce(nullif(?18, ''), ?11), coalesce((SELECT max(queued_at) FROM waiting_activity WHERE item_id = ?1), '')), ?19, ?20)
          ON CONFLICT (id) DO UPDATE SET
            type = excluded.type, state = excluded.state, tier = excluded.tier,
            version = excluded.version, schema_version = excluded.schema_version,

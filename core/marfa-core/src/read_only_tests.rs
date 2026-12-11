@@ -186,7 +186,13 @@ fn bench_answers(core: &Core) -> store::ReadOnlyKnown {
     store::read_only_samples(&core.conn().unwrap(), 0)
         .unwrap()
         .into_iter()
-        .map(|sample| ((sample.source, sample.r#type), true))
+        .map(|sample| {
+            let answer = store::ReadOnlyAnswer {
+                read_only: Some(true),
+                marks: None,
+            };
+            ((sample.source, sample.r#type), answer)
+        })
         .collect()
 }
 
@@ -1046,31 +1052,139 @@ fn read_only_bench_times_a_flip_and_a_read_beside_it() {
 }
 
 const REASON: &str = "Synced from the calendar";
+const LATER: &str = "2026-02-01T00:00:00Z";
 
-#[test]
-fn a_marked_row_is_never_the_row_asked_of() {
-    let server = Scripted::start();
-    let core = held_copy(&server);
-    put(&core, "a", "connector", false);
-    put(&core, "b", "connector", false);
-    // The witness: the first row stands for its source and type while it holds no mark.
-    assert_eq!(sample_of(&core, "connector"), "a");
-
-    put_marked(&core, "a", "connector", true, Some(REASON));
-
-    assert_eq!(sample_of(&core, "connector"), "b");
-    put_marked(&core, "b", "connector", true, Some(REASON));
-    assert!(
-        store::read_only_samples(&core.conn().unwrap(), 0)
-            .unwrap()
-            .iter()
-            .all(|sample| sample.source != "connector"),
-        "a group of marked rows was asked of"
-    );
+fn marked_row(id: &str, version: i64, read_only: bool, reason: Option<&str>) -> Value {
+    let mut item = row(id, version, Some(read_only));
+    item["read_only_reason"] = json!(reason);
+    item
 }
 
 #[test]
-fn an_answer_that_carries_a_reason_is_unanswered_and_the_next_row_is_asked() {
+fn a_change_to_the_mark_alone_leaves_last_activity_at_as_the_server_gave_it() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    let mut created = marked_row("a", 1, false, None);
+    created["updated_at"] = json!(LATER);
+    let mut marked = marked_row("a", 2, true, Some(REASON));
+    marked["updated_at"] = json!("2026-03-01T00:00:00Z");
+
+    server.on(
+        "/events",
+        vec![replay(&[("11", frame("item.created", created))])],
+    );
+    core.catch_up().unwrap();
+    assert_eq!(held(&core, "a").last_activity_at, AT, "a new row");
+
+    server.on(
+        "/events",
+        vec![replay(&[("12", frame("item.updated", marked))])],
+    );
+    core.catch_up().unwrap();
+    let item = held(&core, "a");
+    assert_eq!(item.read_only_reason.as_deref(), Some(REASON));
+    assert_eq!(
+        item.last_activity_at, AT,
+        "a row held at an earlier version"
+    );
+
+    // The witness: a version whose last_activity_at moves moves the row's.
+    let mut edited = marked_row("a", 3, true, Some(REASON));
+    edited["last_activity_at"] = json!(LATER);
+    server.on(
+        "/events",
+        vec![replay(&[("13", frame("item.updated", edited))])],
+    );
+    core.catch_up().unwrap();
+    assert_eq!(held(&core, "a").last_activity_at, LATER);
+}
+
+#[test]
+fn a_look_asks_one_marked_row_and_one_unmarked_row_of_each_source_and_type() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    put_marked(&core, "a", "connector", true, Some(REASON));
+    put_marked(&core, "b", "connector", true, Some(REASON));
+    put(&core, "c", "connector", false);
+    put_marked(&core, "m", "marked-only", true, Some(REASON));
+    owed(&core);
+    server.on(
+        "/items/bulk-get",
+        vec![asked_marked(&[
+            ("a", "connector", Some(true), Some(REASON)),
+            ("c", "connector", Some(false), None),
+            ("m", "marked-only", Some(true), Some(REASON)),
+        ])],
+    );
+
+    core.catch_up().unwrap();
+
+    let asked = asked_ids(&server);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let asked = &asked[0];
+    assert!(
+        asked.contains(&"c".to_string()) && asked.contains(&"m".to_string()),
+        "{asked:?}"
+    );
+    assert_eq!(
+        asked.iter().filter(|id| *id == "a" || *id == "b").count(),
+        1,
+        "not one marked row of the source and type: {asked:?}"
+    );
+    assert!(!looked_for(&core));
+}
+
+#[test]
+fn a_mark_no_longer_in_force_leaves_every_marked_row_and_one_in_force_again_marks_them() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    put_marked(&core, "a", "connector", true, Some(REASON));
+    put_marked(&core, "b", "connector", true, Some(REASON));
+    put(&core, "c", "connector", false);
+    put_marked(&core, "w", "connector", true, Some(REASON));
+    core.update_item("w", &titled("waiting")).unwrap();
+    put_marked(&core, "m", "marked-only", true, Some(REASON));
+    let look = |in_force: bool| {
+        owed(&core);
+        server.on(
+            "/items/bulk-get",
+            vec![asked_marked(&[
+                ("a", "connector", Some(in_force), Some(REASON)),
+                ("c", "connector", Some(false), None),
+                ("m", "marked-only", Some(in_force), Some(REASON)),
+            ])],
+        );
+        core.catch_up().unwrap().read_only_held
+    };
+
+    // The witness: while the marks are in force, every marked row stays read only.
+    assert_eq!(look(true), 0);
+    for id in ["a", "b", "w", "m"] {
+        assert!(flag(&core, id), "{id} lost a mark in force");
+    }
+
+    assert_eq!(look(false), 4);
+    for id in ["a", "b", "c", "w", "m"] {
+        let item = held(&core, id);
+        assert!(!item.read_only, "{id} kept a mark no longer in force");
+        assert_eq!(item.read_only_reason.is_some(), id != "c", "{id}");
+    }
+    assert_eq!(beneath(&core, "w")["read_only"], json!(false));
+    assert_eq!(beneath(&core, "w")["read_only_reason"], json!(REASON));
+    assert_eq!(title(&held(&core, "w")), "waiting");
+    assert_eq!(held(&core, "a").version, 1, "a hold moved the version");
+
+    assert_eq!(look(true), 4);
+    for id in ["a", "b", "w", "m"] {
+        assert!(flag(&core, id), "{id} was not marked again");
+    }
+    assert!(!flag(&core, "c"), "a mark reached a row that holds none");
+    assert_eq!(beneath(&core, "w")["read_only"], json!(true));
+    assert_eq!(asks(&server), 3, "a look asked more than once");
+}
+
+#[test]
+fn an_unmarked_row_answered_with_its_new_mark_in_force_leaves_the_unmarked_rows_unanswered() {
     let server = Scripted::start();
     let core = held_copy(&server);
     put(&core, "a", "connector", false);
@@ -1122,6 +1236,37 @@ fn an_answer_that_carries_a_reason_is_unanswered_and_the_next_row_is_asked() {
 }
 
 #[test]
+fn a_row_answered_false_with_a_mark_answers_for_its_whole_source_and_type() {
+    let server = Scripted::start();
+    let core = held_copy(&server);
+    for id in ["a", "b", "c"] {
+        put(&core, id, "connector", true);
+    }
+    owed(&core);
+    let first = sample_of(&core, "connector");
+    server.on(
+        "/items/bulk-get",
+        vec![asked_marked(&[(
+            &first,
+            "connector",
+            Some(false),
+            Some(REASON),
+        )])],
+    );
+
+    assert_eq!(core.catch_up().unwrap().read_only_held, 3);
+
+    assert_eq!(
+        asks(&server),
+        1,
+        "the answer left its source and type unanswered"
+    );
+    for id in ["a", "b", "c"] {
+        assert!(!flag(&core, id), "{id} stayed read only");
+    }
+}
+
+#[test]
 fn a_hold_sets_the_source_and_types_part_and_keeps_each_rows_own_mark() {
     let server = Scripted::start();
     let core = held_copy(&server);
@@ -1131,15 +1276,22 @@ fn a_hold_sets_the_source_and_types_part_and_keeps_each_rows_own_mark() {
     core.update_item("w", &titled("waiting")).unwrap();
     assert!(flag(&core, "a") && flag(&core, "w") && !flag(&core, "b"));
 
-    for (read_only, unmarked) in [(true, true), (false, false)] {
+    for read_only in [true, false] {
         owed(&core);
         server.on(
             "/items/bulk-get",
-            vec![asked(&[("b", "connector", Some(read_only))])],
+            vec![asked_marked(&[
+                ("a", "connector", Some(true), Some(REASON)),
+                ("b", "connector", Some(read_only), None),
+            ])],
         );
-        core.catch_up().unwrap();
-        assert_eq!(asked_ids(&server).last().unwrap(), &["b"]);
-        assert_eq!(flag(&core, "b"), unmarked);
+        let report = core.catch_up().unwrap();
+        assert_eq!(asked_ids(&server).last().unwrap(), &["a", "b"]);
+        assert_eq!(flag(&core, "b"), read_only);
+        assert_eq!(
+            report.read_only_held, 1,
+            "a row whose read_only did not move was counted"
+        );
         for id in ["a", "w"] {
             let item = held(&core, id);
             assert!(
@@ -1158,17 +1310,12 @@ fn a_hold_sets_the_source_and_types_part_and_keeps_each_rows_own_mark() {
 fn an_event_holds_the_rows_mark_and_one_that_clears_it_leaves_its_source_and_types_part() {
     let server = Scripted::start();
     let core = held_copy(&server);
-    let marked = |version, read_only, reason: Option<&str>| {
-        let mut item = row("a", version, Some(read_only));
-        item["read_only_reason"] = json!(reason);
-        item
-    };
 
     server.on(
         "/events",
         vec![replay(&[(
             "11",
-            frame("item.created", marked(1, true, Some(REASON))),
+            frame("item.created", marked_row("a", 1, true, Some(REASON))),
         )])],
     );
     core.catch_up().unwrap();
@@ -1180,7 +1327,7 @@ fn an_event_holds_the_rows_mark_and_one_that_clears_it_leaves_its_source_and_typ
         "/events",
         vec![replay(&[(
             "12",
-            frame("item.updated", marked(2, false, None)),
+            frame("item.updated", marked_row("a", 2, false, None)),
         )])],
     );
     core.catch_up().unwrap();
@@ -1192,7 +1339,7 @@ fn an_event_holds_the_rows_mark_and_one_that_clears_it_leaves_its_source_and_typ
         "/events",
         vec![replay(&[(
             "13",
-            frame("item.updated", marked(3, false, Some(REASON))),
+            frame("item.updated", marked_row("a", 3, false, Some(REASON))),
         )])],
     );
     core.catch_up().unwrap();

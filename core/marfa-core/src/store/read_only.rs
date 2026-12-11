@@ -2,7 +2,7 @@ use super::meta::{META_READ_ONLY_READ, meta_get, meta_set};
 use super::stamps::set_beneath;
 use crate::error::CoreError;
 use crate::model::{Item, Subject};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, named_params, params};
 use std::collections::HashMap;
 
 pub(crate) fn mark_read_only_read(conn: &Connection) -> Result<(), CoreError> {
@@ -30,6 +30,7 @@ pub(crate) fn read_only_owed(
         .map_or(true, |since| since >= every))
 }
 
+/// Of each source and type, the row at `skip` of those that hold no mark and of those that do.
 pub(crate) fn read_only_samples(
     conn: &Connection,
     skip: usize,
@@ -41,66 +42,162 @@ pub(crate) fn read_only_samples(
                     AND row.version > 0 AND row.state <> 'trashed'
                     AND row.read_only_reason IS NULL
                     AND row.id NOT IN (SELECT id FROM beneath WHERE subject = 'item')
+                  LIMIT 1 OFFSET ?1),
+                (SELECT id FROM items AS row
+                  WHERE row.source = held.source AND row.type = held.type
+                    AND row.version > 0 AND row.state <> 'trashed'
+                    AND row.read_only_reason IS NOT NULL
+                    AND row.id NOT IN (SELECT id FROM beneath WHERE subject = 'item')
                   LIMIT 1 OFFSET ?1)
            FROM (SELECT DISTINCT source, type FROM items) AS held",
     )?;
-    let samples = statement
+    let groups = statement
         .query_map([skip as i64], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<String>>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(samples
-        .into_iter()
-        .filter_map(|(source, r#type, id)| {
-            Some(ReadOnlySample {
-                id: id?,
-                source,
-                r#type,
-            })
-        })
-        .collect())
+    let mut samples = Vec::new();
+    for (source, r#type, unmarked, marked) in groups {
+        for (id, marked) in [(unmarked, false), (marked, true)] {
+            if let Some(id) = id {
+                samples.push(ReadOnlySample {
+                    id,
+                    source: source.clone(),
+                    r#type: r#type.clone(),
+                    marked,
+                });
+            }
+        }
+    }
+    Ok(samples)
 }
 
 pub(crate) struct ReadOnlySample {
     pub(crate) id: String,
     pub(crate) source: String,
     pub(crate) r#type: String,
+    pub(crate) marked: bool,
 }
 
-pub(crate) type ReadOnlyKnown = HashMap<(String, String), bool>;
+/// What a look learned of one source and type: `read_only` for a row that
+/// holds no mark, and whether a row's own mark is in force.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReadOnlyAnswer {
+    pub(crate) read_only: Option<bool>,
+    pub(crate) marks: Option<bool>,
+}
 
+impl ReadOnlyAnswer {
+    fn shown(self, held: &Item) -> bool {
+        let marked = held.read_only_reason.is_some() && self.marks.unwrap_or(held.read_only);
+        let part = self
+            .read_only
+            .unwrap_or(held.read_only && held.read_only_reason.is_none());
+        marked || part
+    }
+}
+
+pub(crate) type ReadOnlyKnown = HashMap<(String, String), ReadOnlyAnswer>;
+
+// A part the look did not learn is bound as NULL and kept as held.
+macro_rules! part_held {
+    () => {
+        "coalesce(:read_only, read_only)"
+    };
+}
+macro_rules! mark_held {
+    () => {
+        "CASE WHEN :marks IS NULL THEN read_only_marked
+              ELSE (read_only_reason IS NOT NULL AND :marks) END"
+    };
+}
+macro_rules! moves {
+    () => {
+        concat!(
+            "(read_only IS NOT ",
+            part_held!(),
+            " OR read_only_marked IS NOT ",
+            mark_held!(),
+            ")"
+        )
+    };
+}
+macro_rules! shown_moves {
+    () => {
+        concat!(
+            "((read_only OR read_only_marked) IS NOT (",
+            part_held!(),
+            " OR ",
+            mark_held!(),
+            "))"
+        )
+    };
+}
+macro_rules! group_page {
+    () => {
+        "source = :source AND type = :type AND rowid > :after AND rowid <= :last
+           AND version > 0 AND id NOT IN (SELECT id FROM beneath WHERE subject = 'item')"
+    };
+}
+
+/// Counts only the rows whose `read_only` as an app reads it moved.
 pub(crate) fn hold_read_only_page(
     conn: &Connection,
     (source, r#type): (&str, &str),
-    read_only: bool,
+    answer: ReadOnlyAnswer,
     after: i64,
     page: usize,
 ) -> Result<(u64, Option<i64>), CoreError> {
     let last: Option<i64> = conn
-        .prepare_cached(
+        .prepare_cached(concat!(
             "SELECT max(at) FROM (
                SELECT rowid AS at FROM items
-                WHERE source = ?1 AND type = ?2 AND read_only = ?3 AND rowid > ?4
-                ORDER BY rowid LIMIT ?5)",
-        )?
+                WHERE source = :source AND type = :type AND rowid > :after AND ",
+            moves!(),
+            " ORDER BY rowid LIMIT :page)"
+        ))?
         .query_row(
-            params![source, r#type, !read_only, after, page as i64],
+            named_params! {
+                ":source": source, ":type": r#type, ":after": after, ":page": page as i64,
+                ":read_only": answer.read_only, ":marks": answer.marks,
+            },
             |row| row.get(0),
         )?;
     let Some(last) = last else {
         return Ok((0, None));
     };
-    let changed = conn
-        .prepare_cached(
-            "UPDATE items SET read_only = ?1
-              WHERE source = ?2 AND type = ?3 AND read_only = ?4
-                AND rowid > ?5 AND rowid <= ?6 AND version > 0
-                AND id NOT IN (SELECT id FROM beneath WHERE subject = 'item')",
-        )?
-        .execute(params![read_only, source, r#type, !read_only, after, last])?;
-    Ok((changed as u64, Some(last)))
+    let held = named_params! {
+        ":source": source, ":type": r#type, ":after": after, ":last": last,
+        ":read_only": answer.read_only, ":marks": answer.marks,
+    };
+    let shown: i64 = conn
+        .prepare_cached(concat!(
+            "SELECT count(*) FROM items WHERE ",
+            group_page!(),
+            " AND ",
+            shown_moves!()
+        ))?
+        .query_row(held, |row| row.get(0))?;
+    conn.prepare_cached(concat!(
+        "UPDATE items SET read_only = ",
+        part_held!(),
+        ", read_only_marked = ",
+        mark_held!(),
+        " WHERE ",
+        group_page!(),
+        " AND ",
+        moves!()
+    ))?
+    .execute(held)?;
+    Ok((shown as u64, Some(last)))
 }
 
+/// Counts only the rows whose `read_only` as an app reads it moved.
 pub(crate) fn hold_read_only_beneath(
     conn: &Connection,
     known: &ReadOnlyKnown,
@@ -117,22 +214,37 @@ pub(crate) fn hold_read_only_beneath(
         })?
         .collect::<rusqlite::Result<_>>()?;
     let last = beneath.last().map(|(id, _)| id.clone());
-    let mut row =
-        conn.prepare_cached("UPDATE items SET read_only = ?1 WHERE id = ?2 AND read_only <> ?1")?;
+    let mut shown_moves = conn.prepare_cached(concat!(
+        "SELECT ",
+        shown_moves!(),
+        " FROM items WHERE id = :id"
+    ))?;
+    let mut row = conn.prepare_cached(concat!(
+        "UPDATE items SET read_only = ",
+        part_held!(),
+        ", read_only_marked = ",
+        mark_held!(),
+        " WHERE id = :id"
+    ))?;
     let mut changed = 0;
     for (id, kept) in beneath {
         let Ok(mut held) = serde_json::from_str::<Item>(&kept) else {
             continue;
         };
-        let Some(&read_only) = known.get(&(held.source.clone(), held.r#type.clone())) else {
+        let Some(&answer) = known.get(&(held.source.clone(), held.r#type.clone())) else {
             continue;
         };
-        let shown = read_only || (held.read_only && held.read_only_reason.is_some());
+        let shown = answer.shown(&held);
         if held.read_only != shown {
             held.read_only = shown;
             set_beneath(conn, Subject::Item, &id, &serde_json::to_string(&held)?)?;
         }
-        changed += row.execute(params![read_only, id])? as u64;
+        let parts = named_params! {
+            ":id": id, ":read_only": answer.read_only, ":marks": answer.marks,
+        };
+        let moved: Option<bool> = shown_moves.query_row(parts, |row| row.get(0)).optional()?;
+        row.execute(parts)?;
+        changed += u64::from(moved == Some(true));
     }
     Ok((changed, last))
 }
