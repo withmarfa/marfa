@@ -478,7 +478,7 @@ When the server leaves a series out of `data`, the server MUST answer the rest o
 
 ## What a write may store
 
-An event's schedule and a task's `recurrence` are judged on every operation that writes an item's properties, `POST /items`, `PATCH /items/{id}`, `POST /items/bulk`, `POST /items/bulk-actions` with `update_properties`, `POST /restore` and the conflicted copy that a `PATCH /items/{id}` with `conflict=auto` writes, and each refuses as it refuses any other property (`items/property-invalid`). A refusal is `400 invalid_properties` with `details.errors` naming the field. A task is any item of `core.task` or of a type under it. A task's rule starts at its `due_at`, or at its `starts_at` when it has no `due_at`, and advances in the task's `timezone`, or in UTC when it has none; a rule the rules below judge against "the start" is judged against that first date. One `timezone` covers `due_at` and `starts_at`, and a `due_at` that is a calendar day with no time is the whole day in that zone. A task has no floating time, the same wall-clock time wherever its owner is: a writer states one as the instant it falls on in the owner's current zone and names that zone in `timezone`, and writes it again when the owner's zone changes.
+An event's schedule and a task's `recurrence` are judged on every operation that writes an item's properties, `POST /items`, `PATCH /items/{id}`, `POST /items/bulk`, `POST /items/bulk-actions` with `update_properties`, `POST /restore` and the conflicted copy that a `PATCH /items/{id}` with `conflict=auto` writes, and each refuses as it refuses any other property (`items/property-invalid`). A refusal is `400 invalid_properties` with `details.errors` naming the field. A task is any item of `core.task` or of a type under it. A task's rule starts at its `due_at`, or at its `starts_at` when it has no `due_at`, and advances in the task's `timezone`, or in UTC when it has none; a rule the rules below judge against "the start" is judged against that first date. One `timezone` covers `due_at` and `starts_at`, and the date a rule starts at, where it is a calendar day with no time, is the whole day in that zone. A task has no floating time, the same wall-clock time wherever its owner is: a writer states one as the instant it falls on in the owner's current zone and names that zone in `timezone`, and writes it again when the owner's zone changes.
 
 ### `occurrences/schedule-unreadable`
 
@@ -590,7 +590,7 @@ Where a task carries a `timezone`, the server MUST judge its `recurrence` agains
 
 ### `occurrences/schedule-task-allday-hours`
 
-If a task's `due_at` is a day with no time and its `recurrence` repeats by hours, minutes or seconds, or names hours, minutes or seconds, then the server MUST refuse the write and name `recurrence`.
+If the date a task's rule starts at is a day with no time and its `recurrence` repeats by hours, minutes or seconds, or names hours, minutes or seconds, then the server MUST refuse the write and name `recurrence`.
 
 **Reason:** a whole-day series repeats by days or longer.
 

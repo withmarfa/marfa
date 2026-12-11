@@ -89,9 +89,7 @@ pub(super) fn task_input(properties: &Map<String, Value>) -> Input<'_> {
     }
 }
 
-/// A task's rule starts at its `due_at`, or its `starts_at`, and advances in its `timezone`, or in UTC without one.
-///
-/// `judge_zone` is true where the write sets the `timezone`; a stored one that names no zone is otherwise read as none.
+/// A task's rule starts at its `due_at`, or its `starts_at`, and advances in its `timezone`, or in UTC without one. `judge_zone` is true where the write sets the `timezone`; a stored one that names no zone is otherwise read as none.
 pub fn task_issues(properties: &Map<String, Value>, judge_zone: bool) -> Vec<Issue> {
     if judge_zone
         && properties
