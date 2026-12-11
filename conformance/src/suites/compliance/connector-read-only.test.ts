@@ -28,7 +28,7 @@ import {
   type RegisteredConnector,
 } from "../../utils/registered-connector.js";
 import { openEventStream } from "../../utils/sse.js";
-import { collectUntil } from "../../utils/stream.js";
+import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 let client: MarfaClient;
@@ -372,6 +372,457 @@ describe("read_only on items", () => {
     expect(replayed.headers.get("Idempotency-Replayed")).toBe("true");
     expect(replayed.data.item.id).toBe(first.data.item.id);
     expect(replayed.data.item.read_only).toBe(false);
+  });
+});
+
+const REASON = "The calendar is shared with you to view only.";
+
+async function mark(
+  by: MarfaClient,
+  item: MarfaItem,
+  reason: string | null,
+): Promise<MarfaItem> {
+  const marked = await by.updateItem(item.id, {
+    read_only_reason: reason,
+    version: item.version,
+  });
+  expect(marked.status, JSON.stringify(marked.error)).toBe(200);
+  return marked.data.item;
+}
+
+async function itemOf(id: string): Promise<MarfaItem> {
+  const read = await client.getItem(id);
+  expect(read.status).toBe(200);
+  return read.data.item;
+}
+
+describe("read_only_reason on one item", () => {
+  it("marks one item read only with a reason under the key that holds its source, and clears it with null", async () => {
+    const tag = `marked-${ctx.runId}`;
+    const connector = await connectorKey("marking");
+    expect((await declare(connector.client)).status).toBe(201);
+    const note = await write(connector.client, "core.note", tag);
+    const other = await write(connector.client, "core.note", tag);
+    expect(note.read_only).toBe(false);
+    expect(note.read_only_reason).toBeNull();
+
+    const marked = await mark(connector.client, note, REASON);
+    expect(marked).toMatchObject({ read_only: true, read_only_reason: REASON });
+    const read = await client.getItem(note.id);
+    await expectMatchesSchema("GET", "/items/{id}", 200, read.data);
+    expect(read.data.item).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+    const page = await client.listItems({ tags: [tag], limit: 10 });
+    expect(page.status).toBe(200);
+    await expectMatchesSchema("GET", "/items", 200, page.data);
+    expect(
+      Object.fromEntries(
+        page.data.data.map((item) => [
+          item.id,
+          [item.read_only, item.read_only_reason],
+        ]),
+      ),
+      "the mark holds one item, not its type",
+    ).toEqual({ [note.id]: [true, REASON], [other.id]: [false, null] });
+    const fetched = await client.bulkGet([note.id]);
+    expect(fetched.data.data[0]).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+
+    const cleared = await mark(connector.client, marked, null);
+    expect(cleared).toMatchObject({ read_only: false, read_only_reason: null });
+    expect(await itemOf(note.id)).toMatchObject({
+      read_only: false,
+      read_only_reason: null,
+    });
+
+    const created = await connector.client.createItem({
+      type: "core.task",
+      properties: { title: `${ctx.runId} created marked` },
+      read_only_reason: REASON,
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    trackItem(ctx, created.data.item.id);
+    await expectMatchesSchema("POST", "/items", 201, created.data);
+    expect(created.data.item).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+  });
+
+  it("answers read_only_reason in an event frame and an outbound webhook delivery", async ({
+    signal,
+  }) => {
+    const connector = await connectorKey("framed");
+    expect((await declare(connector.client)).status).toBe(201);
+    const note = await write(
+      connector.client,
+      "core.note",
+      `framed-${ctx.runId}`,
+    );
+    const hook = await client.createWebhook({
+      url: receiver.hookUrl(`marked-${ctx.runId}`),
+      events: ["item.updated"],
+      type_filter: "core.note",
+    });
+    expect(hook.status).toBe(201);
+    trackWebhook(ctx, hook.data.id, client);
+
+    const frame = await withStreamAtCursor(
+      apiUrl,
+      apiKey,
+      { signal },
+      async (stream) => {
+        await mark(connector.client, note, REASON);
+        const isMark = (e: { event?: string; data: unknown }) =>
+          e.event === "item.updated" &&
+          (e.data as { item: MarfaItem }).item.id === note.id;
+        const { events } = await collectUntil(
+          stream,
+          (seen) => seen.some(isMark),
+          "the marked note's item.updated frame",
+          signal,
+        );
+        return events.find(isMark)?.data;
+      },
+    );
+    expect(frame).toMatchObject({
+      item: { read_only: true, read_only_reason: REASON },
+    });
+    const received = await receiver.waitFor((r) => {
+      if (!r.path.endsWith(`marked-${ctx.runId}`)) return false;
+      const sent = JSON.parse(r.body) as { item?: { id?: string } };
+      return sent.item?.id === note.id;
+    }, signal);
+    expect(JSON.parse(received.body)).toMatchObject({
+      item: { read_only: true, read_only_reason: REASON },
+    });
+  });
+
+  it("refuses read_only_reason from a key that does not hold the item's source, and changes nothing", async () => {
+    const connector = await connectorKey("held");
+    expect((await declare(connector.client)).status).toBe(201);
+    const note = await write(
+      connector.client,
+      "core.note",
+      `held-${ctx.runId}`,
+    );
+    const marked = await mark(connector.client, note, REASON);
+    const stranger = await connectorKey("stranger");
+
+    for (const [by, reason] of [
+      [client, "Another reason"],
+      [client, null],
+      [stranger.client, "Another reason"],
+      [stranger.client, null],
+    ] as const) {
+      const refused = await by.updateItem(note.id, {
+        read_only_reason: reason,
+        version: marked.version,
+      });
+      expect(refused.status, JSON.stringify(refused.data)).toBe(403);
+      expect(refused.error?.error.code).toBe("forbidden");
+      expect(refused.error?.error.details?.source).toBe(connector.source);
+    }
+    expect(await itemOf(note.id)).toMatchObject({
+      version: marked.version,
+      read_only: true,
+      read_only_reason: REASON,
+    });
+
+    // The witness: the same write that names no mark is taken.
+    const edited = await client.updateItem(note.id, {
+      properties: { body: `${ctx.runId} edited by another key` },
+      version: marked.version,
+    });
+    expect(edited.status, JSON.stringify(edited.error)).toBe(200);
+    expect(edited.data.item.read_only_reason).toBe(REASON);
+  });
+
+  it("refuses a read_only_reason that is empty, only spaces, longer than 500 characters or not text", async () => {
+    const connector = await connectorKey("invalid");
+    const note = await write(
+      connector.client,
+      "core.note",
+      `invalid-${ctx.runId}`,
+    );
+    for (const reason of ["", "   \t", "x".repeat(501), 7, true, ["x"]]) {
+      const refused = await connector.client.rawRequest<unknown>(
+        `/items/${note.id}`,
+        {
+          method: "PATCH",
+          body: { read_only_reason: reason, version: note.version },
+        },
+      );
+      expect(refused.status, JSON.stringify(reason)).toBe(400);
+      expect(refused.error?.error.code).toBe("validation_error");
+      expect(refused.error?.error.details?.field).toBe("read_only_reason");
+    }
+    expect((await itemOf(note.id)).version).toBe(note.version);
+
+    // The witness: 500 characters, counted as characters and not bytes, are taken.
+    const longest = "é".repeat(500);
+    expect((await mark(connector.client, note, longest)).read_only_reason).toBe(
+      longest,
+    );
+  });
+
+  it("reads a marked item read only only while a registration that holds its source may write its type", async () => {
+    const connector = await connectorKey("marked-key");
+    const note = await write(
+      connector.client,
+      "core.note",
+      `marked-key-${ctx.runId}`,
+    );
+    await mark(connector.client, note, REASON);
+    expect(
+      await itemOf(note.id),
+      "a key with no registration holds nothing read only",
+    ).toMatchObject({ read_only: false, read_only_reason: REASON });
+
+    expect((await declare(connector.client)).status).toBe(201);
+    expect(await readOnlyOf(note.id)).toBe(true);
+
+    const owner = getOwnerClient();
+    const narrowed = await owner.updateKey(connector.id, {
+      type_permissions: { "core.note": "read", "core.task": "write" },
+    });
+    expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+    expect(await readOnlyOf(note.id)).toBe(false);
+
+    const widened = await owner.updateKey(connector.id, {
+      type_permissions: { "core.note": "write", "core.task": "write" },
+    });
+    expect(widened.ok, JSON.stringify(widened.error)).toBe(true);
+    expect(await readOnlyOf(note.id)).toBe(true);
+
+    expect((await owner.revokeKey(connector.id)).ok).toBe(true);
+    expect(await itemOf(note.id)).toMatchObject({
+      read_only: false,
+      read_only_reason: REASON,
+    });
+  });
+
+  it("keeps the mark through a write that leaves it out, and a move to the bin and back", async () => {
+    const connector = await connectorKey("kept");
+    expect((await declare(connector.client)).status).toBe(201);
+    const note = await write(
+      connector.client,
+      "core.note",
+      `kept-${ctx.runId}`,
+    );
+    const marked = await mark(connector.client, note, REASON);
+
+    const edited = await client.updateItem(note.id, {
+      properties: { body: `${ctx.runId} edited in Marfa` },
+      version: marked.version,
+    });
+    expect(edited.status, JSON.stringify(edited.error)).toBe(200);
+    expect(edited.data.item).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+    const tagged = await client.rawRequest<unknown>(`/items/${note.id}/tags`, {
+      method: "POST",
+      body: { tags: [`kept-tag-${ctx.runId}`] },
+    });
+    expect(tagged.ok, JSON.stringify(tagged.error)).toBe(true);
+
+    expect((await client.deleteItem(note.id)).ok).toBe(true);
+    const back = await client.restoreItem(note.id);
+    expect(back.status, JSON.stringify(back.error)).toBe(200);
+    expect(back.data.item).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+  });
+
+  it("advances the version on a change to the mark alone and leaves last_activity_at as it was", async () => {
+    const connector = await connectorKey("versioned");
+    expect((await declare(connector.client)).status).toBe(201);
+    const note = await write(
+      connector.client,
+      "core.note",
+      `versioned-${ctx.runId}`,
+    );
+
+    const marked = await mark(connector.client, note, REASON);
+    expect(marked.version).toBe(note.version + 1);
+    expect(marked.fingerprint).toBe(note.fingerprint);
+    expect(marked.last_activity_at).toBe(note.last_activity_at);
+
+    const same = await connector.client.updateItem(note.id, {
+      read_only_reason: REASON,
+      version: marked.version,
+    });
+    expect(same.status).toBe(200);
+    expect(same.data.acknowledged).toBe(true);
+    expect(same.data.item.version).toBe(marked.version);
+
+    const cleared = await mark(connector.client, marked, null);
+    expect(cleared.version).toBe(marked.version + 1);
+    expect(cleared.last_activity_at).toBe(note.last_activity_at);
+
+    // The witness: a change to the content moves last_activity_at.
+    const edited = await connector.client.updateItem(note.id, {
+      properties: { body: `${ctx.runId} versioned edit` },
+      version: cleared.version,
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.data.item.last_activity_at).not.toBe(note.last_activity_at);
+  });
+
+  it("merges a stale conflict=auto write over a version only the mark moved, with no conflicted copy", async () => {
+    const connector = await connectorKey("merged");
+    expect((await declare(connector.client)).status).toBe(201);
+    const stale = async (
+      item: MarfaItem,
+      body: string,
+    ): Promise<{
+      item: MarfaItem;
+      conflict_resolution?: { conflicted_copy_id?: string };
+    }> => {
+      const written = await client.rawRequest<{
+        item: MarfaItem;
+        conflict_resolution?: { conflicted_copy_id?: string };
+      }>(`/items/${item.id}?conflict=auto`, {
+        method: "PATCH",
+        body: { properties: { body }, version: item.version },
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      return written.data;
+    };
+
+    // The witness: over a version a change to the body moved, the same write makes a copy.
+    const edited = await write(
+      connector.client,
+      "core.note",
+      `merged-${ctx.runId}`,
+    );
+    const moved = await connector.client.updateItem(edited.id, {
+      properties: { body: `${ctx.runId} changed by the service` },
+      version: edited.version,
+    });
+    expect(moved.status).toBe(200);
+    const collided = await stale(edited, `${ctx.runId} changed in Marfa`);
+    const copy = collided.conflict_resolution?.conflicted_copy_id;
+    expect(copy, "a colliding write made no conflicted copy").toBeTruthy();
+    trackItem(ctx, copy!);
+
+    const note = await write(
+      connector.client,
+      "core.note",
+      `merged-${ctx.runId}`,
+    );
+    const marked = await mark(connector.client, note, REASON);
+    const merged = await stale(note, `${ctx.runId} edited in Marfa`);
+    expect(merged.conflict_resolution).toBeUndefined();
+    expect(merged.item).toMatchObject({
+      version: marked.version + 1,
+      properties: { body: `${ctx.runId} edited in Marfa` },
+      read_only: true,
+      read_only_reason: REASON,
+    });
+  });
+
+  it("answers a replayed write with the reason it stored and read_only as registrations stand at the replay", async () => {
+    const connector = await connectorKey("replayed");
+    const registered = await declare(connector.client);
+    expect(registered.status).toBe(201);
+    const idempotencyKey = `marked-replay-${ctx.runId}-${randomUUID()}`;
+    const create = () =>
+      connector.client.rawRequest<{ item: MarfaItem }>("/items", {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: {
+          type: "core.note",
+          properties: { body: `${ctx.runId} marked replay` },
+          read_only_reason: REASON,
+        },
+      });
+    const first = await create();
+    expect(first.status).toBe(201);
+    trackItem(ctx, first.data.item.id);
+    expect(first.data.item).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+
+    await mark(connector.client, first.data.item, null);
+    const replayed = await create();
+    expect(replayed.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(replayed.data.item).toMatchObject({
+      read_only: true,
+      read_only_reason: REASON,
+    });
+
+    expect(
+      (await connector.client.deleteConnector(registered.data.id)).ok,
+    ).toBe(true);
+    const unheld = await create();
+    expect(unheld.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(unheld.data.item).toMatchObject({
+      read_only: false,
+      read_only_reason: REASON,
+    });
+  });
+
+  it("sets and refuses read_only_reason in a POST /items/bulk entry as in a single write", async () => {
+    const connector = await connectorKey("bulk");
+    expect((await declare(connector.client)).status).toBe(201);
+    const note = await write(
+      connector.client,
+      "core.note",
+      `bulk-${ctx.runId}`,
+    );
+
+    const refused = await client.bulkItems({
+      items: [
+        {
+          id: note.id,
+          type: "core.note",
+          version: note.version,
+          read_only_reason: REASON,
+        },
+      ],
+      atomic: false,
+    });
+    expect(refused.status, JSON.stringify(refused.error)).toBe(200);
+    expect(refused.data.results[0]).toMatchObject({
+      outcome: "errored",
+      error: { code: "forbidden", details: { source: connector.source } },
+    });
+    expect((await itemOf(note.id)).read_only_reason).toBeNull();
+
+    const marked = await connector.client.bulkItems([
+      {
+        id: note.id,
+        type: "core.note",
+        version: note.version,
+        read_only_reason: REASON,
+      },
+    ]);
+    expect(marked.status, JSON.stringify(marked.error)).toBe(200);
+    expect(marked.data.results[0]?.outcome).toBe("updated");
+    const read = await itemOf(note.id);
+    expect(read).toMatchObject({ read_only: true, read_only_reason: REASON });
+
+    const cleared = await connector.client.bulkItems([
+      {
+        id: note.id,
+        type: "core.note",
+        version: read.version,
+        read_only_reason: null,
+      },
+    ]);
+    expect(cleared.data.results[0]?.outcome).toBe("updated");
+    expect(await itemOf(note.id)).toMatchObject({
+      read_only: false,
+      read_only_reason: null,
+    });
   });
 });
 

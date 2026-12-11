@@ -1330,6 +1330,20 @@ If an item line of an archive lacks `id`, `version`, `created_at`, `updated_at`,
 
 **Tests:** `compliance/restore-archive.test.ts › refuses an item line lacking %s, naming the line and the field, and writes nothing`.
 
+### `archive/restore-read-only-reason`
+
+When `POST /restore` takes an item line whose `item` holds `read_only_reason` as text, the server MUST store that text as the restored item's `read_only_reason`.
+
+**Tests:** `compliance/restore-read-only-reason.test.ts › restores an item's read_only_reason from its own export`.
+
+### `archive/restore-reason-invalid`
+
+If an item line of an archive holds a `read_only_reason` other than `null` or text of 1 to 500 characters that is not only white space, then the server MUST answer `400 validation_error` naming the line in `details.line` and the field in `details.field`, and write nothing.
+
+**Reason:** a write refuses such a reason (`items/read-only-reason-invalid`), so a line that holds one was not written by an export.
+
+**Tests:** `compliance/restore-read-only-reason.test.ts › refuses an item line whose read_only_reason is empty text, naming the line and the field, and writes nothing`.
+
 ### `archive/restore-state`
 
 If an archive records an item in a state that its type's lifecycle cannot produce, such as `revoked` for a canonical type, `trashed` for a `system.*` type or a value that is no state, then the server MUST answer `400 validation_error` naming the item.

@@ -40,11 +40,11 @@ If `POST /items` names `conflict`, then the server MUST answer `400 validation_e
 
 ### `versions/update-unchanged`
 
-When `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id`, `edges` or `retype: true` with the item's own type, and the item as the write would store it, with its edges, is the item as it stands, no source allow-list refuses the write (`items/source-allow-list-patch`) and no edge set named under `read_edges` refuses it (`edges/inline-read-stale`), the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
+When `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id`, `edges`, `read_only_reason` or `retype: true` with the item's own type, and the item as the write would store it, with its edges, is the item as it stands, no source allow-list refuses the write (`items/source-allow-list-patch`) and no edge set named under `read_edges` refuses it (`edges/inline-read-stale`), the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
 
 **Reason:** a write that changes nothing gives the item nothing a later writer could be stale against, so a repeated or retried save does not move its version.
 
-**Tests:** `correctness/item-versioning.test.ts › answers an update whose properties are empty or equal to the item's as unchanged at the version held, and writes no version`, `› answers an update that carries only edges the item holds, or only the item's own type, as unchanged at the version held`.
+**Tests:** `correctness/item-versioning.test.ts › answers an update whose properties are empty or equal to the item's as unchanged at the version held, and writes no version`, `› answers an update that carries only edges the item holds, or only the item's own type, as unchanged at the version held`, `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves last_activity_at as it was`.
 
 ### `versions/unchanged-stores-nothing`
 
@@ -114,7 +114,7 @@ If `PATCH /items/{id}` names a `version` that is not a whole number of at least 
 
 ### `versions/update-nothing`
 
-If `PATCH /items/{id}` names none of `properties`, a non-empty `clear_properties`, a non-empty `edges`, `tier`, `occurred_at`, `source_id` or `retype: true`, then the server MUST answer `400 validation_error`.
+If `PATCH /items/{id}` names none of `properties`, a non-empty `clear_properties`, a non-empty `edges`, `tier`, `occurred_at`, `source_id`, `read_only_reason` or `retype: true`, then the server MUST answer `400 validation_error`.
 
 **Reason:** an empty `properties` is a write and an empty `edges` or `clear_properties` is not, so a body that names only a version and an empty list asks for nothing.
 

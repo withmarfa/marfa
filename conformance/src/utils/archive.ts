@@ -283,6 +283,7 @@ export interface ArchiveItem {
   updated_at?: string;
   last_activity_at?: string;
   occurred_at?: string;
+  read_only_reason?: string | null;
 }
 
 export function itemFields(

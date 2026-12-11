@@ -96,6 +96,7 @@ export interface CreateItemInput {
   tags?: string[];
   edges?: Record<string, string[]>;
   read_edges?: Record<string, { id: string; version: number }[]>;
+  read_only_reason?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -111,6 +112,7 @@ export interface UpdateItemInput {
   version_match?: "exact";
   edges?: Record<string, string[]>;
   read_edges?: Record<string, { id: string; version: number }[]>;
+  read_only_reason?: string | null;
 }
 
 export interface ReplaceTagsInput {
