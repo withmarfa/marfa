@@ -14856,7 +14856,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: you don't have `items.purge`, and you aren't a connector's key naming an item under your own source; or the item is in a reserved namespace and is not in the trash.
+             * @description - `forbidden`: you don't have `items.purge`, and you aren't a connector's key naming an item only your connector wrote; or the item is in a reserved namespace and is not in the trash.
              *     - `type_not_permitted`: you can read the item's type but don't have write on it, or your credential reaches no type.
              */
             403: {
