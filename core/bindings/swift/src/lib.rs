@@ -2014,7 +2014,7 @@ guarded! {
             })
         }
 
-        /// Takes an item out of the bin and queues the restore: locally where the copy holds it, and by id where it does not, the item arriving once the server answers where the slice takes it.
+        /// Takes an item out of the bin and queues the restore: locally where the copy holds it and has not expired, and by id otherwise, the item arriving once the server answers where the slice takes it.
         pub fn restore_item(&self, id: String) -> Result<QueuedWrite, MarfaError> {
             queued(self.inner.restore_item(&id)?)
         }

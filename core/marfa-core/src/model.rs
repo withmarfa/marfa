@@ -538,7 +538,7 @@ pub enum Hydration {
     Never,
     InProgress,
     Complete,
-    /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Set only on that answer. Local reads and writes are refused, where `Never` answers them.
+    /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Set only on that answer. Local reads and writes other than a restore are refused, where `Never` answers them.
     Expired,
     /// The event log let the kept cursor go, or an upgrade left items to read again. An aged-out cursor is set only on that answer: until asked, the store still reports `Complete`. Local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
     Stale,

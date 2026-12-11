@@ -187,7 +187,7 @@ impl MarfaCore {
         )
     }
 
-    /// Takes an item out of the bin and queues the restore: locally where the copy holds it, and by id where it does not, the item arriving once the server answers where the slice takes it.
+    /// Takes an item out of the bin and queues the restore: locally where the copy holds it and has not expired, and by id otherwise, the item arriving once the server answers where the slice takes it.
     #[napi]
     pub fn restore_item(&self, env: Env, id: String) -> Result<QueuedWrite> {
         queued(

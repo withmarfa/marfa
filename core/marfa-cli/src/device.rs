@@ -52,8 +52,8 @@ pub enum DeviceCommand {
     ///
     /// A copy whose cursor the server's event log no longer holds, or that
     /// an upgrade left with items to read again, is filled again in place
-    /// for the same slice, server and key: it keeps answering, marked stale, and takes writes to the items it holds and
-    /// new ones, which wait to be sent, until the hydration finishes and
+    /// for the same slice, server and key: it keeps answering, marked stale, and takes writes to the items it holds,
+    /// new ones and restores, which wait to be sent, until the hydration finishes and
     /// removes the items the server no longer lists. Any other hydration
     /// empties the copy first. Until the copy is whole, a write to an edge is
     /// refused `hydration_incomplete`, since a page still to arrive could
@@ -608,7 +608,7 @@ pub enum ItemsCommand {
         limit: u32,
     },
     /// Take an item out of the bin and queue the restore: locally where the
-    /// copy holds it, and by id where it does not.
+    /// copy holds it and has not expired, and by id otherwise.
     Restore {
         /// The item id.
         id: String,

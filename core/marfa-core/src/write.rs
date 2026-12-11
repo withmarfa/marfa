@@ -878,7 +878,7 @@ impl Core {
         }
     }
 
-    /// A row the copy does not hold, such as one read from the bin, or any row while the copy is expired, is restored by id and left as it is until the server answers (`queue-and-verdicts/restore-by-id`, `queue-and-verdicts/restore-not-entered`, `queue-and-verdicts/restore-once`, `device/restore-expired-by-id`).
+    /// A row the copy does not hold, such as one read from the bin, or any row while the copy is expired, is restored by id and left as it is until the server answers (`queue-and-verdicts/restore-by-id`, `queue-and-verdicts/restore-not-entered`, `queue-and-verdicts/restore-once`, `queue-and-verdicts/restore-expired-by-id`).
     pub fn restore_item(&self, id: &str) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;

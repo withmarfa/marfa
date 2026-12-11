@@ -28,7 +28,10 @@ fn held_state(core: &Core, id: &str) -> Option<ItemState> {
 fn assert_by_id(queued: &QueuedWrite, id: &str) {
     assert_eq!(queued.kind, WriteKind::RestoreItem);
     assert_eq!(queued.item_id.as_deref(), Some(id));
-    assert_eq!(queued.base_version, None, "a restore by id names no version");
+    assert_eq!(
+        queued.base_version, None,
+        "a restore by id names no version"
+    );
     assert_eq!(queued.body, json!({}));
 }
 
@@ -101,7 +104,11 @@ fn a_restore_part_way_through_a_first_fill_is_queued_by_id_and_sent_once_the_cop
 
     let queued = core.restore_item(BINNED).unwrap();
     assert_by_id(&queued, BINNED);
-    assert_eq!(held_state(&core, BINNED), None, "the restore entered the item");
+    assert_eq!(
+        held_state(&core, BINNED),
+        None,
+        "the restore entered the item"
+    );
     refused_twice(&core, BINNED);
     being_removed(&core, "other-binned");
     assert_eq!(core.queue().unwrap().len(), 1);
@@ -130,13 +137,21 @@ fn a_restore_while_the_copy_is_stale_is_queued_by_id_and_sent_after_the_refill()
 
     let queued = core.restore_item(BINNED).unwrap();
     assert_by_id(&queued, BINNED);
-    assert_eq!(held_state(&core, BINNED), None, "the restore entered the item");
+    assert_eq!(
+        held_state(&core, BINNED),
+        None,
+        "the restore entered the item"
+    );
     refused_twice(&core, BINNED);
     being_removed(&core, "other-binned");
     assert_eq!(core.queue().unwrap().len(), 1);
     let asked = server.asked();
     assert!(core.drain().is_err());
-    assert_eq!(server.asked(), asked, "a drain of a stale copy sent a write");
+    assert_eq!(
+        server.asked(),
+        asked,
+        "a drain of a stale copy sent a write"
+    );
 
     server.on("/items", refill_pages());
     server.on("/items/bulk-get", vec![pinned_row()]);
@@ -184,7 +199,11 @@ fn a_restore_while_the_copy_is_expired_is_queued_by_id_held_or_not_and_sent_once
 
     let unheld = core.restore_item(BINNED).unwrap();
     assert_by_id(&unheld, BINNED);
-    assert_eq!(held_state(&core, BINNED), None, "the restore entered the item");
+    assert_eq!(
+        held_state(&core, BINNED),
+        None,
+        "the restore entered the item"
+    );
     let held = core.restore_item("held-binned").unwrap();
     assert_by_id(&held, "held-binned");
     assert_eq!(
@@ -197,17 +216,21 @@ fn a_restore_while_the_copy_is_expired_is_queued_by_id_held_or_not_and_sent_once
     being_removed(&core, "other-binned");
     assert_eq!(core.queue().unwrap().len(), 2);
     let asked = server.asked();
-    assert!(matches!(
-        core.drain(),
-        Err(CoreError::CopyExpired { .. })
-    ));
-    assert_eq!(server.asked(), asked, "a drain of an expired copy sent a write");
+    assert!(matches!(core.drain(), Err(CoreError::CopyExpired { .. })));
+    assert_eq!(
+        server.asked(),
+        asked,
+        "a drain of an expired copy sent a write"
+    );
 
     server.on("/items", refill_pages());
     server.on("/items/bulk-get", vec![pinned_row()]);
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
     let refilled = hydrate(&core).unwrap();
-    assert!(!refilled.in_place, "an expired copy is filled again from empty");
+    assert!(
+        !refilled.in_place,
+        "an expired copy is filled again from empty"
+    );
     assert_eq!(
         held_state(&core, "held-binned"),
         None,
@@ -235,7 +258,11 @@ fn a_restore_queued_while_the_copy_is_expired_outlives_a_restart_and_goes_once_i
     )
     .unwrap();
     assert_eq!(core.status().unwrap().hydration, crate::Hydration::Expired);
-    assert_eq!(restores(&core).len(), 1, "the restore did not outlive the restart");
+    assert_eq!(
+        restores(&core).len(),
+        1,
+        "the restore did not outlive the restart"
+    );
     refused_twice(&core, BINNED);
 
     server.on("/items", vec![page(vec![row("held", 1, &[])], None)]);
