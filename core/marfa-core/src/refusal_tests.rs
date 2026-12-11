@@ -478,8 +478,7 @@ fn a_stored_whole_day_hourly_rule_is_refused_only_where_a_write_changes_the_sche
         serde_json::json!({ "due_at": "2041-03-05" }),
         serde_json::json!({ "recurrence": ["RRULE:FREQ=HOURLY"] }),
     ] {
-        let Err(CoreError::Validation { message, .. }) = core.update_item(&id, &edit(moved))
-        else {
+        let Err(CoreError::Validation { message, .. }) = core.update_item(&id, &edit(moved)) else {
             panic!("a write changing the schedule of a whole-day task to hours was taken");
         };
         assert!(message.starts_with("recurrence: "), "{message}");
