@@ -78,6 +78,10 @@ async function prepared(
 
 const PEER_KEY = `${KEY}-peer`;
 
+function busy(change: number): string {
+  return `change ${String(change).padStart(2, "0")}\n`;
+}
+
 /** The clock stays fixed from the first pass's start through its completion. */
 async function startFirstPass(harness: BindingFolderHarness) {
   const { bound, device } = harness;
@@ -807,7 +811,13 @@ describe("folder clock and scan boundaries", () => {
   });
 
   it("starts a pass after five seconds even while filesystem changes keep arriving", async () => {
-    const harness = await prepared("binding-settle-ceiling");
+    // Made before the watch, and rewritten in place at one length, so each
+    // write reaches the watch as one change: inotify reports a new file's
+    // creation and its first write apart, and the wait for each write would
+    // then be met by the one before it.
+    const harness = await prepared("binding-settle-ceiling", {
+      "busy.md": busy(0),
+    });
     const { device } = harness;
     await startFirstPass(harness);
     await untilHeld(device, "folder-pass-ended");
@@ -819,7 +829,7 @@ describe("folder clock and scan boundaries", () => {
       // so it cannot masquerade as a change observed at the previous instant.
       await device.hooks.hold("folder-file-changed");
       await device.clock.advance(200);
-      writeFileSync(join(harness.dir, "busy.md"), `change ${String(tick)}\n`);
+      writeFileSync(join(harness.dir, "busy.md"), busy(tick), { flag: "r+" });
       await device.hooks.release("folder-watch-turn");
       await untilHeld(device, "folder-file-changed");
       await device.hooks.hold("folder-watch-turn");
@@ -840,7 +850,7 @@ describe("folder clock and scan boundaries", () => {
     // start the pass before this write's own is received.
     await device.hooks.hold("folder-file-changed");
     await device.clock.advance(200);
-    writeFileSync(join(harness.dir, "busy.md"), "change 25\n");
+    writeFileSync(join(harness.dir, "busy.md"), busy(25), { flag: "r+" });
     await device.hooks.release("folder-watch-turn");
     await vi.waitFor(
       async () => {

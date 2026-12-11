@@ -1,12 +1,18 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   bindingFolderHarness,
+  folderTick,
   folderTold,
   type BindingFolderHarness,
 } from "./binding-folders.shared.js";
-import { EdgeDoor, scriptFolderWrites, sentTitles } from "./folders.shared.js";
+import {
+  EdgeDoor,
+  scriptFolderWrites,
+  sentTitles,
+  settingsFile,
+} from "./folders.shared.js";
 
 const made: BindingFolderHarness[] = [];
 afterEach(async () => {
@@ -43,6 +49,35 @@ function passes(harness: BindingFolderHarness): Promise<number> {
   return harness.device.hooks.reached("folder-pass-start");
 }
 
+/**
+ * Returns when a pass begun after the watch heard a rewrite of the settings file
+ * has ended. FSEvents can report the folder's own making after the watch starts,
+ * but in order, so by then the watch has heard it and run its first pass.
+ */
+async function settled(harness: BindingFolderHarness): Promise<void> {
+  const { hooks } = harness.device;
+  const heard = await hooks.reached("folder-file-changed");
+  const settings = settingsFile(harness);
+  writeFileSync(settings, readFileSync(settings));
+  await vi.waitFor(
+    async () => {
+      expect(await hooks.reached("folder-file-changed")).toBeGreaterThan(heard);
+    },
+    { timeout: 10_000, interval: 10 },
+  );
+  const before = await passes(harness);
+  await vi.waitFor(
+    async () => {
+      if ((await passes(harness)) === before) await folderTick(harness.device);
+      expect(await passes(harness)).toBeGreaterThan(before);
+      expect(await hooks.reached("folder-pass-ended")).toBe(
+        await passes(harness),
+      );
+    },
+    { timeout: 10_000, interval: 10 },
+  );
+}
+
 it("spaces passes that keep failing by a wait that doubles to five minutes, and runs one soon after a change on disk", async () => {
   const harness = await watched("binding-folder-backoff");
   await harness.server.offline();
@@ -52,6 +87,7 @@ it("spaces passes that keep failing by a wait that doubles to five minutes, and 
   );
   const watch = await harness.bound.watch();
   await folderTold(watch, "watching");
+  await settled(harness);
   const from = await passes(harness);
   await seconds(harness, 590);
   const failing = (await passes(harness)) - from;
@@ -74,7 +110,7 @@ it("leaves a folder at rest with no pass but its full pass, and sends a change o
   const harness = await watched("binding-folder-at-rest");
   const watch = await harness.bound.watch();
   await folderTold(watch, "watching");
-  await seconds(harness, 5);
+  await settled(harness);
   const from = await passes(harness);
   await seconds(harness, 590);
   expect((await passes(harness)) - from).toBe(0);
