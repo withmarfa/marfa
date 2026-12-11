@@ -62,6 +62,7 @@ pub fn upsert_item(
 }
 
 /// For an item as the server answered it: a new version replaces the server's `last_activity_at` held, the same version takes the later.
+/// At one version a time equal to `updated_at` is the floor or an upgrade's stand-in, so it gives way to the other.
 pub fn upsert_served_item(
     conn: &Connection,
     item: &WireItem,
@@ -74,9 +75,12 @@ pub fn upsert_served_item(
         tags,
         indexing,
         upsert_item_sql!(
-            "CASE WHEN excluded.version = version
-              THEN max(server_last_activity_at, excluded.server_last_activity_at)
-              ELSE excluded.server_last_activity_at END"
+            "CASE WHEN excluded.version <> version
+                   OR server_last_activity_at = updated_at
+              THEN excluded.server_last_activity_at
+              WHEN excluded.server_last_activity_at = excluded.updated_at
+              THEN server_last_activity_at
+              ELSE max(server_last_activity_at, excluded.server_last_activity_at) END"
         ),
     )
 }

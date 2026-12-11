@@ -1681,6 +1681,44 @@ fn a_complete_copy_upgraded_from_schema_20_stands_in_with_each_items_change_and_
 }
 
 #[test]
+fn a_copy_upgraded_from_schema_20_takes_the_servers_last_activity_at_for_an_item_read_again_at_its_version()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    let active = "2026-02-01T00:00:00.000Z";
+    let marked = "2026-03-01T00:00:00.000Z";
+    // A mark moves the version and `updated_at` and leaves `last_activity_at`.
+    let mut served = wire_item("m", "core.note", "active", active, serde_json::json!({}));
+    served.version = 2;
+    served.updated_at = marked.into();
+    {
+        let conn = open(&path).unwrap();
+        upsert_served_item(&conn, &served, None, &Default::default()).unwrap();
+        // The witness: this build holds the server's value.
+        assert_eq!(last_activity(&conn)[0].2, active);
+    }
+    as_schema_20(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(last_activity(&conn)[0].2, marked);
+
+    upsert_served_item(&conn, &served, None, &Default::default()).unwrap();
+    assert_eq!(
+        last_activity(&conn)[0].2,
+        active,
+        "the stand-in outlived the refill"
+    );
+    let mut stood_in = served.clone();
+    stood_in.last_activity_at = marked.into();
+    upsert_served_item(&conn, &stood_in, None, &Default::default()).unwrap();
+    assert_eq!(
+        last_activity(&conn)[0].2,
+        active,
+        "a stand-in kept beneath took the server's place"
+    );
+}
+
+#[test]
 fn an_empty_store_upgraded_from_schema_20_takes_the_made_shape_and_owes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
@@ -2027,7 +2065,7 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
 }
 
 #[test]
-fn a_copy_upgraded_from_schema_22_keeps_each_items_read_only_and_owes_nothing() {
+fn a_copy_upgraded_from_schema_22_keeps_each_items_read_only_and_owes_a_refill() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
@@ -2059,10 +2097,37 @@ fn a_copy_upgraded_from_schema_22_keeps_each_items_read_only_and_owes_nothing() 
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
     assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
-    assert_eq!(refill(&conn).unwrap(), None);
+    assert_eq!(
+        refill(&conn).unwrap(),
+        Some(Refill {
+            instance: "instance".into(),
+            reach: "a".repeat(64),
+            cursor: "7".into(),
+        }),
+        "a mark the server set while an older build ran would stay unread"
+    );
     assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
     for (id, read_only) in [("held", true), ("open", false)] {
         let item = item_by_id(&conn, id).unwrap().unwrap();
         assert_eq!((item.read_only, item.read_only_reason), (read_only, None));
     }
+}
+
+#[test]
+fn a_folders_complete_copy_upgraded_from_schema_22_owes_no_refill() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    meta_set(
+        &open(&path).unwrap(),
+        crate::folder::settings_file::META_FOLDER,
+        "folder",
+    )
+    .unwrap();
+
+    as_schema_22(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert!(hydrated(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
 }

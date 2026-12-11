@@ -332,12 +332,12 @@ END;
 ";
 
 // A column added to `items` is empty or a stand-in on every row held until the row is read again.
-// A folder reads neither added column, and a stale copy would stop its offline scan.
+// A folder reads none of these columns, and a stale copy would stop its offline scan.
 fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
     if from < 19 {
         super::prove_queued(conn)?;
     }
-    if from < 21 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
+    if from < 23 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
         crate::reach::owe_refill(conn)?;
     }
     if from < 22 {
