@@ -1926,7 +1926,7 @@ While a plugin's connector key's mapping opens an item to it (`plugins/reach-rea
 
 ## What a connector's key may remove
 
-A connector removes what its source no longer holds, such as the text of a note its owner locked. Moving the item to the bin keeps that text in the item's versions, so the connector's key purges what its own source holds without `items.purge`. The rule belongs to the key, not to a grant the owner makes: only the key a connector's host mints holds a plugin's source (`keys-and-oauth/plugin-source-held`), and no write moves an item into a source (`items/source-fixed`).
+A connector removes what its vendor no longer holds, such as the text of a note its owner locked. An item in the bin keeps that text in its versions until a purge.
 
 ### `plugins/trash-own-source`
 
@@ -1940,7 +1940,7 @@ When a plugin's connector key that holds no permission sends `DELETE /items/{id}
 
 When a plugin's connector key without `items.purge` sends `POST /items/{id}/purge` for an item in the bin that it may read, whose `source` is its own and whose type it may write, the server MUST purge the item as it purges one for a key that holds `items.purge`.
 
-**Reason:** the key purges only what its connector wrote under its source, an item a person edited since included. The item must be in the bin first (`items/purge-live`), and the key's type map still decides the type (`items/purge-type-write`), so the owner narrows what it may purge as they narrow what it may write.
+**Reason:** the rule belongs to the key, not to a permission the owner grants: only the key a connector's host mints holds a plugin's source (`keys-and-oauth/plugin-source-held`), and an item's source never moves (`items/source-fixed`), so the key purges only what its source holds, an item a person edited since included. The item must be in the bin first (`items/purge-live`), and the key's type map still decides the type (`items/purge-type-write`), so the owner narrows what it may purge as they narrow what it may write.
 
 **Tests:** `compliance/connector-purge.test.ts › holds no permission, trashes its own items through every trash door, and purges them from the bin`, `› removes the text its earlier versions held when it purges the item`, `› answers its purge sent again under one Idempotency-Key from the record`.
 
