@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { MarfaClient } from "../../client/api.js";
+import { MarfaClient } from "../../client/api.js";
 import type { ApiResponse } from "../../client/types.js";
 import {
   type ConnectorPlugin,
@@ -10,6 +11,7 @@ import {
   installed,
   local,
   mint,
+  onTickets,
 } from "../../utils/connector-plugin.js";
 import {
   bootFreshServer,
@@ -73,6 +75,36 @@ function refusedWithoutPurge(answer: ApiResponse<unknown>) {
   expect(answer.status, JSON.stringify(answer.data)).toBe(403);
   expect(answer.error?.error.code).toBe("forbidden");
   expect(answer.error?.error.details?.required_scope).toBe("items.purge");
+}
+
+async function updated(
+  by: MarfaClient,
+  id: string,
+  fields: Record<string, unknown>,
+): Promise<number> {
+  const read = await owner.getItem(id);
+  expect(read.status, JSON.stringify(read.error)).toBe(200);
+  const written = await by.updateItem(id, {
+    ...fields,
+    version: read.data.item.version,
+  });
+  expect(written.status, JSON.stringify(written.error)).toBe(200);
+  return written.data.item.version;
+}
+
+async function askedCopy(by: MarfaClient, of: string): Promise<string> {
+  const id = uuidv7();
+  const asked = await by.rawRequest<{ item: { id: string } }>("/items", {
+    method: "POST",
+    body: {
+      id,
+      type: plugin.issue,
+      conflicted_copy_of: of,
+      properties: { title: "a copy", body: `the copy's text ${fresh()}` },
+    },
+  });
+  expect(asked.status, JSON.stringify(asked.error)).toBe(201);
+  return asked.data.item.id;
 }
 
 describe("a plugin's connector key removing its own items", () => {
@@ -147,6 +179,72 @@ describe("a plugin's connector key removing its own items", () => {
     // Witness: the same key purges its own item, and then that ID holds none.
     expect((await own.purgeItem(mine.id)).status).toBe(200);
     refusedWithoutPurge(await own.purgeItem(mine.id));
+  });
+
+  it("refuses a purge of a conflicted copy under its source 403 forbidden naming items.purge, whoever wrote the copy, where the owner purges it", async () => {
+    const original = await issue(own, { body: "the connector's text" });
+    await updated(own, original.id, { properties: { body: "newer text" } });
+    const resolved = await owner.rawRequest<{
+      conflict_resolution?: { conflicted_copy_id?: string };
+    }>(`/items/${original.id}?conflict=auto`, {
+      method: "PATCH",
+      body: {
+        properties: { body: `the person's text ${fresh()}` },
+        version: original.version,
+      },
+    });
+    expect(resolved.status, JSON.stringify(resolved.error)).toBe(200);
+    const resolution = resolved.data.conflict_resolution?.conflicted_copy_id;
+    expect(resolution).toBeTruthy();
+    const copies = [
+      resolution!,
+      await askedCopy(owner, original.id),
+      await askedCopy(own, original.id),
+    ];
+    for (const id of copies) {
+      const copy = await owner.getItem(id);
+      expect(copy.data.item.source).toBe(plugin.source);
+      expect((await own.deleteItem(id)).status, id).toBe(200);
+      refusedWithoutPurge(await own.purgeItem(id));
+      expect(await stateOf(id), id).toBe("trashed");
+    }
+
+    // Witness: each copy is in the bin and the owner purges it, as the key
+    // purges its original.
+    for (const id of copies) {
+      expect((await owner.purgeItem(id)).status, id).toBe(200);
+      expect(await stateOf(id), id).toBeNull();
+    }
+    expect((await own.deleteItem(original.id)).status).toBe(200);
+    expect((await own.purgeItem(original.id)).status).toBe(200);
+    expect(await stateOf(original.id)).toBeNull();
+  });
+
+  it("refuses a purge of its own item another writer wrote a version of 403 forbidden naming items.purge, after its own writes too, where the owner purges it", async () => {
+    const edited = await issue(own, { body: "the connector's text" });
+    await updated(owner, edited.id, {
+      tier: "library",
+      properties: { body: `the person's text ${fresh()}` },
+    });
+    await updated(own, edited.id, { properties: { body: "locked" } });
+    expect((await own.deleteItem(edited.id)).status).toBe(200);
+    refusedWithoutPurge(await own.purgeItem(edited.id));
+    expect(await stateOf(edited.id)).toBe("trashed");
+
+    // Witness: an item the owner only moved through the bin holds no version
+    // of theirs, so the key purges it.
+    const moved = await issue(own);
+    expect((await owner.deleteItem(moved.id)).status).toBe(200);
+    const back = await owner.rawRequest(`/items/${moved.id}/restore`, {
+      method: "POST",
+    });
+    expect(back.status, JSON.stringify(back.error)).toBe(200);
+    expect((await own.deleteItem(moved.id)).status).toBe(200);
+    expect((await own.purgeItem(moved.id)).status).toBe(200);
+    expect(await stateOf(moved.id)).toBeNull();
+
+    expect((await owner.purgeItem(edited.id)).status).toBe(200);
+    expect(await stateOf(edited.id)).toBeNull();
   });
 
   it("refuses a purge of its own item of a type it may only read 403 type_not_permitted, and purges it once it may write the type", async () => {
@@ -228,6 +326,41 @@ describe("a plugin's connector key removing its own items", () => {
     expect(await stateOf(held.part)).toBe("trashed");
   });
 
+  it("leaves its own part another writer wrote a version of in the bin when it purges the item, and takes the part only it wrote", async () => {
+    const hostWithOwnPart = async (editedByOwner: boolean) => {
+      const host = await issue(own);
+      const part = await own.createItem({
+        type: plugin.comment,
+        properties: { title: "the connector's comment" },
+      });
+      expect(part.status, JSON.stringify(part.error)).toBe(201);
+      if (editedByOwner) {
+        await updated(owner, part.data.item.id, {
+          properties: { title: `the person's comment ${fresh()}` },
+        });
+      }
+      const edge = await owner.createEdge({
+        from_id: part.data.item.id,
+        to_id: host.id,
+        edge_type: "comments-on",
+      });
+      expect(edge.status, JSON.stringify(edge.error)).toBe(201);
+      expect((await own.deleteItem(host.id)).status).toBe(200);
+      expect(await stateOf(part.data.item.id)).toBe("trashed");
+      return { host: host.id, part: part.data.item.id };
+    };
+
+    // Witness: a part only the key wrote goes with the item.
+    const witness = await hostWithOwnPart(false);
+    expect((await own.purgeItem(witness.host)).status).toBe(200);
+    expect(await stateOf(witness.part)).toBeNull();
+
+    const held = await hostWithOwnPart(true);
+    expect((await own.purgeItem(held.host)).status).toBe(200);
+    expect(await stateOf(held.host)).toBeNull();
+    expect(await stateOf(held.part)).toBe("trashed");
+  });
+
   it("records its purge as an item.purge audit entry naming its key", async () => {
     const mine = await issue(own);
     expect((await own.deleteItem(mine.id)).status).toBe(200);
@@ -257,5 +390,55 @@ describe("a plugin's connector key removing its own items", () => {
     expect(again.status, JSON.stringify(again.error)).toBe(200);
     expect(again.headers.get("idempotency-replayed")).toBe("true");
     expect(again.data).toEqual(first.data);
+  });
+
+  it("answers its purge sent again under one Idempotency-Key from the record, on a type it reaches only through its mapping", async () => {
+    const mapped = await installed(owner);
+    const mappedKey = await hostMinted(server, mapped);
+    const saved = await owner.saveConnectorMapping(
+      mapped.name,
+      onTickets(mapped, 0),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const ticket = await mappedKey.client.createItem({
+      type: mapped.ticket,
+      properties: { title: "a ticket", reporter: "tracker" },
+    });
+    expect(ticket.status, JSON.stringify(ticket.error)).toBe(201);
+    const id = ticket.data.item.id;
+    expect(ticket.data.item.source).toBe(mapped.source);
+    expect((await mappedKey.client.deleteItem(id)).status).toBe(200);
+
+    const idempotencyKey = `purge-mapped-${randomUUID()}`;
+    const first = await mappedKey.client.purgeItem(id, { idempotencyKey });
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    expect(first.headers.get("idempotency-replayed")).toBeNull();
+    const again = await mappedKey.client.purgeItem(id, { idempotencyKey });
+    expect(again.status, JSON.stringify(again.error)).toBe(200);
+    expect(again.headers.get("idempotency-replayed")).toBe("true");
+    expect(again.data).toEqual(first.data);
+  });
+
+  // Last: its host mints again, which revokes the key the tests above use.
+  it("purges an item only keys holding its source wrote, the key its host minted before included", async () => {
+    const mine = await issue(own, { body: `older key's text ${fresh()}` });
+    await updated(own, mine.id, { properties: { body: "locked" } });
+    const minted = await key.host.mintConnectorKey(plugin.name);
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    key = {
+      ...key,
+      id: minted.data.key_id,
+      key: minted.data.key,
+      client: new MarfaClient({
+        baseUrl: server.apiUrl,
+        apiKey: minted.data.key,
+      }),
+    };
+    own = key.client;
+
+    expect((await own.deleteItem(mine.id)).status).toBe(200);
+    const purged = await own.purgeItem(mine.id);
+    expect(purged.status, JSON.stringify(purged.error)).toBe(200);
+    expect(await stateOf(mine.id)).toBeNull();
   });
 });
