@@ -2363,12 +2363,17 @@
     "due_at": {
      "type": "datetime",
      "label": "Due",
-     "description": "When the task is due."
+     "description": "When the task is due, as a date or an ISO 8601 instant. `timezone` says which local time it means."
     },
     "starts_at": {
      "type": "datetime",
      "label": "Starts",
-     "description": "When you plan to start the task."
+     "description": "When you plan to start the task. `timezone` says which local time it means."
+    },
+    "timezone": {
+     "type": "string",
+     "label": "Time Zone",
+     "description": "The IANA time zone the task's dates are in, such as Europe/Berlin. A repeating task keeps its local hour in that zone across daylight saving changes; without one, dates are read in UTC."
     },
     "completed_at": {
      "type": "datetime",

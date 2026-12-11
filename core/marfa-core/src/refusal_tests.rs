@@ -438,6 +438,59 @@ fn a_stale_keyed_create_judges_the_status_word_against_the_row_it_lands_on() {
 }
 
 #[test]
+fn a_stored_whole_day_hourly_rule_is_refused_only_where_a_write_changes_the_schedule() {
+    let core = copy(&Scripted::start());
+    let id = uuid::Uuid::now_v7().to_string();
+    {
+        let conn = core.conn().unwrap();
+        let held = crate::store::testing::wire_item(
+            &id,
+            "core.task",
+            "active",
+            "2026-01-01T00:00:00.000Z",
+            serde_json::json!({
+                "title": "Water",
+                "due_at": "2041-03-04",
+                "recurrence": ["RRULE:FREQ=DAILY;BYHOUR=9"]
+            }),
+        );
+        store::upsert_item(
+            &conn,
+            &held,
+            None,
+            &marfa_rules::catalog::Indexing::default(),
+        )
+        .unwrap();
+    }
+    let edit = |properties: serde_json::Value| crate::Edit {
+        properties: properties.as_object().unwrap().clone(),
+        base_version: Some(1),
+        ..Default::default()
+    };
+    core.update_item(&id, &edit(serde_json::json!({ "status": "completed" })))
+        .unwrap();
+    core.update_item(
+        &id,
+        &edit(serde_json::json!({ "title": "Water", "due_at": "2041-03-04" })),
+    )
+    .unwrap();
+    for moved in [
+        serde_json::json!({ "due_at": "2041-03-05" }),
+        serde_json::json!({ "recurrence": ["RRULE:FREQ=HOURLY"] }),
+    ] {
+        let Err(CoreError::Validation { message, .. }) = core.update_item(&id, &edit(moved)) else {
+            panic!("a write changing the schedule of a whole-day task to hours was taken");
+        };
+        assert!(message.starts_with("recurrence: "), "{message}");
+    }
+    core.update_item(
+        &id,
+        &edit(serde_json::json!({ "recurrence": ["RRULE:FREQ=DAILY"] })),
+    )
+    .unwrap();
+}
+
+#[test]
 fn a_move_into_a_type_that_does_not_declare_the_status_word_is_refused() {
     let core = copy(&Scripted::start());
     core.declare_types(&[serde_json::json!({

@@ -478,7 +478,7 @@ When the server leaves a series out of `data`, the server MUST answer the rest o
 
 ## What a write may store
 
-An event's schedule and a task's `recurrence` are judged on every operation that writes an item's properties, `POST /items`, `PATCH /items/{id}`, `POST /items/bulk`, `POST /items/bulk-actions` with `update_properties`, `POST /restore` and the conflicted copy that a `PATCH /items/{id}` with `conflict=auto` writes, and each refuses as it refuses any other property (`items/property-invalid`). A refusal is `400 invalid_properties` with `details.errors` naming the field. A task is any item of `core.task` or of a type under it. A task's rule starts at its `due_at`, or at its `starts_at` when it has no `due_at`, and advances in UTC because a task has no `timezone`; a rule the rules below judge against "the start" is judged against that first date.
+An event's schedule and a task's `recurrence` are judged on every operation that writes an item's properties, `POST /items`, `PATCH /items/{id}`, `POST /items/bulk`, `POST /items/bulk-actions` with `update_properties`, `POST /restore` and the conflicted copy that a `PATCH /items/{id}` with `conflict=auto` writes, and each refuses as it refuses any other property (`items/property-invalid`). A refusal is `400 invalid_properties` with `details.errors` naming the field. A task is any item of `core.task` or of a type under it. A task's rule starts at its `due_at`, or at its `starts_at` when it has no `due_at`, and advances in the task's `timezone`, or in UTC when it has none; a rule the rules below judge against "the start" is judged against that first date. One `timezone` covers `due_at` and `starts_at`, and the date a rule starts at, where it is a calendar day with no time, is the whole day in that zone. A task has no floating time, the same wall-clock time wherever its owner is: a writer states one as the instant it falls on in the owner's current zone and names that zone in `timezone`, and writes it again when the owner's zone changes.
 
 ### `occurrences/schedule-unreadable`
 
@@ -567,6 +567,50 @@ If an event's `timezone` is not the name of an IANA time zone, spelled as the IA
 **Reason:** a name in another case and a numeric offset name no zone, and a series keeps its local hour only in a named zone. The host's own zone never changes an answer.
 
 **Tests:** `compliance/recurrence.test.ts › refuses %s, naming the field`, `compliance/occurrences.test.ts › refuses a zone name in another case, naming the field`.
+
+### `occurrences/schedule-task-zone`
+
+If a write sets a task's `timezone` to a value that is not the name of an IANA time zone, spelled as the IANA database spells it, then the server MUST refuse the write and name `timezone`.
+
+**Reason:** a value a type under `core.task` already holds as free text is not judged until a write changes it, so it does not refuse an unrelated write or a restore.
+
+**Tests:** `compliance/recurrence.test.ts › refuses the task time zone %j on a create and an update, naming timezone`, `› judges a stored task time zone that names no zone only where a write changes it`.
+
+### `occurrences/schedule-task-zone-taken`
+
+The server MUST take a task whose `timezone` names an IANA time zone, on a `due_at` that is a day or an instant and on a `starts_at`, and answer the `timezone` unchanged when the task is read.
+
+**Tests:** `compliance/recurrence.test.ts › takes a task's time zone and reads it back, on a date, an instant and a type under core.task`.
+
+### `occurrences/schedule-task-zone-rule`
+
+Where a task carries a `timezone`, the server MUST judge its `recurrence` against its first date in that zone, and where it carries none, in UTC.
+
+**Tests:** `compliance/recurrence.test.ts › judges a task's rule against its first date in the task's zone, and in UTC without one`.
+
+### `occurrences/schedule-task-allday-hours`
+
+If a write changes a task's `recurrence`, `due_at` or `starts_at`, the date the task's rule starts at is a day with no time, and its `recurrence` repeats by hours, minutes or seconds, or names hours, minutes or seconds, then the server MUST refuse the write and name `recurrence`.
+
+**Reason:** a whole-day series repeats by days or longer.
+
+**Tests:** `compliance/recurrence.test.ts › refuses a rule that repeats by hours on a task whose due_at is a day with no time`, `› judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
+
+### `occurrences/schedule-task-allday-hours-held`
+
+If a task holds a `recurrence` that repeats by hours, minutes or seconds, or names them, on a date that is a day with no time, then the server MUST take a write that leaves its `recurrence`, `due_at` and `starts_at` as they stand.
+
+**Reason:** a stored rule is judged only where a write changes it or the dates it starts at, as a stored `timezone` that names no zone is (`occurrences/schedule-task-zone`).
+
+**Tests:** `compliance/recurrence.test.ts › judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
+
+### `occurrences/schedule-task-allday-hours-restore`
+
+If an archive holds a task whose `recurrence` repeats by hours, minutes or seconds, or names them, on a date that is a day with no time, then the server MUST take a restore of that archive.
+
+**Reason:** a restore carries what was stored, and the rule is judged only where a write changes it (`occurrences/schedule-task-allday-hours-held`).
+
+**Tests:** `compliance/recurrence.test.ts › judges a stored whole-day task's rule by hours only where a write changes its rule or its dates`.
 
 ### `occurrences/schedule-end-zone`
 

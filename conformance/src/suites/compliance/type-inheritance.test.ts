@@ -117,6 +117,26 @@ describe("type inheritance rule", () => {
     expect(cr.ok).toBe(true);
   });
 
+  it("accepts a type under core.task that declares its own time zone as text, and refuses one that declares it as a number", async () => {
+    const parentId = "core.task";
+    const same = await client.registerType({
+      id: `user.task-zone-${ctx.runId}`,
+      parent: parentId,
+      fields: {
+        timezone: { type: "string", description: "Where it is done." },
+      },
+    });
+    expect(same.status, JSON.stringify(same.error)).toBe(201);
+
+    const other = await client.registerType({
+      id: `user.task-zone-number-${ctx.runId}`,
+      parent: parentId,
+      fields: { timezone: { type: "number" } },
+    });
+    expect(other.status).toBe(400);
+    expect(other.error?.error.code).toBe("inheritance_violation");
+  });
+
   it("lets a child tighten an inherited field to required, and refuses one that loosens it", async () => {
     const looseParent = `user.inherit-tighten-parent-${ctx.runId}`;
     expect(
