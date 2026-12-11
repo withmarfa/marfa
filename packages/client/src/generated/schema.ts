@@ -147,7 +147,7 @@ export interface paths {
         put?: never;
         /**
          * Purge an item
-         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type, and `items.purge` unless you are a connector's key and the item is under your own source. `POST /items/lookup` reads the tombstone it leaves.
+         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type, and `items.purge` unless you're a connector's key and only your connector wrote the item. `POST /items/lookup` reads its tombstone.
          */
         post: operations["purgeItem"];
         delete?: never;

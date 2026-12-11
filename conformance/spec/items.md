@@ -2090,33 +2090,39 @@ When a purge deletes an item, the server MUST delete its edges and announce each
 
 ### `items/purge-gone`
 
-When an item has been purged, the server MUST answer a read, a restore and a purge of its id `404 item_not_found`.
+When an item has been purged, the server MUST answer a read and a restore of its id, and a purge of it by a credential that holds `items.purge`, `404 item_not_found`.
+
+**Reason:** a plugin's connector key without `items.purge` gets `403 forbidden` for a purge of an ID no item holds (`items/purge-permission`).
 
 **Tests:** `correctness/trash.test.ts › purges a trashed item, after which every read answers 404`.
 
 ### `items/purge-live`
 
-If `POST /items/{id}/purge` names an item not in the bin that the key may write, then the server MUST answer `400 invalid_transition`.
+If `POST /items/{id}/purge` names an item not in the bin that the credential may write, sent by a credential that holds `items.purge` or by a plugin's connector key naming an item it may read that its connector alone wrote (`plugins/purge-own-source`), then the server MUST answer `400 invalid_transition`.
+
+**Reason:** any other key without `items.purge` gets `403 forbidden` (`items/purge-permission`).
 
 **Tests:** `correctness/trash.test.ts › refuses to purge an item that is not trashed`, `compliance/connector-purge.test.ts › refuses a purge of its own item outside the bin 400 invalid_transition, and purges it from the bin`.
 
 ### `items/purge-permission`
 
-If a key without `items.purge` sends `POST /items/{id}/purge`, other than a plugin's connector key naming an item it may read whose `source` is its own (`plugins/purge-own-source`), then the server MUST answer `403 forbidden` with `details.required_scope` `items.purge`.
+If a key without `items.purge` sends `POST /items/{id}/purge`, other than a plugin's connector key naming an item it may read that its connector alone wrote (`plugins/purge-own-source`), then the server MUST answer `403 forbidden` with `details.required_scope` `items.purge`.
 
-**Reason:** a plugin's connector key gets this answer for an item of another source, one it may not read and an ID no item holds alike, so the answer tells it nothing of an item outside its source.
+**Reason:** a plugin's connector key gets this answer for an item of another source, one it may not read, an ID no item holds, a conflicted copy and an item another writer wrote a version of alike, so the answer tells it nothing of an item outside what it may purge.
 
 **Tests:** `compliance/type-permissions.test.ts › a key without items.purge cannot purge`, `compliance/connector-purge.test.ts › refuses a purge of an item under another source, of one it cannot read and of an ID no item holds, 403 forbidden naming items.purge`.
 
 ### `items/purge-type-write`
 
-If a key that may read an item's type but not write it sends `POST /items/{id}/purge` or `POST /items/{id}/restore` for that item, in any state, then the server MUST answer `403 type_not_permitted`.
+If a key that may read an item's type but not write it sends `POST /items/{id}/restore` for that item in any state, or sends `POST /items/{id}/purge` for it in any state while it holds `items.purge` or is a plugin's connector key naming an item it may read that its connector alone wrote (`plugins/purge-own-source`), then the server MUST answer `403 type_not_permitted`.
 
 **Tests:** `compliance/type-permissions.test.ts › a key that may only read a type cannot purge a trashed item of it`, `› refuses a read-only key a purge of a live item, 403 type_not_permitted`, `compliance/connector-purge.test.ts › refuses a purge of its own item of a type it may only read 403 type_not_permitted, and purges it once it may write the type`.
 
 ### `items/purge-unreadable`
 
-If `POST /items/{id}/purge` names an item of a type the key may not read, then the server MUST answer `404 item_not_found`.
+If `POST /items/{id}/purge` from a credential that holds `items.purge` names an item of a type the credential may not read, then the server MUST answer `404 item_not_found`.
+
+**Reason:** a plugin's connector key without `items.purge` gets `403 forbidden` for an item it may not read (`items/purge-permission`).
 
 **Tests:** `compliance/type-permissions.test.ts › answers 404 item_not_found to a purge of an item whose type the key cannot read`.
 

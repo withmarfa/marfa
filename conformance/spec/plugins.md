@@ -1938,19 +1938,19 @@ When a plugin's connector key that holds no permission sends `DELETE /items/{id}
 
 ### `plugins/purge-own-source`
 
-When a plugin's connector key without `items.purge` sends `POST /items/{id}/purge` for an item in the bin that it may read, whose `source` is its own and whose type it may write, the server MUST purge the item as it purges one for a key that holds `items.purge`.
+When a plugin's connector key without `items.purge` sends `POST /items/{id}/purge` for an item in the bin that it may read and that its connector alone wrote (its `source` is the key's own, it is no conflicted copy, and the server or a key holding that source wrote its every version), whose type it may write, the server MUST purge the item.
 
-**Reason:** the rule belongs to the key, not to a permission the owner grants: only the key a connector's host mints holds a plugin's source (`keys-and-oauth/plugin-source-held`), and an item's source never moves (`items/source-fixed`), so the key purges only what its source holds, an item a person edited since included. The item must be in the bin first (`items/purge-live`), and the key's type map still decides the type (`items/purge-type-write`), so the owner narrows what it may purge as they narrow what it may write.
+**Reason:** the rule belongs to the key, not to a permission the owner grants: only the key a connector's host mints holds a plugin's source (`keys-and-oauth/plugin-source-held`), and an item's source never moves (`items/source-fixed`). The key purges only what its connector alone wrote, so a key minted before for the same source counts, and the server's own writes, such as enrichment, take nothing from it. A version another writer wrote is a person's work, and a conflicted copy, which always takes the original's source (`versions/copy-source`), holds the value a person's write lost; each stays in the bin until the owner purges or restores it, so a locked note the person edited in Marfa keeps its old text in the bin until then. An item restored from an archive counts as written by another, because the archive does not show which writer held the source. The item must be in the bin first (`items/purge-live`), and the key's type map still decides the type (`items/purge-type-write`), so the owner narrows what it may purge as they narrow what it may write.
 
-**Tests:** `compliance/connector-purge.test.ts › holds no permission, trashes its own items through every trash door, and purges them from the bin`, `› removes the text its earlier versions held when it purges the item`, `› answers its purge sent again under one Idempotency-Key from the record`.
+**Tests:** `compliance/connector-purge.test.ts › holds no permission, trashes its own items through every trash door, and purges them from the bin`, `› removes the text its earlier versions held when it purges the item`, `› refuses a purge of a conflicted copy under its source 403 forbidden naming items.purge, whoever wrote the copy, where the owner purges it`, `› refuses a purge of its own item another writer wrote a version of 403 forbidden naming items.purge, after its own writes too, where the owner purges it`, `› purges an item only keys holding its source wrote, the key its host minted before included`, `› answers its purge sent again under one Idempotency-Key from the record`, `› answers its purge sent again under one Idempotency-Key from the record, on a type it reaches only through its mapping`.
 
 ### `plugins/purge-own-parts`
 
-When the server purges an item through `plugins/purge-own-source`, the server MUST carry with it no item whose `source` is not the key's own, leaving each in the bin.
+When the server purges an item through `plugins/purge-own-source`, the server MUST carry with it only the parts that `plugins/purge-own-source` would let the key purge on their own, leaving each other part in the bin.
 
-**Reason:** the key purges only what its source holds. The owner's comment on the connector's item stays in the bin, where the owner restores or purges it.
+**Reason:** the key purges only what its connector alone wrote. The owner's comment on the connector's item, and the connector's own part that a person edited, stay in the bin, where the owner restores or purges them.
 
-**Tests:** `compliance/connector-purge.test.ts › leaves the owner's part of its item in the bin when it purges the item, where it takes the part while it holds items.purge`.
+**Tests:** `compliance/connector-purge.test.ts › leaves the owner's part of its item in the bin when it purges the item, where it takes the part while it holds items.purge`, `› leaves its own part another writer wrote a version of in the bin when it purges the item, and takes the part only it wrote`.
 
 ### `plugins/purge-own-audited`
 
