@@ -3340,7 +3340,7 @@ async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_anot
     .unwrap();
     type By = Option<(&'static str, &'static str)>;
     // (id, source, flag, last state mover, binned by)
-    let items: [(&str, &str, bool, By, By); 9] = [
+    let items: [(&str, &str, bool, By, By); 12] = [
         ("unmoved", "rss", true, None, None),
         ("own move", "rss", true, Some(("key", "held")), None),
         (
@@ -3362,6 +3362,15 @@ async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_anot
         ("gone key", "rss", true, Some(("key", "reaped")), None),
         ("elsewhere", "news", true, Some(("key", "held")), None),
         ("written", "rss", false, Some(("key", "held")), None),
+        (
+            "restored before",
+            "rss",
+            true,
+            Some(("key", "held")),
+            Some(("key", "held")),
+        ),
+        ("audited own", "rss", true, Some(("key", "held")), None),
+        ("updated", "rss", true, Some(("key", "held")), None),
     ];
     for (seq, (id, source, alone, moved, binned)) in (1_i64..).zip(items) {
         conn.execute(
@@ -3383,6 +3392,22 @@ async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_anot
         )
         .unwrap();
     }
+    // (item, action, actor kind, actor id)
+    let audited = [
+        ("restored before", "item.restore", "browser", "session"),
+        ("audited own", "item.transition", "key", "held"),
+        ("audited own", "item.restore", "server", "server"),
+        ("updated", "item.update", "browser", "session"),
+    ];
+    for (at, (item, action, kind, by)) in audited.into_iter().enumerate() {
+        conn.execute(
+            "INSERT INTO audit_log (id, created_at, actor, action, kind, resource_type, \
+             resource_id) VALUES (?1, 'a', json_object('kind', ?2, 'id', ?3), ?4, 'data', \
+             'item', ?5)",
+            rusqlite::params![at.to_string(), kind, by, action, item],
+        )
+        .unwrap();
+    }
     drop(conn);
 
     db_open(&options(&place.file, &MIGRATIONS[..41]), Arc::default())
@@ -3400,5 +3425,14 @@ async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_anot
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(alone, ["unmoved", "own move", "claimed move"]);
+    assert_eq!(
+        alone,
+        [
+            "unmoved",
+            "own move",
+            "claimed move",
+            "audited own",
+            "updated"
+        ]
+    );
 }
