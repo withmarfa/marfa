@@ -313,6 +313,7 @@ describe("type registration and listing", () => {
       "trashed_with",
       "last_activity_at",
       "read_only",
+      "read_only_reason",
     ];
     for (const name of names) {
       const id = `user.shadow-${name.replace(/_/g, "-")}-${ctx.runId}`;

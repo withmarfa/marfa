@@ -3601,8 +3601,13 @@ export interface components {
              * @example deal-1042
              */
             source_id?: string;
-            /** @description `true` if every connector with a live write key for the item's type that owns or claims its `source` lists the type in `read_only_types`, so it puts back an edit made in Marfa on its next run. Marfa doesn't refuse the edit. */
+            /** @description `true` if every connector with a live write key for the item's type that owns or claims its `source` lists the type in `read_only_types`, or if the item has a `read_only_reason` and one such connector exists. Marfa doesn't refuse an edit. */
             read_only: boolean;
+            /**
+             * @description Why the item is read only, as set by a key that owns or claims its `source`, to show beside `read_only`. `null` if none is set. It makes `read_only` `true` only while such a connector's key may write the item's type.
+             * @example Synced from Google Calendar. Edit the event there.
+             */
+            read_only_reason: string | null;
             /**
              * Format: uri
              * @description The item's page at this instance's sign-in address, then `/i/` and the item's ID. Marfa builds it when it answers the item, so it changes when the sign-in address moves.
@@ -12613,6 +12618,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *           "properties": {
@@ -12639,6 +12645,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "properties": {
@@ -12847,6 +12854,11 @@ export interface operations {
                      * @example 019537a0-7b80-7000-8000-000000000001
                      */
                     conflicted_copy_of?: string;
+                    /**
+                     * @description Why the item is read only, shown beside `read_only`. Only a key that owns or claims the item's `source` can set it. `null` clears it. Leave it out to keep the item's reason as it is.
+                     * @example Synced from Google Calendar. Edit the event there.
+                     */
+                    read_only_reason?: string | null;
                 };
             };
         };
@@ -12884,6 +12896,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *         "properties": {
@@ -12932,6 +12945,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10119-cf61-7ef1-bc70-3c55fcd9f838",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-cf61-7ef1-bc70-3c55fcd9f838",
                      *         "properties": {
@@ -12982,8 +12996,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: `source` is not your credential's own, one of your key's `sources` or an import source no key or connector holds (`details.source` names it), or the source allow-list excludes it.
-             *     - `type_not_permitted`: you don't have write on the item's type, or on the type `source_id` resolves to.
+             * @description - `forbidden`: `source` isn't your key's own, one of its `sources` or an import source no key or connector holds, the allow-list excludes it, or you set `read_only_reason` under a source you don't hold. `details.source` names it.
+             *     - `type_not_permitted`: you don't have write on the item's type or the type `source_id` resolves to.
              *     - `edge_type_not_permitted`: you don't have write on an edge's type.
              */
             403: {
@@ -13190,6 +13204,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *         "properties": {
@@ -13617,6 +13632,11 @@ export interface operations {
                     read_edges?: {
                         [key: string]: components["schemas"]["ReadEdge"][];
                     };
+                    /**
+                     * @description Why the item is read only, shown beside `read_only`. Only a key that owns or claims the item's `source` can set it. `null` clears it. Leave it out to keep the item's reason as it is.
+                     * @example Synced from Google Calendar. Edit the event there.
+                     */
+                    read_only_reason?: string | null;
                 };
             };
         };
@@ -13649,6 +13669,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *         "properties": {
@@ -13715,7 +13736,7 @@ export interface operations {
             /**
              * @description - `type_not_permitted`: you can read the item's type but don't have write on it (or on the type `retype` enters), or your credential reaches no type.
              *     - `edge_type_not_permitted`: you don't have write on an edge type in `edges`.
-             *     - `forbidden`: you changed `source_id` under a source your key doesn't write under, or the source allow-list excludes the item's source. `details.source` names it.
+             *     - `forbidden`: you changed `source_id` or `read_only_reason` under a source you don't hold, or the source allow-list excludes the item's source. `details.source` names it.
              */
             403: {
                 headers: {
@@ -14602,6 +14623,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": "2026-10-03T09:46:15.967Z",
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *         "properties": {
@@ -15061,6 +15083,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *         "properties": {
@@ -15489,6 +15512,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "properties": {
@@ -16104,6 +16128,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "properties": {
@@ -16129,6 +16154,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "properties": {
@@ -16608,6 +16634,11 @@ export interface operations {
                         read_edges?: {
                             [key: string]: components["schemas"]["ReadEdge"][];
                         };
+                        /**
+                         * @description Why the item is read only, shown beside `read_only`. Only a key that owns or claims the item's `source` can set it. `null` clears it. Leave it out to keep the item's reason as it is.
+                         * @example Synced from Google Calendar. Edit the event there.
+                         */
+                        read_only_reason?: string | null;
                     }[];
                     /**
                      * @description `upsert` (the default) updates the item an entry matches. `create_only` skips it, reporting `skipped` with reason `duplicate_source`, or `duplicate_id` if it matched by `id`.
@@ -16691,7 +16722,7 @@ export interface operations {
             };
             /**
              * @description - `type_not_permitted`: you don't have write on an entry's type, or on the type its natural key matches, or your credential reaches no type.
-             *     - `forbidden`: an entry names a source your key doesn't claim, writes an item under a source the source allow-list excludes, or moves a natural key under a source your key doesn't write under.
+             *     - `forbidden`: an entry names a source your key doesn't claim, writes under a source the allow-list excludes, or moves a natural key or sets `read_only_reason` under a source your key doesn't hold.
              *     - `bulk_atomic_rollback`: one of these under `atomic`.
              */
             403: {
@@ -17196,6 +17227,7 @@ export interface operations {
                      *             "trashed_at": null,
                      *             "restored_at": null,
                      *             "read_only": false,
+                     *             "read_only_reason": null,
                      *             "web_url": "https://marfa.example/i/01a1012b-8d07-7a13-b5c4-61e0f39a2d78",
                      *             "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1012b-8d07-7a13-b5c4-61e0f39a2d78",
                      *             "properties": {
@@ -17224,6 +17256,7 @@ export interface operations {
                      *             "trashed_at": null,
                      *             "restored_at": null,
                      *             "read_only": false,
+                     *             "read_only_reason": null,
                      *             "web_url": "https://marfa.example/i/01a1012b-5e31-7c42-9a6e-2d4f8b1c7e50",
                      *             "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1012b-5e31-7c42-9a6e-2d4f8b1c7e50",
                      *             "properties": {
@@ -24703,6 +24736,7 @@ export interface operations {
                      *             "trashed_at": null,
                      *             "restored_at": null,
                      *             "read_only": false,
+                     *             "read_only_reason": null,
                      *             "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *             "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *             "properties": {
@@ -36274,6 +36308,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "properties": {
@@ -36539,6 +36574,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "properties": {
@@ -36789,6 +36825,7 @@ export interface operations {
                      *         "trashed_at": "2026-10-03T10:10:45.735Z",
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "properties": {
@@ -37568,6 +37605,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10122-ce84-7b6c-b1fd-38287d45e791",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-ce84-7b6c-b1fd-38287d45e791",
                      *         "properties": {
@@ -37804,6 +37842,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "properties": {
@@ -37829,6 +37868,7 @@ export interface operations {
                      *           "trashed_at": null,
                      *           "restored_at": null,
                      *           "read_only": false,
+                     *           "read_only_reason": null,
                      *           "web_url": "https://marfa.example/i/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *           "properties": {
@@ -38386,6 +38426,7 @@ export interface operations {
                      *         "trashed_at": null,
                      *         "restored_at": null,
                      *         "read_only": false,
+                     *         "read_only_reason": null,
                      *         "web_url": "https://marfa.example/i/01a10122-ce84-7b6c-b1fd-38287d45e791",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-ce84-7b6c-b1fd-38287d45e791",
                      *         "properties": {
@@ -52191,9 +52232,9 @@ export interface operations {
                 };
                 content: {
                     /**
-                     * @example {"item":{"id":"01a1011a-4902-76cf-a4a9-88e99c038c8d","type":"acme.deal","state":"active","tier":"library","created_at":"2026-10-03T09:37:25.975Z","updated_at":"2026-10-03T09:53:05.280Z","last_activity_at":"2026-10-03T09:53:05.280Z","occurred_at":"2026-10-03T09:37:25.975Z","source":"crm","source_id":"deal-1042","version":2,"schema_version":1,"trashed_at":null,"read_only":false,"properties":{"name":"Renewal for Example Co","amount":12000,"stage":"won"}},"metadata":{"item_id":"01a1011a-4902-76cf-a4a9-88e99c038c8d","tags":["renewal","q4","reviewed"],"extensions":{}}}
-                     *     {"item":{"id":"01a10119-55c0-77ac-9589-f7c48fa642b6","type":"acme.deal","state":"active","tier":"library","created_at":"2026-10-03T09:38:25.218Z","updated_at":"2026-10-03T09:53:05.280Z","last_activity_at":"2026-10-03T09:53:05.280Z","occurred_at":"2026-10-03T09:38:25.218Z","source":"crm","source_id":"deal-1043","version":1,"schema_version":1,"trashed_at":null,"read_only":false,"properties":{"name":"Pilot for Sample Ltd","amount":4500,"stage":"won"}},"metadata":{"item_id":"01a10119-55c0-77ac-9589-f7c48fa642b6","tags":["reviewed"],"extensions":{}}}
-                     *     {"item":{"id":"01a10124-377f-7d3d-94ed-389b233f360b","type":"acme.deal","state":"active","tier":"library","created_at":"2026-10-03T09:48:40.507Z","updated_at":"2026-10-03T09:53:05.280Z","last_activity_at":"2026-10-03T09:53:05.280Z","occurred_at":"2026-10-03T09:48:40.507Z","source":"crm","source_id":"deal-2001","version":1,"schema_version":1,"trashed_at":null,"read_only":false,"properties":{"name":"Expansion for Demo Corp","amount":8000,"stage":"lead"}},"metadata":{"item_id":"01a10124-377f-7d3d-94ed-389b233f360b","tags":["reviewed"],"extensions":{}}}
+                     * @example {"item":{"id":"01a1011a-4902-76cf-a4a9-88e99c038c8d","type":"acme.deal","state":"active","tier":"library","created_at":"2026-10-03T09:37:25.975Z","updated_at":"2026-10-03T09:53:05.280Z","last_activity_at":"2026-10-03T09:53:05.280Z","occurred_at":"2026-10-03T09:37:25.975Z","source":"crm","source_id":"deal-1042","version":2,"schema_version":1,"trashed_at":null,"read_only":false,"read_only_reason":null,"properties":{"name":"Renewal for Example Co","amount":12000,"stage":"won"}},"metadata":{"item_id":"01a1011a-4902-76cf-a4a9-88e99c038c8d","tags":["renewal","q4","reviewed"],"extensions":{}}}
+                     *     {"item":{"id":"01a10119-55c0-77ac-9589-f7c48fa642b6","type":"acme.deal","state":"active","tier":"library","created_at":"2026-10-03T09:38:25.218Z","updated_at":"2026-10-03T09:53:05.280Z","last_activity_at":"2026-10-03T09:53:05.280Z","occurred_at":"2026-10-03T09:38:25.218Z","source":"crm","source_id":"deal-1043","version":1,"schema_version":1,"trashed_at":null,"read_only":false,"read_only_reason":null,"properties":{"name":"Pilot for Sample Ltd","amount":4500,"stage":"won"}},"metadata":{"item_id":"01a10119-55c0-77ac-9589-f7c48fa642b6","tags":["reviewed"],"extensions":{}}}
+                     *     {"item":{"id":"01a10124-377f-7d3d-94ed-389b233f360b","type":"acme.deal","state":"active","tier":"library","created_at":"2026-10-03T09:48:40.507Z","updated_at":"2026-10-03T09:53:05.280Z","last_activity_at":"2026-10-03T09:53:05.280Z","occurred_at":"2026-10-03T09:48:40.507Z","source":"crm","source_id":"deal-2001","version":1,"schema_version":1,"trashed_at":null,"read_only":false,"read_only_reason":null,"properties":{"name":"Expansion for Demo Corp","amount":8000,"stage":"lead"}},"metadata":{"item_id":"01a10124-377f-7d3d-94ed-389b233f360b","tags":["reviewed"],"extensions":{}}}
                      */
                     "application/x-ndjson": string;
                     "application/x-tar": string;

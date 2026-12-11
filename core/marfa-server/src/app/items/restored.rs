@@ -200,6 +200,7 @@ pub fn restore(
             capture_longitude: item.get("capture_longitude").and_then(Value::as_f64),
             writer: writer.as_ref(),
             by_source: false,
+            read_only_reason: text(item, "read_only_reason"),
         },
         &Restoring {
             version: item

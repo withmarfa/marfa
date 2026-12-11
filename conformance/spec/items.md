@@ -48,7 +48,7 @@ When the server sends an event frame that carries an item, the server MUST inclu
 
 ## Read only
 
-A connector declares the types whose items it holds read only in its registration's `read_only_types` (`connectors/read-only-types-stored`).
+A connector declares the types whose items it holds read only in its registration's `read_only_types` (`connectors/read-only-types-stored`). A key that holds an item's source can also mark that one item read only, with a reason a person can read, in the item's `read_only_reason`.
 
 ### `items/read-only-answered`
 
@@ -64,9 +64,17 @@ While at least one connector registration whose key is neither revoked nor expir
 
 **Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`, `› keeps an item editable while another connector that claims its source does not declare its type`.
 
+### `items/read-only-reason-true`
+
+While an item holds a `read_only_reason` and at least one connector registration whose key is neither revoked nor expired has the item's `source` as its key's own source or claims it and has a key that may write the item's type, the server MUST answer the item's `read_only` as `true`.
+
+**Reason:** a service can refuse a change to one item, such as an event the owner may only view in a shared calendar, and the connector puts back an edit made in Marfa on its next run.
+
+**Tests:** `compliance/connector-read-only.test.ts › marks one item read only with a reason under the key that holds its source, and clears it with null`, `› reads a marked item read only only while a registration that holds its source may write its type`.
+
 ### `items/read-only-false`
 
-While no connector registration whose key is neither revoked nor expired has an item's `source` as its key's own source or claims it, or one such registration leaves the item's type out of `read_only_types`, the server MUST answer the item's `read_only` as `false`.
+While an item holds no `read_only_reason`, and either no connector registration whose key is neither revoked nor expired has the item's `source` as its key's own source or claims it, or one such registration leaves the item's type out of `read_only_types`, the server MUST answer the item's `read_only` as `false`.
 
 **Reason:** a client never locks an item a connector still accepts edits to.
 
@@ -82,11 +90,19 @@ While a connector registration's key is revoked or expired, the server MUST answ
 
 ### `items/read-only-key-may-write`
 
-While a connector registration whose key is neither revoked nor expired has an item's `source` as its key's own source or claims it, and that key may not write the item's type, the server MUST answer the item's `read_only` as `false`.
+While an item holds no `read_only_reason`, and a connector registration whose key is neither revoked nor expired has the item's `source` as its key's own source or claims it and has a key that may not write the item's type, the server MUST answer the item's `read_only` as `false`.
 
 **Reason:** a connector whose key may not write a type cannot put an edit back to it.
 
 **Tests:** `compliance/connector-read-only.test.ts › reads an item editable once the key of the connector that held it may no longer write its type`.
+
+### `items/read-only-no-writer`
+
+While no connector registration whose key is neither revoked nor expired has an item's `source` as its key's own source or claims it and has a key that may write the item's type, the server MUST answer the item's `read_only` as `false`, whatever `read_only_reason` the item holds.
+
+**Reason:** a connector that is gone, or whose key may not write the type, cannot put an edit back, so a mark it left behind locks nothing.
+
+**Tests:** `compliance/connector-read-only.test.ts › reads a marked item read only only while a registration that holds its source may write its type`.
 
 ### `items/read-only-mapped`
 
@@ -104,11 +120,11 @@ When a connector registration, its key or the mapping of the plugin whose connec
 
 ### `items/read-only-replay`
 
-When the server replays a kept answer that holds an item, the server MUST answer the item's `read_only` as the connector registrations and their keys stand at the replay.
+When the server replays a kept answer that holds an item, the server MUST answer the item's `read_only` from the `read_only_reason` the kept answer holds and the connector registrations and their keys as they stand at the replay.
 
-**Reason:** `read_only` is worked out when an item is answered and is no part of what the write did, so a kept value would be stale once a registration changed.
+**Reason:** the reason is part of what the write stored, but the registrations are not, so a kept `read_only` would be stale once a registration changed.
 
-**Tests:** `compliance/connector-read-only.test.ts › answers read_only on a replayed write as registrations stand at the replay`.
+**Tests:** `compliance/connector-read-only.test.ts › answers read_only on a replayed write as registrations stand at the replay`, `› answers a replayed write with the reason it stored and read_only as registrations stand at the replay`.
 
 ### `items/read-only-writable`
 
@@ -116,7 +132,81 @@ When a write names an item whose `read_only` is `true`, the server MUST NOT refu
 
 **Reason:** the connector that holds an item writes it under its own key, and it puts back an edit made in Marfa on its next run.
 
-**Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`.
+**Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`, `› marks one item read only with a reason under the key that holds its source, and clears it with null`.
+
+### `items/read-only-reason-answered`
+
+When the server answers an item, in a response, in an event frame or in an outbound webhook delivery, the server MUST include `read_only_reason` as the text the item holds, or `null` when it holds none.
+
+**Reason:** a client shows a person why the item cannot be changed, beside `read_only`.
+
+**Tests:** `compliance/connector-read-only.test.ts › marks one item read only with a reason under the key that holds its source, and clears it with null`, `› answers read_only_reason in an event frame and an outbound webhook delivery`.
+
+### `items/read-only-reason-set`
+
+When `POST /items`, `PATCH /items/{id}` or a `POST /items/bulk` entry names `read_only_reason` as text, the server MUST store that text as the item's `read_only_reason`.
+
+**Tests:** `compliance/connector-read-only.test.ts › marks one item read only with a reason under the key that holds its source, and clears it with null`, `› sets and refuses read_only_reason in a POST /items/bulk entry as in a single write`.
+
+### `items/read-only-reason-cleared`
+
+When a write to an item names `read_only_reason` as `null`, the server MUST store the item with no `read_only_reason`.
+
+**Tests:** `compliance/connector-read-only.test.ts › marks one item read only with a reason under the key that holds its source, and clears it with null`.
+
+### `items/read-only-reason-kept`
+
+When a write to an item leaves out `read_only_reason`, the server MUST keep the `read_only_reason` the item holds.
+
+**Reason:** a person's edit, or another app's, leaves the connector's mark as the connector set it.
+
+**Tests:** `compliance/connector-read-only.test.ts › keeps the mark through a write that leaves it out, and a move to the bin and back`.
+
+### `items/read-only-reason-holder`
+
+If a write names `read_only_reason`, `null` included, under a credential that holds the item's `source` neither as its own nor as one its key claims, then the server MUST refuse that write with the code `forbidden` and `details.source` naming the item's source, and write nothing.
+
+**Reason:** the mark says what the service that the connector syncs allows, so only the key that holds the item's source may set or clear it.
+
+**Tests:** `compliance/connector-read-only.test.ts › refuses read_only_reason from a key that does not hold the item's source, and changes nothing`, `› sets and refuses read_only_reason in a POST /items/bulk entry as in a single write`.
+
+### `items/read-only-reason-invalid`
+
+If a write names `read_only_reason` as anything other than `null` or text of 1 to 500 characters that is not only white space, then the server MUST answer `400 validation_error` with `details.field` naming `read_only_reason`, and write nothing.
+
+**Tests:** `compliance/connector-read-only.test.ts › refuses a read_only_reason that is empty, only spaces, longer than 500 characters or not text`.
+
+### `items/read-only-reason-version`
+
+When a write changes only an item's `read_only_reason`, the server MUST write the item at its next `version`.
+
+**Reason:** a device learns a mark from the item's next version.
+
+**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
+
+### `items/read-only-reason-fingerprint`
+
+When a write changes only an item's `read_only_reason`, the server MUST leave the item's `fingerprint` as it was.
+
+**Reason:** the mark is not content, so the fingerprint of the item's content stays the same (`versions/fingerprint-fields`).
+
+**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
+
+### `items/read-only-reason-activity`
+
+When a write changes only an item's `read_only_reason`, the server MUST leave the item's `last_activity_at` as it was.
+
+**Reason:** a mark is the service's state and not something a person did, so it does not move the item in the feed.
+
+**Tests:** `compliance/connector-read-only.test.ts › advances the version on a change to the mark alone and leaves the fingerprint and last_activity_at as they were`.
+
+### `items/read-only-reason-merge`
+
+When a stale `PATCH /items/{id}?conflict=auto` names a version that only changes to `read_only_reason` have moved on from, the server MUST apply the write without a conflicted copy and keep the item's `read_only_reason`.
+
+**Reason:** the mark is not a property, so it collides with no change a person makes.
+
+**Tests:** `compliance/connector-read-only.test.ts › merges a stale conflict=auto write over a version only the mark moved, with no conflicted copy`.
 
 ## Every write
 

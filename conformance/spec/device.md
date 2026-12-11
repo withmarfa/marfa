@@ -2952,15 +2952,15 @@ When a local list names the sort `last_activity_at`, a device MUST order the ite
 
 When a device takes an item the server gave in a read, an event or a write's answer, at a version other than the one it holds, a device MUST hold the item's `last_activity_at` as the server gave it.
 
-**Tests:** `device/last-activity-live.test.ts › holds the last_activity_at the server answered for each item it hydrated`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `device/binding-last-activity.test.ts › holds the last_activity_at the server gave with an item at a later version, though earlier than the one it held`.
+**Tests:** `device/last-activity-live.test.ts › holds the last_activity_at the server answered for each item it hydrated`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `device/binding-last-activity.test.ts › holds the last_activity_at the server gave with an item at a later version, though earlier than the one it held`, `device/read-only.test.ts › holds an item's last_activity_at as the server gave it through a change to its read_only_reason alone`.
 
 ### `device/last-activity-same-version`
 
-When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave.
+When a device takes an item the server gave in a read, an event or a write's answer, at the version it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the value the server gave, counting as earlier than any other the value it held where it equals the `updated_at` it held, and the value the server gave where it and the `updated_at` the server gave both equal the `updated_at` it held.
 
-**Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer.
+**Reason:** a row batch moves `last_activity_at` without a new version (`tables/last-activity`), so a read the server answered before a batch can arrive after the batch's answer. A change to the mark alone moves `updated_at` past `last_activity_at` (`items/read-only-reason-activity`), so a copy that held `updated_at` in its place (`device/schema-upgrade-refill`) would otherwise keep the time of the mark. A tag or a state change moves `updated_at` and `last_activity_at` together without a new version (`versions/metadata-keeps-version`, `versions/state-keeps-version`), so a value the server gave that equals its own `updated_at` is the floor only where that `updated_at` is the one the device held.
 
-**Tests:** `device/binding-last-activity.test.ts › keeps the later last_activity_at when it takes an item at the version it holds`.
+**Tests:** `device/binding-last-activity.test.ts › keeps the later last_activity_at when it takes an item at the version it holds`, `device/last-activity-live.test.ts › takes the server's last_activity_at for a tag or a state change at the version it holds, past the time of a row change`, `device/read-only-mark-live.test.ts › holds the server's last_activity_at for a marked item on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
 ### `device/last-activity-moves`
 
@@ -5134,11 +5134,11 @@ When a device opens as a writer a store that records an earlier schema version t
 
 ### `device/schema-upgrade-refill`
 
-When a device upgrades a store, other than a folder's, whose items held no `last_activity_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
+When a device upgrades a store, other than a folder's, whose items held no `last_activity_at` or no `read_only_reason` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
 
-**Reason:** until the copy reads an item again, the device holds the item's `updated_at` as its `last_activity_at`, which is earlier than the server's for an item whose rows changed since. The same holds for `restored_at`, which such a store also lacks when it is older still: an item reads it as `null`, which says it never left the bin. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from either field, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
+**Reason:** until the copy reads an item again, the device holds the item's `updated_at` as its `last_activity_at`, which is earlier than the server's for an item whose rows changed since. The same holds for `restored_at`, which such a store also lacks when it is older still: an item reads it as `null`, which says it never left the bin. A store whose items held no `read_only_reason` holds none of the marks a connector set while an older build ran, and the version each such item holds is the one the server holds, so no catch-up brings the mark. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from these fields, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
 
-**Tests:** `device/last-activity-live.test.ts › holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
+**Tests:** `device/last-activity-live.test.ts › holds the server's last_activity_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`, `device/read-only-mark-live.test.ts › reads an item's read_only_reason on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
 ### `device/schema-upgrade-refill-compares`
 
@@ -5150,11 +5150,11 @@ If the server's event log holds, at the id of the last event a copy took before 
 
 ### `device/schema-upgrade-restarts-fill`
 
-When a device hydrates a store, other than a folder's, upgraded from one whose items held no `last_activity_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
+When a device hydrates a store, other than a folder's, upgraded from one whose items held no `last_activity_at` or no `read_only_reason`, holding a hydration that had not completed, a device MUST read each listing from its first page.
 
-**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it with their `updated_at` as their `last_activity_at`, and, from a store older still, without `restored_at`. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
+**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without their `read_only_reason`, from a store older still with their `updated_at` as their `last_activity_at`, and from one older again without `restored_at`. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
 
-**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held last_activity_at`.
+**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held last_activity_at`, `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held read_only_reason`.
 
 ### `device/schema-upgrade-keeps-queue`
 
@@ -6184,15 +6184,31 @@ When the preview text is blank, a device MUST answer that the item has no previe
 
 ## An item's read_only
 
-An item's `read_only` is advice to an app, which the server works out as it answers an item from the item's `source` and `type` and the connector registrations and keys as they stand (`items/read-only-current`). The server refuses no write for it (`items/read-only-writable`). A registration or a key that changes moves no item and sends no event, so a working copy asks.
+An item's `read_only` is advice to an app, which the server works out as it answers an item from the item's `source` and `type` and the connector registrations and keys as they stand (`items/read-only-current`), and from the item's own `read_only_reason` (`items/read-only-reason-true`). The server refuses no write for it (`items/read-only-writable`). A registration or a key that changes moves no item and sends no event, so a working copy asks.
 
 ### `device/read-only-held`
 
-When an app reads an item from a working copy, a device MUST answer the `read_only` the server last gave for the item or, by `device/read-only-hold`, for its `source` and `type`.
+When an app reads an item from a working copy, a device MUST answer the `read_only` the server last gave for the item or, by `device/read-only-hold`, for its `source` and `type`, except as `device/read-only-marked` says.
 
 **Reason:** an app shows a read-only item as not editable from its copy, online or not.
 
 **Tests:** `device/read-only.test.ts › takes read_only from a hydration and from a later frame`, `› answers read_only to a binding as the server gave it`.
+
+### `device/read-only-marked`
+
+While a device holds a `read_only_reason` for an item, and the server last answered the item, or by `device/read-only-marks-hold` an item of its `source` and `type`, `read_only` `true` with a `read_only_reason`, a device MUST answer the item's `read_only` as `true`.
+
+**Reason:** the server answers that pair only while the marks of the `source` and `type` are in force (`items/read-only-reason-true`), which says nothing of their items that hold no mark, so a hold of those by an answer without a reason does not lower it.
+
+**Tests:** `device/read-only.test.ts › takes an item's read_only_reason from a hydration and from a later frame`, `› reads one item that holds a read_only_reason and one that holds none of each source and type, and holds the others without moving a mark in force`, `› drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true`.
+
+### `device/read-only-reason-held`
+
+When an app reads an item from a working copy, a device MUST answer the `read_only_reason` the server last gave for the item.
+
+**Reason:** an app tells the person why an item is read only, online or not.
+
+**Tests:** `device/read-only.test.ts › takes an item's read_only_reason from a hydration and from a later frame`, `› answers an item's read_only_reason to a binding as the server gave it`.
 
 ### `device/read-only-unanswered`
 
@@ -6204,9 +6220,9 @@ Where a device holds no answer from the server for an item's `read_only`, a devi
 
 ### `device/read-only-refresh`
 
-When a device has finished a catch-up, or holds a stream at the server's head, and 15 minutes or more have gone by since it last read `read_only`, a device MUST read one item of each `source` and `type` it holds outside the bin and that the server has taken, choosing by `device/read-only-waiting-item`, where it holds such an item.
+When a device has finished a catch-up, or holds a stream at the server's head, and 15 minutes or more have gone by since it last read `read_only`, a device MUST read items of each `source` and `type` it holds outside the bin and that the server has taken, choosing by `device/read-only-waiting-item` and `device/read-only-marked-item`, where it holds such an item.
 
-**Reason:** no event and no version tells a copy that the server's answer changed, and one item answers for all those that share its `source` and `type`, so what a copy asks the server does not grow with the items it holds.
+**Reason:** no event and no version tells a copy that the server's answer changed, and one or two items answer for all those that share their `source` and `type`, so what a copy asks the server does not grow with the items it holds.
 
 **Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› asks nothing within 15 minutes of its last read, and asks again after them`, `› holds items to the answer once a held stream reaches the head`.
 
@@ -6218,33 +6234,49 @@ When a device chooses an item to read by `device/read-only-refresh`, a device MU
 
 **Tests:** `device/read-only.test.ts › reads no item a write is waiting on`.
 
+### `device/read-only-marked-item`
+
+When a device chooses items to read by `device/read-only-refresh`, a device MUST choose, of each `source` and `type`, one item that holds a `read_only_reason` and one that holds none, where it holds such an item.
+
+**Reason:** the server answers a marked item by whether any registration that holds its `source` may write its `type` (`items/read-only-reason-true`), and an item that holds no mark by whether every such registration declares the `type` (`items/read-only-true`). An answer `true` for either kind says nothing of the other, so each kind is read for itself, and the marks a revoked or expired key leaves are dropped by `device/read-only-marks-hold`.
+
+**Tests:** `device/read-only.test.ts › reads one item that holds a read_only_reason and one that holds none of each source and type, and holds the others without moving a mark in force`, `› drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true`.
+
+### `device/read-only-marks-hold`
+
+When a read by `device/read-only-refresh` answers an item with a `read_only_reason`, a device MUST hold every item the server has taken of that item's `source` and `type` that holds a `read_only_reason` to the answer's `read_only`.
+
+**Reason:** whether a mark is in force is the same for every item of a `source` and `type` (`items/read-only-reason-true`), and a registration or a key that ends sends no event, so a copy that never read it again would show a mark for good after the connector that set it is gone. The item the device chose to read is held with the others, since the answer names no version.
+
+**Tests:** `device/read-only.test.ts › reads one item that holds a read_only_reason and one that holds none of each source and type, and holds the others without moving a mark in force`, `› drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true`, `device/read-only-mark-live.test.ts › clears an item's mark in a working copy once the connector that marked it is revoked, and marks it again once a connector that holds its source registers`.
+
 ### `device/read-only-omitted`
 
-If a read by `device/read-only-refresh` answers no item of a `source` and `type`, then a device MUST read another item of them, until it has read three items of them or holds no other.
+If no answer to a read by `device/read-only-refresh` answers for the items of a `source` and `type` of one kind that `device/read-only-marked-item` chooses by, then a device MUST read another item of that kind, until it has read three items of that kind or holds no other.
 
-**Reason:** the server leaves out an item it no longer holds (`items/bulk-get-omits`), which says nothing of the items beside it. Three items bound what one read asks, and a `source` and `type` still unanswered keeps its values until the next read.
+**Reason:** the server leaves out an item it no longer holds (`items/bulk-get-omits`), which says nothing of the items beside it. An answer without a `read_only_reason` answers for the items that hold none, an answer `true` with one for the items that hold one, and an answer `false` with one for both, since the server then holds the `type` read only for no item of the `source` (`items/read-only-false`). An item marked or cleared since the copy last heard of it can answer for the other kind. Three items bound what one read asks, and a kind still unanswered keeps its values until the next read.
 
-**Tests:** `device/read-only.test.ts › reads another item of a source and type whose item the server leaves out`, `› stops at three items of a source and type the server keeps leaving out`.
+**Tests:** `device/read-only.test.ts › reads another item of a source and type whose item the server leaves out`, `› stops at three items of a source and type the server keeps leaving out`, `› reads the next item of a source and type whose read answers an item with its read_only_reason, and marks no other item`.
 
 ### `device/read-only-hold`
 
-When a read by `device/read-only-refresh` answers an item, a device MUST hold every item the server has taken of that item's `source` and `type` to the answer, taking an item with a write waiting by the `source` and `type` of the item beneath it.
+When a read by `device/read-only-refresh` answers an item without a `read_only_reason`, or answers it `read_only` `false`, a device MUST hold every item the server has taken of that item's `source` and `type` to the answer, except as `device/read-only-marked` says, taking an item with a write waiting by the `source` and `type` of the item beneath it.
 
 **Reason:** the server works the answer out from the `source` and `type`, not the item, and a waiting write can retype the item here, so the item beneath it is the server's. The items can be as many as the copy holds, so a device holds them a page at a time, reads of the copy get through between two pages, and a read counts as made only once every page is written, so one cut short is made again.
 
-**Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› holds items to the answer once a held stream reaches the head`, `› keeps an edit waiting on an item whose read_only moves`.
+**Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› holds items to the answer once a held stream reaches the head`, `› keeps an edit waiting on an item whose read_only moves`, `› reads one item that holds a read_only_reason and one that holds none of each source and type, and holds the others without moving a mark in force`, `› drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true`.
 
 ### `device/read-only-moves-nothing`
 
-When a device holds an item to an answer by `device/read-only-hold`, a device MUST leave the item's version, its fields and the writes waiting on it as they were.
+When a device holds an item to an answer by `device/read-only-hold` or `device/read-only-marks-hold`, a device MUST leave the item's version, its fields and the writes waiting on it as they were.
 
 **Reason:** `read_only` is not an edit, so it cannot make an item look changed to a queued write or conflict with one.
 
-**Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› keeps an edit waiting on an item whose read_only moves`.
+**Tests:** `device/read-only.test.ts › holds every item of a source and type to one item's answer, with no event`, `› keeps an edit waiting on an item whose read_only moves`, `› drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true`.
 
 ### `device/read-only-told`
 
-When a device changes items by `device/read-only-hold` while it holds a stream, a device MUST tell one `item.updated` change that names no item.
+When a device changes the `read_only` an app reads of items by `device/read-only-hold` or `device/read-only-marks-hold` while it holds a stream, a device MUST tell one `item.updated` change that names no item.
 
 **Reason:** an app reading the change it is told reads the copy again, and the items that moved can be as many as the copy holds.
 
@@ -6252,11 +6284,11 @@ When a device changes items by `device/read-only-hold` while it holds a stream, 
 
 ### `device/read-only-report`
 
-When a catch-up or a held stream ends, a device MUST report how many items it changed by `device/read-only-hold`, apart from the events it applied.
+When a catch-up or a held stream ends, a device MUST report how many items whose `read_only`, as an app reads it, it changed by `device/read-only-hold` or `device/read-only-marks-hold`, apart from the events it applied.
 
 **Reason:** no event brought those items, and they can be as many as the copy holds, so counted as events they would say a quiet copy took thousands of changes.
 
-**Tests:** `device/read-only.test.ts › reports the items it held apart from the events it applied`, `› holds items to the answer once a held stream reaches the head`.
+**Tests:** `device/read-only.test.ts › reports the items it held apart from the events it applied`, `› holds items to the answer once a held stream reaches the head`, `› reads one item that holds a read_only_reason and one that holds none of each source and type, and holds the others without moving a mark in force`, `› drops the mark of every item of a source and type once a marked item answers read_only false, and marks them again once one answers true`.
 
 ### `device/read-only-no-answer`
 

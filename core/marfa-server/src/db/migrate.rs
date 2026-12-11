@@ -319,6 +319,15 @@ pub const MIGRATIONS: &[Migration] = &[
         ),
         fill: None,
     },
+    Migration {
+        version: 40,
+        sql: include_str!("migrations/0040_item_read_only_reason.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') \
+             WHERE name = 'read_only_reason')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

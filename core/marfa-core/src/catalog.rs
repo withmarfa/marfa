@@ -706,6 +706,7 @@ mod tests {
             trashed_at: None,
             restored_at: None,
             read_only: false,
+            read_only_reason: None,
             tags: Vec::new(),
         };
         let shown = |r#type: &str, properties: serde_json::Value| {

@@ -5,6 +5,7 @@ export interface MarfaItem {
   source: string | null;
   source_id: string | null;
   read_only: boolean;
+  read_only_reason: string | null;
   web_url: string;
   app_url: string;
   state: string;
@@ -580,6 +581,7 @@ export interface BulkItemInput {
   read_tags?: string[];
   edges?: Record<string, string[]>;
   read_edges?: Record<string, { id: string; version: number }[]>;
+  read_only_reason?: string | null;
 }
 
 export type BulkOutcome = "created" | "updated" | "skipped" | "errored";

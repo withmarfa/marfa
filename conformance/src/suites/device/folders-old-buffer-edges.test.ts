@@ -657,7 +657,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
     expect(buffer).not.toContain("Shelf");
     asStoreFromReleaseBeforeItemRecord(made);
     const back = await awayAndBack(pulledNote, () => elsewhere.addAbout());
-    expect(storeVersion(made), "the push upgraded the store").toBe(22);
+    expect(storeVersion(made), "the push upgraded the store").toBe(23);
     expect(back, "the pull wrote the edge line").toContain("[[Shelf]]");
 
     const mark = made.server.requests.length;
@@ -696,7 +696,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
       },
       () => asStoreFromReleaseBeforeItemRecord(made),
     );
-    expect(storeVersion(made), "the push upgraded the store").toBe(22);
+    expect(storeVersion(made), "the push upgraded the store").toBe(23);
     expect(back, "the pull wrote the edge line").toContain("[[Shelf]]");
     expect(back, "the pull wrote the tag").toContain("\n  - k9\n");
 
@@ -762,7 +762,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
       },
       () => asStoreFromReleaseBeforeItemRecord(made),
     );
-    expect(storeVersion(made), "the push upgraded the store").toBe(22);
+    expect(storeVersion(made), "the push upgraded the store").toBe(23);
     expect(back, "the pull took the edge line out").not.toContain("[[Shelf]]");
     expect(back, "the pull took the tag out").not.toContain("\n  - a\n");
 
@@ -1384,7 +1384,7 @@ describe("an edge line in a file an earlier release bound", () => {
     put(made, "Kept.md", withBody(withoutAbout(shown), "Kept, mine"));
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(storeVersion(made), "the push upgraded the store").toBe(22);
+    expect(storeVersion(made), "the push upgraded the store").toBe(23);
     expect(edgeDeletes(made, mark).map((request) => request.pathname)).toEqual([
       `/edges/${about.id}`,
     ]);
@@ -1405,7 +1405,7 @@ describe("a tag line in a file an earlier release bound", () => {
     put(made, "Kept.md", shown.replace("\n  - a\n", "\n"));
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(storeVersion(made), "the push upgraded the store").toBe(22);
+    expect(storeVersion(made), "the push upgraded the store").toBe(23);
     expect(
       tagWrites(made, mark).map(
         (request) => `${request.method} ${request.pathname}`,

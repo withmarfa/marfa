@@ -43,6 +43,7 @@ export interface Item {
   trashed_at: string | null;
   restored_at: string | null;
   read_only: boolean;
+  read_only_reason?: string | null;
   tags: string[];
 }
 

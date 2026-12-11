@@ -73,6 +73,8 @@ pub struct Item {
     pub restored_at: Option<String>,
     /// Whether a connector holds it read only, as the server last answered.
     pub read_only: bool,
+    /// Why the connector that holds it marked it read only, as the server last answered.
+    pub read_only_reason: Option<String>,
 }
 
 #[napi(object)]
@@ -341,6 +343,7 @@ pub(crate) fn item(item: marfa_core::Item) -> Item {
         trashed_at: item.trashed_at,
         restored_at: item.restored_at,
         read_only: item.read_only,
+        read_only_reason: item.read_only_reason,
     }
 }
 

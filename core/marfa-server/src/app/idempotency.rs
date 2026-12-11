@@ -533,8 +533,12 @@ fn with_current_read_only(
     let Some(item) = answer.get("item") else {
         return Ok(body);
     };
-    let text = |name: &str| item.get(name).and_then(Value::as_str).unwrap_or_default();
-    let now = read_only.of(text("source"), text("type"))?;
+    let text = |name: &str| item.get(name).and_then(Value::as_str);
+    let now = read_only.of(
+        text("source").unwrap_or_default(),
+        text("type").unwrap_or_default(),
+        text("read_only_reason"),
+    )?;
     Ok(stamp_links(read_only_set(body, now), links))
 }
 

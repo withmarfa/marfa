@@ -5,7 +5,7 @@ use arc_swap::ArcSwap;
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::store;
-use crate::app::access::{Axis, Level, Map};
+use crate::app::access::{Axis, Level, Map, Mapped};
 use crate::app::catalog::{Catalog, Snapshot};
 use crate::app::clock::Stamp;
 use crate::app::keys;
@@ -39,6 +39,23 @@ enum End {
 struct Holding {
     end: End,
     declared: HashSet<String>,
+    writes: Writes,
+}
+
+#[derive(Clone)]
+struct Writes {
+    map: Map,
+    mapped: Option<Mapped>,
+}
+
+impl Writes {
+    fn type_(&self, type_id: &str) -> bool {
+        Axis::Type.level(&self.map, type_id) == Level::Write
+            || self
+                .mapped
+                .as_ref()
+                .is_some_and(|mapped| mapped.writes(type_id))
+    }
 }
 
 struct Registration {
@@ -75,6 +92,10 @@ impl Registry {
                         holdings.entry(source).or_default().push(Holding {
                             end: End::Unread,
                             declared: HashSet::new(),
+                            writes: Writes {
+                                map: Map::default(),
+                                mapped: None,
+                            },
                         });
                     }
                     continue;
@@ -82,13 +103,13 @@ impl Registry {
                 Err(refused) => return Err(refused),
             };
             let map = key.grants.map(Axis::Type);
-            let mapped = mapping::reach(tx, &key.source)?;
+            let writes = Writes {
+                map: map.clone(),
+                mapped: mapping::reach(tx, &key.source)?,
+            };
             let own: HashSet<String> = declared
                 .iter()
-                .filter(|name| {
-                    Axis::Type.level(map, name) == Level::Write
-                        || mapped.as_ref().is_some_and(|mapped| mapped.writes(name))
-                })
+                .filter(|name| writes.type_(name))
                 .cloned()
                 .collect();
             let end = match key.expires_at.as_deref() {
@@ -110,10 +131,18 @@ impl Registry {
                 .into_iter()
                 .filter(|name| Axis::Type.level(map, name) == Level::Write)
                 .collect();
+            let claimed_writes = Writes {
+                map: map.clone(),
+                mapped: None,
+            };
             holdings
                 .entry(key.source.clone())
                 .or_default()
-                .push(Holding { end, declared: own });
+                .push(Holding {
+                    end,
+                    declared: own,
+                    writes,
+                });
             let claimed: HashSet<&String> = key
                 .grants
                 .sources
@@ -124,6 +153,7 @@ impl Registry {
                 holdings.entry(source.clone()).or_default().push(Holding {
                     end,
                     declared: declared.clone(),
+                    writes: claimed_writes.clone(),
                 });
             }
         }
@@ -178,7 +208,7 @@ impl ReadOnly {
         !held
     }
 
-    pub fn of(&self, source: &str, type_id: &str) -> Result<bool> {
+    pub fn of(&self, source: &str, type_id: &str, read_only_reason: Option<&str>) -> Result<bool> {
         let Some(held) = self.registry.holdings.get(source) else {
             return Ok(false);
         };
@@ -194,10 +224,13 @@ impl ReadOnly {
                 End::Never | End::At(_) => live.push(holding),
             }
         }
-        Ok(!live.is_empty()
+        let typed = !live.is_empty()
             && live
                 .iter()
-                .all(|holding| holding.declared.contains(type_id)))
+                .all(|holding| holding.declared.contains(type_id));
+        Ok(typed
+            || (read_only_reason.is_some()
+                && live.iter().any(|holding| holding.writes.type_(type_id))))
     }
 }
 
@@ -245,6 +278,7 @@ mod tests {
             .map(|(until, declared)| Holding {
                 end: until.map_or(End::Never, End::At),
                 declared: declared.iter().map(|name| name.to_string()).collect(),
+                writes: writing(&["rss.entry", "rss.feed"]),
             })
             .collect();
         ReadOnly {
@@ -257,27 +291,56 @@ mod tests {
         }
     }
 
+    fn writing(types: &[&str]) -> Writes {
+        let entries = types
+            .iter()
+            .map(|name| (name.to_string(), serde_json::Value::from("write")))
+            .collect();
+        Writes {
+            map: Map::from_stored(entries),
+            mapped: None,
+        }
+    }
+
     #[test]
     fn a_source_nobody_registered_is_never_read_only() {
-        assert!(!registry(&[]).of("other", "rss.entry").unwrap());
-        assert!(!registry(&[]).of("rss", "rss.entry").unwrap());
+        assert!(!registry(&[]).of("other", "rss.entry", None).unwrap());
+        assert!(!registry(&[]).of("rss", "rss.entry", None).unwrap());
+        assert!(
+            !registry(&[])
+                .of("rss", "rss.entry", Some("Synced"))
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_reason_counts_while_a_live_holding_may_write_the_type() {
+        let held = registry(&[(None, &[])]);
+        // Witness: without a reason the type rule alone answers, and it lists nothing.
+        assert!(!held.of("rss", "rss.entry", None).unwrap());
+        assert!(held.of("rss", "rss.entry", Some("Synced")).unwrap());
+        assert!(!held.of("rss", "core.note", Some("Synced")).unwrap());
+        let lapsed = registry(&[(Some(NOW - 1), &[])]);
+        assert!(!lapsed.of("rss", "rss.entry", Some("Synced")).unwrap());
+        let one_of_two = registry(&[(Some(NOW - 1), &[]), (None, &[])]);
+        assert!(one_of_two.of("rss", "rss.entry", Some("Synced")).unwrap());
     }
 
     #[test]
     fn every_live_holding_must_list_the_type() {
         let both = registry(&[(None, &["rss.entry"]), (None, &["rss.entry", "x"])]);
-        assert!(both.of("rss", "rss.entry").unwrap());
+        assert!(both.of("rss", "rss.entry", None).unwrap());
         let one = registry(&[(None, &["rss.entry"]), (None, &["other"])]);
-        assert!(!one.of("rss", "rss.entry").unwrap());
+        assert!(!one.of("rss", "rss.entry", None).unwrap());
     }
 
     #[test]
     fn an_expired_holding_no_longer_counts() {
         let lapsed = NOW - 86_400_000;
         let beside = registry(&[(Some(lapsed), &[]), (None, &["rss.entry"])]);
-        assert!(beside.of("rss", "rss.entry").unwrap());
+        assert!(beside.of("rss", "rss.entry", None).unwrap());
         let alone = registry(&[(Some(lapsed), &["rss.entry"])]);
-        assert!(!alone.of("rss", "rss.entry").unwrap());
+        assert!(!alone.of("rss", "rss.entry", None).unwrap());
     }
 
     #[test]
@@ -351,8 +414,9 @@ mod tests {
             .push(Holding {
                 end: End::Unread,
                 declared: HashSet::new(),
+                writes: writing(&[]),
             });
-        assert!(beside.of("rss", "rss.entry").is_err());
-        assert!(!beside.of("other", "rss.entry").unwrap());
+        assert!(beside.of("rss", "rss.entry", None).is_err());
+        assert!(!beside.of("other", "rss.entry", None).unwrap());
     }
 }

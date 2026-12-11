@@ -54,6 +54,8 @@ pub struct WireItem {
     #[serde(default)]
     pub read_only: bool,
     #[serde(default)]
+    pub read_only_reason: Option<String>,
+    #[serde(default)]
     pub edges: Option<HashMap<String, WireEdgeBlock>>,
     /// `None` where the answer carries no `fingerprint` member, `Some(None)` where it carries `null`.
     #[serde(default, deserialize_with = "present")]
@@ -69,6 +71,8 @@ pub struct WireReadOnly {
     pub source: String,
     #[serde(default)]
     pub read_only: Option<bool>,
+    #[serde(default)]
+    pub read_only_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

@@ -322,6 +322,14 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
     {
         return Err(at.invalid("restored_at", "an instant or null"));
     }
+    if item.get("read_only_reason").is_some_and(|value| {
+        !value.is_null() && !value.as_str().is_some_and(crate::app::items::holds_reason)
+    }) {
+        return Err(at.invalid(
+            "read_only_reason",
+            "text of 1 to 500 characters, not only spaces, or null",
+        ));
+    }
     if let Some(refused) = item
         .get("properties")
         .and_then(|properties| oversized(&at, cap, "properties", properties))

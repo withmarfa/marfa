@@ -62,7 +62,20 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_22(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX items_marked;
+             ALTER TABLE items DROP COLUMN read_only_marked;
+             ALTER TABLE items DROP COLUMN read_only_reason;
+             PRAGMA user_version = 22;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_21(path: &std::path::Path) {
+    as_schema_22(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(
@@ -325,6 +338,7 @@ pub fn wire_item(id: &str, type_: &str, state: &str, occurred_at: &str, props: V
         trashed_at: (state == "trashed").then(|| occurred_at.into()),
         restored_at: None,
         read_only: false,
+        read_only_reason: None,
         edges: None,
         fingerprint: None,
     }

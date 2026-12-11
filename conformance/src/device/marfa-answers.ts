@@ -17,6 +17,7 @@ export interface WireItemOptions {
   trashed_at?: string | null;
   restored_at?: string | null;
   read_only?: boolean | null;
+  read_only_reason?: string | null;
   web_url?: string;
   app_url?: string;
   edges?: Record<string, unknown>;
@@ -63,6 +64,7 @@ export function wireItem(options: WireItemOptions): Record<string, unknown> {
     ...(options.read_only === null
       ? {}
       : { read_only: options.read_only ?? false }),
+    read_only_reason: options.read_only_reason ?? null,
     web_url: options.web_url ?? `https://marfa.example/i/${options.id}`,
     app_url: options.app_url ?? `marfa://instance/${options.id}`,
     edges: options.edges ?? {},

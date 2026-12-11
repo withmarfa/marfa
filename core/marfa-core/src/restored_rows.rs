@@ -637,7 +637,7 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
                FROM item_tables t JOIN items i ON i.id = t.item_id
               WHERE t.item_id = ?1 AND t.name = ?2 AND t.state <> 'online'
                 AND i.type NOT LIKE 'system.%'
-                AND (i.read_only = 0
+                AND (NOT (i.read_only OR i.read_only_marked)
                      OR EXISTS (SELECT 1 FROM row_receipts r
                                  WHERE r.item_id = ?1 AND r.name = ?2 AND {})
                      OR EXISTS (SELECT 1 FROM queue q
@@ -690,7 +690,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
                                  WHERE l.item_id = r.item_id AND l.name = r.name AND l.id = r.id)
                 AND NOT EXISTS (SELECT 1 FROM rows_beneath b
                                  WHERE b.item_id = r.item_id AND b.name = r.name AND b.id = r.id)
-                AND (NOT EXISTS (SELECT 1 FROM items i WHERE i.id = r.item_id AND i.read_only = 1)
+                AND (NOT EXISTS (SELECT 1 FROM items i WHERE i.id = r.item_id AND (i.read_only OR i.read_only_marked))
                      OR EXISTS (SELECT 1 FROM row_receipts c
                                  WHERE c.item_id = r.item_id AND c.name = r.name AND c.id = r.id
                                    AND {}))",

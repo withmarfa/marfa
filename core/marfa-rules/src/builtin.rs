@@ -89,7 +89,7 @@ pub const RESERVED_TYPE_ROOTS: [&str; 23] = [
 ];
 
 /// The first-class names of an item, which no field may take: a row would carry two values under one key.
-pub const RESERVED_FIELD_NAMES: [&str; 22] = [
+pub const RESERVED_FIELD_NAMES: [&str; 23] = [
     "id",
     "type",
     "state",
@@ -112,6 +112,7 @@ pub const RESERVED_FIELD_NAMES: [&str; 22] = [
     "trashed_with",
     "last_activity_at",
     "read_only",
+    "read_only_reason",
 ];
 
 /// The names full-text search indexes whatever their kind, so a thumbnail may not take one.

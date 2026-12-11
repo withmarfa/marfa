@@ -1,4 +1,4 @@
-//! The server works `read_only` out as it answers a row (`items/read-only-current`); a registration or key change moves no row and sends no event, so a copy asks, every so often, what the server answers for one row of each source and type it holds, and holds every row of that to it (`device/read-only-refresh`, `device/read-only-hold`).
+//! The server works `read_only` out as it answers a row (`items/read-only-current`); a registration or key change moves no row and sends no event, so a copy asks, every so often, what the server answers for one row of each source and type it holds, and one that holds a mark, and holds every row of that to it (`device/read-only-refresh`, `device/read-only-hold`, `device/read-only-marks-hold`).
 //! A look moves rows a page at a time so a read of the copy gets through between two pages. It counts as made only after the last page: one that fails, is stopped or dies midway leaves the copy owing a look.
 
 use std::collections::HashSet;
@@ -43,7 +43,7 @@ pub(crate) fn refresh(
     in_a_page(core, context, stop, store::mark_read_only_read)
 }
 
-/// A row it leaves out says nothing of the others, so a source and type it has not answered for is asked of again with its next row. A row answered without the field has been answered for.
+/// Each source and type is asked of for its rows that hold no mark and for those that do, again with the next row of a kind it has not answered for. A row answered without the field has been answered for.
 pub(crate) fn ask(
     core: &Core,
     context: &Context,
@@ -58,23 +58,47 @@ pub(crate) fn ask(
             context.same_copy(&conn)?;
             store::read_only_samples(&conn, skip)?
         };
-        let (groups, ids): (Vec<_>, Vec<_>) = samples
+        let (wanted, ids): (Vec<_>, Vec<_>) = samples
             .into_iter()
-            .map(|sample| ((sample.source, sample.r#type), sample.id))
-            .filter(|(group, _)| !answered.contains(group))
+            .map(|sample| ((sample.source, sample.r#type, sample.marked), sample.id))
+            .filter(|(kind, _)| !answered.contains(kind))
             .unzip();
         for ids in ids.chunks(BULK_GET_LIMIT) {
             let ids = ids.to_vec();
             let answers = ask_unless_stopped(stop, http, move |http| http.read_only_of(&ids))?;
             for answer in answers {
-                let group = (answer.source, answer.r#type);
-                if let Some(read_only) = answer.read_only {
-                    known.insert(group.clone(), read_only);
+                let (source, r#type) = (answer.source, answer.r#type);
+                let mut kinds = |marked: bool| {
+                    answered.insert((source.clone(), r#type.clone(), marked));
+                };
+                let Some(read_only) = answer.read_only else {
+                    kinds(false);
+                    kinds(true);
+                    continue;
+                };
+                let entry = known.entry((source.clone(), r#type.clone())).or_default();
+                match (answer.read_only_reason.is_some(), read_only) {
+                    (false, read_only) => {
+                        entry.read_only = Some(read_only);
+                        kinds(false);
+                    }
+                    (true, true) => {
+                        entry.marks = Some(true);
+                        kinds(true);
+                    }
+                    // A mark out of force: no registration may write the type, so no row of it is read only.
+                    (true, false) => {
+                        *entry = store::ReadOnlyAnswer {
+                            read_only: Some(false),
+                            marks: Some(false),
+                        };
+                        kinds(false);
+                        kinds(true);
+                    }
                 }
-                answered.insert(group);
             }
         }
-        if groups.iter().all(|group| answered.contains(group)) {
+        if wanted.iter().all(|kind| answered.contains(kind)) {
             break;
         }
     }
@@ -89,16 +113,21 @@ pub(crate) fn hold(
     known: &ReadOnlyKnown,
     held: &mut u64,
 ) -> Result<()> {
-    for ((source, r#type), read_only) in known {
-        let mut after = 0;
-        loop {
-            let (changed, last) = in_a_page(core, context, stop, |conn| {
-                store::hold_read_only_page(conn, (source, r#type), *read_only, after, page)
-            })?;
-            *held += changed;
-            let Some(last) = last else { break };
-            after = last;
-            between_pages(source)?;
+    for ((source, r#type), answer) in known {
+        for part in [
+            store::ReadOnlyPart::SourceAndType,
+            store::ReadOnlyPart::Marks,
+        ] {
+            let mut after = 0;
+            loop {
+                let (changed, last) = in_a_page(core, context, stop, |conn| {
+                    store::hold_read_only_page(conn, (source, r#type), *answer, part, after, page)
+                })?;
+                *held += changed;
+                let Some(last) = last else { break };
+                after = last;
+                between_pages(source)?;
+            }
         }
     }
     let mut after = String::new();

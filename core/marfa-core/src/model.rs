@@ -176,6 +176,9 @@ pub struct Item {
     /// Advice for showing the item: a write to it is sent as any other is (`items/read-only-writable`).
     #[serde(default)]
     pub read_only: bool,
+    /// Why the connector that holds the item marked it read only; it counts toward `read_only` while that connector may still write the item's type.
+    #[serde(default)]
+    pub read_only_reason: Option<String>,
     pub tags: Vec<String>,
 }
 
@@ -200,6 +203,7 @@ impl Item {
             trashed_at: item.trashed_at,
             restored_at: item.restored_at,
             read_only: item.read_only,
+            read_only_reason: item.read_only_reason,
             tags,
         })
     }
@@ -236,6 +240,7 @@ impl Item {
             trashed_at: self.trashed_at.clone(),
             restored_at: self.restored_at.clone(),
             read_only: self.read_only,
+            read_only_reason: self.read_only_reason.clone(),
             edges: None,
             fingerprint: None,
         }
@@ -793,6 +798,7 @@ impl Draft {
             trashed_at: (self.state == Some(ItemState::Trashed)).then(crate::store::now_iso),
             restored_at: None,
             read_only: false,
+            read_only_reason: None,
             edges: None,
             fingerprint: None,
         }

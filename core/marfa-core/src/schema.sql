@@ -38,7 +38,12 @@ CREATE TABLE IF NOT EXISTS items (
   -- The later of `server_last_activity_at` and this device's waiting writes
   -- to the item, kept by the `queue_activity_*` triggers.
   last_activity_at TEXT NOT NULL DEFAULT '',
-  server_last_activity_at TEXT NOT NULL DEFAULT ''
+  server_last_activity_at TEXT NOT NULL DEFAULT '',
+  -- `read_only` is the part the server answers for the item's source and
+  -- type, which `store::read_only` holds; this is the item's own mark, while
+  -- the server last answered it in force.
+  read_only_marked INTEGER NOT NULL DEFAULT 0,
+  read_only_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS items_type_created ON items (type, created_at);
 CREATE INDEX IF NOT EXISTS items_type_updated ON items (type, updated_at);
@@ -58,6 +63,7 @@ CREATE INDEX IF NOT EXISTS items_last_activity ON items (last_activity_at, id);
 CREATE INDEX IF NOT EXISTS items_state_last_activity ON items (state, last_activity_at, id);
 CREATE INDEX IF NOT EXISTS items_tier ON items (tier);
 CREATE INDEX IF NOT EXISTS items_read_only ON items (source, type, read_only);
+CREATE INDEX IF NOT EXISTS items_marked ON items (source, type) WHERE read_only_reason IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS edges (
   id TEXT PRIMARY KEY,

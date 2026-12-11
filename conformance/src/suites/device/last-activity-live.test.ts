@@ -400,3 +400,41 @@ it(
     expect(await held()).toEqual(await servedTimes());
   },
 );
+
+it("takes the server's last_activity_at for a tag or a state change at the version it holds, past the time of a row change", async () => {
+  const id = await make(LEDGER, "tagged and archived after a row change");
+  await putRow(other, id, "before the tag");
+  value(await device.catchUp());
+  const rowed = await working.getItem(id);
+  expect(rowed.status, JSON.stringify(rowed.error)).toBe(200);
+  const version = rowed.data.item.version;
+  // The witness: the device holds a row's time, later than the item's own last change.
+  expect(rowed.data.item.updated_at! < rowed.data.item.last_activity_at!).toBe(
+    true,
+  );
+  expect(value(await device.get(id))!.lastActivityAt).toBe(
+    rowed.data.item.last_activity_at,
+  );
+
+  const changes = {
+    tag: () => other.addTags(id, ["activity"]),
+    archive: () => other.transitionItem(id, "archived"),
+  };
+  for (const [change, write] of Object.entries(changes)) {
+    const written = await write();
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
+    const read = await working.getItem(id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    const { item } = read.data;
+    // The witness: the server moved both times together and kept the version.
+    expect(item.version, change).toBe(version);
+    expect(item.last_activity_at, change).toBe(item.updated_at);
+    expect(rowed.data.item.last_activity_at! < item.last_activity_at!).toBe(
+      true,
+    );
+    value(await device.catchUp());
+    const held = value(await device.get(id))!;
+    expect(held.version, change).toBe(version);
+    expect(held.lastActivityAt, change).toBe(item.last_activity_at);
+  }
+});

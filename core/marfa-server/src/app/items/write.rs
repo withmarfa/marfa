@@ -69,6 +69,7 @@ pub struct Put {
     pub tags: Option<Vec<String>>,
     pub read_tags: Option<Vec<String>>,
     pub edges: Option<Inline>,
+    pub read_only_reason: Option<Option<String>>,
 }
 
 impl Put {
@@ -102,6 +103,7 @@ pub struct Update {
     pub source_id: Option<String>,
     pub settle: Settle,
     pub edges: Option<Inline>,
+    pub read_only_reason: Option<Option<String>>,
 }
 
 #[derive(Debug)]
@@ -873,6 +875,7 @@ struct Writing {
     tags: Option<Vec<String>>,
     edges: Option<Inline>,
     upsert: bool,
+    read_only_reason: Option<Option<String>>,
 }
 
 impl Writing {
@@ -891,6 +894,14 @@ impl Writing {
             || self.occurred_at.is_some()
             || self.source_id.is_some()
             || self.destination.is_some()
+            || self.read_only_reason.is_some()
+    }
+
+    fn read_only_reason<'a>(&'a self, row: &'a Item) -> Option<&'a str> {
+        match &self.read_only_reason {
+            Some(named) => named.as_deref(),
+            None => row.read_only_reason.as_deref(),
+        }
     }
 
     fn judged(&self) -> bool {
@@ -1331,6 +1342,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                         resolution: None,
                         copy: None,
                     },
+                    row.read_only_reason.as_deref(),
+                    true,
                 )?;
                 let writer = self.writer();
                 let item = rows::move_state(
@@ -1455,6 +1468,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 tags: put.tags,
                 edges: put.edges,
                 upsert: true,
+                read_only_reason: put.read_only_reason,
                 ..Writing::default()
             },
         )
@@ -1470,6 +1484,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     fn created(&self, put: Put, source: &str) -> Result<Item> {
         let tx = self.unit.tx();
         let rules = &self.catalog.rules;
+        if put.read_only_reason.is_some() {
+            self.may_own(source, false)?;
+        }
         let id = put.id.unwrap_or_else(|| Uuid::now_v7().to_string());
         if let Some(inline) = &put.edges {
             let item = edges::Endpoint {
@@ -1530,6 +1547,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
                 by_source: self.unit.caller.writes_as_source(source),
+                read_only_reason: put.read_only_reason.as_ref().and_then(Option::as_deref),
             },
         )?;
         decided.apply(tx, Referencing::Item(item.seq))?;
@@ -1600,6 +1618,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn copy_created(&self, original: &Item, put: Put, id: &str) -> Result<Item> {
         let rules = &self.catalog.rules;
+        if put.read_only_reason.is_some() {
+            self.may_own(&original.source, false)?;
+        }
         let mut sent = put.properties.unwrap_or_default();
         refuse_undeclared(self.caller(), &self.catalog, &put.type_id, &sent, None)?;
         if !rules.known(&put.type_id) {
@@ -1648,6 +1669,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
                 by_source: false,
+                read_only_reason: put.read_only_reason.as_ref().and_then(Option::as_deref),
             },
         )?;
         decided.apply(self.unit.tx(), Referencing::Item(copy.seq))?;
@@ -1680,6 +1702,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 source_id: update.source_id,
                 settle: update.settle,
                 edges: update.edges,
+                read_only_reason: update.read_only_reason,
                 ..Writing::default()
             },
         )
@@ -1723,10 +1746,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             return self.edges_landing(row, writing, None);
         }
         let prepared = self.prepared(row, writing)?;
-        if self.stands_as_stored(row, writing, &prepared)? {
+        let stands = self.stands_as_stored(row, writing, &prepared)?;
+        if stands && writing.read_only_reason(row) == row.read_only_reason.as_deref() {
             return self.edges_landing(row, writing, prepared.settled.resolution);
         }
-        let (item, resolution) = self.land_prepared(row, writing, prepared)?;
+        let (item, resolution) = self.land_prepared(row, writing, prepared, !stands)?;
         Ok(Landing::Written(item, resolution))
     }
 
@@ -1809,6 +1833,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 .with_detail("source_id", source_id));
             }
         }
+        if writing.read_only_reason.is_some() {
+            self.may_own(&row.source, false)?;
+        }
         if let Some(properties) = &writing.properties {
             refuse_undeclared(self.caller(), &self.catalog, resulting, properties, None)?;
         }
@@ -1835,7 +1862,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn landed(&self, row: &Item, writing: &Writing) -> Result<(Item, Option<Value>)> {
         let prepared = self.prepared(row, writing)?;
-        self.land_prepared(row, writing, prepared)
+        self.land_prepared(row, writing, prepared, true)
     }
 
     fn prepared(&self, row: &Item, writing: &Writing) -> Result<Prepared> {
@@ -1878,6 +1905,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         row: &Item,
         writing: &Writing,
         prepared: Prepared,
+        moves_activity: bool,
     ) -> Result<(Item, Option<Value>)> {
         let Prepared {
             resulting,
@@ -1896,7 +1924,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 &self.unit.at,
             )?;
         }
-        let item = self.land(row, &resulting, &settled)?;
+        let item = self.land(
+            row,
+            &resulting,
+            &settled,
+            writing.read_only_reason(row),
+            moves_activity,
+        )?;
         decided.apply(self.unit.tx(), Referencing::Item(item.seq))?;
         if let Some(tags) = &writing.tags {
             rows::set_tags(self.unit.tx(), item.seq, &distinct(tags))?;
@@ -2176,6 +2210,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_longitude: None,
                 writer: writer.as_ref(),
                 by_source: false,
+                read_only_reason: None,
             },
         )?;
         decided.apply(tx, Referencing::Item(copy.seq))?;
@@ -2301,7 +2336,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(Some(link.to_string()))
     }
 
-    fn land(&self, row: &Item, resulting: &str, settled: &Settled) -> Result<Item> {
+    fn land(
+        &self,
+        row: &Item,
+        resulting: &str,
+        settled: &Settled,
+        read_only_reason: Option<&str>,
+        moves_activity: bool,
+    ) -> Result<Item> {
         let rules = &self.catalog.rules;
         let at = self.unit.at.as_str();
         let writer = self.writer();
@@ -2324,6 +2366,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 at,
                 writer: writer.as_ref(),
                 by_source: self.unit.caller.writes_as_source(&row.source),
+                read_only_reason,
+                moves_activity,
             },
         )
     }
@@ -2669,6 +2713,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             tags: put.tags,
             edges: put.edges,
             upsert: true,
+            read_only_reason: put.read_only_reason,
             ..Writing::default()
         };
         self.landing(&row, &writing)

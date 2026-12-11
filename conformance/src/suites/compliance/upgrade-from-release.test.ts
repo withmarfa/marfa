@@ -346,6 +346,7 @@ describe("starting on a database an earlier release wrote", () => {
                   },
                 ]),
               ),
+              read_only_reason: null,
               restored_at: null,
               web_url: `${origin}/i/${id}`,
               app_url: `marfa://${root.data.instance_id}/${id}`,
