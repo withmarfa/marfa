@@ -36,6 +36,9 @@ pub enum Need {
     },
     Reach,
     Purge,
+    PurgeUnder {
+        source: String,
+    },
     ItemRef {
         id: String,
     },
@@ -95,7 +98,7 @@ impl Need {
     /// hears only that, before anything that would name its source.
     fn rank(&self) -> u8 {
         match self {
-            Need::Chain { .. } | Need::Reach | Need::Purge => 0,
+            Need::Chain { .. } | Need::Reach | Need::Purge | Need::PurgeUnder { .. } => 0,
             Need::ItemRef { .. } | Need::View { .. } | Need::EdgeSource { .. } => 1,
             Need::Item { .. } | Need::BlockingEnd { .. } => 2,
             Need::Type { .. } => 3,
@@ -392,6 +395,7 @@ pub(crate) fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Ne
             }
             Need::Reach => caller.require_reach()?,
             Need::Purge => caller.require(Permission::ItemsPurge)?,
+            Need::PurgeUnder { source } => caller.require_purge_under(&source)?,
             Need::ItemRef { id } => {
                 let readable = items::type_and_source_of(tx, &id)?
                     .is_some_and(|(type_id, source)| caller.may_read_item(&type_id, &source));

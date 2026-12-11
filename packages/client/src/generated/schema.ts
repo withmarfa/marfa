@@ -147,7 +147,7 @@ export interface paths {
         put?: never;
         /**
          * Purge an item
-         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Requires `items.purge` and write on the item's type. Marfa keeps a tombstone of the item's link and natural key, which `POST /items/lookup` reads.
+         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type and `items.purge`, except for a connector's key and an item of its own source. `POST /items/lookup` reads the tombstone it leaves.
          */
         post: operations["purgeItem"];
         delete?: never;
@@ -14856,7 +14856,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: you don't have `items.purge`, or the item is in a reserved namespace and is not in the trash.
+             * @description - `forbidden`: you don't have `items.purge` and the item isn't under your connector's own source, or the item is in a reserved namespace and is not in the trash.
              *     - `type_not_permitted`: you can read the item's type but don't have write on it, or your credential reaches no type.
              */
             403: {

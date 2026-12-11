@@ -1924,6 +1924,42 @@ While a plugin's connector key's mapping opens an item to it (`plugins/reach-rea
 
 **Tests:** `compliance/connector-reach-owner.test.ts › judges a cell naming a mapped item as the key reads that item, on the write, the read and the event`, `› judges a cell naming an owner's item by the choice, on the write, the read and the event`.
 
+## What a connector's key may remove
+
+A connector removes what its source no longer holds, such as the text of a note its owner locked. Moving the item to the bin keeps that text in the item's versions, so the connector's key purges what its own source holds without `items.purge`. The rule belongs to the key, not to a grant the owner makes: only the key a connector's host mints holds a plugin's source (`keys-and-oauth/plugin-source-held`), and no write moves an item into a source (`items/source-fixed`).
+
+### `plugins/trash-own-source`
+
+When a plugin's connector key that holds no permission sends `DELETE /items/{id}`, `POST /items/trash` or `POST /items/trash-named` for an item whose `source` is its own and whose type it may write, the server MUST move the item to the bin.
+
+**Reason:** moving an item to the bin asks only write on its type, so a connector's key needs no grant to take its own item out of the person's view.
+
+**Tests:** `compliance/connector-purge.test.ts › holds no permission, trashes its own items through every trash door, and purges them from the bin`.
+
+### `plugins/purge-own-source`
+
+When a plugin's connector key without `items.purge` sends `POST /items/{id}/purge` for an item in the bin that it may read, whose `source` is its own and whose type it may write, the server MUST purge the item as it purges one for a key that holds `items.purge`.
+
+**Reason:** the key purges only what its connector wrote under its source, an item a person edited since included. The item must be in the bin first (`items/purge-live`), and the key's type map still decides the type (`items/purge-type-write`), so the owner narrows what it may purge as they narrow what it may write.
+
+**Tests:** `compliance/connector-purge.test.ts › holds no permission, trashes its own items through every trash door, and purges them from the bin`, `› removes the text its earlier versions held when it purges the item`, `› answers its purge sent again under one Idempotency-Key from the record`.
+
+### `plugins/purge-own-parts`
+
+When the server purges an item through `plugins/purge-own-source`, the server MUST carry with it no item whose `source` is not the key's own, leaving each in the bin.
+
+**Reason:** the key purges only what its source holds. The owner's comment on the connector's item stays in the bin, where the owner restores or purges it.
+
+**Tests:** `compliance/connector-purge.test.ts › leaves the owner's part of its item in the bin when it purges the item, where it takes the part while it holds items.purge`.
+
+### `plugins/purge-own-audited`
+
+When the server purges an item through `plugins/purge-own-source`, the server MUST record an `item.purge` audit entry against the item's id under the key that purged it.
+
+**Reason:** the owner sees in the audit log which connector removed an item, as they see any other purge.
+
+**Tests:** `compliance/connector-purge.test.ts › records its purge as an item.purge audit entry naming its key`.
+
 ## Rewriting existing items
 
 ### `plugins/rewrite-count`

@@ -2098,19 +2098,21 @@ When an item has been purged, the server MUST answer a read, a restore and a pur
 
 If `POST /items/{id}/purge` names an item not in the bin that the key may write, then the server MUST answer `400 invalid_transition`.
 
-**Tests:** `correctness/trash.test.ts › refuses to purge an item that is not trashed`.
+**Tests:** `correctness/trash.test.ts › refuses to purge an item that is not trashed`, `compliance/connector-purge.test.ts › refuses a purge of its own item outside the bin 400 invalid_transition, and purges it from the bin`.
 
 ### `items/purge-permission`
 
-If a key without `items.purge` sends `POST /items/{id}/purge`, then the server MUST answer `403 forbidden` with `details.required_scope` `items.purge`.
+If a key without `items.purge` sends `POST /items/{id}/purge`, other than a plugin's connector key naming an item it may read whose `source` is its own (`plugins/purge-own-source`), then the server MUST answer `403 forbidden` with `details.required_scope` `items.purge`.
 
-**Tests:** `compliance/type-permissions.test.ts › a key without items.purge cannot purge`.
+**Reason:** a plugin's connector key gets this answer for an item of another source, one it may not read and an ID no item holds alike, so the answer tells it nothing of an item outside its source.
+
+**Tests:** `compliance/type-permissions.test.ts › a key without items.purge cannot purge`, `compliance/connector-purge.test.ts › refuses a purge of an item under another source, of one it cannot read and of an ID no item holds, 403 forbidden naming items.purge`.
 
 ### `items/purge-type-write`
 
 If a key that may read an item's type but not write it sends `POST /items/{id}/purge` or `POST /items/{id}/restore` for that item, in any state, then the server MUST answer `403 type_not_permitted`.
 
-**Tests:** `compliance/type-permissions.test.ts › a key that may only read a type cannot purge a trashed item of it`, `› refuses a read-only key a purge of a live item, 403 type_not_permitted`.
+**Tests:** `compliance/type-permissions.test.ts › a key that may only read a type cannot purge a trashed item of it`, `› refuses a read-only key a purge of a live item, 403 type_not_permitted`, `compliance/connector-purge.test.ts › refuses a purge of its own item of a type it may only read 403 type_not_permitted, and purges it once it may write the type`.
 
 ### `items/purge-unreadable`
 
