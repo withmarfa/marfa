@@ -92,3 +92,15 @@ pub(crate) fn edge(edge: marfa_core::Edge, unreadable_properties: Option<String>
         unreadable_properties,
     }
 }
+
+pub(crate) fn edge_page(page: marfa_core::EdgePage) -> crate::EdgePage {
+    crate::EdgePage {
+        edges: page
+            .edges
+            .into_iter()
+            .map(|(held, why)| edge(held, why))
+            .collect(),
+        total: page.total,
+        next_cursor: page.next_cursor,
+    }
+}

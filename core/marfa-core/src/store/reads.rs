@@ -181,6 +181,62 @@ pub fn edges_at(
     Ok(edges)
 }
 
+/// One page of an item's edges of the given types, oldest created first, and how many such edges the item has in all.
+pub fn edges_page(
+    conn: &Connection,
+    column: &'static str,
+    id: &str,
+    types: &[String],
+    limit: Option<usize>,
+    after: Option<&str>,
+    unreadable: &mut Unreadable,
+) -> Result<(Vec<Edge>, u64, Option<String>), CoreError> {
+    let named = serde_json::to_string(types)
+        .map_err(|error| CoreError::Invalid(format!("the types cannot be named: {error}")))?;
+    let matching = format!("{column} = ?1 AND edge_type IN (SELECT value FROM json_each(?2))");
+    let total = conn
+        .prepare_cached(&format!("SELECT COUNT(*) FROM edges WHERE {matching}"))?
+        .query_row(params![id, named], |row| row.get::<_, i64>(0))? as u64;
+    let (after_created, after_id) = match after {
+        None => (String::new(), String::new()),
+        Some(cursor) => cursor
+            .split_once(EDGE_CURSOR_SEPARATOR)
+            .map(|(created, id)| (created.to_string(), id.to_string()))
+            .ok_or_else(|| CoreError::Invalid("the cursor is not one this read gave".into()))?,
+    };
+    let fetch = limit.map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX - 1) + 1);
+    let sql = format!(
+        "SELECT {EDGE_COLUMNS} FROM edges
+          WHERE {matching} AND (created_at, id) > (?3, ?4)
+          ORDER BY created_at, id LIMIT ?5"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map(
+        params![id, named, after_created, after_id, fetch],
+        read_edge,
+    )?;
+    let mut edges = Vec::new();
+    for row in rows {
+        let (edge, why) = row?;
+        if let Some(why) = why {
+            unreadable.note("edge", &edge.id, why)?;
+        }
+        edges.push(edge);
+    }
+    let next = match limit {
+        Some(limit) if edges.len() > limit => {
+            edges.truncate(limit);
+            edges
+                .last()
+                .map(|last| format!("{}{EDGE_CURSOR_SEPARATOR}{}", last.created_at, last.id))
+        }
+        _ => None,
+    };
+    Ok((edges, total, next))
+}
+
+const EDGE_CURSOR_SEPARATOR: char = '|';
+
 pub fn count(conn: &Connection, table: &str) -> Result<u64, CoreError> {
     let sql = format!("SELECT COUNT(*) FROM {table}");
     Ok(conn.query_row(&sql, [], |row| row.get::<_, i64>(0))? as u64)

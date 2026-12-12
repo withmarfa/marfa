@@ -452,3 +452,19 @@ fn a_delete_released_by_reason_stays_on_its_own_base() {
         "a release of every blocked write binned an item over another writer's change no one looked at"
     );
 }
+
+#[test]
+fn queued_writes_are_read_by_id_and_an_id_naming_no_write_is_left_out() {
+    let core = held_copy();
+    let first = core.add_tag("row", "b").unwrap();
+    let second = core.add_tag("row", "c").unwrap();
+    core.add_tag("row", "d").unwrap();
+    let named = core
+        .queue_named(&[second.id.clone(), "no-such-write".into(), first.id.clone()])
+        .unwrap();
+    assert_eq!(
+        named.into_iter().map(|write| write.id).collect::<Vec<_>>(),
+        vec![first.id, second.id]
+    );
+    assert!(core.queue_named(&[]).unwrap().is_empty());
+}

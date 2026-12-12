@@ -1567,6 +1567,14 @@ pub struct BinPage {
     pub next_cursor: Option<String>,
 }
 
+/// A page of one item's edges of chosen types, and how many such edges the copy holds in all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgePage {
+    pub edges: Vec<(Edge, Option<String>)>,
+    pub total: u64,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
     pub server_origin: Option<String>,

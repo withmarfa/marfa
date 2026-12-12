@@ -549,3 +549,84 @@ fn a_thumbnail_that_is_not_text_is_refused() {
         }
     }
 }
+
+#[test]
+fn an_items_edges_read_by_type_page_with_a_count_of_all_of_them() {
+    let core = held_copy();
+    {
+        let conn = core.conn().unwrap();
+        for (id, to, edge_type, created) in [
+            ("a", "x", "references", "2026-01-01T00:00:03Z"),
+            ("b", "y", "references", "2026-01-01T00:00:01Z"),
+            ("c", "z", "references", "2026-01-01T00:00:01Z"),
+            ("d", "x", "about", "2026-01-01T00:00:02Z"),
+            ("e", "x", "parent-of", "2026-01-01T00:00:00Z"),
+        ] {
+            let mut edge = store::testing::wire_edge(id, "hub", to, edge_type);
+            edge.created_at = created.into();
+            store::put_server_edge(&conn, &edge).unwrap();
+        }
+        store::put_server_edge(
+            &conn,
+            &store::testing::wire_edge("in", "x", "hub", "references"),
+        )
+        .unwrap();
+        conn.execute("UPDATE edges SET properties = '{' WHERE id = 'c'", [])
+            .unwrap();
+    }
+    let ids = |page: &EdgePage| {
+        page.edges
+            .iter()
+            .map(|(edge, _)| edge.id.as_str())
+            .collect::<Vec<_>>()
+            .join("")
+    };
+    let types = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    let both = types(&["references", "about"]);
+
+    let first = core
+        .edges_of_types_kept(End::From, "hub", &both, Some(2), None)
+        .unwrap();
+    assert_eq!((ids(&first).as_str(), first.total), ("bc", 4));
+    assert!(first.edges[0].1.is_none() && first.edges[1].1.is_some());
+    let second = core
+        .edges_of_types_kept(
+            End::From,
+            "hub",
+            &both,
+            Some(2),
+            first.next_cursor.as_deref(),
+        )
+        .unwrap();
+    assert_eq!((ids(&second).as_str(), second.total), ("da", 4));
+    assert_eq!(second.next_cursor, None);
+
+    let all = core
+        .edges_of_types_kept(End::From, "hub", &types(&["references"]), None, None)
+        .unwrap();
+    assert_eq!(
+        (ids(&all).as_str(), all.total, all.next_cursor),
+        ("bca", 3, None)
+    );
+    let counted = core
+        .edges_of_types_kept(End::To, "hub", &types(&["references"]), Some(0), None)
+        .unwrap();
+    assert_eq!(
+        (counted.edges.len(), counted.total, counted.next_cursor),
+        (0, 1, None)
+    );
+
+    assert!(
+        core.edges_of_types_kept(End::From, "hub", &[], None, None)
+            .is_err()
+    );
+    assert!(
+        core.edges_of_types_kept(End::From, "hub", &both, Some(1), Some("garbled"))
+            .is_err()
+    );
+}
