@@ -86,6 +86,9 @@ pub fn declines(
         return false;
     }
     let event = value.as_str();
+    if inbound.unread.iter().any(|value| value == event) {
+        return true;
+    }
     if inbound.when_any_kind.iter().any(|value| value == event) {
         return enabled.is_empty();
     }

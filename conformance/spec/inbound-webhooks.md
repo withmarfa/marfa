@@ -206,21 +206,29 @@ When a verified delivery carries its event header once, that one value is one th
 
 **Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`.
 
+### `inbound-webhooks/unread-declined`
+
+When a verified delivery carries its event header once and that one value is one the plugin's inbound declaration lists in `unread`, the server MUST answer `202` with no `id`, whatever kinds are on.
+
+**Reason:** the plugin says no kind reads the event, so storing it would only spend the connector's backlog and retained limits.
+
+**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event no kind reads whether its kinds are on or off, and stores the next once a newer version has a kind read it`.
+
 ### `inbound-webhooks/declined-not-stored`
 
 When the server declines a delivery, the server MUST NOT store it.
 
-**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`, `› declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on`.
+**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› stores a delivery whose kind is turned on while the request is held, and declines one whose kind is turned off while it is held`, `› declines a delivery whose event only a kind that is off reads, or that no kind reads, while the signing secret does not read, and holds one whose kind is on`, `› declines a verified delivery whose event no kind reads whether its kinds are on or off, and stores the next once a newer version has a kind read it`.
 
 ### `inbound-webhooks/declined-not-counted`
 
 When the server declines a delivery, the server MUST leave that registration's backlog count, backlog bytes, retained count and retained bytes unchanged.
 
-**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› counts no byte of a declined delivery toward the retained bytes`.
+**Tests:** `compliance/inbound-receipt.test.ts › declines a verified delivery whose event only a kind that is off reads, and leaves the backlog and the retained count unchanged`, `› counts no byte of a declined delivery toward the retained bytes`, `› declines a verified delivery whose event no kind reads whether its kinds are on or off, and stores the next once a newer version has a kind read it`.
 
 ### `inbound-webhooks/undeclared-event-stored`
 
-When a verified delivery's event header value is not one the plugin's inbound declaration lists, the server MUST store the delivery.
+When a verified delivery's event header value is not one the plugin's inbound declaration lists in `events`, `when_any_kind` or `unread`, the server MUST store the delivery.
 
 **Reason:** a missing line in the declaration is not a silent loss: the owner finds the delivery in the list.
 
@@ -262,15 +270,15 @@ Where a plugin's connector declares an inbound signature check and the secret th
 
 **Reason:** a secret that does not read is a fault of the instance, not of the sender. A sender does not retry a delivery that was refused, so refusing it would lose it, and offering it to the connector would trust a body nobody checked.
 
-**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`, `compliance/inbound-receipt.test.ts › declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on`.
+**Tests:** `compliance/inbound-receipt.test.ts › holds each delivery it does not decline while the signing secret does not read, raises one attention entry, and once the secret is set offers those that verify and rejects the rest`, `compliance/inbound-receipt.test.ts › declines a delivery whose event only a kind that is off reads, or that no kind reads, while the signing secret does not read, and holds one whose kind is on`.
 
 ### `inbound-webhooks/held-declined`
 
-While a plugin's connector declares an inbound signature check and the secret the owner stored for it does not read, when a delivery carries its event header once, that one value is one the plugin's inbound declaration names for kinds that are all off, and the event is not one the declaration stores while any kind is on, the server MUST answer `202` with no `id`.
+While a plugin's connector declares an inbound signature check and the secret the owner stored for it does not read, when a delivery carries its event header once and `inbound-webhooks/receipt-declined` or `inbound-webhooks/unread-declined` would decline it were it verified, the server MUST answer `202` with no `id`.
 
 **Reason:** a decline depends only on the request's own headers, so it loses nothing a verified delivery would keep. Holding such deliveries would spend the connector's backlog and retained limits, and a full limit refuses deliveries a kind that is on reads.
 
-**Tests:** `compliance/inbound-receipt.test.ts › declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on`.
+**Tests:** `compliance/inbound-receipt.test.ts › declines a delivery whose event only a kind that is off reads, or that no kind reads, while the signing secret does not read, and holds one whose kind is on`.
 
 ### `inbound-webhooks/secret-unreadable-logged`
 
@@ -386,7 +394,7 @@ If the server answers `400 signature_invalid` for a delivery, then the server MU
 
 If a delivery does not verify and its event is one the server would otherwise decline, then the server MUST answer `400 signature_invalid`.
 
-**Tests:** `compliance/inbound-receipt.test.ts › answers signature_invalid, not 202, for a wrong signature on an event that would have been declined`.
+**Tests:** `compliance/inbound-receipt.test.ts › answers signature_invalid, not 202, for a wrong signature on an event that would have been declined`, `› declines a verified delivery whose event no kind reads whether its kinds are on or off, and stores the next once a newer version has a kind read it`.
 
 ### `inbound-webhooks/repeated-same-stored`
 

@@ -190,7 +190,15 @@ If `POST /plugins` sends a bundle whose `connector` object lacks a field `Plugin
 
 If a bundle's `connector.inbound` names a kind the connector does not declare, or names in `signature.secret` a setting that is not one of the connector's secret settings, then the server MUST answer `400 validation_error` with `details.errors` naming that path, and install nothing.
 
-**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration that names an unknown kind or a setting that is not secret, naming each path and installing nothing`.
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration that names an unknown kind, a setting that is not secret or an unread event a kind reads, naming each path and installing nothing`.
+
+### `plugins/inbound-unread-read`
+
+If a bundle's `connector.inbound` lists in `unread` an event that it also lists in `events` or `when_any_kind`, then the server MUST answer `400 validation_error` with `details.errors` naming that entry of `unread`, and write nothing.
+
+**Reason:** the server declines an `unread` event whatever kinds are on (`inbound-webhooks/unread-declined`), so a kind that reads it would never see it.
+
+**Tests:** `compliance/inbound-receipt.test.ts › refuses an inbound declaration that names an unknown kind, a setting that is not secret or an unread event a kind reads, naming each path and installing nothing`, `› declines a verified delivery whose event no kind reads whether its kinds are on or off, and stores the next once a newer version has a kind read it`.
 
 ### `plugins/inbound-header-dropped`
 

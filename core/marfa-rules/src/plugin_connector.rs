@@ -30,7 +30,13 @@ const SECTION_KEYS: [&str; 10] = [
     "runs",
     "code",
 ];
-const INBOUND_KEYS: [&str; 4] = ["event_header", "events", "when_any_kind", "signature"];
+const INBOUND_KEYS: [&str; 5] = [
+    "event_header",
+    "events",
+    "when_any_kind",
+    "unread",
+    "signature",
+];
 const SIGNATURE_KEYS: [&str; 5] = ["header", "algorithm", "encoding", "prefix", "secret"];
 const HMAC_ALGORITHMS: [&str; 3] = ["sha256", "sha1", "sha512"];
 const HMAC_ENCODINGS: [&str; 2] = ["hex", "base64"];
@@ -121,6 +127,20 @@ pub fn is_header_name(name: &str) -> bool {
         && name.chars().all(|character| {
             character.is_ascii_alphanumeric() || "!#$%&'*+.^_`|~-".contains(character)
         })
+}
+
+fn read_events(inbound: &Obj) -> BTreeSet<&str> {
+    let kinds = inbound
+        .get("events")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|events| events.values());
+    kinds
+        .chain(inbound.get("when_any_kind"))
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 fn kind_names(section: &Obj) -> BTreeSet<&str> {
@@ -558,6 +578,25 @@ impl Judge {
         self.event_list(value, path, true, "when_any_kind must be an array");
     }
 
+    fn unread(&mut self, inbound: &Obj) {
+        let path = "connector.inbound.unread";
+        let Some(value) = inbound.get("unread") else {
+            return;
+        };
+        self.event_list(value, path, true, "unread must be an array");
+        let read = read_events(inbound);
+        for (index, entry) in value.as_array().into_iter().flatten().enumerate() {
+            if let Some(event) = entry.as_str()
+                && read.contains(event)
+            {
+                self.wrong(
+                    format!("{path}.{index}"),
+                    format!("{event} is read by a kind or kept while any kind is on, so it cannot be unread"),
+                );
+            }
+        }
+    }
+
     fn event_list(&mut self, value: &Value, path: &str, allow_empty: bool, not_array: &str) {
         let Some(listed) = value.as_array() else {
             self.wrong(path.into(), not_array);
@@ -636,6 +675,7 @@ impl Judge {
         self.header_name(inbound, "connector.inbound", "event_header");
         self.events(inbound, section);
         self.when_any(inbound);
+        self.unread(inbound);
         self.signature(inbound, settings);
         let event = inbound.get("event_header").and_then(Value::as_str);
         let signed = inbound
@@ -1049,6 +1089,8 @@ pub struct Inbound {
     pub event_header: String,
     pub events: BTreeMap<String, Vec<String>>,
     pub when_any_kind: Vec<String>,
+    /// Events no kind reads; an empty list when the declaration names none.
+    pub unread: Vec<String>,
     pub signature: InboundSignature,
 }
 
@@ -1092,6 +1134,14 @@ pub fn inbound(section: &Obj) -> Option<Option<Inbound>> {
         named.insert(name.clone(), listed_events(values, false)?);
     }
     let when_any_kind = listed_events(held.get("when_any_kind")?, true)?;
+    let unread = match held.get("unread") {
+        None => Vec::new(),
+        Some(value) => listed_events(value, true)?,
+    };
+    let read = read_events(held);
+    if unread.iter().any(|event| read.contains(event.as_str())) {
+        return None;
+    }
     let signature = held.get("signature")?.as_object()?;
     if signature
         .keys()
@@ -1114,6 +1164,7 @@ pub fn inbound(section: &Obj) -> Option<Option<Inbound>> {
         event_header: event_header.to_ascii_lowercase(),
         events: named,
         when_any_kind,
+        unread,
         signature: InboundSignature {
             header: header.to_ascii_lowercase(),
             algorithm: HmacAlgorithm::parse(signature.get("algorithm")?.as_str()?)?,
@@ -1721,6 +1772,25 @@ mod tests {
             ["connector.inbound.signature.header"]
         );
         assert_eq!(inbound(&section(refused)), None);
+
+        let mut unread = signed();
+        unread["unread"] = json!(["pushed", "created", "ping"]);
+        let refused = with_secret(unread);
+        assert_eq!(
+            paths(refused.clone()),
+            ["connector.inbound.unread.1", "connector.inbound.unread.2"]
+        );
+        assert_eq!(inbound(&section(refused)), None);
+        let mut apart = signed();
+        apart["unread"] = json!(["pushed"]);
+        assert_eq!(
+            inbound(&section(with_secret(apart)))
+                .unwrap()
+                .unwrap()
+                .unread,
+            ["pushed"]
+        );
+        assert!(read.unread.is_empty());
 
         let mut named = signed();
         named["events"] = json!({ "other": ["created"] });

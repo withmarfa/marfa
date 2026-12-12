@@ -15901,6 +15901,16 @@
             },
             "description": "Events stored while at least one kind is on, and declined when every kind is off."
           },
+          "unread": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Events no kind reads. Marfa declines a delivery whose event is one of these, whatever kinds are on. An event here can't also be in `events` or `when_any_kind`."
+          },
           "signature": {
             "allOf": [
               {
