@@ -21,7 +21,7 @@ pub struct Delivery {
     pub received_at: String,
     pub method: String,
     pub query: String,
-    pub headers: Vec<(String, String)>,
+    pub headers: Option<Vec<(String, String)>>,
     pub size: i64,
     pub sha256: String,
     pub dedupe_key: Option<String>,
@@ -137,7 +137,7 @@ fn endpoint(row: &Row<'_>) -> rusqlite::Result<Endpoint> {
 }
 
 fn delivery(row: &Row<'_>) -> rusqlite::Result<Delivery> {
-    let headers: String = row.get("headers")?;
+    let headers: Option<String> = row.get("headers").ok();
     Ok(Delivery {
         seq: row.get("seq")?,
         id: row.get("id")?,
@@ -145,8 +145,7 @@ fn delivery(row: &Row<'_>) -> rusqlite::Result<Delivery> {
         received_at: moment(row, "received_at")?,
         method: row.get("method")?,
         query: row.get("query")?,
-        headers: serde_json::from_str(&headers)
-            .map_err(|_| unread(row, "headers", "a list of pairs"))?,
+        headers: headers.and_then(|headers| serde_json::from_str(&headers).ok()),
         size: row.get("size")?,
         sha256: row.get("sha256")?,
         dedupe_key: row.get("dedupe_key")?,

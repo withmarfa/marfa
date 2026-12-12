@@ -328,20 +328,24 @@ fn delivery_json(tx: &Transaction<'_>, delivery: &Delivery) -> Result<Value> {
             .map(|(id, outcome)| json!({ "id": id, "outcome": outcome })),
         None => None,
     };
-    Ok(json!({
+    let mut row = json!({
         "id": delivery.id,
         "endpoint_id": delivery.endpoint_id,
         "received_at": delivery.received_at,
         "method": delivery.method,
         "query": delivery.query,
-        "headers": delivery.headers,
+        "headers": delivery.headers.as_deref().unwrap_or_default(),
         "size": delivery.size,
         "sha256": delivery.sha256,
         "duplicate_of": original,
         "handled_at": delivery.handled_at,
         "outcome": delivery.outcome,
         "signature": delivery.signature.map(Signature::word),
-    }))
+    });
+    if delivery.headers.is_none() {
+        row["headers_unreadable"] = json!(true);
+    }
+    Ok(row)
 }
 
 pub struct Listing {

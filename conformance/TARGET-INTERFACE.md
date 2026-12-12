@@ -120,11 +120,10 @@ stays because that thing is what it checks.
   secret that does not read" removes `marfa.settings.key` while its own server
   is stopped, because only a lost or broken disk leaves a stored signing secret
   that does not open. "rejects a held delivery whose stored headers or body do
-  not read, names it in the log, and still offers the others" also rewrites one
-  held delivery's stored headers so they do not read and removes another's
-  stored body while the server is stopped, and reads the first back from the
-  database file, because no door or fault stores either and the listing of
-  every delivery does not read past the first.
+  not read, names it in the log, still offers the others and lists every one"
+  also rewrites one held delivery's stored headers so they do not read and
+  removes another's stored body while the server is stopped, because no door
+  or fault stores either.
 - `compliance/connector-older-registration.test.ts` inserts a row into the
   connector registrations table, with the key a plain mint made, as a server
   wrote it before a connector needed a key a connector host minted, and where a

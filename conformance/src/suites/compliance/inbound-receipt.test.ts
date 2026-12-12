@@ -1695,7 +1695,7 @@ describe("a signing secret that does not read", () => {
   );
 
   it(
-    "rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others",
+    "rejects a held delivery whose stored headers or body do not read, names it in the log, still offers the others and lists every one",
     async () => {
       const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
       const at = await holding("inbound-secret-damaged", signal);
@@ -1759,13 +1759,6 @@ describe("a signing secret that does not read", () => {
           rejected: 2,
         });
         expect(await pending(reader, connector.id)).toEqual([first, last]);
-        for (const id of [bodiless, unread]) {
-          expect(heldState(server.sqlitePath, id)).toEqual({
-            signature: "failed",
-            outcome: "rejected",
-            handled: 1,
-          });
-        }
         const named = (await server.output())
           .split("\n")
           .filter((line) => line.startsWith("{"))
@@ -1773,6 +1766,54 @@ describe("a signing secret that does not read", () => {
           .filter((line) => line.level === "warn" && "delivery" in line)
           .map((line) => line.delivery);
         expect(named.sort()).toEqual([bodiless, unread].sort());
+
+        const listed = await reader.listInboundDeliveries(connector.id, {
+          state: "any",
+        });
+        expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+        expect(
+          listed.data.data.map((row) => ({
+            id: row.id,
+            signature: row.signature,
+            outcome: row.outcome,
+            handled: row.handled_at !== null,
+            headers: row.headers.length > 0,
+            unreadable: row.headers_unreadable ?? false,
+          })),
+        ).toEqual([
+          {
+            id: first,
+            signature: null,
+            outcome: null,
+            handled: false,
+            headers: true,
+            unreadable: false,
+          },
+          {
+            id: bodiless,
+            signature: "failed",
+            outcome: "rejected",
+            handled: true,
+            headers: true,
+            unreadable: false,
+          },
+          {
+            id: unread,
+            signature: "failed",
+            outcome: "rejected",
+            handled: true,
+            headers: false,
+            unreadable: true,
+          },
+          {
+            id: last,
+            signature: null,
+            outcome: null,
+            handled: false,
+            headers: true,
+            unreadable: false,
+          },
+        ]);
       } finally {
         await server.stop();
       }
@@ -1780,27 +1821,6 @@ describe("a signing secret that does not read", () => {
     4 * FRESH_SERVER_TIMEOUT_MS,
   );
 });
-
-function heldState(
-  sqlitePath: string,
-  id: string,
-): { signature: unknown; outcome: unknown; handled: number } {
-  const db = new DatabaseSync(sqlitePath, { readOnly: true });
-  try {
-    const row = db
-      .prepare(
-        "SELECT signature, outcome, handled_at IS NOT NULL AS handled FROM inbound_deliveries WHERE id = ?",
-      )
-      .get(id) as {
-      signature: unknown;
-      outcome: unknown;
-      handled: number | bigint;
-    };
-    return { ...row, handled: Number(row.handled) };
-  } finally {
-    db.close();
-  }
-}
 
 function keyRows(sqlitePath: string, id: string): number {
   const db = new DatabaseSync(sqlitePath, { readOnly: true });
