@@ -10533,7 +10533,7 @@ export interface components {
             };
             /** @description Events stored while at least one kind is on, and declined when every kind is off. */
             when_any_kind: string[];
-            /** @description Events no kind reads. Marfa declines a delivery whose event header carries one of these once, whatever kinds are on. An event listed here may not also be in `events` or `when_any_kind`. */
+            /** @description Events no kind reads. Marfa declines a delivery whose event is one of these, whatever kinds are on. An event here can't also be in `events` or `when_any_kind`. */
             unread?: string[];
             /** @description The check on the raw body. A delivery that does not verify is answered 400 signature_invalid and nothing is stored. */
             signature: components["schemas"]["PluginConnectorInboundSignature"];
