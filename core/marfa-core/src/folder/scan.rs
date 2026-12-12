@@ -2346,19 +2346,26 @@ impl Folder {
                             && other.id.as_deref().is_none_or(|id| id == row.item_id)))
             })
         };
+        let members = OnceCell::new();
+        let narrowed = OnceCell::new();
+        // An item a narrowed store lacks may still be the folder's, so only the server can say.
+        let outside = |id: &str| {
+            !by_item.contains_key(id)
+                && !self.holds(id, settings, &members)
+                && self.core.conn().is_ok_and(|conn| {
+                    !*narrowed.get_or_init(|| {
+                        crate::store::slice_query(&conn).map_or(true, |query| query.is_some())
+                    }) || crate::store::item_held(&conn, id).unwrap_or(false)
+                })
+        };
         // folder-files/id-line-names-other-note
         let names_another = |file: &Scanned| -> Option<&state::Bound> {
             let id = file.id.as_deref()?;
             let bound = by_path.get(file.key.as_str()).copied()?;
             (bound.item_id != id
-                && by_item.get(id).map_or_else(
-                    || {
-                        self.core
-                            .conn()
-                            .is_ok_and(|conn| crate::store::in_bin(&conn, id).unwrap_or(false))
-                    },
-                    |row| has_own_file(row, &file.key),
-                )
+                && by_item
+                    .get(id)
+                    .map_or_else(|| outside(id), |row| has_own_file(row, &file.key))
                 && bound.bases.copy_of.as_deref() != Some(id)
                 && self
                     .core
@@ -2382,7 +2389,9 @@ impl Folder {
         let kept_by_path = |file: &Scanned, id: &str| {
             by_path.get(file.key.as_str()).is_some_and(|bound| {
                 bound.item_id != id
-                    && (bound.identity == file.mark || bound.bases.copy_of.as_deref() == Some(id))
+                    && (bound.identity == file.mark
+                        || bound.bases.copy_of.as_deref() == Some(id)
+                        || outside(id))
             }) || file
                 .mark
                 .as_deref()
@@ -2411,7 +2420,6 @@ impl Folder {
 
         let mut contests: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut waiting = Waiting::new();
-        let members = OnceCell::new();
         for (at, file) in files.iter().enumerate() {
             let Some(id) = file.id.as_deref() else {
                 continue;

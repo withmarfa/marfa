@@ -37,11 +37,12 @@ pub(super) struct World {
 impl World {
     /// Notes placed at the given paths, pulled and settled.
     pub(super) fn of(notes: &[(&str, &str, &str)]) -> World {
-        let (dir, folder) = folder_with(
-            "01a00000-0000-7000-8000-000000000001",
-            json!({ "query": {} }),
-            None,
-        );
+        World::under(json!({ "query": {} }), notes)
+    }
+
+    /// Notes placed at the given paths of a folder with `settings`, pulled and settled.
+    pub(super) fn under(settings: Value, notes: &[(&str, &str, &str)]) -> World {
+        let (dir, folder) = folder_with("01a00000-0000-7000-8000-000000000001", settings, None);
         {
             let conn = folder.core.conn().unwrap();
             meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
@@ -119,13 +120,21 @@ impl World {
         self.folder.pull().unwrap();
     }
 
-    /// Another client puts the note in the bin, and a pull removes its file.
-    pub(super) fn trash_elsewhere(&self, id: &str) {
+    /// Another client puts the note in `state`, such as the bin, and a pull removes its file.
+    pub(super) fn state_elsewhere(&self, id: &str, state: &str) {
+        self.serve_state(id, state);
+        self.folder.scan().unwrap();
+        self.folder.pull().unwrap();
+        self.folder.scan().unwrap();
+    }
+
+    /// The server holds the note in `state`, as another client left it.
+    pub(super) fn serve_state(&self, id: &str, state: &str) {
         let held = self.folder.core.get(id).unwrap().unwrap();
         let mut item = store::testing::wire_item(
             id,
             "core.note",
-            "trashed",
+            state,
             "2026-03-01T00:00:00Z",
             Value::Object(held.properties.clone()),
         );
@@ -135,9 +144,6 @@ impl World {
             let catalog = crate::catalog::load(&conn).unwrap();
             store::put_server_item(&conn, &item, None, &catalog).unwrap();
         }
-        self.folder.scan().unwrap();
-        self.folder.pull().unwrap();
-        self.folder.scan().unwrap();
     }
 
     pub(super) fn path(&self, name: &str) -> std::path::PathBuf {
@@ -509,7 +515,7 @@ fn two_notes_that_swap_names_through_new_files_swap_and_make_no_copy() {
 fn an_old_buffer_of_a_note_the_bin_took_is_a_copy_and_the_other_note_keeps_its_text() {
     for atomic in [false, true] {
         let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
-        world.trash_elsewhere(X);
+        world.state_elsewhere(X, "trashed");
         assert_eq!(world.state_held(X), ItemState::Trashed);
         world.save("Other.md", &old.replace("x one", "x one more"), atomic);
         let report = world.folder.scan().unwrap();
@@ -733,4 +739,181 @@ fn a_copy_over_another_notes_file_is_a_copy_when_the_named_notes_file_lost_its_i
     world.settle();
     assert_eq!(world.body(Y), "y one");
     nothing_lost(&world);
+}
+
+fn x_and_y_in_a_folder_of_active_notes() -> World {
+    World::under(
+        json!({ "query": { "state": ["active"] } }),
+        &[(X, "Other.md", "x one"), (Y, "Y.md", "y one")],
+    )
+}
+
+/// Another client changes X so it leaves the folder, a pull removes its file, and the server places Y at X's old path.
+fn y_in_the_place_of_x_that_left() -> (World, String) {
+    let mut world = x_and_y_in_a_folder_of_active_notes();
+    let old = world.read("Other.md").unwrap();
+    world.state_elsewhere(X, "archived");
+    world.place(Y, "Other.md");
+    assert_eq!(
+        world.files(),
+        [("Other.md".to_string(), Y.to_string())],
+        "X left the directory"
+    );
+    (world, old)
+}
+
+fn set_aside_beside_y(world: &World, saved: &str) {
+    assert_eq!(world.body(Y), "y one");
+    assert_eq!(world.body(X), "x one");
+    assert_eq!(world.state(X), ItemState::Archived);
+    assert_eq!(world.state(Y), ItemState::Active);
+    assert_eq!(world.deletes(), 0);
+    let files = world.files();
+    let again = files
+        .iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name.clone())
+        .expect("the other note has its file again");
+    assert_ne!(again, "Other.md");
+    y_has_its_file(world, &again);
+    assert!(world.read("Other.md").unwrap().contains(saved), "{files:?}");
+}
+
+#[test]
+fn an_old_buffer_of_a_note_that_left_the_folder_is_a_copy_and_the_other_note_keeps_its_text() {
+    for atomic in [false, true] {
+        let (world, old) = y_in_the_place_of_x_that_left();
+        world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+        let report = world.folder.scan().unwrap();
+        assert_eq!(report.created, 1, "{atomic}: {report:?}");
+        assert_eq!(world.body(Y), "y one", "{atomic}");
+        world.settle();
+        set_aside_beside_y(&world, "x one more");
+    }
+}
+
+#[test]
+fn an_old_buffer_of_a_note_that_left_saved_again_before_a_pull_stays_the_copys_file() {
+    let (world, old) = y_in_the_place_of_x_that_left();
+    world.save("Other.md", &old, false);
+    assert_eq!(world.folder.scan().unwrap().created, 1);
+    let bound_at_other = || {
+        let conn = world.folder.core.conn().unwrap();
+        state::every_bound(&conn)
+            .unwrap()
+            .into_iter()
+            .find(|bound| bound.path == "Other.md")
+            .map(|bound| bound.item_id)
+    };
+    let copy = bound_at_other().unwrap();
+    assert_ne!(copy, X);
+    world.save("Other.md", &old, true);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.created, report.updated), (0, 0), "{report:?}");
+    assert_eq!(bound_at_other(), Some(copy));
+    world.settle();
+    set_aside_beside_y(&world, "x one");
+}
+
+#[test]
+fn an_old_buffer_saved_over_another_notes_file_before_or_after_its_note_left_is_a_copy() {
+    for caught_up in [false, true] {
+        for atomic in [false, true] {
+            let world = x_and_y_in_a_folder_of_active_notes();
+            let old = world.read("Other.md").unwrap();
+            let saved = old.replace("x one", "x one more");
+            if caught_up {
+                world.state_elsewhere(X, "archived");
+                assert!(world.read("Other.md").is_none(), "X left the directory");
+            }
+            world.save("Y.md", &saved, atomic);
+            let report = world.folder.scan().unwrap();
+            assert_eq!(report.created, 1, "{caught_up} {atomic}: {report:?}");
+            assert_eq!(world.body(Y), "y one", "{caught_up} {atomic}");
+            if !caught_up {
+                world.state_elsewhere(X, "archived");
+            }
+            world.settle();
+            assert_eq!(world.body(Y), "y one", "{caught_up} {atomic}");
+            assert_eq!(world.state(X), ItemState::Archived);
+            assert!(world.read("Other.md").is_none(), "{caught_up} {atomic}");
+            assert!(world.read("Y.md").unwrap().contains("x one more"));
+            let again = world
+                .files()
+                .into_iter()
+                .find(|(_, id)| id == Y)
+                .map(|(name, _)| name)
+                .expect("the other note has its file again");
+            assert_ne!(again, "Y.md");
+            y_has_its_file(&world, &again);
+            assert_eq!(world.deletes(), 0);
+        }
+    }
+}
+
+#[test]
+fn a_save_of_the_other_notes_own_file_after_a_note_left_is_its_edit() {
+    let (world, _) = y_in_the_place_of_x_that_left();
+    let own = world.read("Other.md").unwrap().replace("y one", "y two");
+    world.save("Other.md", &own, false);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.created, report.updated), (0, 1), "{report:?}");
+    assert_eq!(world.body(Y), "y two");
+    world.settle();
+    assert_eq!(world.files(), [("Other.md".to_string(), Y.to_string())]);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_stop_while_an_old_buffer_of_a_note_that_left_is_set_aside_sends_nothing_for_the_other_note() {
+    let (world, old) = y_in_the_place_of_x_that_left();
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    let world = stopped_between_the_steps(world);
+    let report = world.folder.scan().unwrap();
+    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+    world.settle();
+    assert!(
+        world.folder.core.queue().unwrap().iter().all(|write| {
+            write.item_id.as_deref() != Some(Y) || write.kind != crate::model::WriteKind::UpdateItem
+        }),
+        "an edit of the other note was queued"
+    );
+    set_aside_beside_y(&world, "x one more");
+}
+
+#[test]
+fn a_file_of_a_note_another_directory_of_the_folder_holds_saved_over_a_notes_file_is_a_copy() {
+    for atomic in [false, true] {
+        let (_, _registry) = registry::tests::own_registry();
+        let elsewhere = two_notes();
+        let here = World::of(&[(Y, "Y.md", "y one")]);
+        assert_eq!(
+            registry::Registry::located()
+                .unwrap()
+                .folders()
+                .unwrap()
+                .len(),
+            2,
+            "both directories are listed"
+        );
+        let theirs = elsewhere.read("Other.md").unwrap();
+        here.save("Y.md", &theirs.replace("x one", "x one more"), atomic);
+        let report = here.folder.scan().unwrap();
+        assert_eq!(report.created, 1, "{atomic}: {report:?}");
+        assert_eq!(here.body(Y), "y one", "{atomic}");
+        here.settle();
+        assert_eq!(here.body(Y), "y one", "{atomic}");
+        assert!(here.read("Y.md").unwrap().contains("x one more"));
+        let again = here
+            .files()
+            .into_iter()
+            .find(|(_, id)| id == Y)
+            .map(|(name, _)| name)
+            .expect("the other note has its file again");
+        assert_ne!(again, "Y.md");
+        y_has_its_file(&here, &again);
+        assert_eq!(here.deletes(), 0);
+        assert!(!elsewhere.read("Other.md").unwrap().contains("x one more"));
+        assert_eq!(elsewhere.body(X), "x one");
+    }
 }

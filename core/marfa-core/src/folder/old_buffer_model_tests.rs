@@ -24,6 +24,7 @@ enum Step {
     Reuse(usize),
     ReuseAt(usize, usize),
     Edit(usize),
+    Leave(usize),
     Save {
         owner: usize,
         path: String,
@@ -57,6 +58,8 @@ struct Model {
     copy_at: Vec<(String, String)>,
     placed: Vec<Option<String>>,
     over_others: bool,
+    may_leave: bool,
+    left: Vec<bool>,
 }
 
 struct Run {
@@ -85,6 +88,8 @@ impl Model {
             copy_at: Vec::new(),
             placed: vec![None; count],
             over_others: false,
+            may_leave: false,
+            left: vec![false; count],
         }
     }
 }
@@ -159,18 +164,39 @@ impl Run {
             if owner == 0 && free(own) {
                 steps.push(Step::Edit(owner));
             }
+            // A note with an unsent write stays where it is until the write is sent.
+            if owner == 0
+                && model.may_leave
+                && model.edit[owner].is_none()
+                && model.pending.is_empty()
+                && self
+                    .world
+                    .folder
+                    .core
+                    .queue()
+                    .unwrap()
+                    .iter()
+                    .all(|write| write.item_id.as_deref() != Some(model.ids[owner]))
+            {
+                steps.push(Step::Leave(owner));
+            }
         }
         for owner in 0..model.ids.len() {
             if model.pending.values().any(|pending| pending.owner == owner) {
                 continue;
             }
             let snaps = &model.snaps[owner];
-            let earlier: Vec<usize> = if snaps.len() < 2 { Vec::new() } else { vec![0] };
+            let earlier: Vec<usize> =
+                if snaps.len() < 2 && !(model.left[owner] && !snaps.is_empty()) {
+                    Vec::new()
+                } else {
+                    vec![0]
+                };
             for path in &model.held_by[owner] {
                 if model.at[owner].as_ref() == Some(path)
                     || model.pending.contains_key(path)
                     || model.copy_at.iter().any(|(held, _)| held == path)
-                    || model.over_others
+                    || (model.over_others || model.left[owner])
                         && !(0..model.ids.len()).any(|other| {
                             other != owner
                                 && (model.at[other].as_ref() == Some(path)
@@ -182,7 +208,9 @@ impl Run {
                 for &earlier in &earlier {
                     for atomic in [false, true] {
                         for edited in [false, true] {
-                            if edited && (owner != 0 || model.edit[owner].is_some()) {
+                            if edited
+                                && (owner != 0 || model.left[owner] || model.edit[owner].is_some())
+                            {
                                 continue;
                             }
                             steps.push(Step::Save {
@@ -239,6 +267,9 @@ impl Run {
                 model.waiting.remove(&path);
             }
             if held {
+            } else if model.left[owner] {
+                created += 1;
+                model.copies.push(pending.body);
             } else if inside && model.edit[owner].is_none() {
                 model.body[owner] = pending.body;
             } else if inside {
@@ -278,7 +309,12 @@ impl Run {
                     TAGS[at], model.body[at]
                 ));
             }
-            if held.state != ItemState::Active {
+            let due = if model.left[at] {
+                ItemState::Archived
+            } else {
+                ItemState::Active
+            };
+            if held.state != due {
                 return Err(format!("{} is {:?}", TAGS[at], held.state));
             }
         }
@@ -324,6 +360,12 @@ impl Run {
         self.pull()?;
         self.scan()?;
         for at in 0..self.model.ids.len() {
+            if self.model.left[at] {
+                if let Some(path) = &self.model.at[at] {
+                    return Err(format!("{} left and holds {path}", TAGS[at]));
+                }
+                continue;
+            }
             let path = self.model.at[at]
                 .clone()
                 .ok_or_else(|| format!("{} has no file after a settle", TAGS[at]))?;
@@ -374,6 +416,12 @@ impl Run {
                 self.edit(*owner);
                 self.scan()
             }
+            Step::Leave(owner) => {
+                self.world.serve_state(self.model.ids[*owner], "archived");
+                self.model.left[*owner] = true;
+                self.scan()?;
+                self.pull()
+            }
             Step::Save {
                 owner,
                 path,
@@ -417,7 +465,8 @@ impl Run {
             })
             .collect();
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{files:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{files:?}",
+            model.left,
             model.at,
             model.placed,
             model.body,
@@ -510,7 +559,7 @@ impl Explored {
     }
 }
 
-fn explore(count: usize, depth: usize, prefix: &[Step]) -> (usize, usize) {
+fn explore(count: usize, depth: usize, prefix: &[Step], may_leave: bool) -> (usize, usize) {
     let notes = [
         (X, "Other.md", "x 0"),
         (Y, "Y.md", "y 0"),
@@ -522,13 +571,17 @@ fn explore(count: usize, depth: usize, prefix: &[Step]) -> (usize, usize) {
             dir,
             folder,
             edge_version,
-        } = World::of(&notes[..count]);
+        } = World::under(
+            serde_json::json!({ "query": { "state": ["active"] } }),
+            &notes[..count],
+        );
         drop(folder);
         let mut run = Run {
             world: World::copied(dir.path(), edge_version),
             model: Model::of(count),
         };
         run.model.over_others = !prefix.is_empty();
+        run.model.may_leave = may_leave;
         run.refresh();
         for step in prefix {
             if let Err(why) = run.apply(step) {
@@ -586,8 +639,18 @@ fn explore(count: usize, depth: usize, prefix: &[Step]) -> (usize, usize) {
 }
 
 fn explore_and_report(count: usize, depth: usize, prefix: &[Step], what: &str) -> (usize, usize) {
+    explore_and_report_leaving(count, depth, prefix, false, what)
+}
+
+fn explore_and_report_leaving(
+    count: usize,
+    depth: usize,
+    prefix: &[Step],
+    may_leave: bool,
+    what: &str,
+) -> (usize, usize) {
     let started = std::time::Instant::now();
-    let (sequences, states) = explore(count, depth, prefix);
+    let (sequences, states) = explore(count, depth, prefix, may_leave);
     eprintln!(
         "{what}: {count} notes, {prefix:?} then up to {depth} steps: {sequences} sequences, {states} distinct states, {:?}",
         started.elapsed()
@@ -645,4 +708,17 @@ fn every_short_sequence_after_a_note_moved_up_to_nine_times_keeps_each_notes_tex
 fn every_sequence_of_three_steps_after_a_move_and_a_reuse_keeps_each_notes_text_and_file() {
     let prefix = [Step::Edit(0), Step::Move(0), Step::ReuseAt(1, 0)];
     explore_and_report(2, 3, &prefix, "moved once, taken at the oldest");
+}
+
+/// The first note may also leave the folder, as another client changes it; an old buffer of it saved over another note's file is then a copy.
+#[test]
+fn every_sequence_of_three_steps_where_a_note_may_leave_keeps_each_notes_text_and_file() {
+    let prefix = [Step::Move(0), Step::ReuseAt(1, 0)];
+    explore_and_report_leaving(
+        2,
+        3,
+        &prefix,
+        true,
+        "moved once, taken at the oldest, may leave",
+    );
 }
