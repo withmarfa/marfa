@@ -112,9 +112,17 @@ fn a_copy_declares_types_and_hands_them_back() {
     let path = dir.path().join("core.sqlite").display().to_string();
     let core = Core::open(path, None, None, None).unwrap();
     core.declare_types(vec![parsed(
-        r#"{"id":"app.recipe.entry","fields":{"title":{"type":"string","required":true}}}"#,
+        r#"{"id":"app.recipe.entry","fields":{"title":{"type":"string","required":true},"author":{"type":"string"}}}"#,
     )])
     .unwrap();
+    let names: Vec<String> = core
+        .item_type("app.recipe.entry".into())
+        .unwrap()
+        .fields
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
+    assert_eq!(names, ["title", "author"]);
     let held = core.declared_types().unwrap();
     assert_eq!(held.len(), 1);
     assert!(text(&held[0]).contains("app.recipe.entry"));

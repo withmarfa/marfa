@@ -800,19 +800,28 @@ pub fn resolve_item_type(
         return Ok(None);
     };
     let tables = crate::schema::chain_tables(chain.iter().rev().map(|(_, row)| *row));
-    let mut fields: BTreeMap<String, TypeField> = BTreeMap::new();
+    let mut fields: Vec<TypeField> = Vec::new();
+    let mut places: HashMap<&str, usize> = HashMap::new();
     for (declaring, row) in chain.iter().rev() {
         if let Some(declared) = row.get("fields").and_then(Value::as_object) {
             for (name, definition) in declared {
+                let place = places.get(name.as_str()).copied();
                 let merged = merge_field_definition(
-                    fields.get(name).map(|above| &above.definition),
+                    place.map(|place| &fields[place].definition),
                     definition,
                 );
-                fields.insert(name.clone(), field(name, &merged, declaring)?);
+                let resolved = field(name, &merged, declaring)?;
+                match place {
+                    Some(place) => fields[place] = resolved,
+                    None => {
+                        places.insert(name, fields.len());
+                        fields.push(resolved);
+                    }
+                }
             }
         }
     }
-    for held in fields.values_mut() {
+    for held in &mut fields {
         held.definition = with_labels(&held.name, &held.definition);
     }
     let label = text(own, "label");
@@ -826,7 +835,7 @@ pub fn resolve_item_type(
         parent: text(own, "parent"),
         version: own.get("version").and_then(Value::as_f64).unwrap_or(0.0) as i64,
         revision: text(own, "revision"),
-        fields: fields.into_values().collect(),
+        fields,
         tables: crate::schema::with_table_labels(&tables),
         title_field: hints.title_field(id).map(str::to_string),
         body_field: hints.body_field(id).map(str::to_string),
@@ -2065,6 +2074,29 @@ mod tests {
     fn a_parent_cycle_ends() {
         let catalog = catalog(&[("a", Some("b")), ("b", Some("a"))]);
         assert!(!catalog.matches("z", "a"));
+    }
+
+    #[test]
+    fn a_resolved_types_fields_come_in_declared_order_with_a_redefined_field_in_its_parents_place()
+    {
+        let held: HashMap<String, Map<String, Value>> = [
+            json!({"id": "app.acme.base",
+                   "fields": {"title": {"type": "string"}, "starts_at": {"type": "datetime"}, "ends_at": {"type": "datetime"}}}),
+            json!({"id": "app.acme.child", "parent": "app.acme.base",
+                   "fields": {"place": {"type": "string"}, "starts_at": {"type": "datetime", "label": "Begins"}, "duration": {"type": "number"}}}),
+        ]
+        .into_iter()
+        .filter_map(|row| Some((row["id"].as_str()?.to_string(), row.as_object()?.clone())))
+        .collect();
+        let child = resolve_item_type("app.acme.child", &held, &Catalog::empty())
+            .unwrap()
+            .unwrap();
+        let names: Vec<&str> = child.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["title", "starts_at", "ends_at", "place", "duration"]
+        );
+        assert_eq!(child.fields[1].definition["label"], "Begins");
     }
 
     #[test]
