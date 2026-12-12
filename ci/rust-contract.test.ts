@@ -337,7 +337,7 @@ describe("the Rust contract score", () => {
     });
 
     it("stops when the build, the shards or an owed fixture did not run", () => {
-      for (const over of [
+      const refused: Record<string, string>[] = [
         { BUILD: "failure" },
         { BUILD: "skipped" },
         { SHARDS: "skipped" },
@@ -345,7 +345,8 @@ describe("the Rust contract score", () => {
         { RELEASE: "failure" },
         { RELEASE_CHECK: "skipped" },
         { RELEASE_CHECK: "cancelled" },
-      ]) {
+      ];
+      for (const over of refused) {
         expect(guard(results(over)), JSON.stringify(over)).toBe(1);
       }
     });
