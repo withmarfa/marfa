@@ -14,7 +14,7 @@ export const DEFAULT_NOTES = 10_000;
 const FIRST_SYNC_LIMIT_MS = 20 * 60_000;
 const FOLDER_SOURCE = "scale-folder";
 
-/** A rerun gets a source of its own, so the first run's notes are neither counted nor already on the server for it. */
+/** A rerun gets a source of its own, so the notes it counts are its own. The first run's notes stay on the server, so a rerun's titles carry its attempt (`folderNoteTitle`) and its links stay among its own notes. */
 function sourceOf(attempt: number): string {
   return attempt === 0 ? FOLDER_SOURCE : `${FOLDER_SOURCE}-${attempt}`;
 }
@@ -34,6 +34,7 @@ export function targetNotes(): number {
 export interface FolderBench {
   folderId: string;
   source: string;
+  attempt: number;
   key: string;
   dir: string;
   registry: string;
@@ -58,10 +59,10 @@ function note(ran: Ran, what: string): string {
     : `${what} exited with ${ran.exit}: ${ran.stderr.slice(-300)}`;
 }
 
-function writeNotes(dir: string, notes: number): void {
+function writeNotes(dir: string, notes: number, attempt: number): void {
   rmSync(dir, { recursive: true, force: true });
   for (let n = 1; n <= notes; n++) {
-    const { path, text } = folderNote(n);
+    const { path, text } = folderNote(n, attempt);
     const file = resolve(dir, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
@@ -77,7 +78,7 @@ export async function folder(attempt = 0): Promise<void> {
   const registry = resolve(root, "folders.json");
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
-  writeNotes(dir, notes);
+  writeNotes(dir, notes, attempt);
   log(`wrote ${notes.toLocaleString()} notes`);
 
   const minted = await api("POST", "/keys", {
@@ -113,7 +114,15 @@ export async function folder(attempt = 0): Promise<void> {
   const folderId = (JSON.parse(created.stdout) as { item: { id: string } }).item
     .id;
   const env = cliEnv({ key, registry });
-  const bench: FolderBench = { folderId, source, key, dir, registry, notes };
+  const bench: FolderBench = {
+    folderId,
+    source,
+    attempt,
+    key,
+    dir,
+    registry,
+    notes,
+  };
   writeFileSync(benchFile(), JSON.stringify(bench));
 
   // The clock starts before `folders add`, so the figure is what a person waits from naming the folder to having it pushed.

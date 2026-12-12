@@ -24,7 +24,13 @@ import {
   type FiguresFile,
 } from "../../src/utils/scale/report.js";
 import type { Fragment } from "../../src/utils/scale/figures.js";
-import { log, readFragment, REPORTS_DIR, targetItems } from "./context.js";
+import {
+  log,
+  readFirstRunAside,
+  readFragment,
+  REPORTS_DIR,
+  targetItems,
+} from "./context.js";
 import { tempFolder } from "../../src/utils/temp-folder.js";
 
 const DISTINCT_ID = "marfa-nightly-benchmarks";
@@ -157,7 +163,14 @@ export async function finish(): Promise<void> {
   const whole: Fragment[] = [];
   const partial: Fragment[] = [];
   for (const step of EXPECTED_STEPS) {
-    const done = readFragment(step);
+    let done = readFragment(step);
+    if (done === null) {
+      // A rerun the step's timeout ended leaves no whole fragment; the first run, which missed, is what the night is judged on.
+      done = readFirstRunAside(step);
+      if (done !== null) {
+        log(`step ${step} ended during its rerun; its first run is judged`);
+      }
+    }
     if (done !== null) whole.push(done);
     const part = readFragment(step, true);
     if (part !== null) partial.push(part);

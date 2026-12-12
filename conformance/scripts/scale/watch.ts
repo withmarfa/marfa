@@ -76,7 +76,7 @@ export async function watch(): Promise<void> {
   const edit = (position: number): Written => {
     const marker = `edit${counter++}z${Math.random().toString(16).slice(2, 8)}`;
     appendFileSync(
-      resolve(bench.dir, folderNote(position).path),
+      resolve(bench.dir, folderNote(position, bench.attempt).path),
       `\nEdited ${marker}.\n`,
     );
     return { marker, wroteAt: performance.now() };

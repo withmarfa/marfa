@@ -50,4 +50,29 @@ describe("the generated notes folder", () => {
     }
     expect(tasks).toBeGreaterThan(10);
   });
+
+  it("gives a rerun titles of its own, so its links never reach an earlier attempt's notes", () => {
+    const total = 1_000;
+    expect(folderNote(7, 0)).toEqual(folderNote(7));
+    expect(folderNoteTitle(7, 0)).toBe(folderNoteTitle(7));
+    const first = new Set<string>();
+    for (let n = 1; n <= total; n++) first.add(folderNoteTitle(n));
+    const rerun = new Set<string>();
+    let links = 0;
+    for (let n = 1; n <= total; n++) {
+      const title = folderNoteTitle(n, 1);
+      expect(first.has(title), `title of note ${n}`).toBe(false);
+      rerun.add(title);
+      const note = folderNote(n, 1);
+      expect(note.text.startsWith(`# ${title}\n`)).toBe(true);
+      expect(note.path.endsWith(`${title}.md`)).toBe(true);
+      for (const link of note.text.matchAll(/\[\[([^\]]+)\]\]/g)) {
+        links++;
+        expect(first.has(link[1] ?? ""), `link in note ${n}`).toBe(false);
+        expect(link[1]).toMatch(/ r1 f\d+$/);
+      }
+    }
+    expect(rerun.size).toBe(total);
+    expect(links).toBeGreaterThan(total);
+  });
 });
