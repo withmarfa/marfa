@@ -328,6 +328,13 @@ pub const MIGRATIONS: &[Migration] = &[
         ),
         fill: None,
     },
+    // Clearing the flag twice changes nothing, so no `done` check.
+    Migration {
+        version: 41,
+        sql: include_str!("migrations/0041_item_source_state_writers.sql"),
+        done: None,
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

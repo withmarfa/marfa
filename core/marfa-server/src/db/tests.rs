@@ -3314,3 +3314,187 @@ async fn a_schema_38_database_upgrades_through_39_leaving_purgeable_only_what_ke
         .unwrap();
     assert_eq!(alone, ["alone", "claimed", "enriched"]);
 }
+
+#[tokio::test]
+async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_another_writer_moved() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..40]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    for (id, source) in [("held", "rss"), ("claims", "mail"), ("cli", "cli")] {
+        conn.execute(
+            "INSERT INTO api_keys (id, hash, label, source, permissions, type_permissions, \
+             edge_permissions, extension_permissions, metadata_permissions, profile_permissions, \
+             created_at) VALUES (?1, ?1, ?1, ?2, '[]', '{}', '{}', '{}', '{}', '{}', 'a')",
+            [id, source],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO api_key_sources (key_id, source, position) VALUES ('claims', 'rss', 0)",
+        [],
+    )
+    .unwrap();
+    type By = Option<(&'static str, &'static str)>;
+    let again = Some(("key", "held"));
+    // (id, source, flag, last state mover, binned by)
+    let items: [(&str, &str, bool, By, By); 21] = [
+        ("unmoved", "rss", true, None, None),
+        ("own move", "rss", true, Some(("key", "held")), None),
+        (
+            "claimed move",
+            "rss",
+            true,
+            Some(("key", "claims")),
+            Some(("key", "claims")),
+        ),
+        ("restored", "rss", true, Some(("browser", "session")), None),
+        (
+            "binned",
+            "rss",
+            true,
+            Some(("key", "held")),
+            Some(("local", "local")),
+        ),
+        ("by app", "rss", true, Some(("app", "held")), None),
+        ("gone key", "rss", true, Some(("key", "reaped")), None),
+        ("elsewhere", "news", true, Some(("key", "held")), None),
+        ("written", "rss", false, Some(("key", "held")), None),
+        (
+            "restored before",
+            "rss",
+            true,
+            Some(("key", "held")),
+            Some(("key", "held")),
+        ),
+        ("audited own", "rss", true, Some(("key", "held")), None),
+        ("updated", "rss", true, Some(("key", "held")), None),
+        ("bulk restored", "rss", true, again, again),
+        ("bulk running", "rss", true, again, None),
+        ("bulk waiting", "rss", true, again, None),
+        ("bulk carried", "rss", true, again, None),
+        ("bulk own", "rss", true, again, None),
+        ("bulk tagged", "rss", true, again, None),
+        ("set trashed", "rss", true, again, again),
+        ("named trashed", "rss", true, again, again),
+        ("own set", "rss", true, again, again),
+    ];
+    for (seq, (id, source, alone, moved, binned)) in (1_i64..).zip(items) {
+        conn.execute(
+            "INSERT INTO items (seq, id, type, state, tier, source, version, schema_version, \
+             occurred_at, created_at, updated_at, last_activity_at, properties, writer_kind, \
+             writer_id, only_source_wrote, state_writer_kind, state_writer_id, trashed_by_kind, \
+             trashed_by_id) VALUES (?1, ?2, 'core.note', 'trashed', 'library', ?3, 1, 1, 'a', \
+             'a', 'a', 'a', X'7B7D', 'key', 'held', ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                seq,
+                id,
+                source,
+                alone,
+                moved.map(|(kind, _)| kind),
+                moved.map(|(_, by)| by),
+                binned.map(|(kind, _)| kind),
+                binned.map(|(_, by)| by)
+            ],
+        )
+        .unwrap();
+    }
+    // (item, action, actor kind, actor id)
+    let audited = [
+        ("restored before", "item.restore", "browser", "session"),
+        ("audited own", "item.transition", "key", "held"),
+        ("audited own", "item.restore", "server", "server"),
+        ("updated", "item.update", "browser", "session"),
+    ];
+    for (at, (item, action, kind, by)) in audited.into_iter().enumerate() {
+        conn.execute(
+            "INSERT INTO audit_log (id, created_at, actor, action, kind, resource_type, \
+             resource_id) VALUES (?1, 'a', json_object('kind', ?2, 'id', ?3), ?4, 'data', \
+             'item', ?5)",
+            rusqlite::params![at.to_string(), kind, by, action, item],
+        )
+        .unwrap();
+    }
+    // (action, actor kind, actor id, items named)
+    let sets = [
+        ("items.trash", "browser", "session", "set trashed"),
+        ("items.trash_named", "app", "grant", "named trashed"),
+        ("items.trash", "key", "held", "own set"),
+    ];
+    for (at, (action, kind, by, item)) in sets.into_iter().enumerate() {
+        conn.execute(
+            "INSERT INTO audit_log (id, created_at, actor, action, kind, resource_type, details) \
+             VALUES (?1, 'a', json_object('kind', ?2, 'id', ?3), ?4, 'data', ?4, \
+             json_object('ids', json_array(?5), 'trashed', 1))",
+            rusqlite::params![format!("set {at}"), kind, by, action, item],
+        )
+        .unwrap();
+    }
+    // (job, action, holding key or grant, id its ended result lists or none while it runs)
+    let jobs = [
+        ("ended", "transition", "key_id", Some("bulk restored")),
+        ("running", "transition", "grant_id", None),
+        ("own", "transition", "key_id", Some("bulk own")),
+        ("tags", "update_tags", "key_id", Some("bulk tagged")),
+    ];
+    for (id, action, holder, listed) in jobs {
+        let by = if id == "own" { "held" } else { "cli" };
+        conn.execute(
+            &format!(
+                "INSERT INTO bulk_jobs (id, action, input, {holder}, status, matched, processed, \
+                 succeeded, created_at, result) VALUES (?1, ?2, json_object('action', ?2), ?3, \
+                 iif(?4 IS NULL, 'in_progress', 'completed'), 2, 1, 1, 'a', \
+                 iif(?4 IS NULL, NULL, json_object('action', ?2, 'ids', json_array(?4))))"
+            ),
+            rusqlite::params![id, action, by, listed],
+        )
+        .unwrap();
+    }
+    for (position, item) in (0_i64..).zip(["bulk running", "bulk waiting"]) {
+        conn.execute(
+            "INSERT INTO bulk_job_items (job_id, position, item_id, version, state) \
+             VALUES ('running', ?1, ?2, 1, 'trashed')",
+            rusqlite::params![position, item],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO bulk_job_notes (job_id, kind, name) VALUES ('running', 'carried', 'bulk carried')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..41]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 41);
+    let conn = Connection::open(&place.file).unwrap();
+    let alone: Vec<String> = conn
+        .prepare("SELECT id FROM items WHERE only_source_wrote = 1 ORDER BY seq")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        alone,
+        [
+            "unmoved",
+            "own move",
+            "claimed move",
+            "audited own",
+            "updated",
+            "bulk waiting",
+            "bulk own",
+            "bulk tagged",
+            "own set"
+        ]
+    );
+}

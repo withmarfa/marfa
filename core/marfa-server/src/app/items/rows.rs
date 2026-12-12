@@ -521,6 +521,7 @@ pub(super) struct Moved<'a> {
     pub trashed_at: Option<&'a str>,
     pub trashed_by: Option<&'a Writer>,
     pub moved_by: Option<&'a Writer>,
+    pub by_source: bool,
     pub mark: Option<&'a Mark>,
     pub at: &'a str,
 }
@@ -531,7 +532,8 @@ pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> R
         "UPDATE items SET state = ?2, trashed_at = ?3, trashed_by_kind = ?4, trashed_by_id = ?5, \
          trashed_by_name = ?6, updated_at = ?7, last_activity_at = MAX(last_activity_at, ?7), \
          trashed_with = ?8, trashed_with_type = ?9, went_with_hosts = ?10, \
-         state_writer_kind = ?11, state_writer_id = ?12, state_writer_name = ?13 WHERE seq = ?1",
+         state_writer_kind = ?11, state_writer_id = ?12, state_writer_name = ?13, \
+         only_source_wrote = only_source_wrote AND ?14 WHERE seq = ?1",
     )?
     .execute(params![
         item.seq,
@@ -547,6 +549,7 @@ pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> R
         to.moved_by.map(|by| &by.kind),
         to.moved_by.map(|by| &by.id),
         to.moved_by.map(|by| &by.name),
+        to.by_source,
     ])?;
     stored(tx, &item.id)
 }
