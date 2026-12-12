@@ -778,7 +778,7 @@ When a placement read during giving way finds an edge missing from the server, a
 
 When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items.
 
-**Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
+**Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`, `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path unwritten`.
 
 ### `folder-files/placement-collision-number`
 

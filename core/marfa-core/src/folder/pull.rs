@@ -633,7 +633,8 @@ impl Folder {
             .into_iter()
             .filter_map(|row| Some(((row.path, row.item_id), row.kept?)))
             .collect();
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut held_paths: HashSet<String> = HashSet::new();
+        let mut placed_ids: HashSet<&str> = HashSet::new();
         for (item, unmatched) in &work {
             if item.version == 0 {
                 continue;
@@ -650,8 +651,7 @@ impl Folder {
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {
-                // folder-documents/same-name-beside-held-file
-                taken.insert(marfa_rules::names::folded(&bound.path));
+                held_paths.insert(marfa_rules::names::folded(&bound.path));
                 continue;
             }
             if *unmatched
@@ -733,6 +733,9 @@ impl Folder {
                 );
                 continue;
             }
+            if placed.is_some() {
+                placed_ids.insert(item.id.as_str());
+            }
             let settled = bound.as_ref().is_some_and(|bound| bound.path == want);
             let (rank, claim) = match &placed {
                 Some(edge) => (placement::rank_of(edge), placement::rank_of(edge)),
@@ -756,21 +759,25 @@ impl Folder {
             .iter()
             .map(|entry| marfa_rules::names::folded(&entry.want))
             .collect();
-        let held_paths = taken.clone();
+        let mut taken: HashSet<String> = HashSet::new();
         let mut beside_held: HashSet<&str> = HashSet::new();
         let mut claiming: Vec<usize> = (0..placing.len()).collect();
         claiming.sort_by(|&a, &b| placing[a].claim.cmp(&placing[b].claim));
         for index in claiming {
             let entry = &mut placing[index];
             let asked = marfa_rules::names::folded(&entry.want);
-            if taken.contains(&asked) {
-                if held_paths.contains(&asked) {
+            // folder-documents/same-name-beside-held-file
+            let held_here =
+                held_paths.contains(&asked) && !placed_ids.contains(entry.item.id.as_str());
+            if held_here || taken.contains(&asked) {
+                if held_here {
                     beside_held.insert(entry.item.id.as_str());
                 }
                 let own = entry.bound.as_ref().map(|bound| bound.path.as_str());
                 let free = |candidate: &str| {
                     let name = marfa_rules::names::folded(candidate);
                     !taken.contains(&name)
+                        && !held_paths.contains(&name)
                         && self.writes_at(&lists, candidate)
                         && (own == Some(candidate)
                             || !wanted.contains(&name) && !self.exists(self.root.join(candidate)))
