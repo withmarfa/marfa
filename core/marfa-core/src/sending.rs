@@ -24,6 +24,12 @@ impl Core {
         store::queued_writes(&conn)
     }
 
+    /// The writes with these ids, as `queue` shows them; an id that names no write is left out.
+    pub fn queue_named(&self, ids: &[String]) -> Result<Vec<QueuedWrite>> {
+        let conn = self.conn()?;
+        store::queued_writes_named(&conn, ids)
+    }
+
     /// The refused creates whose move onto the row their natural key names waits for a read, each with the id of that row. Each holds its dependents until discarded.
     pub fn pending_landings(&self) -> Result<std::collections::HashMap<String, String>> {
         store::pending_landings(&*self.conn()?)

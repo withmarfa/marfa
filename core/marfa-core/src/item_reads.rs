@@ -7,9 +7,9 @@ use crate::edge_writes::conflicted_copies_in;
 #[cfg(debug_assertions)]
 use crate::fault;
 use crate::{
-    BinPage, BodyLinks, CONFLICTED_COPY_EDGE, CONFLICTED_COPY_TAG, Core, CoreError, Edge,
-    Hydration, Item, LinkCandidates, ListFilters, Result, Rows, SearchFilters, SearchHit, Shown,
-    Sort, Status, TagCount, Thumbnail, body, query, search, store, telemetry,
+    BinPage, BodyLinks, CONFLICTED_COPY_EDGE, CONFLICTED_COPY_TAG, Core, CoreError, Edge, EdgePage,
+    End, Hydration, Item, LinkCandidates, ListFilters, Result, Rows, SearchFilters, SearchHit,
+    Shown, Sort, Status, TagCount, Thumbnail, body, query, search, store, telemetry,
 };
 
 impl Core {
@@ -215,6 +215,40 @@ impl Core {
 
     pub fn edges_of_type_kept(&self, edge_type: &str) -> Result<Vec<(Edge, Option<String>)>> {
         self.edges_kept("edge_type", edge_type)
+    }
+
+    /// The edges of `id` at one `end` whose type is one of `types`, oldest created first. `limit` none answers every one; `after` is a `next_cursor` this read gave. `total` counts every matching edge, whatever the page. An empty `types` or a malformed cursor is refused.
+    pub fn edges_of_types_kept(
+        &self,
+        end: End,
+        id: &str,
+        types: &[String],
+        limit: Option<usize>,
+        after: Option<&str>,
+    ) -> Result<EdgePage> {
+        if types.is_empty() {
+            return Err(CoreError::Invalid("types names no edge type".into()));
+        }
+        let column = match end {
+            End::From => "from_id",
+            End::To => "to_id",
+        };
+        let conn = self.conn()?;
+        store::refuse_unless_usable(&conn)?;
+        let mut unreadable = store::Unreadable::Keep(HashMap::new());
+        let (edges, total, next_cursor) =
+            store::edges_page(&conn, column, id, types, limit, after, &mut unreadable)?;
+        Ok(EdgePage {
+            edges: edges
+                .into_iter()
+                .map(|edge| {
+                    let why = unreadable.why(&edge.id);
+                    (edge, why)
+                })
+                .collect(),
+            total,
+            next_cursor,
+        })
     }
 
     fn edges_kept(&self, column: &'static str, value: &str) -> Result<Vec<(Edge, Option<String>)>> {

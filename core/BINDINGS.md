@@ -269,7 +269,7 @@ The Swift binding's `list`, `get_items`, `list_in_folder` and `list_in_view` ans
 
 A row whose stored properties are not one JSON object is damaged. The core's reads refuse a damaged row, and so does every write that reads an item's or an edge's stored properties to write from them (an edit, a delete, a read-back, a hold beneath a waiting write), so nothing writes from empty properties. A read that needs only an edge's ends and type, such as a hydration looking for the edge it is about to create, still finds it, and a server copy of the row replaces it.
 
-The Swift binding keeps a damaged row instead in `list`, `get`, `get_items`, `search`, `edge`, `get_edges`, `edges_from`, `edges_to`, `edges_of_type`, `list_in_folder`, `search_in_folder`, `list_in_view`, `search_in_view` and `conflicted_copies_of`: the row comes with empty properties and `unreadable_properties` naming why, so one damaged row fails no list or search. These are the core's `*_kept` reads.
+The Swift binding keeps a damaged row instead in `list`, `get`, `get_items`, `search`, `edge`, `get_edges`, `edges_from`, `edges_to`, `edges_from_of_types`, `edges_to_of_types`, `edges_of_type`, `list_in_folder`, `search_in_folder`, `list_in_view`, `search_in_view` and `conflicted_copies_of`: the row comes with empty properties and `unreadable_properties` naming why, so one damaged row fails no list or search. These are the core's `*_kept` reads.
 
 - A damaged row matches no property condition (`properties.<field>` in a `filter`), so a filtered list or search leaves it out.
 - A body link's lookup of placements ignores a damaged placement edge.

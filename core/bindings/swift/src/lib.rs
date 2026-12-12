@@ -37,7 +37,7 @@ mod views;
 pub use counts::{Counted, ItemCount, StatusGroups};
 use guard::guarded;
 pub use instance::{InstanceDescription, instance_description};
-use items::{edge, item};
+use items::{edge, edge_page, item};
 pub use json::{JsonMember, JsonObject, JsonValue};
 use lists::{found, listing};
 use queue::{drained, queued};
@@ -180,6 +180,16 @@ pub struct Edge {
     /// Why `properties` is empty where the copy holds the edge but its stored properties cannot be read.
     #[uniffi(default = None)]
     pub unreadable_properties: Option<String>,
+}
+
+/// A page of one item's edges of chosen types.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EdgePage {
+    pub edges: Vec<Edge>,
+    /// Every edge of those types the copy holds at that end of the item, whatever the page.
+    pub total: u64,
+    /// Where the next page starts; none on the last.
+    pub next_cursor: Option<String>,
 }
 
 /// Narrowing for a search: the states and types a list takes, tags, a listing-grammar expression and `beneath`, each read as the list reads it.
@@ -1825,6 +1835,43 @@ guarded! {
                 .collect())
         }
 
+        /// The edges from an item whose type is one of `types`, oldest created first.
+        /// `limit` none answers them all, and `0` answers only `total`. `after` is a `next_cursor` this read gave. An empty `types` or a malformed cursor throws `Invalid`.
+        pub fn edges_from_of_types(
+            &self,
+            id: String,
+            types: Vec<String>,
+            limit: Option<u32>,
+            after: Option<String>,
+        ) -> Result<EdgePage, MarfaError> {
+            let page = self.inner.edges_of_types_kept(
+                marfa_core::End::From,
+                &id,
+                &types,
+                limit.map(|limit| limit as usize),
+                after.as_deref(),
+            )?;
+            Ok(edge_page(page))
+        }
+
+        /// The edges to an item whose type is one of `types`, as `edges_from_of_types` answers.
+        pub fn edges_to_of_types(
+            &self,
+            id: String,
+            types: Vec<String>,
+            limit: Option<u32>,
+            after: Option<String>,
+        ) -> Result<EdgePage, MarfaError> {
+            let page = self.inner.edges_of_types_kept(
+                marfa_core::End::To,
+                &id,
+                &types,
+                limit.map(|limit| limit as usize),
+                after.as_deref(),
+            )?;
+            Ok(edge_page(page))
+        }
+
         pub fn edges_of_type(&self, edge_type: String) -> Result<Vec<Edge>, MarfaError> {
             Ok(self
                 .inner
@@ -2147,6 +2194,15 @@ guarded! {
         /// Every queued write and what became of it.
         pub fn queue(&self) -> Result<Vec<QueuedWrite>, MarfaError> {
             self.inner.queue()?.into_iter().map(queued).collect()
+        }
+
+        /// The queued writes with these IDs, as `queue` shows them, without reading the rest of the queue. An ID that names no write is left out.
+        pub fn queue_named(&self, ids: Vec<String>) -> Result<Vec<QueuedWrite>, MarfaError> {
+            self.inner
+                .queue_named(&ids)?
+                .into_iter()
+                .map(queued)
+                .collect()
         }
 
         /// Holds a file's bytes beside the store and queues their upload.

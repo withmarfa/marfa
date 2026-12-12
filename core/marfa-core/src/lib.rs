@@ -207,8 +207,8 @@ pub use instance::{InstanceDescription, instance_description};
 pub use lock::Handle;
 pub use model::{
     Added, Attached, Attachment, BinPage, BlockedReason, CatchUpFailed, CatchUpReport,
-    Completeness, Draft, Edge, EdgeDraft, EdgeEdit, EdgeOp, Edit, FieldRefusal, GrantKind,
-    GrantLevel, HydrateReport, HydrateRestart, Hydration, Item, ItemState, LastFailure,
+    Completeness, Draft, Edge, EdgeDraft, EdgeEdit, EdgeOp, EdgePage, Edit, FieldRefusal,
+    GrantKind, GrantLevel, HydrateReport, HydrateRestart, Hydration, Item, ItemState, LastFailure,
     ListFilters, MissingGrant, Outcome, QueuedWrite, Refusal, RowConflict, Rows, SearchFilters,
     SearchHit, Shown, SliceTier, Sort, SortDirection, SortField, Status, TagCount, TagsWrite, Tier,
     UnregisteredType, UnsentWrite, UnsentWrites, Verdict, WriteKind,
