@@ -136,16 +136,53 @@ export function readSample(): Sample {
   return JSON.parse(readFileSync(sampleFile(), "utf8")) as Sample;
 }
 
-function fragmentPath(step: string, partial: boolean): string {
-  return resolve(REPORTS_DIR, `${step}${partial ? ".partial" : ""}.json`);
+type Kind = "whole" | "partial" | "first";
+
+const SUFFIX: Record<Kind, string> = {
+  whole: "",
+  partial: ".partial",
+  first: ".first",
+};
+
+function fragmentPath(step: string, kind: Kind): string {
+  return resolve(REPORTS_DIR, `${step}${SUFFIX[kind]}.json`);
 }
 
-export function readFragment(step: string, partial = false): Fragment | null {
-  const file = fragmentPath(step, partial);
+function readKind(step: string, kind: Kind): Fragment | null {
+  const file = fragmentPath(step, kind);
   if (!existsSync(file)) return null;
   const fragment = parseFragment(readFileSync(file, "utf8"));
   if (fragment === null) log(`${file} is not a whole fragment; it is ignored`);
   return fragment;
+}
+
+export function readFragment(step: string, partial = false): Fragment | null {
+  return readKind(step, partial ? "partial" : "whole");
+}
+
+export function writeFragment(fragment: Fragment): void {
+  mkdirSync(REPORTS_DIR, { recursive: true });
+  writeFileSync(
+    fragmentPath(fragment.step, "whole"),
+    JSON.stringify(fragment, null, 2),
+  );
+}
+
+/** A step's first run, kept aside while it is measured again: the rerun's recorder clears the step's whole fragment, so a rerun killed by its step's timeout would otherwise leave nothing that names the figure that missed. */
+export function setFirstRunAside(fragment: Fragment): void {
+  mkdirSync(REPORTS_DIR, { recursive: true });
+  writeFileSync(
+    fragmentPath(fragment.step, "first"),
+    JSON.stringify(fragment, null, 2),
+  );
+}
+
+export function readFirstRunAside(step: string): Fragment | null {
+  return readKind(step, "first");
+}
+
+export function dropFirstRunAside(step: string): void {
+  rmSync(fragmentPath(step, "first"), { force: true });
 }
 
 /** A step's figures are written to a partial file at once, so a step that crashes or times out keeps what it had measured; `finish` makes the fragment whole, which tells the merge the step completed. */
@@ -155,7 +192,7 @@ export class Recorder {
 
   constructor(readonly step: string) {
     mkdirSync(REPORTS_DIR, { recursive: true });
-    rmSync(fragmentPath(step, false), { force: true });
+    rmSync(fragmentPath(step, "whole"), { force: true });
     this.save();
   }
 
@@ -185,17 +222,17 @@ export class Recorder {
 
   private save(): void {
     writeFileSync(
-      fragmentPath(this.step, true),
+      fragmentPath(this.step, "partial"),
       JSON.stringify(this.fragment(), null, 2),
     );
   }
 
   finish(): void {
     writeFileSync(
-      fragmentPath(this.step, false),
+      fragmentPath(this.step, "whole"),
       JSON.stringify(this.fragment(), null, 2),
     );
-    rmSync(fragmentPath(this.step, true), { force: true });
+    rmSync(fragmentPath(this.step, "partial"), { force: true });
   }
 }
 

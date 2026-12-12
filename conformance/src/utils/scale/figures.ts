@@ -15,6 +15,8 @@ export interface Figure {
   issue: number | null;
   passed: boolean;
   note: string | null;
+  /** Set when the step ran again because this figure missed its time ceiling: what the first run measured. */
+  firstRun?: number;
 }
 
 export interface Fragment {
@@ -142,34 +144,6 @@ export const CEILINGS: Record<string, CeilingEntry> = {
 
 export const KNOWN_OVER: Readonly<Record<string, number>> = {};
 
-export const SEED_RATE_REFERENCE = 248;
-
-export const SLOW_RUNNER_FACTOR = 1.25;
-
-/** How far past its ceiling, beyond the runner's own slowness, a figure may be and still be put down to the runner; a noisy host hits the tail hardest. */
-export const NOT_JUDGED_MARGIN = 2;
-
-/** A regression in bulk writes lowers `seed_rate` too, so it can excuse the time figures up to their bound. */
-export function runnerFactor(figures: readonly Figure[]): number | null {
-  const reading = (name: string) => {
-    const value = figures.find((figure) => figure.name === name)?.value;
-    return typeof value === "number" && Number.isFinite(value) ? value : null;
-  };
-  const rate = reading("seed_rate");
-  const seeded = reading("items_seeded");
-  const target = reading("items_target");
-  const errors = reading("seed_errors");
-  if (rate === null || seeded === null || target === null || errors === null) {
-    return null;
-  }
-  if (rate <= 0 || seeded < target || errors > 0) return null;
-  return SEED_RATE_REFERENCE / rate;
-}
-
-export function isSlowRunner(factor: number | null): factor is number {
-  return factor !== null && factor > SLOW_RUNNER_FACTOR;
-}
-
 const TIME_UNITS: readonly Unit[] = ["ms", "s", "cpu_s_per_min"];
 
 export function overTimeCeilingAlone(figure: Figure): boolean {
@@ -180,17 +154,6 @@ export function overTimeCeilingAlone(figure: Figure): boolean {
     Number.isFinite(figure.value) &&
     figure.value > figure.ceiling &&
     (figure.samples === null || figure.samples >= MIN_SAMPLES)
-  );
-}
-
-export function explainedBySlowRunner(
-  figure: Figure,
-  figures: readonly Figure[],
-): boolean {
-  const factor = runnerFactor(figures);
-  if (!isSlowRunner(factor) || !overTimeCeilingAlone(figure)) return false;
-  return (
-    figure.value <= (figure.ceiling as number) * factor * NOT_JUDGED_MARGIN
   );
 }
 

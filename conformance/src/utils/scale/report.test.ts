@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CEILINGS,
   KNOWN_OVER,
-  NOT_JUDGED_MARGIN,
-  SEED_RATE_REFERENCE,
-  SLOW_RUNNER_FACTOR,
   distribution,
   fragmentOf,
   scalar,
@@ -107,9 +104,7 @@ describe("the verdict", () => {
     expect(verdictOf(mergeFragments(healthyFragments(), run))).toEqual({
       passed: true,
       failedFigures: [],
-      notJudged: [],
-      runnerFactor: null,
-      slowRunner: false,
+      rerun: [],
       missingSteps: [],
       problems: [],
     });
@@ -221,205 +216,67 @@ describe("the verdict", () => {
   });
 });
 
-function seedAt(factor: number) {
-  return [
-    scalar("items_target", "count", 250_000),
-    scalar("items_seeded", "count", 250_000),
-    scalar("seed_errors", "count", 0),
-    scalar("seed_rate", "per_s", SEED_RATE_REFERENCE / factor),
-  ];
-}
-
 const overTime = () => scalar("server_restart", "ms", 3_000);
+const rerunFigure = (met: boolean) => ({
+  ...scalar("server_restart", "ms", met ? 290 : 3_100),
+  firstRun: 3_000,
+});
 
-describe("the verdict on a slow runner", () => {
+describe("the verdict on a figure that was measured again", () => {
   const verdictWith = (...figures: ReturnType<typeof scalar>[]) =>
     verdictOf(fileWith(figures), {});
 
-  it("fails a figure over a time ceiling on a fast night", () => {
-    const verdict = verdictWith(...seedAt(1), overTime());
+  it("fails a figure over a time ceiling that was measured once", () => {
+    const verdict = verdictWith(overTime());
     expect(verdict.failedFigures).toEqual(["server_restart"]);
-    expect(verdict.notJudged).toEqual([]);
-    expect(verdict.slowRunner).toBe(false);
-    expect(verdict.passed).toBe(false);
+    expect(verdict.rerun).toEqual([]);
   });
 
-  it("does not judge the same figure on a slow night, within the bound", () => {
-    const verdict = verdictWith(...seedAt(2), overTime());
-    expect(verdict.failedFigures).toEqual([]);
-    expect(verdict.notJudged).toEqual(["server_restart"]);
-    expect(verdict.runnerFactor).toBeCloseTo(2);
-    expect(verdict.slowRunner).toBe(true);
+  it("passes a figure that missed once and met its ceiling on the rerun, and names it", () => {
+    const verdict = verdictWith(rerunFigure(true));
     expect(verdict.passed).toBe(true);
+    expect(verdict.rerun).toEqual(["server_restart"]);
   });
 
-  it.each([
-    ["a time in seconds", scalar("archive_export", "s", 999)],
-    ["a distribution's p95", distribution("get_item", "ms", steady(70))],
-    ["a quiet watch's CPU", scalar("folder_watch_cpu", "cpu_s_per_min", 2)],
-  ])("does not judge %s over its ceiling", (_label, figure) => {
-    expect(verdictWith(...seedAt(2), figure).notJudged).toEqual([figure.name]);
-  });
-
-  it("fails a figure past its bound, and leaves one at the bound unjudged", () => {
-    const limit = 2_000 * 2 * NOT_JUDGED_MARGIN;
-    const past = scalar("server_restart", "ms", limit + 1);
-    expect(verdictWith(...seedAt(2), past).failedFigures).toEqual([
-      "server_restart",
-    ]);
-    const at = scalar("server_restart", "ms", limit);
-    expect(verdictWith(...seedAt(2), at).notJudged).toEqual(["server_restart"]);
-  });
-
-  it("holds a quiet watch's CPU to the same bound", () => {
-    const past = scalar("folder_watch_cpu", "cpu_s_per_min", 4.1);
-    expect(verdictWith(...seedAt(2), past).failedFigures).toEqual([
-      "folder_watch_cpu",
-    ]);
-  });
-
-  it("calls a factor of exactly 1.25 normal, and one just over it slow", () => {
-    const at = verdictWith(...seedAt(SLOW_RUNNER_FACTOR), overTime());
-    expect(at.runnerFactor).toBe(SLOW_RUNNER_FACTOR);
-    expect(at.slowRunner).toBe(false);
-    expect(at.failedFigures).toEqual(["server_restart"]);
-    const over = verdictWith(...seedAt(SLOW_RUNNER_FACTOR + 0.01), overTime());
-    expect(over.notJudged).toEqual(["server_restart"]);
-  });
-
-  it.each([
-    ["a memory figure", scalar("rss_at_rest", "MB", 400)],
-    ["a ratio", scalar("bulk_page_ratio", "ratio", 3)],
-    [
-      "a time figure with errors",
-      distribution("get_item", "ms", steady(70), { errors: 1 }),
-    ],
-    [
-      "a time figure with errors, within its ceiling",
-      distribution("get_item", "ms", steady(10), { errors: 1 }),
-    ],
-    ["a time figure with no samples", distribution("get_item", "ms", [])],
-    [
-      "a time figure with too few samples",
-      distribution("get_item", "ms", [70, 70, 70]),
-    ],
-    ["a time figure with no value", scalar("server_restart", "ms", Number.NaN)],
-  ])("still fails %s", (_label, figure) => {
-    const verdict = verdictWith(...seedAt(2), figure);
-    expect(verdict.failedFigures).toEqual([figure.name]);
-    expect(verdict.passed).toBe(false);
-  });
-
-  it("still fails a time figure with no value once the file has been written and read", () => {
-    const written = fileWith([
-      ...seedAt(2),
-      scalar("server_restart", "ms", Number.NaN),
-    ]);
-    const read = JSON.parse(JSON.stringify(written)) as FiguresFile;
-    expect(verdictOf(read, {}).failedFigures).toEqual(["server_restart"]);
-  });
-
-  it("still names a step that left no figures", () => {
-    const file = fileWith([...seedAt(2), overTime()], {
-      missingSteps: ["bulk"],
-    });
-    expect(verdictOf(file, {}).passed).toBe(false);
-  });
-
-  it.each(["seed_rate", "items_seeded", "items_target", "seed_errors"])(
-    "excuses nothing when the seed left no %s",
-    (name) => {
-      const seed = seedAt(2).filter((figure) => figure.name !== name);
-      const verdict = verdictWith(...seed, overTime());
-      expect(verdict.runnerFactor).toBeNull();
-      expect(verdict.failedFigures).toEqual(["server_restart"]);
-      expect(verdict.notJudged).toEqual([]);
-    },
-  );
-
-  it("excuses nothing when the seed fell short of its target", () => {
-    const short = seedAt(2).map((figure) =>
-      figure.name === "items_seeded"
-        ? scalar("items_seeded", "count", 249_999)
-        : figure,
-    );
-    const verdict = verdictWith(...short, overTime());
-    expect(verdict.runnerFactor).toBeNull();
+  it("fails a figure that missed on the rerun too", () => {
+    const verdict = verdictWith(rerunFigure(false));
     expect(verdict.failedFigures).toEqual(["server_restart"]);
+    expect(verdict.rerun).toEqual(["server_restart"]);
   });
 
-  it("fails seed errors and excuses nothing beside them", () => {
-    const errored = seedAt(2).map((figure) =>
-      figure.name === "seed_errors"
-        ? scalar("seed_errors", "count", 3_000)
-        : figure,
+  it("keeps the issue of a listed figure ahead of the rerun", () => {
+    const file = fileWith([overTime()]);
+    expect(renderSummary(file, null, { server_restart: 2609 })).toContain(
+      "over, #2609 open",
     );
-    const verdict = verdictWith(...errored, overTime());
-    expect(verdict.runnerFactor).toBeNull();
-    expect(verdict.failedFigures).toEqual(["seed_errors", "server_restart"]);
   });
 
-  it.each([
-    ["zero", 0],
-    ["no number", Number.NaN],
-  ])("excuses nothing on a seed rate of %s", (_label, rate) => {
-    const seed = seedAt(2).map((figure) =>
-      figure.name === "seed_rate" ? { ...figure, value: rate } : figure,
-    );
-    const read = JSON.parse(JSON.stringify(fileWith([...seed, overTime()])));
-    const verdict = verdictOf(read as FiguresFile, {});
-    expect(verdict.runnerFactor).toBeNull();
-    expect(verdict.failedFigures).toContain("server_restart");
-  });
-
-  it("keeps the issue of a listed figure ahead of the slow runner", () => {
-    const file = fileWith([...seedAt(2), overTime()]);
-    const known = { server_restart: 2609 };
-    expect(verdictOf(file, known).notJudged).toEqual([]);
-    expect(renderSummary(file, null, known)).toContain("over, #2609 open");
-  });
-
-  it("says plainly in the summary what the factor was and what was not judged", () => {
+  it("says in the summary which runner it was and that a time ceiling is never scaled by its speed", () => {
     const text = renderSummary(
-      fileWith([
-        ...seedAt(2),
-        overTime(),
-        distribution("get_item", "ms", steady(10)),
-      ]),
+      fileWith([scalar("seed_rate", "per_s", 880.8), rerunFigure(true)]),
       null,
       {},
     );
-    expect(text).toContain("Passed, with 1 time figure not judged.");
-    expect(text).toMatch(
-      /\*\*Slow runner:\*\* factor 2\.00: the seed reached 124\.0 items a second, against 248/,
+    expect(text).toContain("Passed, with 1 time figure met only on a rerun.");
+    expect(text).toContain(
+      "Runner: Example CPU 7763, 4 CPUs, seeding at 880.8/s. Every time ceiling is judged as it stands",
     );
-    expect(text).toMatch(/Not judged tonight: server_restart\./);
-    expect(text).toMatch(/up to 4\.00 times that ceiling/);
     expect(text).toMatch(
-      /\| server_restart \| 3000\.0 ms \| none \| none \| 2000\.0 ms \| not judged: slow runner \|/,
+      /\| server_restart \| 290\.0 ms \| none \| none \| 2000\.0 ms \| pass on the rerun \(first run 3000\.0 ms\) \|/,
     );
-    expect(text).toMatch(/\| get_item \(p95\) .* pass \|/);
   });
 
-  it("fails the summary's headline when a judged figure fails on a slow runner", () => {
-    const text = renderSummary(
-      fileWith([...seedAt(2), overTime(), scalar("rss_at_rest", "MB", 400)]),
-      null,
-      {},
-    );
+  it("fails the summary's headline and marks a figure that missed twice", () => {
+    const text = renderSummary(fileWith([rerunFigure(false)]), null, {});
     expect(text).toContain("**The night failed.**");
-    expect(text).toMatch(/\| rss_at_rest .* \*\*FAIL\*\* \|/);
-    expect(text).toContain("not judged: slow runner");
+    expect(text).toMatch(
+      /\| server_restart .* \*\*FAIL\*\* on the rerun too \|/,
+    );
   });
 
-  it("says every ceiling was judged on a fast night, and when the seed left no whole rate", () => {
-    const normal = renderSummary(fileWith(seedAt(1)), null, {});
-    expect(normal).toMatch(
-      /Runner: normal speed \(factor 1\.00\), so every ceiling was judged/,
-    );
-    expect(normal).not.toContain("Slow runner");
-    expect(renderSummary(fileWith([]), null, {})).toMatch(
-      /Runner: the seed left no whole rate, so every ceiling was judged/,
+  it("names the runner as unknown when the file has no host", () => {
+    expect(renderSummary(fileWith([], { host: "" }), null, {})).toContain(
+      "Runner: an unknown runner. Every time ceiling",
     );
   });
 });

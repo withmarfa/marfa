@@ -7,13 +7,14 @@ import { finish, judge } from "./finish.js";
 import { folder } from "./folder.js";
 import { reads } from "./reads.js";
 import { restart } from "./restart.js";
+import { runStep } from "./rerun.js";
 import { seed } from "./seed.js";
 import { storage } from "./storage.js";
 import { store } from "./store.js";
 import { tables } from "./tables.js";
 import { watch } from "./watch.js";
 
-const STEPS: Record<string, () => Promise<void> | void> = {
+const STEPS: Record<string, (attempt: number) => Promise<void> | void> = {
   seed,
   restart,
   reads,
@@ -38,7 +39,7 @@ if (step === undefined) {
   process.exit(2);
 }
 try {
-  await step();
+  await runStep(name, step);
 } catch (error) {
   console.error(
     `[scale] step ${name} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,

@@ -20,12 +20,17 @@ import {
   mergeFragments,
   parseFiguresFile,
   renderSummary,
-  slowRunnerReason,
   verdictOf,
   type FiguresFile,
 } from "../../src/utils/scale/report.js";
 import type { Fragment } from "../../src/utils/scale/figures.js";
-import { log, readFragment, REPORTS_DIR, targetItems } from "./context.js";
+import {
+  log,
+  readFirstRunAside,
+  readFragment,
+  REPORTS_DIR,
+  targetItems,
+} from "./context.js";
 import { tempFolder } from "../../src/utils/temp-folder.js";
 
 const DISTINCT_ID = "marfa-nightly-benchmarks";
@@ -158,7 +163,14 @@ export async function finish(): Promise<void> {
   const whole: Fragment[] = [];
   const partial: Fragment[] = [];
   for (const step of EXPECTED_STEPS) {
-    const done = readFragment(step);
+    let done = readFragment(step);
+    if (done === null) {
+      // A rerun the step's timeout ended leaves no whole fragment; the first run, which missed, is what the night is judged on.
+      done = readFirstRunAside(step);
+      if (done !== null) {
+        log(`step ${step} ended during its rerun; its first run is judged`);
+      }
+    }
     if (done !== null) whole.push(done);
     const part = readFragment(step, true);
     if (part !== null) partial.push(part);
@@ -191,15 +203,15 @@ export function judge(): void {
   }
   const file = JSON.parse(readFileSync(FIGURES_FILE, "utf8")) as FiguresFile;
   const verdict = verdictOf(file);
-  if (verdict.notJudged.length > 0 && verdict.runnerFactor !== null) {
+  if (verdict.rerun.length > 0) {
     console.log(
-      `::warning::Slow runner (${slowRunnerReason(verdict.runnerFactor)}): not judged: ${verdict.notJudged.join(", ")}.`,
+      `::warning::A time figure missed its ceiling on the first run and was measured again: ${verdict.rerun.join(", ")}.`,
     );
   }
   if (verdict.passed) {
     log(
-      verdict.notJudged.length > 0
-        ? "every figure that was judged is within its ceiling"
+      verdict.rerun.length > 0
+        ? "every figure is within its ceiling, some only on a rerun"
         : "every figure is within its ceiling",
     );
     return;

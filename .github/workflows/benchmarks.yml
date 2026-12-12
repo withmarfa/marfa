@@ -201,14 +201,15 @@ jobs:
         timeout-minutes: 30
         working-directory: conformance
         run: pnpm scale seed
+      # These four run again once when a time ceiling is missed (`scripts/scale/rerun.ts`), so each has room for two runs.
       - name: Restart
         if: ${{ !cancelled() }}
-        timeout-minutes: 2
+        timeout-minutes: 3
         working-directory: conformance
         run: pnpm scale restart
       - name: Reads
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
+        timeout-minutes: 5
         working-directory: conformance
         run: pnpm scale reads
       - name: Reads during bulk writes
@@ -233,12 +234,12 @@ jobs:
         run: pnpm scale storage
       - name: Device copy and follow
         if: ${{ !cancelled() }}
-        timeout-minutes: 23
+        timeout-minutes: 33
         working-directory: conformance
         run: pnpm scale device
       - name: Folder first sync
         if: ${{ !cancelled() }}
-        timeout-minutes: 23
+        timeout-minutes: 33
         working-directory: conformance
         run: pnpm scale folder
       - name: Folder watch
