@@ -40,7 +40,7 @@ pub struct Transfer {
     pub touched_at: String,
     pub finished_at: Option<String>,
     pub types_read: Vec<String>,
-    /// Each type read only through the holder's own source, with that source; any other type was read whole.
+    // A type absent here was read whole.
     pub read_through: BTreeMap<String, String>,
 }
 

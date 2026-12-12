@@ -108,7 +108,6 @@ impl Caller {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Type(String),
-    /// A type the transfer read only through one source.
     Through {
         type_id: String,
         source: String,

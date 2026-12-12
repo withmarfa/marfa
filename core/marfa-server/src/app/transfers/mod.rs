@@ -702,7 +702,6 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
     Ok(needs)
 }
 
-/// The type an export names, when the caller reads it only through its own source.
 fn read_through(caller: &Caller, job: &Job) -> BTreeMap<String, String> {
     let named = match job {
         Job::Export(Pull {
