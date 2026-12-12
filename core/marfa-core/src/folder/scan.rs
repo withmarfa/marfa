@@ -2355,9 +2355,17 @@ impl Folder {
                 }) || crate::store::item_held(&conn, id).unwrap_or(false)
             })
         };
-        // Membership is read last, once the server has answered for an item a narrowed store lacked.
+        // Read again once the server has answered: an item it gave a narrowed store is not in the first read.
+        let answered = OnceCell::new();
+        let answered_members = OnceCell::new();
         let outside = |id: &str| {
-            !by_item.contains_key(id) && known(id) && !self.holds(id, settings, &members)
+            !by_item.contains_key(id)
+                && known(id)
+                && !self.holds(
+                    id,
+                    settings,
+                    answered.get().map_or(&members, |()| &answered_members),
+                )
         };
         // folder-files/id-line-names-other-note
         let names_another = |file: &Scanned| -> Option<&state::Bound> {
@@ -2425,6 +2433,7 @@ impl Folder {
                 .collect::<Vec<_>>(),
             peers,
         )?;
+        answered.get_or_init(|| ());
 
         let mut contests: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut waiting = Waiting::new();
@@ -2436,7 +2445,7 @@ impl Folder {
                 continue;
             }
             if arriving(file, id) {
-                match self.arrival(id, settings, peers, &members, &unheld) {
+                match self.arrival(id, settings, peers, &answered_members, &unheld) {
                     Arrival::Copy => continue,
                     Arrival::Waits(reason) => {
                         waiting.insert(at, reason);
