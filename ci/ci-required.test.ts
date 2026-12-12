@@ -662,6 +662,11 @@ describe("what a change runs", () => {
       ["quick-checks", "workspace", "image"],
     ],
     [
+      "the script that runs cargo deny, which Rust dependencies calls",
+      ["scripts/cargo-deny.sh"],
+      ["quick-checks", "workspace", "core-deny"],
+    ],
+    [
       "JavaScript that ESLint reads",
       ["deploy/healthcheck.js"],
       ["quick-checks", "workspace", "lint"],
@@ -707,6 +712,11 @@ describe("what a change runs", () => {
       "core-live.yml, which the ci/ tests read and ci.yml calls",
       [".github/workflows/core-live.yml"],
       ["quick-checks", "workspace", "core"],
+    ],
+    [
+      "advisories.yml, which runs scripts/cargo-deny.sh each day",
+      [".github/workflows/advisories.yml"],
+      ["quick-checks", "workspace", "core-deny"],
     ],
     [
       "core.yml, which the ci/ tests read and no pull request runs",
@@ -2525,6 +2535,7 @@ describe("the classifier as CI runs it", () => {
       "conformance/src/suites/sync/streams.test.ts": "export {};\n",
     });
     commit("classifier", { "scripts/ci-required.ts": "// classifier\n" });
+    commit("denyScript", { "scripts/cargo-deny.sh": "# deny\n" });
     writeFileSync(
       join(fake, "gh"),
       `#!${process.execPath}
@@ -2914,6 +2925,12 @@ process.stdout.write(fs.readFileSync(file("response")));
     ["the Swift crate's lockfile", ["core/bindings/swift/Cargo.lock"], true],
     ["the dependency policy", ["core/deny.toml"], true],
     ["the toolchain pin", ["core/rust-toolchain.toml"], true],
+    ["the script that runs cargo deny", ["scripts/cargo-deny.sh"], true],
+    [
+      "the daily advisories workflow",
+      [".github/workflows/advisories.yml"],
+      true,
+    ],
     ["a change that lists no path", [], true],
     [
       "Rust source and a package manifest",
@@ -3064,7 +3081,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       const before = commits.rename ?? "";
       const answer = runs(before);
       expect(pushed(before, commits.instructions ?? "", answer).output).toEqual(
-        every("true", Array.isArray(answer) ? "false" : "true"),
+        every("true"),
       );
     });
 
@@ -3109,7 +3126,7 @@ process.stdout.write(fs.readFileSync(file("response")));
         const before = commits[from] ?? "";
         expect(
           pushed(before, commits[to] ?? "", [green(before)]).output,
-        ).toEqual(every("true", "false"));
+        ).toEqual(every("true"));
       },
     );
 
@@ -3194,7 +3211,7 @@ process.stdout.write(fs.readFileSync(file("response")));
 
       const c = (name: string) => commits[name] ?? "";
       const leftOut = { ...every("true", "false"), "core-checks": "false" };
-      const everyJob = every("true", "false");
+      const everyJob = every("true");
       const push = (
         before: string,
         after: string,
@@ -3215,6 +3232,13 @@ process.stdout.write(fs.readFileSync(file("response")));
           LIST.replace(/^/, "api "),
           `api ${REPO}/runs/1/jobs?filter=all&per_page=100&page=1`,
         ]);
+      });
+
+      it("checks advisories when a push to the script that runs them leaves Core checks out", () => {
+        const { output } = push(c("classifier"), c("denyScript"), [
+          ran(c("classifier"), 1, passed(1)),
+        ]);
+        expect(output).toEqual({ ...leftOut, "core-advisories": "true" });
       });
 
       it("runs the job when an earlier attempt of it failed on the pushed commit", () => {
