@@ -15905,7 +15905,7 @@
               "minLength": 1,
               "maxLength": 200
             },
-            "description": "Events no kind reads. Marfa declines a delivery that names one of these, whatever kinds are on. An event listed here may not be in `events` or `when_any_kind`."
+            "description": "Events no kind reads. Marfa declines a delivery whose event header carries one of these once, whatever kinds are on. An event listed here may not also be in `events` or `when_any_kind`."
           },
           "signature": {
             "allOf": [
