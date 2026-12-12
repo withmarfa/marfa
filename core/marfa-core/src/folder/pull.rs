@@ -800,15 +800,17 @@ impl Folder {
                 .map(|(path, _)| path)
                 .collect();
             for entry in placing.iter().filter(|entry| entry.bound.is_none()) {
-                if beside_held.contains(entry.item.id.as_str())
-                    || bound
-                        .iter()
-                        .any(|path| marfa_rules::names::same(path, &entry.want))
-                {
+                if beside_held.contains(entry.item.id.as_str()) {
                     plan.write += 1;
                     plan.beside += 1;
                 } else if held_paths.contains_key(&marfa_rules::names::folded(&entry.want)) {
                     plan.left += 1;
+                } else if bound
+                    .iter()
+                    .any(|path| marfa_rules::names::same(path, &entry.want))
+                {
+                    plan.write += 1;
+                    plan.beside += 1;
                 } else if !self.exists(self.root.join(&entry.want)) {
                     plan.write += 1;
                 } else {
