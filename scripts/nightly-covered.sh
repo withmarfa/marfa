@@ -34,7 +34,7 @@ if ! found=$(
   jq -r --arg name "${run_name}" --argjson window "${window_seconds}" '
     [.workflow_runs[]
       | select(.event == "workflow_dispatch" and .head_branch == "main" and .display_title == $name)
-      | select(.conclusion != "cancelled" and .conclusion != "skipped")
+      | select(.conclusion == null or (.conclusion | IN("success", "failure", "timed_out")))
       | select((.created_at | fromdateiso8601) >= now - $window)
       | .html_url][0] // empty' <<<"${runs}"
 ); then

@@ -217,6 +217,10 @@ describe("scripts/nightly-covered.sh", () => {
     ["a dispatch of another branch", dispatched(3, { head_branch: "next" })],
     ["one that was cancelled", dispatched(3, { conclusion: "cancelled" })],
     ["one that was skipped", dispatched(3, { conclusion: "skipped" })],
+    [
+      "one that never started",
+      dispatched(3, { conclusion: "startup_failure" }),
+    ],
   ])("is not covered by %s", (_, run) => {
     expect(ask(runs(run)).covered).toBe("covered=false");
   });
@@ -226,6 +230,9 @@ describe("scripts/nightly-covered.sh", () => {
       "covered=true",
     );
     expect(ask(runs(dispatched(1, { conclusion: "failure" }))).covered).toBe(
+      "covered=true",
+    );
+    expect(ask(runs(dispatched(1, { conclusion: "timed_out" }))).covered).toBe(
       "covered=true",
     );
   });
