@@ -5006,7 +5006,7 @@ describe("what a folder takes", () => {
     expect(idIn(harness, "STRASSE (2).md")).toBe(arriving.id);
   });
 
-  it("writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path unwritten", async () => {
+  it("writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten", async () => {
     const written = {
       id: "01a00000-0000-7000-8000-000000032250",
       created_at: "2026-09-18T10:00:02.000Z",
@@ -5017,6 +5017,12 @@ describe("what a folder takes", () => {
       id: placedId,
       created_at: "2026-09-18T10:00:03.000Z",
       properties: { title: "Draft", body: "placed\n" },
+    };
+    const laterId = "01a00000-0000-7000-8000-000000032254";
+    const laterRow: WireItemOptions = {
+      id: laterId,
+      created_at: "2026-09-18T10:00:04.000Z",
+      properties: { title: "Sketch", body: "later\n" },
     };
     const arriving = [
       {
@@ -5034,7 +5040,13 @@ describe("what a folder takes", () => {
     ];
     const edges = new EdgeDoor();
     harness = await folderHarness("folder-held-beside", {
-      items: { "core.note": [{ item: written }, { item: placedRow }] },
+      items: {
+        "core.note": [
+          { item: written },
+          { item: placedRow },
+          { item: laterRow },
+        ],
+      },
       hydrate: false,
       events: [edges.stream()],
     });
@@ -5047,10 +5059,25 @@ describe("what a folder takes", () => {
       created_at: "2026-09-01T00:00:00.000Z",
       properties: { path: "Draft.md" },
     };
-    edges.hold(placement);
+    // Newer than the written note's placement, so the written note ranks first.
+    const later = {
+      id: "01a00000-0000-7000-8000-0000000322e1",
+      from_id: laterId,
+      to_id: harness.settings.id,
+      edge_type: "in-folder",
+      created_at: "2026-10-01T00:00:00.000Z",
+      properties: { path: "Sketch.md" },
+    };
+    edges.hold(placement).hold(later);
     placedRow.edges = {
       "in-folder": {
         data: [wireEdge(edges.edges.get(placement.id)!)],
+        next_cursor: null,
+      },
+    };
+    laterRow.edges = {
+      "in-folder": {
+        data: [wireEdge(edges.edges.get(later.id)!)],
         next_cursor: null,
       },
     };
@@ -5060,6 +5087,7 @@ describe("what a folder takes", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     expect(idIn(harness, "Plan.md")).toBe(written.id);
     expect(idIn(harness, "Draft.md")).toBe(placedId);
+    expect(idIn(harness, "Sketch.md")).toBe(laterId);
     expect(edges.placements(harness.settings.id).get(written.id)).toBe(
       "Plan.md",
     );
@@ -5072,6 +5100,21 @@ describe("what a folder takes", () => {
       status.ok &&
         status.value.files.find((file) => file.path === "Plan.md")?.status,
     ).toBe("held");
+
+    edges.relocate(laterId, harness.settings.id, "Plan.md");
+    expect((await harness.folder.device().catchUp()).ok).toBe(true);
+    const numbered = await harness.folder.pull();
+    expect(numbered.ok, JSON.stringify(numbered)).toBe(true);
+    if (!numbered.ok) return;
+    expect([numbered.value.beside, numbered.value.unwritten]).toEqual([1, 0]);
+    expect(
+      idIn(harness, "Plan (2).md"),
+      "a note placed at the held file's path after its item was not written beside it",
+    ).toBe(laterId);
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(edges.placements(harness.settings.id).get(laterId)).toBe(
+      "Plan (2).md",
+    );
 
     edges.relocate(placedId, harness.settings.id, "Plan.md");
     for (const item of arriving) {
@@ -5087,16 +5130,23 @@ describe("what a folder takes", () => {
     const pulled = await harness.folder.pull();
     expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
     if (!pulled.ok) return;
-    expect(pulled.value.beside).toBe(2);
+    expect([pulled.value.beside, pulled.value.unwritten]).toEqual([2, 1]);
     expect(read(harness, "Plan.md")).toBe(broken);
-    expect(idIn(harness, "Plan (2).md")).toBe(arriving[0].id);
-    expect(idIn(harness, "plan (3).md")).toBe(arriving[1].id);
+    expect(idIn(harness, "Plan (2).md")).toBe(laterId);
+    expect(idIn(harness, "Plan (3).md")).toBe(arriving[0].id);
+    expect(idIn(harness, "plan (4).md")).toBe(arriving[1].id);
     expect(
       readdirSync(harness.dir)
         .filter((name) => name.endsWith(".md"))
         .sort(),
-      "a note placed at the held file's path was written beside it",
-    ).toEqual(["Draft.md", "Plan (2).md", "Plan.md", "plan (3).md"]);
+      "a note placed at the held file's path ahead of its item was written beside it",
+    ).toEqual([
+      "Draft.md",
+      "Plan (2).md",
+      "Plan (3).md",
+      "Plan.md",
+      "plan (4).md",
+    ]);
     expect(idIn(harness, "Draft.md")).toBe(placedId);
     expect((await harness.folder.push()).ok).toBe(true);
     expect(edges.placements(harness.settings.id).get(placedId)).toBe("Plan.md");
@@ -5112,8 +5162,9 @@ describe("what a folder takes", () => {
       edges.edges.get(placement.id)?.version,
       "the device rewrote the placement another writer moved",
     ).toBe(2);
-    expect(idIn(harness, "Plan (2).md")).toBe(arriving[0].id);
-    expect(idIn(harness, "plan (3).md")).toBe(arriving[1].id);
+    expect(idIn(harness, "Plan (2).md")).toBe(laterId);
+    expect(idIn(harness, "Plan (3).md")).toBe(arriving[0].id);
+    expect(idIn(harness, "plan (4).md")).toBe(arriving[1].id);
     const mine = readdirSync(harness.dir).find(
       (name) => name.endsWith(".md") && idIn(harness!, name) === written.id,
     );

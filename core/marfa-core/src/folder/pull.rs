@@ -633,8 +633,7 @@ impl Folder {
             .into_iter()
             .filter_map(|row| Some(((row.path, row.item_id), row.kept?)))
             .collect();
-        let mut held_paths: HashSet<String> = HashSet::new();
-        let mut placed_ids: HashSet<&str> = HashSet::new();
+        let mut held_paths: HashMap<String, placement::Rank> = HashMap::new();
         for (item, unmatched) in &work {
             if item.version == 0 {
                 continue;
@@ -651,7 +650,16 @@ impl Folder {
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {
-                held_paths.insert(marfa_rules::names::folded(&bound.path));
+                let claim = match self.placement(&item.id)? {
+                    Some(edge)
+                        if path_of(&edge)
+                            .is_some_and(|path| placement::same_path(path, &bound.path)) =>
+                    {
+                        placement::rank_of(&edge)
+                    }
+                    _ => placement::unplaced_claim(true, item),
+                };
+                held_paths.insert(marfa_rules::names::folded(&bound.path), claim);
                 continue;
             }
             if *unmatched
@@ -733,9 +741,6 @@ impl Folder {
                 );
                 continue;
             }
-            if placed.is_some() {
-                placed_ids.insert(item.id.as_str());
-            }
             let settled = bound.as_ref().is_some_and(|bound| bound.path == want);
             let (rank, claim) = match &placed {
                 Some(edge) => (placement::rank_of(edge), placement::rank_of(edge)),
@@ -766,9 +771,10 @@ impl Folder {
         for index in claiming {
             let entry = &mut placing[index];
             let asked = marfa_rules::names::folded(&entry.want);
-            // folder-documents/same-name-beside-held-file
-            let held_here =
-                held_paths.contains(&asked) && !placed_ids.contains(entry.item.id.as_str());
+            // folder-documents/same-name-beside-held-file, folder-files/placement-collision-held
+            let held_here = held_paths
+                .get(&asked)
+                .is_some_and(|held| *held < entry.claim);
             if held_here || taken.contains(&asked) {
                 if held_here {
                     beside_held.insert(entry.item.id.as_str());
@@ -777,7 +783,7 @@ impl Folder {
                 let free = |candidate: &str| {
                     let name = marfa_rules::names::folded(candidate);
                     !taken.contains(&name)
-                        && !held_paths.contains(&name)
+                        && !held_paths.contains_key(&name)
                         && self.writes_at(&lists, candidate)
                         && (own == Some(candidate)
                             || !wanted.contains(&name) && !self.exists(self.root.join(candidate)))
@@ -801,6 +807,8 @@ impl Folder {
                 {
                     plan.write += 1;
                     plan.beside += 1;
+                } else if held_paths.contains_key(&marfa_rules::names::folded(&entry.want)) {
+                    plan.left += 1;
                 } else if !self.exists(self.root.join(&entry.want)) {
                     plan.write += 1;
                 } else {
