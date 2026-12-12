@@ -633,6 +633,7 @@ impl Folder {
             .into_iter()
             .filter_map(|row| Some(((row.path, row.item_id), row.kept?)))
             .collect();
+        let mut taken: HashSet<String> = HashSet::new();
         for (item, unmatched) in &work {
             if item.version == 0 {
                 continue;
@@ -644,11 +645,13 @@ impl Folder {
                 let conn = self.core.conn()?;
                 state::bound_to_item(&conn, &item.id)?
             };
-            if bound.as_ref().is_some_and(|bound| {
+            if let Some(bound) = bound.as_ref().filter(|bound| {
                 (bound.held.is_some() || bound.holds_refusal())
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
                         && !self.exists(self.root.join(&bound.path)))
             }) {
+                // folder-documents/same-name-beside-held-file
+                taken.insert(marfa_rules::names::folded(&bound.path));
                 continue;
             }
             if *unmatched
@@ -753,12 +756,17 @@ impl Folder {
             .iter()
             .map(|entry| marfa_rules::names::folded(&entry.want))
             .collect();
-        let mut taken: HashSet<String> = HashSet::new();
+        let held_paths = taken.clone();
+        let mut beside_held: HashSet<&str> = HashSet::new();
         let mut claiming: Vec<usize> = (0..placing.len()).collect();
         claiming.sort_by(|&a, &b| placing[a].claim.cmp(&placing[b].claim));
         for index in claiming {
             let entry = &mut placing[index];
-            if taken.contains(&marfa_rules::names::folded(&entry.want)) {
+            let asked = marfa_rules::names::folded(&entry.want);
+            if taken.contains(&asked) {
+                if held_paths.contains(&asked) {
+                    beside_held.insert(entry.item.id.as_str());
+                }
                 let own = entry.bound.as_ref().map(|bound| bound.path.as_str());
                 let free = |candidate: &str| {
                     let name = marfa_rules::names::folded(candidate);
@@ -779,9 +787,10 @@ impl Folder {
                 .map(|(path, _)| path)
                 .collect();
             for entry in placing.iter().filter(|entry| entry.bound.is_none()) {
-                if bound
-                    .iter()
-                    .any(|path| marfa_rules::names::same(path, &entry.want))
+                if beside_held.contains(entry.item.id.as_str())
+                    || bound
+                        .iter()
+                        .any(|path| marfa_rules::names::same(path, &entry.want))
                 {
                     plan.write += 1;
                     plan.beside += 1;

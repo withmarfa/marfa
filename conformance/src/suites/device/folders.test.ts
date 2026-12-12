@@ -5006,6 +5006,78 @@ describe("what a folder takes", () => {
     expect(idIn(harness, "STRASSE (2).md")).toBe(arriving.id);
   });
 
+  it("writes notes that arrive with the name of a held file beside it, and keeps the held file's bytes", async () => {
+    const written = {
+      id: "01a00000-0000-7000-8000-000000032250",
+      created_at: "2026-09-18T10:00:02.000Z",
+      properties: { title: "Plan", body: "mine\n" },
+    };
+    const arriving = [
+      {
+        id: "01a00000-0000-7000-8000-000000032251",
+        version: 1,
+        created_at: "2026-09-18T10:00:00.000Z",
+        properties: { title: "Plan", body: "first\n" },
+      },
+      {
+        id: "01a00000-0000-7000-8000-000000032252",
+        version: 1,
+        created_at: "2026-09-18T10:00:01.000Z",
+        properties: { title: "plan", body: "second\n" },
+      },
+    ];
+    harness = await folderHarness("folder-held-beside", {
+      items: { "core.note": [{ item: written }] },
+      events: [
+        copyReplay(
+          "2",
+          arriving.map((item) =>
+            copyItemEvent("2", "item.created", wireItem(item)),
+          ),
+        ),
+        copyHeadRead("2"),
+      ],
+    });
+    scriptFolderWrites(harness, { edges: new EdgeDoor() });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const broken = "---\ntitle: [unclosed\n---\nthe person's words\n";
+    put(harness, "Plan.md", broken);
+    const scanned = await harness.folder.scan();
+    expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+    const status = await harness.folder.status();
+    expect(
+      status.ok &&
+        status.value.files.find((file) => file.path === "Plan.md")?.status,
+    ).toBe("held");
+
+    expect((await harness.folder.device().catchUp()).ok).toBe(true);
+    const pulled = await harness.folder.pull();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    if (!pulled.ok) return;
+    expect([pulled.value.beside, pulled.value.unwritten]).toEqual([2, 0]);
+    expect(read(harness, "Plan.md")).toBe(broken);
+    expect(idIn(harness, "Plan (2).md")).toBe(arriving[0].id);
+    expect(idIn(harness, "plan (3).md")).toBe(arriving[1].id);
+
+    put(harness, "Plan.md", "---\ntitle: Plan\n---\nfixed\n");
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    const fixed = await harness.folder.status();
+    expect(
+      fixed.ok &&
+        fixed.value.files.find((file) => file.path === "Plan.md")?.status,
+    ).toBe("in_step");
+    const again = await harness.folder.pull();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(again.ok && again.value.beside).toBe(0);
+    expect(
+      readdirSync(harness.dir)
+        .filter((name) => name.endsWith(".md"))
+        .sort(),
+    ).toEqual(["Plan (2).md", "Plan.md", "plan (3).md"]);
+    expect(idIn(harness, "Plan.md")).toBe(written.id);
+  });
+
   it("keeps its own state in .marfa and never pushes it", async () => {
     harness = await folderHarness("folder-state", {
       settings: { query: { types: ["core.note"] }, include: [".marfa/", "*"] },
