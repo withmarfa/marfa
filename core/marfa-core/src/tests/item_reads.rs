@@ -589,22 +589,18 @@ fn an_items_edges_read_by_type_page_with_a_count_of_all_of_them() {
     };
     let both = types(&["references", "about"]);
 
-    let first = core
-        .edges_of_types_kept(End::From, "hub", &both, Some(2), None)
-        .unwrap();
-    assert_eq!((ids(&first).as_str(), first.total), ("bc", 4));
-    assert!(first.edges[0].1.is_none() && first.edges[1].1.is_some());
-    let second = core
-        .edges_of_types_kept(
-            End::From,
-            "hub",
-            &both,
-            Some(2),
-            first.next_cursor.as_deref(),
-        )
-        .unwrap();
-    assert_eq!((ids(&second).as_str(), second.total), ("da", 4));
-    assert_eq!(second.next_cursor, None);
+    let page = |limit, after: Option<&str>| {
+        core.edges_of_types_kept(End::From, "hub", &both, Some(limit), after)
+            .unwrap()
+    };
+    let first = page(1, None);
+    assert_eq!((ids(&first).as_str(), first.total), ("b", 4));
+    assert!(first.edges[0].1.is_none());
+    let second = page(2, first.next_cursor.as_deref());
+    assert_eq!((ids(&second).as_str(), second.total), ("cd", 4));
+    assert!(second.edges[0].1.is_some());
+    let third = page(2, second.next_cursor.as_deref());
+    assert_eq!((ids(&third).as_str(), third.next_cursor), ("a", None));
 
     let all = core
         .edges_of_types_kept(End::From, "hub", &types(&["references"]), None, None)
