@@ -15,6 +15,7 @@ import {
   folderTold,
   type BindingFolderHarness,
 } from "./binding-folders.shared.js";
+import { pollUntil } from "../../utils/wait.js";
 import { untilHeld } from "./binding.shared.js";
 import { folderHarness, KEY, scriptFolderItem } from "./harness.js";
 import {
@@ -26,6 +27,13 @@ import {
 
 /** The wait that looks for a command asking for the folder is always on the clock. */
 const LOOK_WAIT_MS = 200;
+
+/** The folder watch's settle wait and the longest it holds a pass back, as the core sets them. */
+const SETTLE_MS = 250;
+const CEILING_MS = 5_000;
+/** A step the settle wait outlasts, and the most of them that leave the ceiling ahead. */
+const STEP_MS = SETTLE_MS - 1;
+const STEPS = Math.floor((CEILING_MS - 1) / STEP_MS);
 
 const made: { stop(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -810,7 +818,9 @@ describe("folder clock and scan boundaries", () => {
     await device.hooks.release("folder-pass-ended");
   });
 
-  it("starts a pass after five seconds even while filesystem changes keep arriving", async () => {
+  it("starts a pass after five seconds even while filesystem changes keep arriving", async ({
+    signal,
+  }) => {
     // Made before the watch, and rewritten in place at one length, so each
     // write reaches the watch as one change: inotify reports a new file's
     // creation and its first write apart, and the wait for each write would
@@ -824,45 +834,49 @@ describe("folder clock and scan boundaries", () => {
     const initial = await device.hooks.reached("folder-pass-start");
     await nextTurn(harness);
     await device.hooks.hold("folder-pass-start");
-    for (let tick = 1; tick <= 24; tick += 1) {
-      // Any duplicated notification is received only after this clock move,
-      // so it cannot masquerade as a change observed at the previous instant.
-      await device.hooks.hold("folder-file-changed");
-      await device.clock.advance(200);
-      writeFileSync(join(harness.dir, "busy.md"), busy(tick), { flag: "r+" });
-      await device.hooks.release("folder-watch-turn");
-      await untilHeld(device, "folder-file-changed");
-      await device.hooks.hold("folder-watch-turn");
-      await device.hooks.release("folder-file-changed");
-      await vi.waitFor(
-        async () => {
-          const turn = await device.hooks.waiting("folder-watch-turn");
-          const pass = await device.hooks.waiting("folder-pass-start");
-          expect(turn + pass).toBeGreaterThan(0);
-        },
-        { timeout: 10_000, interval: 10 },
-      );
-      expect(await device.hooks.reached("folder-pass-start")).toBe(initial);
-      await untilHeld(device, "folder-watch-turn");
-    }
-    // The ceiling is reached. A write is received as several notifications,
-    // and one an earlier write left, that no pass can find anything at, may
-    // start the pass before this write's own is received.
-    await device.hooks.hold("folder-file-changed");
-    await device.clock.advance(200);
-    writeFileSync(join(harness.dir, "busy.md"), busy(25), { flag: "r+" });
     await device.hooks.release("folder-watch-turn");
-    await vi.waitFor(
-      async () => {
-        if ((await device.hooks.waiting("folder-file-changed")) > 0) {
-          await device.hooks.release("folder-file-changed");
-        }
-        expect(
-          await device.hooks.waiting("folder-pass-start"),
-          "the five-second ceiling did not start the next pass while changes remained unsettled",
-        ).toBe(1);
-      },
-      { timeout: 10_000, interval: 10 },
+    // The watch dates a change by the clock when the file system reports it,
+    // and a report can come after the clock has moved on. The clock moves
+    // again only once the watch is waiting out a settle wait that began at the
+    // present instant, so its last change is never a step old.
+    for (let step = 1; step <= STEPS; step += 1) {
+      const elapsed = step * STEP_MS;
+      await device.clock.advance(STEP_MS);
+      writeFileSync(join(harness.dir, "busy.md"), busy(step), { flag: "r+" });
+      await pollUntil(
+        `the watch to wait out a settle that began ${String(elapsed)} ms after its last pass`,
+        async () => {
+          expect(
+            await device.hooks.waiting("folder-pass-start"),
+            `a pass started ${String(elapsed)} ms after the last, before the five-second ceiling`,
+          ).toBe(0);
+          const asked = Math.min(SETTLE_MS, CEILING_MS - elapsed);
+          const waits = await device.clock.waits();
+          return waits.some(
+            (wait) => wait.askedMs === asked && wait.leftMs === asked,
+          )
+            ? true
+            : undefined;
+        },
+        signal,
+        20,
+      );
+    }
+    expect(await device.hooks.reached("folder-pass-start")).toBe(initial);
+    // The ceiling is reached while the last change is younger than the settle
+    // wait, so only the ceiling can start the pass.
+    await device.clock.advance(STEP_MS);
+    writeFileSync(join(harness.dir, "busy.md"), busy(STEPS + 1), {
+      flag: "r+",
+    });
+    await pollUntil(
+      "the five-second ceiling to start the next pass while changes remained unsettled",
+      async () =>
+        (await device.hooks.waiting("folder-pass-start")) > 0
+          ? true
+          : undefined,
+      signal,
+      20,
     );
     expect(await device.hooks.reached("folder-pass-start")).toBe(initial + 1);
   });
