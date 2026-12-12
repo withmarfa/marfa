@@ -26,6 +26,8 @@ export interface RegisteredConnector {
   source: string;
   plugin: string;
   type: string;
+  /** The bundle installed, for a test that sends a newer version of it. */
+  bundle: Record<string, unknown>;
   readonly host: MarfaClient;
   hostId: string;
   registration: ConnectorRow | null;
@@ -95,7 +97,7 @@ export async function registeredConnector(
     },
   ];
 
-  const installed = await owner.installPlugin({
+  const bundle = {
     format: 1,
     name: plugin,
     title: "Entries",
@@ -114,7 +116,8 @@ export async function registeredConnector(
       runs: { on: "host" },
       ...options.connector,
     },
-  });
+  };
+  const installed = await owner.installPlugin(bundle);
   expect(installed.status, JSON.stringify(installed.error)).toBe(201);
 
   const made = await owner.createConnectorHost(`host-${unique}`);
@@ -143,6 +146,7 @@ export async function registeredConnector(
     source: minted.data.source,
     plugin,
     type,
+    bundle,
     get host() {
       return hostClient();
     },

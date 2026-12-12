@@ -134,11 +134,15 @@ function bundle(
   };
 }
 
-function declared(events: Record<string, string[]>): Record<string, unknown> {
+function declared(
+  events: Record<string, string[]>,
+  unread?: string[],
+): Record<string, unknown> {
   return {
     event_header: "X-Event",
     events,
     when_any_kind: ["ping"],
+    ...(unread === undefined ? {} : { unread }),
     signature: {
       header: "X-Signature",
       algorithm: "sha256",
@@ -595,6 +599,80 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     );
   });
 
+  it("declines a verified delivery whose event no kind reads whether its kinds are on or off, and stores the next once a newer version has a kind read it", async () => {
+    const part = randomUUID().replaceAll("-", "").slice(0, 8);
+    const kinds = { issue: `nr${part}.issue` };
+    const inbound = (events: string[], unread?: string[]) =>
+      declared({ issue: events }, unread);
+    const listing = await connectorOn(server, "unread-list", {
+      types: [
+        {
+          id: kinds.issue,
+          description: "An issue.",
+          fields: { note: { type: "string" } },
+        },
+      ],
+      connector: {
+        kinds: [{ name: "issue", type: kinds.issue, direction: "in" }],
+        settings: [
+          {
+            name: "signing_secret",
+            label: "Secret",
+            kind: "text",
+            secret: true,
+            required: false,
+          },
+        ],
+        inbound: inbound(["issues"], ["workflow_run"]),
+      },
+    });
+    const set = await owner.setConnectorSettings(listing.plugin, {
+      signing_secret: SECRET,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    const made = await listing.client.createInboundEndpoint(listing.id);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const deliver = (body: string, event: string, signature = sign(body)) =>
+      send(server.apiUrl, made.data.path, body, [
+        "X-Event",
+        event,
+        "X-Signature",
+        signature,
+      ]);
+    // The witness: an event the declaration names nowhere is stored, so each decline below is not a store that lost its id.
+    const kept = expectStored(await deliver("nowhere", "push"));
+    await setEnabled(owner, listing.plugin, { issue: true }, kinds);
+    expectDeclined(await deliver("kind-on", "workflow_run"));
+    expectInvalid(await deliver("forged", "workflow_run", "sha256=00"));
+    await setEnabled(owner, listing.plugin, { issue: false }, kinds);
+    expectDeclined(await deliver("kind-off", "workflow_run"));
+    expect(
+      (await rows(listing.client, listing.id)).map((row) => row.id),
+    ).toEqual([kept]);
+
+    const newer = (declaration: Record<string, unknown>) =>
+      owner.installPlugin({
+        ...listing.bundle,
+        version: "1.0.1",
+        connector: {
+          ...(listing.bundle.connector as Record<string, unknown>),
+          inbound: declaration,
+        },
+      });
+    const both = await newer(
+      inbound(["issues", "workflow_run"], ["workflow_run"]),
+    );
+    expect(both.status).toBe(400);
+    expect(paths(both.error)).toEqual(["connector.inbound.unread.0"]);
+    const moved = await newer(inbound(["issues", "workflow_run"]));
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    await setEnabled(owner, listing.plugin, { issue: true }, kinds);
+    const read = expectStored(await deliver("now-read", "workflow_run"));
+    expect(
+      (await rows(listing.client, listing.id)).map((row) => row.id),
+    ).toEqual([kept, read]);
+  });
+
   it("stores every delivery and declines none while the signing secret is unset", async () => {
     const part = randomUUID().replaceAll("-", "").slice(0, 8);
     const issue = `un${part}.issue`;
@@ -928,10 +1006,14 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
   });
 
-  it("refuses an inbound declaration that names an unknown kind or a setting that is not secret, naming each path and installing nothing", async () => {
+  it("refuses an inbound declaration that names an unknown kind, a setting that is not secret or an unread event a kind reads, naming each path and installing nothing", async () => {
     const part = randomUUID().replaceAll("-", "").slice(0, 8);
     const type = `name${part}.entry`;
-    const inbound = declared({ other: ["created"] });
+    const inbound = declared({ other: ["created"] }, [
+      "pushed",
+      "created",
+      "ping",
+    ]);
     (inbound.signature as { secret: string }).secret = "plain";
     const name = `bad-names-${part}`;
     const refused = await owner.installPlugin(
@@ -940,6 +1022,8 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     expect(refused.status).toBe(400);
     expect(paths(refused.error)).toEqual([
       "connector.inbound.events.other",
+      "connector.inbound.unread.1",
+      "connector.inbound.unread.2",
       "connector.inbound.signature.secret",
     ]);
     expect((await owner.getPlugin(name)).status).toBe(404);
@@ -948,7 +1032,7 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
         `names-ok-${part}`,
         `names-ok-${part}`,
         type,
-        declared({ issue: ["issues"] }),
+        declared({ issue: ["issues"] }, ["pushed"]),
       ),
     );
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
@@ -1377,7 +1461,7 @@ async function holding(name: string, signal: AbortSignal): Promise<Holding> {
           required: false,
         },
       ],
-      inbound: declared({ issue: ["issues"] }),
+      inbound: declared({ issue: ["issues"] }, ["workflow_run"]),
     },
   });
   const set = await owner().setConnectorSettings(connector.plugin, {
@@ -1646,7 +1730,7 @@ describe("a signing secret that does not read", () => {
   );
 
   it(
-    "declines a delivery whose event only a kind that is off reads while the signing secret does not read, and holds one whose kind is on",
+    "declines a delivery whose event only a kind that is off reads, or that no kind reads, while the signing secret does not read, and holds one whose kind is on",
     async () => {
       const signal = AbortSignal.timeout(3 * FRESH_SERVER_TIMEOUT_MS);
       const at = await holding("inbound-secret-declined", signal);
@@ -1679,6 +1763,9 @@ describe("a signing secret that does not read", () => {
         );
         const on = expectStored(
           await at.deliver("on-issue", "sha256=00", "issues"),
+        );
+        expectDeclined(
+          await at.deliver("unread-forged", "sha256=00", "workflow_run"),
         );
         const listed = await rows(reader, connector.id);
         expect(listed.map((row) => row.id)).toEqual([undeclared, on]);
