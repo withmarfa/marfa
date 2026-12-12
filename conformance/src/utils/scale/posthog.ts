@@ -45,10 +45,8 @@ export function benchmarkEvent(
     items: file.items,
     passed: verdict.passed,
     failed_count: failedCount(file),
-    runner_factor: verdict.runnerFactor,
-    slow_runner: verdict.slowRunner,
-    not_judged_count: verdict.notJudged.length,
-    not_judged: verdict.notJudged.join(", "),
+    rerun_count: verdict.rerun.length,
+    rerun: verdict.rerun.join(", "),
   };
   for (const figure of file.figures) {
     // A figure that took no measurement has no value to send: its zero would read as the fastest night.

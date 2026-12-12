@@ -11,7 +11,7 @@ import { folderNote } from "../../src/utils/scale/folder-generator.js";
 import { editPollPath } from "../../src/utils/scale/folder-figures.js";
 import { connect, log, ok, Recorder, api, sleep } from "./context.js";
 import { cliEnv, HeldProcess, readTree } from "./processes.js";
-import { FOLDER_SOURCE, readBench } from "./folder.js";
+import { readBench } from "./folder.js";
 
 const EDITS = 30;
 const SPACING_MS = 4_000;
@@ -48,7 +48,7 @@ export async function watch(): Promise<void> {
       const seenAt = performance.now();
       const answer = await api(
         "GET",
-        editPollPath(FOLDER_SOURCE),
+        editPollPath(bench.source),
         undefined,
         connection,
       );

@@ -20,7 +20,6 @@ import {
   mergeFragments,
   parseFiguresFile,
   renderSummary,
-  slowRunnerReason,
   verdictOf,
   type FiguresFile,
 } from "../../src/utils/scale/report.js";
@@ -191,15 +190,15 @@ export function judge(): void {
   }
   const file = JSON.parse(readFileSync(FIGURES_FILE, "utf8")) as FiguresFile;
   const verdict = verdictOf(file);
-  if (verdict.notJudged.length > 0 && verdict.runnerFactor !== null) {
+  if (verdict.rerun.length > 0) {
     console.log(
-      `::warning::Slow runner (${slowRunnerReason(verdict.runnerFactor)}): not judged: ${verdict.notJudged.join(", ")}.`,
+      `::warning::A time figure missed its ceiling on the first run and was measured again: ${verdict.rerun.join(", ")}.`,
     );
   }
   if (verdict.passed) {
     log(
-      verdict.notJudged.length > 0
-        ? "every figure that was judged is within its ceiling"
+      verdict.rerun.length > 0
+        ? "every figure is within its ceiling, some only on a rerun"
         : "every figure is within its ceiling",
     );
     return;

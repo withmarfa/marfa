@@ -148,6 +148,14 @@ export function readFragment(step: string, partial = false): Fragment | null {
   return fragment;
 }
 
+export function writeFragment(fragment: Fragment): void {
+  mkdirSync(REPORTS_DIR, { recursive: true });
+  writeFileSync(
+    fragmentPath(fragment.step, false),
+    JSON.stringify(fragment, null, 2),
+  );
+}
+
 /** A step's figures are written to a partial file at once, so a step that crashes or times out keeps what it had measured; `finish` makes the fragment whole, which tells the merge the step completed. */
 export class Recorder {
   private figures: Figure[] = [];

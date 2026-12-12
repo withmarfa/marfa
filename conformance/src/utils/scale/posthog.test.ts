@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SEED_RATE_REFERENCE, distribution, scalar } from "./figures.js";
+import { distribution, scalar } from "./figures.js";
 import { benchmarkEvent, captureUrl, propertyName } from "./posthog.js";
 import type { FiguresFile } from "./report.js";
 
@@ -73,16 +73,14 @@ describe("the event", () => {
         "get_item_p95_ms",
         "items",
         "items_seeded_count",
-        "not_judged",
-        "not_judged_count",
         "passed",
         "profile",
         "rss_at_rest_mb",
         "run_id",
-        "runner_factor",
+        "rerun",
+        "rerun_count",
         "seed_rate_per_s",
         "server_restart_ms",
-        "slow_runner",
       ].sort(),
     );
   });
@@ -142,14 +140,12 @@ describe("the event", () => {
         "commit",
         "failed_count",
         "items",
-        "not_judged",
-        "not_judged_count",
         "passed",
         "profile",
         "rss_peak_mb",
         "run_id",
-        "runner_factor",
-        "slow_runner",
+        "rerun",
+        "rerun_count",
       ].sort(),
     );
     expect(unmeasured.properties).toMatchObject({
@@ -178,40 +174,34 @@ describe("the capture address", () => {
   });
 });
 
-describe("a night on a slow runner", () => {
-  const event = (factor: number) =>
+describe("a night with a figure measured again", () => {
+  const event = (met: boolean) =>
     benchmarkEvent(
       {
         ...file,
         figures: [
-          scalar("items_target", "count", 250_000),
-          scalar("items_seeded", "count", 250_000),
-          scalar("seed_errors", "count", 0),
-          scalar("seed_rate", "per_s", SEED_RATE_REFERENCE / factor),
-          scalar("server_restart", "ms", 5_000),
+          {
+            ...scalar("server_restart", "ms", met ? 290 : 5_000),
+            firstRun: 4_000,
+          },
         ],
       },
       { token: "t", distinctId: "d" },
     ).properties;
 
-  it("says so, with the factor and what it did not judge", () => {
-    expect(event(2)).toMatchObject({
+  it("names the figure and passes when the rerun met its ceiling", () => {
+    expect(event(true)).toMatchObject({
       passed: true,
-      runner_factor: 2,
-      slow_runner: true,
-      not_judged_count: 1,
-      not_judged: "server_restart",
+      rerun_count: 1,
+      rerun: "server_restart",
       failed_count: 0,
     });
   });
 
-  it("sends the same figure as failed on a fast night", () => {
-    expect(event(1)).toMatchObject({
+  it("fails when the rerun missed too", () => {
+    expect(event(false)).toMatchObject({
       passed: false,
-      runner_factor: 1,
-      slow_runner: false,
-      not_judged_count: 0,
-      not_judged: "",
+      rerun_count: 1,
       failed_count: 1,
     });
   });

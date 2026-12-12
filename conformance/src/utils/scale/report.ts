@@ -1,11 +1,5 @@
 import {
-  explainedBySlowRunner,
-  isSlowRunner,
   KNOWN_OVER,
-  NOT_JUDGED_MARGIN,
-  runnerFactor,
-  SEED_RATE_REFERENCE,
-  SLOW_RUNNER_FACTOR,
   type Figure,
   type Fragment,
   type Unit,
@@ -89,9 +83,7 @@ export function mergeFragments(
 export interface Verdict {
   passed: boolean;
   failedFigures: string[];
-  notJudged: string[];
-  runnerFactor: number | null;
-  slowRunner: boolean;
+  rerun: string[];
   missingSteps: string[];
   problems: string[];
 }
@@ -108,14 +100,10 @@ export function verdictOf(
   file: FiguresFile,
   known: Readonly<Record<string, number>> = KNOWN_OVER,
 ): Verdict {
-  const factor = runnerFactor(file.figures);
-  const missed = file.figures.filter(
-    (figure) => !figure.passed && knownOverIssue(figure, known) === null,
-  );
-  const isNotJudged = (figure: Figure) =>
-    explainedBySlowRunner(figure, file.figures);
-  const failedFigures = missed
-    .filter((figure) => !isNotJudged(figure))
+  const failedFigures = file.figures
+    .filter(
+      (figure) => !figure.passed && knownOverIssue(figure, known) === null,
+    )
     .map((figure) => figure.name);
   return {
     passed:
@@ -123,9 +111,9 @@ export function verdictOf(
       file.missingSteps.length === 0 &&
       file.problems.length === 0,
     failedFigures,
-    notJudged: missed.filter(isNotJudged).map((figure) => figure.name),
-    runnerFactor: factor,
-    slowRunner: isSlowRunner(factor),
+    rerun: file.figures
+      .filter((figure) => figure.firstRun !== undefined)
+      .map((figure) => figure.name),
     missingSteps: file.missingSteps,
     problems: file.problems,
   };
@@ -262,32 +250,26 @@ function label(figure: Figure): string {
 function verdictCell(
   figure: Figure,
   known: Readonly<Record<string, number>>,
-  verdict: Verdict,
 ): string {
   const issue = knownOverIssue(figure, known);
   if (issue !== null) return `over, #${issue} open`;
-  if (verdict.notJudged.includes(figure.name)) return "not judged: slow runner";
-  if (!figure.passed) return "**FAIL**";
+  if (!figure.passed) {
+    return figure.firstRun === undefined
+      ? "**FAIL**"
+      : "**FAIL** on the rerun too";
+  }
+  if (figure.firstRun !== undefined) {
+    return `pass on the rerun (first run ${amount(figure.firstRun, figure.unit)})`;
+  }
   return figure.ceiling === null ? "recorded" : "pass";
 }
 
-export function slowRunnerReason(factor: number): string {
-  return `factor ${factor.toFixed(2)}: the seed reached ${(SEED_RATE_REFERENCE / factor).toFixed(1)} items a second, against ${SEED_RATE_REFERENCE} on a fast night`;
-}
-
-function runnerLine(verdict: Verdict): string {
-  const factor = verdict.runnerFactor;
-  if (factor === null) {
-    return "Runner: the seed left no whole rate, so every ceiling was judged.";
-  }
-  if (!verdict.slowRunner) {
-    return `Runner: normal speed (factor ${factor.toFixed(2)}), so every ceiling was judged.`;
-  }
-  const missed =
-    verdict.notJudged.length > 0
-      ? `Not judged tonight: ${verdict.notJudged.join(", ")}.`
-      : "Every ceiling was judged.";
-  return `**Slow runner:** ${slowRunnerReason(factor)}, over the ${SLOW_RUNNER_FACTOR} that counts as slow. ${missed} A figure over a time ceiling is not judged up to ${(factor * NOT_JUDGED_MARGIN).toFixed(2)} times that ceiling, and fails past it. A figure with errors or no measurement, a memory or size figure and \`seed_errors\` are judged as on any night.`;
+function runnerLine(file: FiguresFile): string {
+  const seed = file.figures.find((figure) => figure.name === "seed_rate");
+  const where = file.host === "" ? "an unknown runner" : file.host;
+  const rate =
+    seed === undefined ? "" : `, seeding at ${amount(seed.value, seed.unit)}`;
+  return `Runner: ${where}${rate}. Every time ceiling is judged as it stands, whatever the runner's speed: a step that missed one runs again once, and a figure fails only when both runs missed.`;
 }
 
 export function renderSummary(
@@ -302,16 +284,16 @@ export function renderSummary(
     tonight.items === null
       ? "an instance of unknown size"
       : `${tonight.items.toLocaleString("en-US")} items`;
-  const notJudged = verdict.notJudged.length;
+  const reran = verdict.rerun.length;
   const headline = !verdict.passed
     ? "**The night failed.**"
-    : notJudged > 0
-      ? `Passed, with ${notJudged} time figure${notJudged === 1 ? "" : "s"} not judged.`
+    : reran > 0
+      ? `Passed, with ${reran} time figure${reran === 1 ? "" : "s"} met only on a rerun.`
       : "Passed";
   lines.push(
     `${headline} ${size}, commit \`${tonight.commit}\`, profile ${tonight.profile}${tonight.host === "" ? "" : `, on ${tonight.host}`}.`,
     "",
-    runnerLine(verdict),
+    runnerLine(tonight),
     "",
   );
 
@@ -369,7 +351,7 @@ export function renderSummary(
           ? "new"
           : change(figure, old),
       ceiling,
-      verdictCell(figure, known, verdict),
+      verdictCell(figure, known),
     ];
     lines.push(`| ${row.map(cell).join(" | ")} |`);
   }
