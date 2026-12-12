@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::fields::Own;
 use crate::error::CoreError;
 use crate::model::Subject;
 
@@ -61,8 +60,6 @@ pub struct Generation {
     /// The fields an edit sent that the server merged with another change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<Map<String, Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub own: Option<Own>,
     /// The `seq` of the generation a send was based on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<i64>,
@@ -138,7 +135,6 @@ impl Generation {
             lifted: false,
             since: Since::Nothing,
             kept: None,
-            own: None,
             on: None,
             put_back: false,
         }

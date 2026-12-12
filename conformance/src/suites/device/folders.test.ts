@@ -5390,6 +5390,12 @@ describe("what a folder takes", () => {
     expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
     if (!pulled.ok) return;
     expect([pulled.value.beside, pulled.value.unwritten]).toEqual([2, 1]);
+    expect(pulled.value.flagged).toContainEqual({
+      path: "Plan.md",
+      flag: "unwritten",
+      reason: expect.stringContaining("held file is at the path"),
+      item: placedId,
+    });
     expect(read(harness, "Plan.md")).toBe(broken);
     expect(idIn(harness, "Plan (2).md")).toBe(laterId);
     expect(idIn(harness, "Plan (3).md")).toBe(arriving[0].id);

@@ -1,5 +1,6 @@
 use super::test_support::{
-    id_at, landed, read_items, rendered, rendered_items, settle, watched_notes, watched_notes_in,
+    id_at, landed, read_items, renamed_on_the_server, rendered, rendered_items, settle,
+    watched_notes, watched_notes_in,
 };
 use super::*;
 
@@ -716,29 +717,6 @@ fn referenced_on_the_server(folder: &Folder, id: &str, from: &str, to: &str) {
     let edge =
         crate::store::testing::wire_edge(id, &id_at(folder, from), &id_at(folder, to), LINK_EDGE);
     crate::store::put_server_edge(&folder.core.conn().unwrap(), &edge).unwrap();
-}
-
-fn renamed_on_the_server(folder: &Folder, path: &str, title: &str, to: &str) {
-    let id = id_at(folder, path);
-    let place = folder
-        .core
-        .edges_from(&id)
-        .unwrap()
-        .into_iter()
-        .find(|edge| edge.edge_type == PLACEMENT_EDGE && edge.to_id == folder.folder)
-        .unwrap();
-    let mut edge = place.as_wire();
-    edge.properties.insert("path".into(), serde_json::json!(to));
-    edge.version += 1;
-    let conn = folder.core.conn().unwrap();
-    let changed = conn
-        .execute(
-            "UPDATE items SET properties = json_set(properties, '$.title', ?2), version = version + 1 WHERE id = ?1",
-            [id.as_str(), title],
-        )
-        .unwrap();
-    assert_eq!(changed, 1);
-    crate::store::put_server_edge(&conn, &edge).unwrap();
 }
 
 fn titled_remotely(folder: &Folder, id: &str, title: &str, path: &str) {

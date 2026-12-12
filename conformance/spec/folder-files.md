@@ -650,6 +650,14 @@ When another device changes an item's placement path, a device MUST move the fil
 
 **Tests:** `device/folders-placement.test.ts › places an item where its in-folder edge says, on every Mac`.
 
+### `folder-files/placement-remote-move-any-tags`
+
+When another device changes a note's placement path, a device MUST move the note's file to that path at the next pull, whatever tags the note carries.
+
+**Reason:** the device keeps records of its own for a file, and a tag a person chose, such as one named like a record, never changes how the device treats the note.
+
+**Tests:** `device/folders-placement.test.ts › follows another Mac's move of a note whatever tags it carries`.
+
 ### `folder-files/placement-first-type`
 
 When a newly encountered item has no placement, a device MUST derive its path from its title under the most specific first-placement type or ancestor, or the root if none matches.
@@ -803,6 +811,14 @@ When a pull assigns a numbered sibling path, a device MUST count the item as `be
 While a file in the folder is held, when an item whose placement edge ranks ahead of the held file's item under `folder-files/placement-collision-order` is to be written at a path equal to the held file's path without regard to case or Unicode normalization, a device MUST leave the held file at its path and count the item `unwritten`.
 
 **Reason:** the person's held file cannot move, and numbering the item would rewrite a placement that wins the path once the file is fixed.
+
+**Tests:** `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten`.
+
+### `folder-files/placement-collision-held-reason`
+
+When a device leaves an item unwritten under `folder-files/placement-collision-held`, a device MUST give the item's `unwritten` flag a reason that says a held file is at the path.
+
+**Reason:** the file there is one the folder wrote, so the reason for a file the folder did not write would send the person looking for a stray file instead of fixing the held one.
 
 **Tests:** `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten`.
 

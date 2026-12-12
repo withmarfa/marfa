@@ -36,7 +36,6 @@ fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
         Generation {
             bytes: create.bytes,
             read_back: create.read_back,
-            own: create.own,
             ..Generation::sent(write, 0, create.line, false)
         },
         None,
@@ -603,7 +602,6 @@ impl Folder {
             Generation {
                 bytes: Some(file.hash.clone()),
                 read_back: true,
-                own: Some(fields::Own::of(item)),
                 ..Generation::written(at.0, at.1, file.line)
             },
             Since::Nothing,

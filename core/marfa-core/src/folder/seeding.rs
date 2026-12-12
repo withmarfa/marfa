@@ -3,7 +3,7 @@ use std::path::Path;
 use super::bases::{self, Bases, Generation, How, Since};
 use super::{
     BoundFiles, Catalog, EdgeTypes, Folder, Names, Result, bytes_of, carries_frontmatter, document,
-    fields, line_of, state,
+    line_of, state,
 };
 use crate::model::Verdict;
 
@@ -62,7 +62,6 @@ impl Folder {
                     Generation {
                         bytes: Some(bound.content_hash.clone()),
                         read_back: true,
-                        own: Some(fields::Own::of(held)),
                         ..Generation::written(held.version, print, line)
                     },
                     Since::Nothing,

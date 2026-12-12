@@ -180,7 +180,6 @@ fn recorded(bound: Option<&state::Bound>, sent: Option<(Generation, Option<i64>)
 fn first_record(
     standing: &Standing,
     file: &Scanned,
-    held: &Item,
     sent: Option<(Generation, Option<i64>)>,
 ) -> Bases {
     let mut bases = Bases::fresh();
@@ -190,7 +189,6 @@ fn first_record(
             Generation {
                 bytes: sent.is_none().then(|| file.hash.clone()),
                 read_back: true,
-                own: Some(fields::Own::of(held)),
                 ..Generation::written(base.version, base.print.clone(), file.line)
             },
             super::bases::Since::Nothing,
@@ -1086,10 +1084,7 @@ impl Folder {
                     crate::store::set_base_fingerprint(&*self.core.conn()?, &id, named)?;
                 }
                 sent = Some((
-                    Generation {
-                        own: own.base.as_ref().map(|base| base.agreed().clone()),
-                        ..sending(&id, base_version, file.line, &file.hash)
-                    },
+                    sending(&id, base_version, file.line, &file.hash),
                     standing.base().and_then(|base| base.on),
                 ));
                 queued.push((id, Some(file.line.unwrap_or(0))));
@@ -1175,7 +1170,7 @@ impl Folder {
                 blob: bound.and_then(|bound| bound.blob.clone()),
                 bases: Some(match bound {
                     Some(_) => recorded(bound, sent),
-                    None => first_record(&standing, file, &held, sent),
+                    None => first_record(&standing, file, sent),
                 }),
             },
         )?;
@@ -1208,7 +1203,6 @@ impl Folder {
                 Generation {
                     bytes: Some(file.hash.clone()),
                     read_back: true,
-                    own: Some(fields::Own::of(held)),
                     ..Generation::written(
                         held.version,
                         super::bases::print_at(&conn, item_id, held.version)?,
