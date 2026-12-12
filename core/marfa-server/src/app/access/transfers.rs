@@ -108,10 +108,7 @@ impl Caller {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Type(String),
-    Through {
-        type_id: String,
-        source: String,
-    },
+    Through { type_id: String, source: String },
     Item(String),
     OwnTable,
 }
