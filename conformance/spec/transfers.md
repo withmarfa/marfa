@@ -90,11 +90,11 @@ When a start is sent again under the same `Idempotency-Key` after its credential
 
 ### `transfers/start-read-refused`
 
-If a credential starts an export whose `type` names a type the credential may not read, then the server MUST answer `403 type_not_permitted` and start no transfer.
+If a credential starts an export whose `type` names a type the credential may not read, neither by its type map nor, for a plugin's connector key, through its mapping (`plugins/reach-list-own`), then the server MUST answer `403 type_not_permitted` and start no transfer.
 
 **Reason:** an export that may read nothing it names would hold an open transfer until it fails.
 
-**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`.
+**Tests:** `compliance/transfers-limits.test.ts › refuses an export of a type or a table the key may not read, and starts nothing`, `compliance/transfers-export-mapped.test.ts › answers its export withheld with no file once the mapping no longer reads the type, and whole again once it does`.
 
 ### `transfers/start-rows-unreadable`
 
@@ -877,6 +877,30 @@ If the key that started a transfer, or the refresh chain whose token started it 
 **Reason:** a preview and a report show records Marfa holds, so they are shown only while the holder may still read them, as the file is (`transfers/file-readable`). An error's message can quote the file or a record, so only its code is shown, as to a maintainer (`transfers/maintainer-cancel-status`). The transfer's phase and progress stay readable, so its holder can still follow and cancel it.
 
 **Tests:** `compliance/transfers-edges.test.ts › answers a key narrowed below the type its transfers hold without their preview or report, and with them once it reads the type again`, `compliance/transfers-credential.test.ts › answers a token refreshed without the type no preview, nor after to a wider token of its chain`, `compliance/transfers-edges.test.ts › answers a withheld transfer's error with its code only, and with its message once the key reads the type again`.
+
+### `transfers/export-own-source`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key exports that type, or a view that lists it, the server MUST write to the file only the items of that type whose `source` is the key's own.
+
+**Reason:** a connector exports the items it wrote. The owner's items that `plugins/reach-owner-read` opens to it are opened so the connector can sync them, not so a copy of them can leave the sync.
+
+**Tests:** `compliance/transfers-export-mapped.test.ts › exports only its own items of the mapped type, by type and by view, never the owner's it lists, where the owner's key exports both`.
+
+### `transfers/records-own-source`
+
+If an export read a type only through its key's mapping, and that key reads that type neither by its type map nor through its mapping for its own source (`plugins/reach-list-own`, `plugins/reach-former-read`), then the server MUST answer the transfer to that key as `transfers/records-withheld` states.
+
+**Reason:** the export holds what the key read through its mapping, so it is shown only while the mapping still reads that type for the key's own source, as a type read by the type map is shown only while the type map reads it.
+
+**Tests:** `compliance/transfers-export-mapped.test.ts › answers its export withheld with no file once the mapping no longer reads the type, and whole again once it does`.
+
+### `transfers/file-own-source`
+
+If a completed export read a type only through its key's mapping, and that key reads that type neither by its type map nor through its mapping for its own source (`plugins/reach-list-own`, `plugins/reach-former-read`), then the server MUST answer `GET /transfers/{id}/file` to that key with `404 transfer_file_not_found`.
+
+**Reason:** a file is a copy of records, so it is given only while its holder may still read them (`transfers/file-readable`).
+
+**Tests:** `compliance/transfers-export-mapped.test.ts › answers its export withheld with no file once the mapping no longer reads the type, and whole again once it does`.
 
 ### `transfers/records-unnamed`
 

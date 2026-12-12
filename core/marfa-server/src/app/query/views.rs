@@ -160,7 +160,7 @@ pub(super) fn held(read: &Reader<'_, '_>, id: &str) -> Result<(i64, Map<String, 
 }
 
 fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Result<String> {
-    let reach = Reach::of(read)?;
+    let reach = Reach::of_own(read)?;
     let (version, settings) = held(read, &view.id)?;
     let ask = ask_of(&view.id, &settings)?;
     judge_terms(read, &ask)?;

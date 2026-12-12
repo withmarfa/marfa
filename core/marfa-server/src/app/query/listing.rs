@@ -227,8 +227,8 @@ pub(super) fn stats_sql(
 
 pub async fn stats(app: &App, caller: &Caller, ask: Ask, by: By) -> Result<Map<String, Json>> {
     reading(app, caller, move |read| {
-        let reach = Reach::of(read)?;
-        judge(read, &ask)?;
+        let reach = Reach::of_own(read)?;
+        judge_mapped(read, &ask)?;
         let sql = stats_sql(&reach, &ask, &read.catalog, by)?;
         let mut statement = read.tx.prepare_cached(&sql.text)?;
         let counts = statement.query_map(rusqlite::params_from_iter(&sql.values), |row| {

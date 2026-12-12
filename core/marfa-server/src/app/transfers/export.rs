@@ -333,24 +333,41 @@ struct Items<'a, 'b> {
     undeclared_records: u64,
     undeclared: BTreeSet<String>,
     read: BTreeSet<String>,
+    through: BTreeMap<String, String>,
 }
 
 impl Items<'_, '_> {
     // Kept before an error or report can name the type, so the transfer is withheld from a holder that may not read it.
     async fn note_read(&mut self, type_id: &str) -> std::result::Result<(), Failure> {
-        if type_id.is_empty() || !self.read.insert(type_id.to_string()) {
+        if type_id.is_empty() || self.read.contains(type_id) {
             return Ok(());
         }
+        if !self.through.contains_key(type_id) {
+            let caller = self.acting.caller().await?;
+            if !caller.may_read_type(type_id) {
+                self.through
+                    .insert(type_id.to_string(), caller.own_source().to_string());
+            }
+        }
+        self.read.insert(type_id.to_string());
         let (app, id) = (self.acting.app, self.acting.held.id.as_str());
         let types: Vec<String> = self.read.iter().cloned().collect();
+        let through = self.through.clone();
         patiently(app, || {
-            let (id, types) = (id.to_string(), types.clone());
+            let (id, types, through) = (id.to_string(), types.clone(), through.clone());
             app.db.write(Write::own(), move |tx| {
-                store::note_types_read(tx, &id, &types)
+                store::note_types_read(tx, &id, &types, &through)
             })
         })
         .await
         .map_err(|refusal| not_saved(&refusal))
+    }
+
+    // A type read through one source holds only that source's items, whatever else the caller lists.
+    fn outside_source(&self, type_id: &str, item: &Value) -> bool {
+        self.through.get(type_id).is_some_and(|source| {
+            item.get("source").and_then(Value::as_str) != Some(source.as_str())
+        })
     }
 
     async fn open(&mut self, sink: &mut Sink, type_id: &str) -> std::result::Result<(), Halt> {
@@ -381,6 +398,9 @@ impl Items<'_, '_> {
             .ok_or_else(|| Failure::new(READ_FAILED, "An item came with no occurred_at."))?;
         let held_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
         self.note_read(held_type).await?;
+        if self.outside_source(held_type, item) {
+            return Ok(());
+        }
         let wanted = match &self.chosen {
             Some(chosen) => chosen.clone(),
             None => self
@@ -453,7 +473,8 @@ async fn items(
         left_out: BTreeMap::new(),
         undeclared_records: 0,
         undeclared: BTreeSet::new(),
-        read: BTreeSet::new(),
+        read: acting.held.types_read.iter().cloned().collect(),
+        through: acting.held.read_through.clone(),
     };
     if let Some(type_id) = &type_id {
         run.open(sink, type_id).await?;
@@ -547,6 +568,9 @@ async fn items(
         ];
         if let Some(type_id) = &run.type_id {
             query.push(("type".into(), type_id.clone()));
+            if let Some(source) = run.through.get(type_id) {
+                query.push(("source".into(), source.clone()));
+            }
         }
         if let Some(filter) = &filter {
             query.push(("filter".into(), filter.clone()));

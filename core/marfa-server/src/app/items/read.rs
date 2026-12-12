@@ -417,7 +417,7 @@ pub async fn bulk_get(
             };
             if row.state == "trashed"
                 || (!include.hidden && super::is_hidden(&row.type_id))
-                || !read.caller.may_read_type(&row.type_id)
+                || !read.caller.may_read_item(&row.type_id, &row.source)
             {
                 continue;
             }

@@ -468,7 +468,16 @@ fn shown_by(held: &store::Transfer) -> Vec<Shown> {
                     .chain(left_out)
                     .chain(held.types_read.iter().cloned())
                     .collect();
-                types.into_iter().map(Shown::Type).collect()
+                types
+                    .into_iter()
+                    .map(|type_id| match held.read_through.get(&type_id) {
+                        Some(source) => Shown::Through {
+                            type_id,
+                            source: source.clone(),
+                        },
+                        None => Shown::Type(type_id),
+                    })
+                    .collect()
             }
         },
     }
@@ -577,6 +586,7 @@ pub async fn queue(
             let tx = unit.tx();
             let holder = unit.caller.queued_transfer_holder(tx, &unit.at)?;
             let needs = start_needs(tx, &unit.caller, &job)?;
+            let through = read_through(&unit.caller, &job);
             // Noted first, so a replay of a kept refusal asks them too.
             if let Some(claim) = &claim {
                 for need in &needs {
@@ -615,6 +625,10 @@ pub async fn queue(
                 file_bytes,
                 &unit.at,
             )?;
+            if !through.is_empty() {
+                let types: Vec<String> = through.keys().cloned().collect();
+                store::note_types_read(tx, &id, &types, &through)?;
+            }
             unit.audit(
                 "transfer",
                 &id,
@@ -680,12 +694,27 @@ fn start_needs(tx: &rusqlite::Transaction<'_>, caller: &Caller, job: &Job) -> Re
                 needs.push(Need::Type {
                     name: type_id.clone(),
                     write: false,
-                    under: None,
+                    under: Some(caller.own_source().to_string()),
                 });
             }
         }
     }
     Ok(needs)
+}
+
+fn read_through(caller: &Caller, job: &Job) -> BTreeMap<String, String> {
+    let named = match job {
+        Job::Export(Pull {
+            selection: Selection::Items { type_id, .. } | Selection::View { type_id, .. },
+            ..
+        }) => type_id.as_ref(),
+        _ => None,
+    };
+    named
+        .filter(|type_id| !caller.may_read_type(type_id))
+        .map(|type_id| (type_id.clone(), caller.own_source().to_string()))
+        .into_iter()
+        .collect()
 }
 
 pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
