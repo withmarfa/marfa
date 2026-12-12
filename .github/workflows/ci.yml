@@ -869,7 +869,8 @@ jobs:
           pnpm marfa:up --state "$RUNNER_TEMP/marfa"
           cat "$RUNNER_TEMP/marfa/env" >> "$GITHUB_ENV"
 
-      # A failed test does not fail the step: the score job counts it.
+      # A test that failed on its retry too fails the shard, so that a rerun of failed jobs runs it
+      # again. Every later step still runs, and the score reads every report.
       - name: Run the shard
         working-directory: conformance
         env:
@@ -884,6 +885,7 @@ jobs:
           pnpm exec vitest run "${args[@]}" || status=$?
           echo "Vitest exited with status $status."
           test -s "$report"
+          exit "$status"
 
       # Reads the server's log, so it runs before the stop that clears the state directory.
       - name: Hold every status observed to its declaration
@@ -980,6 +982,7 @@ jobs:
           pnpm exec vitest run --project compliance src/suites/compliance/hook-free-server.test.ts --retry=1 --reporter=default --reporter=json "--outputFile.json=$report" || status=$?
           echo "Vitest exited with status $status."
           test -s "$report"
+          exit "$status"
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1032,12 +1035,12 @@ jobs:
           RELEASE_CHECK: ${{ needs.rust-contract-release-check.result }}
         run: |
           echo "Build: $BUILD. Shards: $SHARDS. Without test hooks: $RELEASE, run: $RELEASE_CHECK."
-          if [ "$BUILD" != success ] || [ "$SHARDS" != success ]; then
-            echo "::error::The Rust server was owed a build and every shard, and one did not pass."
+          if [ "$BUILD" != success ] || { [ "$SHARDS" != success ] && [ "$SHARDS" != failure ]; }; then
+            echo "::error::The Rust server was owed a build and every shard, and one did not run."
             exit 1
           fi
-          if [ "$RELEASE_OWED" = true ] && { [ "$RELEASE" != success ] || [ "$RELEASE_CHECK" != success ]; }; then
-            echo "::error::The server a release ships was owed a build and its fixture, and one did not pass."
+          if [ "$RELEASE_OWED" = true ] && { [ "$RELEASE" != success ] || { [ "$RELEASE_CHECK" != success ] && [ "$RELEASE_CHECK" != failure ]; }; }; then
+            echo "::error::The server a release ships was owed a build and its fixture, and one did not run."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

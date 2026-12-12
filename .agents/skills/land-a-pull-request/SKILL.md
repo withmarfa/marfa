@@ -22,7 +22,7 @@ Keep a pull request in draft until it is whole. Pieces of work that belong toget
 1. Mark it ready: `gh pr ready <number>`. This starts the full run, and the gate now reports as `Full CI`. A pull request Dependabot opened is ready but held: run `gh pr ready --undo <number>`, then `gh pr ready <number>`, or push a commit to its branch. If Dependabot rebases it afterwards, the new head is held again.
 2. `CodeQL` is not a required check, so a merge does not wait for it. If the change is code, wait for `CodeQL` to finish green before the next step, except in the admin merges below. A change to documentation alone starts no CodeQL run.
 3. Set it to merge when the required checks pass: `gh pr merge <number> --squash --auto --delete-branch`. The required checks are `Full CI` and `Pull request description`.
-4. Watch the run with `gh pr checks <number> --watch`. If a job failed for a reason outside the change, such as a registry or a package mirror being down, rerun the failed jobs with `gh run rerun <run> --failed`. If a test failed and then passed on a rerun, that is a flaky test: say which test on the pull request, and open an issue for it if none exists.
+4. Watch the run with `gh pr checks <number> --watch --interval 120`; a shorter interval makes enough requests for a few agents at once to use up the account's API limit. If a job failed for a reason outside the change, such as a registry or a package mirror being down, rerun the failed jobs with `gh run rerun <run> --failed`. A contract shard whose test failed counts as a failed job, so that rerun runs it again, and `Rust contract score` and `Full CI` then read its new report. If a test failed and then passed on a rerun, that is a flaky test: say which test on the pull request, and open an issue for it if none exists.
 5. Merge a stack in order, and retarget each pull request to `main` before the branch it sits on is deleted.
 
 A branch does not need to be up to date with `main` to merge. Update it only for a conflict or for something on `main` it needs, never only to be current.
@@ -33,7 +33,7 @@ In the five cases below, merge with `gh pr merge <number> --squash --admin --del
 
 - **GitHub merges no draft.** Mark a draft ready, cancel the full run that starts (`gh run cancel <run>`), then merge.
 - **CodeQL.** These merges wait for `CodeQL` only when the change is code other than tests and its head has not already passed `CodeQL`. A change that only changes tests, and a clean update of a head that already passed `CodeQL`, do not wait for it.
-- **Afterward,** watch the runs of the merged commit on `main` in the background (`gh run list --branch main --commit <sha>`, then `gh run watch <run> --exit-status` for each), and fix `main` forward if one fails.
+- **Afterward,** watch the runs of the merged commit on `main` in the background (`gh run list --branch main --commit <sha>`, then `gh run watch <run> --exit-status --interval 120` for each), and fix `main` forward if one fails.
 
 ### Jobs the change cannot affect
 

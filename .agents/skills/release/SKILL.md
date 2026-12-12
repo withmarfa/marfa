@@ -51,7 +51,7 @@ A ruleset lets only a repository admin create a `v*` tag, so push the tag from a
 git tag v<version> <sha>
 git push origin v<version>
 gh run list --workflow release.yml --limit 1
-gh run watch <run id> --exit-status
+gh run watch <run id> --exit-status --interval 120
 ```
 
 ## What release.yml does
