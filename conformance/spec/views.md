@@ -336,7 +336,7 @@ If a key sends a `cursor` that another view, an earlier version of the view, ano
 
 ### `views/items-readable`
 
-The server MUST NOT list in a view an item of a type the key cannot read.
+The server MUST NOT list in a view an item of a type the key cannot read, other than one that `plugins/reach-list-own` or `plugins/reach-owner-read` opens to a plugin's connector key.
 
 **Reason:** a saved view never widens what a key reads.
 

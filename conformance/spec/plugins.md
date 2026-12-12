@@ -1834,7 +1834,7 @@ When the server answers a plugin's connector key, the server MUST answer its `ty
 
 ### `plugins/reach-former-read`
 
-While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key reads an item of a type that kind was mapped onto before (`plugins/mapping-former-target`) whose `source` is its own, on a door that `plugins/reach-read-own` names, or lists that type with `GET /items`, the server MUST answer it as `plugins/reach-read-own` and `plugins/reach-list-own` answer an item of a mapped target type.
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key reads an item of a type that kind was mapped onto before (`plugins/mapping-former-target`) whose `source` is its own, on a door that `plugins/reach-read-own` or `plugins/reach-list-own` names, the server MUST answer it as `plugins/reach-read-own` and `plugins/reach-list-own` answer an item of a mapped target type.
 
 **Reason:** the connector finds its items where the kind was mapped before so that it can move them onto the kind's target. The owner's items of the type, and another source's, stay out of reach (`plugins/reach-target-other-source`), and so do the agreements of its own items there (`connectors/agreements-skip-unreadable`), which it keeps only on a type it writes.
 

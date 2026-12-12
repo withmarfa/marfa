@@ -707,7 +707,7 @@ mod tests {
         axis.from_body(&value).expect("a good map")
     }
 
-    pub(super) fn key(id: &str, source: &str, permissions: &[Permission], sources: &[&str]) -> Key {
+    fn key(id: &str, source: &str, permissions: &[Permission], sources: &[&str]) -> Key {
         Key {
             id: id.into(),
             label: id.into(),
