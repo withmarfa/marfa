@@ -2348,15 +2348,16 @@ impl Folder {
         };
         let members = OnceCell::new();
         let narrowed = OnceCell::new();
-        // An item a narrowed store lacks may still be the folder's, so only the server can say.
+        let known = |id: &str| {
+            self.core.conn().is_ok_and(|conn| {
+                !*narrowed.get_or_init(|| {
+                    crate::store::slice_query(&conn).map_or(true, |query| query.is_some())
+                }) || crate::store::item_held(&conn, id).unwrap_or(false)
+            })
+        };
+        // Membership is read last, once the server has answered for an item a narrowed store lacked.
         let outside = |id: &str| {
-            !by_item.contains_key(id)
-                && !self.holds(id, settings, &members)
-                && self.core.conn().is_ok_and(|conn| {
-                    !*narrowed.get_or_init(|| {
-                        crate::store::slice_query(&conn).map_or(true, |query| query.is_some())
-                    }) || crate::store::item_held(&conn, id).unwrap_or(false)
-                })
+            !by_item.contains_key(id) && known(id) && !self.holds(id, settings, &members)
         };
         // folder-files/id-line-names-other-note
         let names_another = |file: &Scanned| -> Option<&state::Bound> {
@@ -2411,7 +2412,14 @@ impl Folder {
                 .filter_map(|(at, file)| {
                     file.id
                         .as_deref()
-                        .filter(|id| arriving(file, id))
+                        .filter(|id| {
+                            arriving(file, id)
+                                || by_path
+                                    .get(file.key.as_str())
+                                    .is_some_and(|bound| bound.item_id != *id)
+                                    && !by_item.contains_key(id)
+                                    && !known(id)
+                        })
                         .map(|id| (at, id))
                 })
                 .collect::<Vec<_>>(),

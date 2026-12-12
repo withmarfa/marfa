@@ -3612,11 +3612,16 @@ describe("where a file sits", () => {
 
     async function twoNotesPlaced(
       label: string,
+      settings?: FolderSettings,
     ): Promise<{ edges: EdgeDoor; held: Map<string, DoorItem> }> {
-      const placed = await placedHarness(label, [
-        { id: NOTE, title: "Plan", path: "Plan.md" },
-        { id: OTHER, title: "Notes", path: "Notes.md" },
-      ]);
+      const placed = await placedHarness(
+        label,
+        [
+          { id: NOTE, title: "Plan", path: "Plan.md" },
+          { id: OTHER, title: "Notes", path: "Notes.md" },
+        ],
+        settings,
+      );
       harness = placed.harness;
       expect((await harness.folder.pull()).ok).toBe(true);
       expect(idIn(harness, "Plan.md")).toBe(NOTE);
@@ -3914,6 +3919,44 @@ describe("where a file sits", () => {
       expect(
         sentCreates(harness!),
         "an old buffer of a note in the bin was not made a copy",
+      ).toHaveLength(1);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      expect(read(harness!, "Plan.md")).toContain("Plan, saved late\n");
+    });
+
+    it("makes a copy of an old buffer of a note that left the folder, and keeps the other note's text and file", async () => {
+      const { edges, held } = await twoNotesPlaced(
+        "title-old-buffer-of-a-note-that-left",
+        { query: { types: ["core.note"], state: ["active"] } },
+      );
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
+      edges.events.push(
+        copyItemEvent(
+          String(edges.events.length + 2),
+          "item.updated",
+          wireItem({
+            id: NOTE,
+            type: "core.note",
+            state: "archived",
+            version: 99,
+            properties: { title: "Roadmap", body: "Plan\n" },
+          }),
+        ),
+      );
+      held.set(NOTE, { ...held.get(NOTE)!, state: "archived", version: 99 });
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(existsSync(join(harness!.dir, "Roadmap.md"))).toBe(false);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n"),
+      );
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        sentCreates(harness!),
+        "an old buffer of a note that left the folder was not made a copy",
       ).toHaveLength(1);
       const file = await otherKept(harness!, held);
       expect(file).not.toBe("Plan.md");
