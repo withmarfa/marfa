@@ -153,7 +153,7 @@ describe("a copy no server has been named for", () => {
       value(await device.itemType("app.recipe.entry")).fields.map(
         (field) => field.name,
       ),
-    ).toEqual(["servings", "title"]);
+    ).toEqual(["title", "servings"]);
     const queued = value(
       await device.create({
         type: "app.recipe.entry",

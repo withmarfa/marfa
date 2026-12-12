@@ -2490,8 +2490,8 @@ describe("the scripted answers match the server's", () => {
       read.value.fields.map((field) => [field.name, field.declared_by]),
       "the copy did not say which type declares each field",
     ).toEqual([
-      ["contacts", leaf],
       ["name", leaf],
+      ["contacts", leaf],
       ["rating", leaf],
     ]);
     // The witness: the labels the comparison above holds the copy to are the
@@ -2500,8 +2500,8 @@ describe("the scripted answers match the server's", () => {
     expect(read.value.plural).toBe("Stories");
     expect(read.value.fields.map((field) => [field.name, field.label])).toEqual(
       [
-        ["contacts", "Contacts"],
         ["name", "Full Name"],
+        ["contacts", "Contacts"],
         ["rating", "Rating"],
       ],
     );
