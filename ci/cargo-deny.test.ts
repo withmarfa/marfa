@@ -53,15 +53,15 @@ describe("the dependency checks", () => {
   const daily = workflow("advisories.yml");
   const release = workflow("release.yml");
 
-  it("checks licences, bans and sources whenever the CI job runs, and advisories only when the classifier asks", () => {
+  it("checks licenses, bans and sources whenever the CI job runs, and advisories only when the classifier asks", () => {
     expect(denyRuns(ci)).toEqual([
       "scripts/cargo-deny.sh bans licenses sources",
       "scripts/cargo-deny.sh advisories",
     ]);
     const steps = ci?.steps ?? [];
-    const licences = steps.find((s) => s.run?.includes("bans licenses"));
+    const licenses = steps.find((s) => s.run?.includes("bans licenses"));
     const advisories = steps.find((s) => s.run?.endsWith("advisories"));
-    expect(licences?.if).toBeUndefined();
+    expect(licenses?.if).toBeUndefined();
     expect(advisories?.if).toBe(
       "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-advisories != 'false') }}",
     );

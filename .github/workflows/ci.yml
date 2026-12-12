@@ -371,7 +371,7 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20
-      - name: Check the licences, bans and sources
+      - name: Check the licenses, bans and sources
         run: scripts/cargo-deny.sh bans licenses sources
       # An advisory appears without a commit, so only a change to a manifest or a
       # lockfile checks them here; `advisories.yml` checks them each day.
