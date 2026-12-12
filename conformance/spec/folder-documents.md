@@ -324,7 +324,7 @@ When a folder item has its file at a path it keeps and another item that has no 
 
 **Reason:** the person can keep using the file at its existing path, whether the device holds the file or not and whether its item has a placement edge or not. An item to be written that has a placement edge is ordered by `folder-files/placement-collision-order`.
 
-**Tests:** `device/folders.test.ts › keeps the plain name of a file already written when an item created earlier arrives with the same name`, `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path unwritten`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`.
+**Tests:** `device/folders.test.ts › keeps the plain name of a file already written when an item created earlier arrives with the same name`, `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`.
 
 ### `folder-documents/case-rename-unsent`
 
