@@ -117,7 +117,7 @@ fn key_of(grouping: &Grouping<'_>, reach: &Reach, catalog: &Catalog) -> Result<(
 }
 
 fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
-    let reach = Reach::of(read)?;
+    let reach = Reach::of_own(read)?;
     let (_, settings) = held(read, id)?;
     let ask = ask_of(id, &settings)?;
     judge_terms(read, &ask)?;

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
@@ -17,6 +19,7 @@ pub const CANCELED: &str = "canceled";
 pub const EXPIRED: &str = "expired";
 
 const TYPES_READ: &str = "types_read";
+const READ_THROUGH: &str = "read_through";
 
 const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 
@@ -37,6 +40,8 @@ pub struct Transfer {
     pub touched_at: String,
     pub finished_at: Option<String>,
     pub types_read: Vec<String>,
+    /// Each type read only through the holder's own source, with that source; any other type was read whole.
+    pub read_through: BTreeMap<String, String>,
 }
 
 impl Transfer {
@@ -90,6 +95,13 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         .transpose()
         .map_err(|error| unreadable(1, error))?
         .unwrap_or_default();
+    let read_through = request
+        .as_object_mut()
+        .and_then(|fields| fields.remove(READ_THROUGH))
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| unreadable(1, error))?
+        .unwrap_or_default();
     let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?, row.get(14)?)?;
     Ok(Transfer {
         id: row.get(0)?,
@@ -107,6 +119,7 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         finished_at: row.get(13)?,
         blob_hash: row.get(15)?,
         types_read,
+        read_through,
     })
 }
 
@@ -143,12 +156,21 @@ pub fn insert(
     Ok(())
 }
 
-pub fn note_types_read(tx: &Transaction<'_>, id: &str, types: &[String]) -> Result<()> {
-    let types = serde_json::to_string(types)
-        .map_err(|_| Refusal::internal("a transfer's types did not print"))?;
+pub fn note_types_read(
+    tx: &Transaction<'_>,
+    id: &str,
+    types: &[String],
+    read_through: &BTreeMap<String, String>,
+) -> Result<()> {
+    let printed = || Refusal::internal("a transfer's types did not print");
+    let types = serde_json::to_string(types).map_err(|_| printed())?;
+    let through = serde_json::to_string(read_through).map_err(|_| printed())?;
     tx.execute(
-        &format!("UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2)) WHERE id = ?1"),
-        params![id, types],
+        &format!(
+            "UPDATE transfers SET request = json_set(request, '$.{TYPES_READ}', json(?2), \
+             '$.{READ_THROUGH}', json(?3)) WHERE id = ?1"
+        ),
+        params![id, types, through],
     )?;
     Ok(())
 }
@@ -1093,11 +1115,14 @@ mod tests {
         let mut conn = database();
         row(&conn, "e", "reading", EXPORT);
         let tx = conn.transaction().unwrap();
-        assert!(by_id(&tx, "e").unwrap().unwrap().types_read.is_empty());
+        let stored = by_id(&tx, "e").unwrap().unwrap();
+        assert!(stored.types_read.is_empty() && stored.read_through.is_empty());
 
-        note_types_read(&tx, "e", &["user.a".into(), "user.b".into()]).unwrap();
+        let through = BTreeMap::from([("user.b".to_string(), "conn".to_string())]);
+        note_types_read(&tx, "e", &["user.a".into(), "user.b".into()], &through).unwrap();
         let held = by_id(&tx, "e").unwrap().unwrap();
         assert_eq!(held.types_read, ["user.a", "user.b"]);
+        assert_eq!(held.read_through, through);
         assert!(matches!(held.job, Job::Export(_)));
     }
 }

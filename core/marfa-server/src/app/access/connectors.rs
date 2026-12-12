@@ -312,3 +312,38 @@ impl Caller {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::key;
+    use super::super::transfers::Shown;
+    use super::*;
+
+    #[test]
+    fn a_type_read_through_one_source_stays_readable_only_to_that_sources_key_while_its_mapping_reaches_the_type()
+     {
+        let ticket = "user.ticket";
+        let mapped = |reach: &[&str]| Mapped {
+            reach: reach.iter().map(ToString::to_string).collect(),
+            ..Mapped::default()
+        };
+        let caller = |reach: &[&str]| {
+            let mut key = key("connector", "trk", &[], &[]);
+            key.mapped = Some(mapped(reach));
+            Caller::Key(Box::new(key))
+        };
+        let through = |source: &str| Shown::Through {
+            type_id: ticket.into(),
+            source: source.into(),
+        };
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        let tx = db.transaction().unwrap();
+        let reads = |caller: &Caller, shown: Shown| caller.may_read_shown(&tx, &[shown]).unwrap();
+
+        let reaching = caller(&[ticket]);
+        assert!(reads(&reaching, through("trk")));
+        assert!(!reads(&reaching, through("another")));
+        assert!(!reads(&reaching, Shown::Type(ticket.into())));
+        assert!(!reads(&caller(&[]), through("trk")));
+    }
+}
