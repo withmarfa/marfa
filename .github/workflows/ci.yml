@@ -60,6 +60,7 @@ jobs:
       version-fields: ${{ steps.classify.outputs.version-fields }}
       clients-freshness: ${{ steps.classify.outputs.clients-freshness }}
       core: ${{ steps.classify.outputs.core }}
+      core-advisories: ${{ steps.classify.outputs.core-advisories }}
       full: ${{ steps.classify.outputs.full }}
       rust-shards: ${{ steps.classify.outputs.rust-shards }}
       rust-projects: ${{ steps.classify.outputs.rust-projects }}
@@ -370,11 +371,13 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20
-      - name: Check the dependencies
-        working-directory: core
-        run: |
-          cargo deny --locked check
-          cargo deny --locked --manifest-path bindings/swift/Cargo.toml --config deny.toml check
+      - name: Check the licences, bans and sources
+        run: scripts/cargo-deny.sh bans licenses sources
+      # An advisory appears without a commit, so only a change to a manifest or a
+      # lockfile checks them here; `advisories.yml` checks them each day.
+      - name: Check the advisories
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-advisories != 'false') }}
+        run: scripts/cargo-deny.sh advisories
 
   core-native:
     needs: changes

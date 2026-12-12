@@ -520,6 +520,12 @@ function readsDependencies(path: string): boolean {
   );
 }
 
+// Advisories change without a commit, so `Rust dependencies` checks them only
+// for a change that can add one, and `advisories.yml` checks them each day.
+export function advisoriesDue(paths: readonly string[]): boolean {
+  return paths.length === 0 || paths.some(readsDependencies);
+}
+
 export const DRAFT_JOBS: readonly Job[] = [
   "quick-checks",
   "workspace",
@@ -879,6 +885,7 @@ function forPush(event: PushEvent): Record<Job, boolean> {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let answer = classify([]);
+  let advisories = true;
   let draft = false;
   const held =
     process.env.GITHUB_EVENT_NAME === "pull_request" &&
@@ -886,29 +893,38 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (held) {
       answer = forHeld();
+      advisories = false;
     } else if (process.env.GITHUB_EVENT_NAME === "pull_request") {
       const event = readEvent() as PullRequestEvent;
       draft = event.pull_request.draft === true;
-      answer = classify(
-        changedPaths(
-          event.pull_request.base.sha,
-          event.pull_request.head.sha,
-          "...",
-        ),
+      const paths = changedPaths(
+        event.pull_request.base.sha,
+        event.pull_request.head.sha,
+        "...",
       );
+      answer = classify(paths);
+      advisories = advisoriesDue(paths);
     } else if (process.env.GITHUB_EVENT_NAME === "push") {
-      answer = forPush(readEvent() as PushEvent);
+      const event = readEvent() as PushEvent;
+      answer = forPush(event);
+      advisories =
+        event.forced === true ||
+        /^0+$/.test(event.before) ||
+        advisoriesDue(changedPaths(event.before, event.after, ".."));
     } else if (process.env.GITHUB_EVENT_NAME === "schedule") {
       answer = forNightly();
+      advisories = false;
     }
   } catch {
     console.log("Could not classify the change; running every job.");
+    advisories = true;
   }
   if (draft) answer = forDraft(answer);
   const shards = shardsFor(answer);
   appendFileSync(
     process.env.GITHUB_OUTPUT ?? "",
     JOBS.map((job) => `${job}=${String(answer[job])}\n`).join("") +
+      `core-advisories=${String(advisories)}\n` +
       `full=${String(!draft && !held)}\n` +
       `rust-shards=${JSON.stringify({ include: shards })}\n` +
       `rust-projects=${projectsOf(shards).join(",")}\n`,

@@ -71,6 +71,8 @@ const LIMITS: Record<string, number> = {
   "benchmarks.yml:report-failure": 5,
   "cloudflared-upkeep.yml:check": 5,
   "cloudflared-upkeep.yml:report-failure": 5,
+  "advisories.yml:advisories": 10,
+  "advisories.yml:report-failure": 5,
   "cache-upkeep.yml:prune": 5,
   "cache-upkeep.yml:report-failure": 5,
   "pdfium-upkeep.yml:prepare": 10,
@@ -78,6 +80,7 @@ const LIMITS: Record<string, number> = {
   "pr-description.yml:description": 5,
   "release.yml:require-green-ci": 5,
   "release.yml:require-green-core": 5,
+  "release.yml:require-no-advisories": 10,
   "release.yml:version": 5,
   "release.yml:programs-macos": 90,
   // `sign-binary.sh` waits up to 30 minutes for Apple's notary, for each of three programs.

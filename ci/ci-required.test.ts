@@ -17,6 +17,7 @@ import { parse as parseToml } from "smol-toml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  advisoriesDue,
   affected,
   classify,
   documentationOnly,
@@ -1478,10 +1479,13 @@ describe("each job reads its own answer", () => {
     );
     expect(jobs.changes?.outputs).toEqual(
       Object.fromEntries(
-        [...JOBS, "full", "rust-shards", "rust-projects"].map((job) => [
-          job,
-          `\${{ steps.classify.outputs.${job} }}`,
-        ]),
+        [
+          ...JOBS,
+          "core-advisories",
+          "full",
+          "rust-shards",
+          "rust-projects",
+        ].map((job) => [job, `\${{ steps.classify.outputs.${job} }}`]),
       ),
     );
     const booted = ["mcp-conformance", "restore-drill"];
@@ -2602,8 +2606,9 @@ process.stdout.write(fs.readFileSync(file("response")));
     "rust-projects": projectsOf(shards).join(","),
   });
 
-  const every = (value: string) => ({
+  const every = (value: string, advisories = value) => ({
     ...Object.fromEntries(JOBS.map((job) => [job, value])),
+    "core-advisories": advisories,
     ...owed(value === "true" ? SHARDS : []),
     full: "true",
   });
@@ -2903,6 +2908,38 @@ process.stdout.write(fs.readFileSync(file("response")));
     expect(renamed["clients-freshness"]).toBe("true");
   });
 
+  it.each([
+    ["the core lockfile", ["core/Cargo.lock"], true],
+    ["a crate's manifest", ["core/marfa-cli/Cargo.toml"], true],
+    ["the Swift crate's lockfile", ["core/bindings/swift/Cargo.lock"], true],
+    ["the dependency policy", ["core/deny.toml"], true],
+    ["the toolchain pin", ["core/rust-toolchain.toml"], true],
+    ["a change that lists no path", [], true],
+    [
+      "Rust source and a package manifest",
+      ["core/marfa-core/src/lib.rs", "package.json"],
+      false,
+    ],
+    [
+      "the workflows and the classifier",
+      [".github/workflows/ci.yml", "scripts/ci-required.ts"],
+      false,
+    ],
+  ])("answers whether advisories are due for %s", (_, paths, due) => {
+    expect(advisoriesDue(paths)).toBe(due);
+  });
+
+  it("asks for advisories only when a pull request changes what the dependency graph reads", () => {
+    const advisories = (from: string, to: string) =>
+      outputs("pull_request", commits[from] ?? "", commits[to] ?? "")[
+        "core-advisories"
+      ];
+    expect(advisories("rules", "lock")).toBe("true");
+    expect(advisories("docs", "server")).toBe("false");
+    expect(advisories("serverRs", "rules")).toBe("false");
+    expect(advisories("syncFixture", "classifier")).toBe("false");
+  });
+
   it("runs every job when the diff cannot be read or is empty", () => {
     expect(outputs("pull_request", "invalid", commits.docs ?? "")).toEqual(
       every("true"),
@@ -3025,9 +3062,10 @@ process.stdout.write(fs.readFileSync(file("response")));
       ["answers JSON without runs", () => "{}"],
     ])("runs every job when ci.yml on the commit before %s", (_, runs) => {
       const before = commits.rename ?? "";
-      expect(
-        pushed(before, commits.instructions ?? "", runs(before)).output,
-      ).toEqual(every("true"));
+      const answer = runs(before);
+      expect(pushed(before, commits.instructions ?? "", answer).output).toEqual(
+        every("true", Array.isArray(answer) ? "false" : "true"),
+      );
     });
 
     it("runs every job when it cannot tell which workflow or repository it is", () => {
@@ -3043,19 +3081,19 @@ process.stdout.write(fs.readFileSync(file("response")));
       }
     });
 
-    it.each<[string, string, string]>([
-      ["a path no rule names", "workflow", "unknown"],
-      ["the classifier", "syncFixture", "classifier"],
-      ["a lockfile a Mac builds from", "rules", "lock"],
-      ["nothing", "docs", "docs"],
+    it.each<[string, string, string, string]>([
+      ["a path no rule names", "workflow", "unknown", "false"],
+      ["the classifier", "syncFixture", "classifier", "false"],
+      ["a lockfile a Mac builds from", "rules", "lock", "true"],
+      ["nothing", "docs", "docs", "true"],
     ])(
       "runs every job, and never asks, when the push changes %s",
-      (_, from, to) => {
+      (_, from, to, advisories) => {
         const before = commits[from] ?? "";
         const { output, calls } = pushed(before, commits[to] ?? "", [
           green(before),
         ]);
-        expect(output).toEqual(every("true"));
+        expect(output).toEqual(every("true", advisories));
         expect(calls).toEqual([]);
       },
     );
@@ -3071,7 +3109,7 @@ process.stdout.write(fs.readFileSync(file("response")));
         const before = commits[from] ?? "";
         expect(
           pushed(before, commits[to] ?? "", [green(before)]).output,
-        ).toEqual(every("true"));
+        ).toEqual(every("true", "false"));
       },
     );
 
@@ -3155,8 +3193,8 @@ process.stdout.write(fs.readFileSync(file("response")));
       }
 
       const c = (name: string) => commits[name] ?? "";
-      const leftOut = { ...every("true"), "core-checks": "false" };
-      const everyJob = every("true");
+      const leftOut = { ...every("true", "false"), "core-checks": "false" };
+      const everyJob = every("true", "false");
       const push = (
         before: string,
         after: string,
@@ -3443,7 +3481,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       it("runs every job, and never asks, for a forced or a first push", () => {
         const list = [ran(c("serverRs"), 1, passed(1))];
         const forced = push(c("serverRs"), c("rules"), list, { forced: true });
-        expect(forced.output).toEqual(everyJob);
+        expect(forced.output).toEqual(every("true"));
         expect(forced.calls).toEqual([]);
         expect(push("0".repeat(40), c("rules"), list).calls).toEqual([]);
       });
@@ -3452,7 +3490,7 @@ process.stdout.write(fs.readFileSync(file("response")));
         const { output, calls } = push(c("rules"), c("lock"), [
           ran(c("rules"), 1, passed(1)),
         ]);
-        expect(output).toEqual(everyJob);
+        expect(output).toEqual(every("true"));
         expect(calls).toEqual([]);
       });
 
@@ -3463,7 +3501,7 @@ process.stdout.write(fs.readFileSync(file("response")));
         expect(
           push(before, c("instructions"), [ran(c("docs"), 1, passed(1))])
             .output,
-        ).toEqual(everyJob);
+        ).toEqual(every("true"));
       });
     });
   });
