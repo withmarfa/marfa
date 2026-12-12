@@ -217,7 +217,7 @@ impl Core {
         self.edges_kept("edge_type", edge_type)
     }
 
-    /// The edges of `id` at one `end` whose type is one of `types`, oldest created first. `limit` none answers every one; `after` is a `next_cursor` this read gave. `total` counts every matching edge, whatever the page. An empty `types` or a cursor this read did not give is refused.
+    /// The edges of `id` at one `end` whose type is one of `types`, oldest created first. `limit` none answers every one; `after` is a `next_cursor` this read gave. `total` counts every matching edge, whatever the page. An empty `types` or a malformed cursor is refused.
     pub fn edges_of_types_kept(
         &self,
         end: End,

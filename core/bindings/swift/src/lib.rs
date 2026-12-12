@@ -1836,7 +1836,7 @@ guarded! {
         }
 
         /// The edges from an item whose type is one of `types`, oldest created first.
-        /// `limit` none answers them all, and `0` answers only `total`. `after` is a `next_cursor` this read gave. An empty `types` or another cursor throws `Invalid`.
+        /// `limit` none answers them all, and `0` answers only `total`. `after` is a `next_cursor` this read gave. An empty `types` or a malformed cursor throws `Invalid`.
         pub fn edges_from_of_types(
             &self,
             id: String,
