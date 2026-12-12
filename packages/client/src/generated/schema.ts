@@ -6847,11 +6847,13 @@ export interface components {
             method: string;
             /** @description The query string as the sender sent it, without the `?`; empty if there was none. */
             query: string;
-            /** @description `[name, value]` pairs with each name in lower case and the repeats of one name in the order they arrived, without any header whose name begins with `tailscale-`. */
+            /** @description `[name, value]` pairs with each name in lower case and the repeats of one name in the order they arrived, without any header whose name begins with `tailscale-`. Empty when `headers_unreadable` is `true`. */
             headers: [
                 string,
                 string
             ][];
+            /** @description `true` if the stored headers no longer read. Marfa then answers `headers` as an empty list. Present only then. */
+            headers_unreadable?: boolean;
             /** @description The size of the body in bytes. */
             size: number;
             /** @description The SHA-256 hash of the body, in hex. */

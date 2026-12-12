@@ -344,7 +344,7 @@ If a run of `inbound-delivery-cleanup` finds a held delivery whose connector's s
 
 **Reason:** the server cannot check a delivery it cannot read, and rejecting it keeps the delivery listed where the owner can see it.
 
-**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others`.
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, still offers the others and lists every one`.
 
 ### `inbound-webhooks/held-damaged-contained`
 
@@ -352,13 +352,13 @@ When a run of `inbound-delivery-cleanup` finds a held delivery whose stored head
 
 **Reason:** one damaged row is contained, so it never keeps the connector from the deliveries that verify.
 
-**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others`.
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, still offers the others and lists every one`.
 
 ### `inbound-webhooks/held-damaged-logged`
 
 When the server rejects a held delivery because its stored headers or body do not read, the server MUST write a line at level `warn` to its log that names the delivery's id.
 
-**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, and still offers the others`.
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, still offers the others and lists every one`.
 
 ### `inbound-webhooks/held-released-unset`
 
@@ -985,6 +985,14 @@ If `GET /connectors/{id}/deliveries` names a `limit` that is not a whole number 
 When a `limit` cuts the list of deliveries short, the server MUST answer a `next_cursor` that reaches the rest.
 
 **Tests:** `compliance/inbound-webhooks.test.ts › lists oldest first by cursor, narrowed by state and endpoint`.
+
+### `inbound-webhooks/deliveries-headers-unreadable`
+
+If a delivery that `GET /connectors/{id}/deliveries` lists has stored headers that do not read, then the server MUST list it with `headers` empty and `headers_unreadable` `true`, and list the other deliveries of the page as it would otherwise.
+
+**Reason:** a stored value that does not read is reported, never quietly defaulted, and one damaged row never keeps a connector from the rest of its deliveries.
+
+**Tests:** `compliance/inbound-receipt.test.ts › rejects a held delivery whose stored headers or body do not read, names it in the log, still offers the others and lists every one`.
 
 ### `inbound-webhooks/deliveries-undeclared-key`
 

@@ -505,6 +505,7 @@ export interface InboundDeliveryRow {
   method: string;
   query: string;
   headers: [string, string][];
+  headers_unreadable?: true;
   size: number;
   sha256: string;
   duplicate_of: { id: string; outcome: InboundOutcome | null } | null;
