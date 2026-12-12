@@ -506,22 +506,22 @@ mod tests {
         assert_eq!(
             labels("acme.author"),
             [
-                row("contacts", "Contacts", Some("Given Member")),
-                row("due_at", "Due At", None),
                 row("score", "Given", None),
+                row("due_at", "Due At", None),
+                row("contacts", "Contacts", Some("Given Member")),
             ],
             "a declaration that names no label keeps the one above it"
         );
         assert_eq!(
             labels("acme.editor"),
             [
-                row("contacts", "Contacts", Some("My Member")),
-                row("due_at", "Due At", None),
                 row("score", "Mine", None),
+                row("due_at", "Due At", None),
+                row("contacts", "Contacts", Some("My Member")),
             ]
         );
         assert_eq!(
-            labels("acme.person")[2],
+            labels("acme.person")[0],
             row("score", "Given", None),
             "a child's label reached its parent"
         );
