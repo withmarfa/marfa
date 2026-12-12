@@ -435,9 +435,9 @@ describe("the Rust contract on macOS", () => {
     macShards?.strategy?.matrix as { include?: unknown[] } | undefined
   )?.include ?? []) as { args: string; slug: string }[];
   const gate =
-    "(github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false')";
+    "(github.event_name == 'schedule' || inputs.nightly || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false')";
 
-  it("runs only on the nightly and a dispatch that asks for macOS", () => {
+  it("runs only on the nightly, a nightly dispatch and a dispatch that asks for macOS", () => {
     expect(mac?.["runs-on"]).toBe("macos-26");
     expect(macShards?.["runs-on"]).toBe("macos-26");
     expect(mac?.if).toBe(`\${{ !cancelled() && ${gate} }}`);

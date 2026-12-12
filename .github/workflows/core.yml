@@ -12,8 +12,16 @@ on:
       - ".github/actions/rust-toolchain/**"
       - "!**/*.md"
   schedule:
-    - cron: "47 3 * * *"
+    - cron: "47 20 * * *"
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Run the nightly, as the schedule does
+        type: boolean
+        default: false
+
+# The scripts and the release gate find a nightly dispatch by this name.
+run-name: ${{ inputs.nightly && 'Nightly run' || '' }}
 
 # A push to `main` is never cancelled; GitHub keeps only the newest waiting run.
 concurrency:
@@ -24,16 +32,39 @@ permissions:
   contents: read
 
 jobs:
+  nightly-check:
+    name: Check for a nightly dispatch
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.covered.outputs.covered }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/nightly-covered.sh
+          sparse-checkout-cone-mode: false
+      - id: covered
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/nightly-covered.sh
+
   core:
     name: Core
+    needs: nightly-check
+    if: ${{ !cancelled() && needs.nightly-check.outputs.covered != 'true' }}
     uses: ./.github/workflows/core-live.yml
 
   # A job that reaches its timeout ends as cancelled, not failed, so a cancelled
   # job reports too.
   report-failure:
     name: Report a failed scheduled run
-    needs: core
-    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    needs: [nightly-check, core]
+    if: ${{ (github.event_name == 'schedule' || inputs.nightly) && (failure() || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

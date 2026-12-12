@@ -118,9 +118,18 @@ describe("the core's live checks under Full CI", () => {
       "schedule",
       "workflow_dispatch",
     ]);
-    expect(jobs.core).toEqual({ name: "Core", uses: CALLED });
-    expect(Object.keys(jobs)).toEqual(["core", "report-failure"]);
-    expect(needsOf(jobs["report-failure"])).toEqual(["core"]);
+    expect(jobs.core).toEqual({
+      name: "Core",
+      needs: "nightly-check",
+      if: "${{ !cancelled() && needs.nightly-check.outputs.covered != 'true' }}",
+      uses: CALLED,
+    });
+    expect(Object.keys(jobs)).toEqual([
+      "nightly-check",
+      "core",
+      "report-failure",
+    ]);
+    expect(needsOf(jobs["report-failure"])).toEqual(["nightly-check", "core"]);
     expect(concurrency).toEqual({
       group:
         "${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}",

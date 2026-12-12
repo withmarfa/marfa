@@ -31,7 +31,8 @@ jobs:
     steps:
       # A pull request's head never reaches `main` under squash merges, so a tag
       # needs a push or dispatch run of `main`, never a run of a branch a
-      # maintainer could dispatch; a dry run accepts any event.
+      # maintainer could dispatch; a dry run accepts any event. A nightly dispatch
+      # runs only what needs a Mac, so it does not count.
       - name: Require a green CI run for this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,7 +40,7 @@ jobs:
           query="head_sha=$GITHUB_SHA&status=success"
           filter='.workflow_runs | length'
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            filter='[.workflow_runs[] | select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch"))] | length'
+            filter='[.workflow_runs[] | select(.head_branch == "main" and .display_title != "Nightly run" and (.event == "push" or .event == "workflow_dispatch"))] | length'
           fi
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$query&per_page=100" --jq "$filter")
           if [ "${runs:-0}" -lt 1 ]; then

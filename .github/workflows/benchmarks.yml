@@ -2,13 +2,20 @@ name: Benchmarks
 
 on:
   schedule:
-    - cron: "43 4 * * *"
+    - cron: "43 20 * * *"
   workflow_dispatch:
     inputs:
       send_report:
         description: Send the figures to PostHog, as the schedule does.
         type: boolean
         default: false
+      nightly:
+        description: Run the nightly, as the schedule does
+        type: boolean
+        default: false
+
+# The scripts and the release gate find a nightly dispatch by this name.
+run-name: ${{ inputs.nightly && 'Nightly run' || '' }}
 
 # A run is never cancelled for a newer one: a dispatch on `main` while the
 # night is running would otherwise end it halfway, and the night's figures,
@@ -22,8 +29,31 @@ permissions:
   contents: read
 
 jobs:
+  nightly-check:
+    name: Check for a nightly dispatch
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.covered.outputs.covered }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/nightly-covered.sh
+          sparse-checkout-cone-mode: false
+      - id: covered
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/nightly-covered.sh
+
   server:
     name: Rust server (release build)
+    needs: nightly-check
+    if: ${{ !cancelled() && needs.nightly-check.outputs.covered != 'true' }}
     timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
@@ -275,7 +305,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BENCHMARK_POSTHOG_HOST: ${{ secrets.BENCHMARK_POSTHOG_HOST }}
           BENCHMARK_POSTHOG_PROJECT_TOKEN: ${{ secrets.BENCHMARK_POSTHOG_PROJECT_TOKEN }}
-          MARFA_SCALE_SEND_REPORT: ${{ inputs.send_report }}
+          MARFA_SCALE_SEND_REPORT: ${{ inputs.send_report || inputs.nightly }}
         run: pnpm scale finish
 
       - name: Keep the scale figures
@@ -317,8 +347,8 @@ jobs:
   # job reports too.
   report-failure:
     name: Report a failed scheduled run
-    needs: [server, benchmarks, scale]
-    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    needs: [nightly-check, server, benchmarks, scale]
+    if: ${{ (github.event_name == 'schedule' || inputs.nightly) && (failure() || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
