@@ -216,3 +216,41 @@ fn names_are_given_by_when_items_were_made_and_files_are_written_in_the_listing_
     folder.pull();
     assert_eq!(folder.file_of(2), "Brief.md", "a later pull keeps it too");
 }
+
+#[test]
+fn a_first_sync_plan_leaves_a_note_placed_at_a_held_file_ahead_of_it_unwritten() {
+    let folder = pulling();
+    folder.arrives(2, "Plan", 10);
+    folder.pull();
+    let held = folder.file_of(2);
+    std::fs::write(
+        folder.dir.path().join(&held),
+        "---\ntitle: [unclosed\n---\nthe person's words\n",
+    )
+    .unwrap();
+    folder.folder.scan().unwrap();
+    let placed = folder.arrives(3, "Draft", 20);
+    {
+        let conn = folder.folder.core.conn().unwrap();
+        let bound = state::bound_at(&conn, &held).unwrap().unwrap();
+        assert!(bound.held.is_some(), "{held} is not held: {bound:?}");
+        let mut edge = store::testing::wire_edge(
+            "01a00000-0000-7000-8000-0000000000e1",
+            &placed,
+            &folder.folder.folder,
+            placement::PLACEMENT_EDGE,
+        );
+        edge.properties.insert("path".into(), held.clone().into());
+        store::put_server_edge(&conn, &edge).unwrap();
+    }
+    let mut plan = PullPlan::default();
+    folder
+        .folder
+        .pull_into(Some(&mut plan), &mut PullReport::default(), None)
+        .unwrap();
+    assert_eq!(
+        (plan.write, plan.beside, plan.left),
+        (0, 0, 1),
+        "{plan:?}: the note stays unwritten at the held file's path"
+    );
+}

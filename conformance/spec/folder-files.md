@@ -796,7 +796,15 @@ When choosing a numbered sibling path, a device MUST exclude paths occupied by o
 
 When a pull assigns a numbered sibling path, a device MUST count the item as `beside`.
 
-**Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`.
+**Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten`.
+
+### `folder-files/placement-collision-held`
+
+While a file in the folder is held, when an item whose placement edge ranks ahead of the held file's item under `folder-files/placement-collision-order` is to be written at a path equal to the held file's path without regard to case or Unicode normalization, a device MUST leave the held file at its path and count the item `unwritten`.
+
+**Reason:** the person's held file cannot move, and numbering the item would rewrite a placement that wins the path once the file is fixed.
+
+**Tests:** `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten`.
 
 ### `folder-files/placement-collision-write`
 
