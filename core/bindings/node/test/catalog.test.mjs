@@ -133,8 +133,8 @@ test("holds the types Marfa ships before a server's catalog is read, then reads 
   assert.deepEqual(
     recipe.fields.map((field) => [field.name, field.type, field.declaredBy]),
     [
-      ["servings", "number", "acme.recipe"],
       ["title", "string", "core.note"],
+      ["servings", "number", "acme.recipe"],
     ],
   );
   assert.equal(recipe.titleField, "title");
