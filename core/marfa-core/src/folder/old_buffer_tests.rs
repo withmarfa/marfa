@@ -1546,7 +1546,10 @@ fn an_old_buffer_of_a_note_held_with_no_file_here_judged_a_copy_goes_to_a_free_n
         world.folder.scan().unwrap();
         assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(X), "{atomic}");
         y_kept(&world, "Other.md");
-        world.folder.judge_held(true, &mut Vec::new()).unwrap();
+        world
+            .folder
+            .judge_held(true, &mut Vec::new(), &mut super::judge::Judging::default())
+            .unwrap();
         a_copy_at(&world, "Other.md");
         let world = reopened(world, None);
         let copy = super::test_support::landed(&world.folder, "Other.md");
