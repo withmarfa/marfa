@@ -818,7 +818,7 @@ While a file in the folder is held, when an item whose placement edge ranks ahea
 
 When a device leaves an item unwritten under `folder-files/placement-collision-held`, a device MUST give the item's `unwritten` flag a reason that says a held file is at the path.
 
-**Reason:** the file there is one the folder wrote, so the reason for a file the folder did not write would send the person looking for a stray file instead of fixing the held one.
+**Reason:** the file there is bound to an item, so the reason for an unbound file would send the person looking for a stray file instead of fixing the held one.
 
 **Tests:** `device/folders.test.ts › writes notes that arrive with the name of a held file beside it, keeps the held file's bytes, and leaves a note placed at its path ahead of it unwritten`.
 

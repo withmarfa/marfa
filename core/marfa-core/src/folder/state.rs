@@ -1721,7 +1721,7 @@ mod tests {
         }
     }
 
-    /// What a person writes into an item that the record keeps: the names and values of the fields an edit sent.
+    // What a person writes into an item that the record keeps: the names and values of the fields an edit sent.
     fn kept_from_a_person(text: &str) -> super::super::bases::Bases {
         use super::super::bases::{Bases, Generation};
         let kept: serde_json::Map<String, serde_json::Value> = [
@@ -1747,7 +1747,7 @@ mod tests {
             .collect()
     }
 
-    /// One binding carries each real mark, and three carry a mark's name where a person wrote it.
+    // One binding carries each real mark, and three carry a mark's name where a person wrote it.
     fn bound_with_marks_and_names(conn: &rusqlite::Connection) {
         use super::super::bases::{Bases, Generation, How};
         for text in ["copy_of", "placement_due", "sent"] {

@@ -217,7 +217,6 @@ fn names_are_given_by_when_items_were_made_and_files_are_written_in_the_listing_
     assert_eq!(folder.file_of(2), "Brief.md", "a later pull keeps it too");
 }
 
-// Written at its path and then made unreadable, so its file is held; a note ranking ahead of it is placed at the same path.
 fn note_placed_at_a_held_file(folder: &Pulling) -> String {
     folder.arrives(2, "Plan", 10);
     folder.pull();
