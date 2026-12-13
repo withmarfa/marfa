@@ -774,6 +774,28 @@ fn an_old_buffer_saved_in_place_over_another_notes_file_while_its_own_file_lost_
     assert_eq!(world.deletes(), 0);
 }
 
+#[test]
+fn an_old_buffer_saved_in_place_over_a_hard_linked_notes_file_while_its_own_file_lost_its_id_line_is_a_copy()
+ {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let world = two_notes();
+    std::fs::hard_link(world.path("Y.md"), elsewhere.path().join("Y.md")).unwrap();
+    world.settle();
+    let x_file = world.read("Other.md").unwrap();
+    let stripped: String = x_file
+        .lines()
+        .filter(|line| !line.starts_with("marfa_id:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    world.save("Other.md", &stripped, true);
+    world.save("Y.md", &x_file.replace("x one", "x one more"), false);
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    no_edit_of_y(&world);
+    world.settle();
+    assert_eq!(world.body(Y), "y one");
+}
+
 fn x_and_y_in_a_folder_of_active_notes() -> World {
     World::under(
         json!({ "query": { "state": ["active"] } }),

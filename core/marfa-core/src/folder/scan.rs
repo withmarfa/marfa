@@ -2369,7 +2369,7 @@ impl Folder {
         // folder-files/id-line-names-other-note: the note bound at the file's path took a new file, or the file at `id`'s path carries that note's ID.
         let traded = |file: &Scanned, id: &str| {
             by_path.get(file.key.as_str()).is_some_and(|other| {
-                other.identity != file.mark
+                other.identity.is_some() && other.identity != file.mark
                     || by_item.get(id).is_some_and(|row| {
                         files.iter().any(|at| {
                             at.key == row.path && at.id.as_deref() == Some(other.item_id.as_str())
