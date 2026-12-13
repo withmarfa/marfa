@@ -746,6 +746,34 @@ fn a_copy_over_another_notes_file_is_a_copy_when_the_named_notes_file_lost_its_i
     nothing_lost(&world);
 }
 
+#[test]
+fn an_old_buffer_saved_in_place_over_another_notes_file_while_its_own_file_lost_its_id_line_is_a_copy()
+ {
+    let world = two_notes();
+    let x_file = world.read("Other.md").unwrap();
+    let stripped: String = x_file
+        .lines()
+        .filter(|line| !line.starts_with("marfa_id:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    world.save("Other.md", &stripped, true);
+    world.save("Y.md", &x_file.replace("x one", "x one more"), false);
+    let report = world.folder.scan().unwrap();
+    assert_eq!(report.created, 1, "{report:?}");
+    no_edit_of_y(&world);
+    world.settle();
+    assert_eq!(world.body(Y), "y one");
+    assert!(world.read("Y.md").unwrap().contains("x one more"));
+    let again = world
+        .files()
+        .into_iter()
+        .find(|(_, id)| id == Y)
+        .map(|(name, _)| name)
+        .expect("the other note has its file again");
+    y_has_its_file(&world, &again);
+    assert_eq!(world.deletes(), 0);
+}
+
 fn x_and_y_in_a_folder_of_active_notes() -> World {
     World::under(
         json!({ "query": { "state": ["active"] } }),
@@ -990,6 +1018,49 @@ fn a_copy_the_server_took_before_a_pull_wrote_its_id_is_made_once() {
             y_has_its_file(&world, &again);
             assert_eq!(world.deletes(), 0);
         }
+    }
+}
+
+#[test]
+fn an_edit_of_a_copy_the_server_took_before_a_pull_wrote_its_id_is_the_copys_edit() {
+    for binned in [false, true] {
+        let (world, old) = if binned {
+            let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+            world.state_elsewhere(X, "trashed");
+            (world, old)
+        } else {
+            y_in_the_place_of_x_that_left()
+        };
+        world.save("Other.md", &old.replace("x one", "x one more"), false);
+        assert_eq!(world.folder.scan().unwrap().created, 1, "{binned}");
+        let copy = super::test_support::landed(&world.folder, "Other.md");
+        world
+            .folder
+            .core
+            .conn()
+            .unwrap()
+            .execute("DELETE FROM queue", [])
+            .unwrap();
+        let text = world.read("Other.md").unwrap();
+        assert!(
+            text.contains(X),
+            "the witness: the copy's file still names {X}"
+        );
+        world.save("Other.md", &text.replace("x one more", "x edited"), false);
+        let report = world.folder.scan().unwrap();
+        assert_eq!(
+            (report.created, report.updated),
+            (0, 1),
+            "{binned}: {report:?}"
+        );
+        assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(copy.as_str()));
+        assert!(world.body(&copy).contains("x edited"), "{binned}");
+        let bound = state::bound_at(&world.folder.core.conn().unwrap(), "Other.md")
+            .unwrap()
+            .unwrap();
+        assert!(bound.held.is_none(), "{binned}: {:?}", bound.held);
+        no_edit_of_y(&world);
+        assert_eq!(world.deletes(), 0);
     }
 }
 

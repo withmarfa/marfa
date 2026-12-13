@@ -2366,6 +2366,17 @@ impl Folder {
                 })
             })
         };
+        // folder-files/id-line-names-other-note: the note bound at the file's path took a new file, or the file at `id`'s path carries that note's ID.
+        let traded = |file: &Scanned, id: &str| {
+            by_path.get(file.key.as_str()).is_some_and(|other| {
+                other.identity != file.mark
+                    || by_item.get(id).is_some_and(|row| {
+                        files.iter().any(|at| {
+                            at.key == row.path && at.id.as_deref() == Some(other.item_id.as_str())
+                        })
+                    })
+            })
+        };
         // folder-files/id-line-names-other-note: the items bound at the file's path or identity that it is no file of.
         let aside: Vec<Vec<&state::Bound>> = files
             .iter()
@@ -2381,6 +2392,7 @@ impl Folder {
                     .collect();
                 if here.iter().any(|bound| bound.item_id == id)
                     || present(id, &file.key)
+                        && traded(file, id)
                         && !by_item
                             .get(id)
                             .is_some_and(|row| has_own_file(row, &file.key))
