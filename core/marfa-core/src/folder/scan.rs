@@ -2363,7 +2363,7 @@ impl Folder {
             Some((_, true)) => &answered_members,
             _ => &members,
         };
-        // folder-files/id-line-names-other-note: an item the server shows none of is no item of the folder.
+        // folder-files/id-line-names-other-note: an item held outside the folder, or one the server shows none of, is no item of the folder.
         let outside = |id: &str| {
             !by_item.contains_key(id)
                 && if known(id) {
