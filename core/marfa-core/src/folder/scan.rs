@@ -2347,69 +2347,82 @@ impl Folder {
             })
         };
         let members = OnceCell::new();
-        let narrowed = OnceCell::new();
-        let known = |id: &str| {
-            self.core.conn().is_ok_and(|conn| {
-                !*narrowed.get_or_init(|| {
-                    crate::store::slice_query(&conn).map_or(true, |query| query.is_some())
-                }) || crate::store::item_held(&conn, id).unwrap_or(false)
-            })
-        };
-        // The server's answers, and whether they brought an item into the store.
-        let read: OnceCell<(HashMap<String, Option<String>>, bool)> = OnceCell::new();
-        let answered_members = OnceCell::new();
-        // Read again once the server has answered: an item it gave a narrowed store is not in the first read.
-        let membership = || match read.get() {
-            Some((_, true)) => &answered_members,
-            _ => &members,
-        };
-        // folder-files/id-line-names-other-note: an item held outside the folder, or one the server shows none of, is no item of the folder.
-        let outside = |id: &str| {
-            !by_item.contains_key(id)
-                && if known(id) {
-                    !self.holds(id, settings, membership())
-                } else {
-                    read.get()
-                        .is_some_and(|(answers, _)| matches!(answers.get(id), Some(None)))
-                }
-        };
-        let names_unbound = |file: &Scanned, id: &str| {
-            !by_item.contains_key(id)
-                && by_path
-                    .get(file.key.as_str())
-                    .is_some_and(|bound| bound.item_id != id && !bound.bases.still_names(id))
-        };
         // folder-files/id-line-names-other-note
-        let names_another = |file: &Scanned| -> Option<&state::Bound> {
-            let id = file.id.as_deref()?;
-            let bound = by_path.get(file.key.as_str()).copied()?;
-            (bound.item_id != id
-                && by_item
-                    .get(id)
-                    .map_or_else(|| outside(id), |row| has_own_file(row, &file.key))
+        let names_other = |bound: &state::Bound, id: &str| {
+            bound.item_id != id
                 && !bound.bases.still_names(id)
                 && self
                     .core
                     .get(&bound.item_id)
                     .ok()
                     .flatten()
-                    .is_some_and(|item| item.version > 0))
+                    .is_some_and(|item| item.version > 0)
+        };
+        // The item `id` is bound here and another file of this scan carries its ID or identity.
+        let present = |id: &str, here: &str| {
+            by_item.get(id).is_some_and(|row| {
+                files.iter().any(|other| {
+                    other.key != here
+                        && (other.id.as_deref() == Some(id)
+                            || row.identity.is_some() && other.mark == row.identity)
+                })
+            })
+        };
+        // The items bound here by path or identity that a file naming an item not present here is no file of.
+        let foreign = |file: &Scanned| -> Vec<&state::Bound> {
+            let Some(id) = file.id.as_deref() else {
+                return Vec::new();
+            };
+            if present(id, &file.key) {
+                return Vec::new();
+            }
+            let mut bound: Vec<&state::Bound> = by_path
+                .get(file.key.as_str())
+                .into_iter()
+                .chain(file.mark.as_deref().and_then(|mark| by_mark.get(mark)))
+                .copied()
+                .filter(|bound| names_other(bound, id))
+                .collect();
+            bound.dedup_by(|a, b| a.item_id == b.item_id);
+            bound
+        };
+        let outside = |id: &str| {
+            self.core.conn().map_or(true, |conn| {
+                crate::store::in_bin(&conn, id).unwrap_or(true)
+                    || !crate::store::item_held(&conn, id).unwrap_or(false)
+            }) || !self.holds(id, settings, &members)
+        };
+        // Another file here carries the item the file names, which is bound here.
+        let names_another = |file: &Scanned| -> Option<&state::Bound> {
+            let id = file.id.as_deref()?;
+            let bound = by_path.get(file.key.as_str()).copied()?;
+            (names_other(bound, id)
+                && by_item
+                    .get(id)
+                    .is_some_and(|row| has_own_file(row, &file.key)))
             .then_some(bound)
         };
+        let refuses = |file: &Scanned, bound: &state::Bound| {
+            names_another(file).is_some_and(|other| other.item_id == bound.item_id)
+                || foreign(file)
+                    .iter()
+                    .any(|other| other.item_id == bound.item_id)
+        };
         let named = |file: &Scanned| -> Option<&state::Bound> {
-            if names_another(file).is_some() {
-                return None;
-            }
-            match file.mark.as_deref().and_then(|mark| by_mark.get(mark)) {
-                Some(bound) => Some(bound),
-                None => by_path.get(file.key.as_str()).copied(),
-            }
+            file.mark
+                .as_deref()
+                .and_then(|mark| by_mark.get(mark))
+                .or_else(|| by_path.get(file.key.as_str()))
+                .copied()
+                .filter(|bound| !refuses(file, bound))
         };
 
         // folder-files/unproven-copy-bound: a file bound to a copy still names the original until a pull writes the copy's ID.
         let kept_by_path = |file: &Scanned, id: &str| {
             by_path.get(file.key.as_str()).is_some_and(|bound| {
-                bound.item_id != id && (bound.identity == file.mark || bound.bases.still_names(id))
+                bound.item_id != id
+                    && (bound.identity == file.mark && present(id, &file.key)
+                        || bound.bases.still_names(id))
             }) || file
                 .mark
                 .as_deref()
@@ -2419,45 +2432,25 @@ impl Folder {
         let arriving = |file: &Scanned, id: &str| {
             !kept_by_path(file, id) && named(file).is_none_or(|bound| bound.item_id != id)
         };
-        let asked = files
-            .iter()
-            .enumerate()
-            .filter_map(|(at, file)| {
-                file.id
-                    .as_deref()
-                    .filter(|id| arriving(file, id) || names_unbound(file, id) && !known(id))
-                    .map(|id| (at, id))
-            })
-            .collect::<Vec<_>>();
-        let pinned_before: HashSet<&str> = {
-            let conn = self.core.conn()?;
-            let mut pinned = HashSet::new();
-            for &(_, id) in &asked {
-                if crate::store::pinned(&conn, id)? {
-                    pinned.insert(id);
-                }
-            }
-            pinned
-        };
-        let unheld = self.read_arrivals(files, &asked, peers)?;
-        let pinned_here: Vec<String> = {
-            let conn = self.core.conn()?;
-            let mut pinned = Vec::new();
-            for id in unheld.keys() {
-                if !pinned_before.contains(id.as_str()) && crate::store::item_held(&conn, id)? {
-                    pinned.push(id.clone());
-                }
-            }
-            pinned
-        };
-        let brought = !pinned_here.is_empty();
-        let (unheld, _) = read.get_or_init(move || (unheld, brought));
-        // folder-files/id-line-names-unread-note
-        let unread = |file: &Scanned, id: &str| {
-            (names_unbound(file, id) && !known(id))
-                .then(|| unheld.get(id).cloned().flatten())
-                .flatten()
-        };
+        // folder-files/id-line-names-other-note: a file another item is bound to here is never read from the server.
+        let unheld = self.read_arrivals(
+            files,
+            &files
+                .iter()
+                .enumerate()
+                .filter_map(|(at, file)| {
+                    file.id
+                        .as_deref()
+                        .filter(|id| {
+                            arriving(file, id)
+                                && names_another(file).is_none()
+                                && foreign(file).is_empty()
+                        })
+                        .map(|id| (at, id))
+                })
+                .collect::<Vec<_>>(),
+            peers,
+        )?;
 
         let mut contests: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut waiting = Waiting::new();
@@ -2465,15 +2458,14 @@ impl Folder {
             let Some(id) = file.id.as_deref() else {
                 continue;
             };
-            if let Some(reason) = unread(file, id) {
-                waiting.insert(at, reason);
-                continue;
-            }
-            if kept_by_path(file, id) || names_another(file).is_some() {
+            if kept_by_path(file, id)
+                || names_another(file).is_some()
+                || !foreign(file).is_empty() && outside(id)
+            {
                 continue;
             }
             if arriving(file, id) {
-                match self.arrival(id, settings, peers, membership(), unheld) {
+                match self.arrival(id, settings, peers, &members, &unheld) {
                     Arrival::Copy => continue,
                     Arrival::Waits(reason) => {
                         waiting.insert(at, reason);
@@ -2531,10 +2523,11 @@ impl Folder {
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() || names_another(file).is_some() {
+            if claims[at].is_some() {
                 continue;
             }
             if let Some(bound) = file.mark.as_deref().and_then(|mark| by_mark.get(mark))
+                && !refuses(file, bound)
                 && taken.insert(bound.item_id.clone())
             {
                 claims[at] = Some(Claim {
@@ -2544,10 +2537,11 @@ impl Folder {
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() || waiting.contains_key(&at) || names_another(file).is_some() {
+            if claims[at].is_some() || waiting.contains_key(&at) {
                 continue;
             }
             if let Some(bound) = by_path.get(file.key.as_str())
+                && !refuses(file, bound)
                 && taken.insert(bound.item_id.clone())
             {
                 claims[at] = Some(Claim {
@@ -2579,7 +2573,7 @@ impl Folder {
                 Some(placed) => placed,
                 None => {
                     unread = self.hold_attachments(
-                        membership().get_or_init(|| self.members(settings).unwrap_or_default()),
+                        members.get_or_init(|| self.members(settings).unwrap_or_default()),
                     )?;
                     placed.insert(self.placed_here()?)
                 }
@@ -2592,7 +2586,7 @@ impl Folder {
                 if by_item.contains_key(edge.from_id.as_str()) || taken.contains(&edge.from_id) {
                     continue;
                 }
-                if !self.holds(&edge.from_id, settings, membership()) {
+                if !self.holds(&edge.from_id, settings, &members) {
                     let embedders =
                         embedders.get_or_insert_with(|| embedded_by(files, &claims, shown));
                     let Some(hosts) = embedders.get(&marfa_rules::names::folded(&file.key)) else {
@@ -2601,7 +2595,7 @@ impl Folder {
                     let attached = self.core.edges_from(&edge.from_id)?.iter().any(|to| {
                         to.edge_type == embeds::ATTACHMENT_EDGE
                             && hosts.contains(&to.to_id)
-                            && self.holds(&to.to_id, settings, membership())
+                            && self.holds(&to.to_id, settings, &members)
                     });
                     if !attached {
                         continue;
@@ -2681,7 +2675,7 @@ impl Folder {
                     .into_iter()
                     .flatten()
                 {
-                    if !self.holds(host, settings, membership()) {
+                    if !self.holds(host, settings, &members) {
                         continue;
                     }
                     let edges = self.core.edges_to(host)?;
@@ -2739,16 +2733,19 @@ impl Folder {
                 None => {}
             }
         }
-        let replaced = files
-            .iter()
-            .zip(&claims)
-            .filter(|(_, claim)| claim.is_none())
-            .filter_map(|(file, _)| names_another(file).cloned())
-            .collect();
-        // Only a claim binds an item this read brought in; any other has been judged and is let go.
-        for id in pinned_here {
-            if !claims.iter().flatten().any(|claim| claim.item_id == id) {
-                self.core.unpin(&id)?;
+        let mut replaced: Vec<state::Bound> = Vec::new();
+        for (file, claim) in files.iter().zip(&claims) {
+            if claim
+                .as_ref()
+                .is_some_and(|claim| file.id.as_deref() != Some(claim.item_id.as_str()))
+            {
+                continue;
+            }
+            let unclaimed = claim.is_none().then(|| names_another(file)).flatten();
+            for bound in unclaimed.into_iter().chain(foreign(file)) {
+                if !replaced.iter().any(|kept| kept.item_id == bound.item_id) {
+                    replaced.push(bound.clone());
+                }
             }
         }
         Ok((claims, waiting, replaced))
