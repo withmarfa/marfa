@@ -982,6 +982,7 @@ export type BindingFolderEvent =
         | "reachable"
         | "handedOver"
         | "takenBack"
+        | "watchedAgain"
         | "heldElsewhere"
         | "paused"
         | "removed"

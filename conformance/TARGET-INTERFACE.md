@@ -1082,7 +1082,7 @@ device is judged by the binding fixtures when it supplies what follows.
   other than `watch` return promises, including while they ask a watch to let
   a folder go. `watch` returns a subscription synchronously and throws if it
   cannot open the folder. Watch events include `handedOver`, `takenBack`,
-  `heldElsewhere`, `removed`, and `unlisted`; its subscription ends once. Each fixture's host
+  `watchedAgain`, `heldElsewhere`, `removed`, and `unlisted`; its subscription ends once. Each fixture's host
   uses an isolated registry. Debug methods retain an open folder across calls
   (`testOpen`, `testClose`) and expose its existing `testScan`, `testPull`,
   `testSubmitSettingsFile`, `testCatchUp`, `testHydrate`, and `testDrain`

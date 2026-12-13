@@ -1694,7 +1694,7 @@ When the command or call that an app's watch through a binding let a folder go t
 
 When an app's watch through a binding takes back a folder it let go, a device MUST tell the app's listener that it did.
 
-**Reason:** The Swift binding tells it as `TakenBack`, in place of a second `Watching`.
+**Reason:** The Swift binding tells it as `TakenBack`, or as `WatchedAgain` where a pause ended or another process held the folder, in place of a second `Watching`.
 
 **Tests:** `device/binding-folders-handover.test.ts › lets a watch go to %s and tells each handover once`.
 
