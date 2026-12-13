@@ -30,19 +30,21 @@ pub(super) const UPGRADES: &[&str] = &[
     LAST_ACTIVITY,
     FOLDER_SHOWN,
     ITEM_READ_ONLY_MARK,
-    REMOVALS_TAKEN,
+    EVENTS_TAKEN,
 ];
 
-const REMOVALS_TAKEN: &str = "
-CREATE TABLE removals_taken (
+const EVENTS_TAKEN: &str = "
+CREATE TABLE events_taken (
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
   id TEXT NOT NULL,
   created_at TEXT NOT NULL,
   version INTEGER NOT NULL,
+  removal INTEGER NOT NULL,
+  fingerprint TEXT,
   taken_at INTEGER NOT NULL,
-  PRIMARY KEY (subject, id, created_at)
+  PRIMARY KEY (subject, id, created_at, version, removal)
 ) WITHOUT ROWID;
-CREATE INDEX removals_taken_at ON removals_taken (taken_at);
+CREATE INDEX events_taken_at ON events_taken (taken_at);
 ";
 
 const ITEM_READ_ONLY_MARK: &str = "

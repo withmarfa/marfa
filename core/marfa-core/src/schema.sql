@@ -138,17 +138,19 @@ CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, 
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered_at);
 
--- A purge or edge deletion the stream took while a write of this device to
--- that row waited for its answer: an answer recorded after it is shown by it.
-CREATE TABLE IF NOT EXISTS removals_taken (
+-- An event of a row the stream took while a write of this device to that row
+-- waited for its answer: an answer recorded after it is shown by it.
+CREATE TABLE IF NOT EXISTS events_taken (
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
   id TEXT NOT NULL,
   created_at TEXT NOT NULL,
   version INTEGER NOT NULL,
+  removal INTEGER NOT NULL,
+  fingerprint TEXT,
   taken_at INTEGER NOT NULL,
-  PRIMARY KEY (subject, id, created_at)
+  PRIMARY KEY (subject, id, created_at, version, removal)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS removals_taken_at ON removals_taken (taken_at);
+CREATE INDEX IF NOT EXISTS events_taken_at ON events_taken (taken_at);
 
 -- A write recovery queued, kept for its release: `copy` is the item as the
 -- copy held it, for a content write, `copy_id` the ID a conflicted copy takes,

@@ -168,10 +168,25 @@ pub(crate) fn keep_receipt(
             .get("created_at")?
             .as_str()
     });
-    let shown = match (created_at, version) {
-        (Some(created_at), Some(version)) if !removal => {
-            removal_taken(conn, subject, &id, created_at, version, now)?
-        }
+    let content = matches!(
+        row.kind,
+        WriteKind::CreateItem
+            | WriteKind::UpdateItem
+            | WriteKind::CreateEdge
+            | WriteKind::UpdateEdge
+    );
+    let shown = match version {
+        Some(version) if !removal => event_taken(
+            conn,
+            &Taken {
+                subject,
+                id: &id,
+                created_at,
+                version,
+                fingerprint: fingerprint.as_deref().filter(|_| content),
+            },
+            now,
+        )?,
         _ => false,
     };
     if row.kind == WriteKind::RestoreItem || (moved_to(row).is_some() && !binned) {
@@ -197,31 +212,35 @@ pub(crate) fn keep_receipt(
         },
         now,
     )?;
-    let_go_of_removals(conn, now)
+    let_go_of_events(conn, now)
 }
 
-/// `device/receipt-removal-taken-first`.
-fn removal_taken(
-    conn: &Connection,
+/// A row an event carried or an answer gave; `fingerprint` is `None` for a removal, or for an answer no content event shows.
+struct Taken<'a> {
     subject: Subject,
-    id: &str,
-    created_at: &str,
+    id: &'a str,
+    created_at: Option<&'a str>,
     version: i64,
-    now: i64,
-) -> Result<bool, CoreError> {
+    fingerprint: Option<&'a str>,
+}
+
+/// `device/receipt-event-taken-first`.
+fn event_taken(conn: &Connection, answer: &Taken<'_>, now: i64) -> Result<bool, CoreError> {
     Ok(conn
         .prepare_cached(
-            "SELECT 1 FROM removals_taken
-              WHERE subject = ?1 AND id = ?2 AND created_at = ?3 AND version >= ?4
-                AND taken_at >= ?5",
+            "SELECT 1 FROM events_taken
+              WHERE subject = ?1 AND id = ?2 AND taken_at >= ?3
+                AND (removal = 1 AND created_at = ?4 AND version >= ?5
+                     OR removal = 0 AND version = ?5 AND fingerprint = ?6)",
         )?
         .query_row(
             params![
-                subject_name(subject),
-                id,
-                created_at,
-                version,
-                shown_floor(now)
+                subject_name(answer.subject),
+                answer.id,
+                shown_floor(now),
+                answer.created_at,
+                answer.version,
+                answer.fingerprint,
             ],
             |_| Ok(()),
         )
@@ -229,14 +248,11 @@ fn removal_taken(
         .is_some())
 }
 
-fn take_removal(
-    conn: &Connection,
-    subject: Subject,
-    id: &str,
-    created_at: &str,
-    version: i64,
-) -> Result<(), CoreError> {
-    let column = match subject {
+fn take_event(conn: &Connection, event: &Taken<'_>) -> Result<(), CoreError> {
+    let (Some(created_at), removal) = (event.created_at, event.fingerprint.is_none()) else {
+        return Ok(());
+    };
+    let column = match event.subject {
         Subject::Item => "item_id",
         Subject::Edge => "edge_id",
     };
@@ -244,7 +260,7 @@ fn take_removal(
         .prepare_cached(&format!(
             "SELECT 1 FROM queue WHERE {column} = ?1 AND {WAITING} LIMIT 1"
         ))?
-        .query_row([id], |_| Ok(()))
+        .query_row([event.id], |_| Ok(()))
         .optional()?
         .is_none()
     {
@@ -252,23 +268,31 @@ fn take_removal(
     }
     let now = now_millis();
     conn.prepare_cached(
-        "INSERT INTO removals_taken (subject, id, created_at, version, taken_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (subject, id, created_at) DO UPDATE SET
-           version = max(version, excluded.version), taken_at = excluded.taken_at",
+        "INSERT INTO events_taken (subject, id, created_at, version, removal, fingerprint, taken_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (subject, id, created_at, version, removal) DO UPDATE SET
+           fingerprint = excluded.fingerprint, taken_at = excluded.taken_at",
     )?
-    .execute(params![subject_name(subject), id, created_at, version, now])?;
-    let_go_of_removals(conn, now)
+    .execute(params![
+        subject_name(event.subject),
+        event.id,
+        created_at,
+        event.version,
+        removal,
+        event.fingerprint,
+        now
+    ])?;
+    let_go_of_events(conn, now)
 }
 
-fn let_go_of_removals(conn: &Connection, now: i64) -> Result<(), CoreError> {
+fn let_go_of_events(conn: &Connection, now: i64) -> Result<(), CoreError> {
     conn.prepare_cached(&format!(
-        "DELETE FROM removals_taken
+        "DELETE FROM events_taken
           WHERE taken_at < ?1
              OR (subject = 'item' AND NOT EXISTS (
-                   SELECT 1 FROM queue WHERE queue.item_id = removals_taken.id AND {WAITING}))
+                   SELECT 1 FROM queue WHERE queue.item_id = events_taken.id AND {WAITING}))
              OR (subject = 'edge' AND NOT EXISTS (
-                   SELECT 1 FROM queue WHERE queue.edge_id = removals_taken.id AND {WAITING}))"
+                   SELECT 1 FROM queue WHERE queue.edge_id = events_taken.id AND {WAITING}))"
     ))?
     .execute([shown_floor(now)])?;
     Ok(())
@@ -596,8 +620,17 @@ pub(crate) fn receipts_seen_in(
         updated_at: updated_at.to_string(),
     };
     let gone = removes_row(kind);
-    if gone {
-        take_removal(conn, subject, id, created_at, version)?;
+    if gone || fingerprint.is_some() {
+        take_event(
+            conn,
+            &Taken {
+                subject,
+                id,
+                created_at: Some(created_at),
+                version,
+                fingerprint: fingerprint.as_deref().filter(|_| !gone),
+            },
+        )?;
     }
     let removed = gone || kind == "item.trashed";
     for receipt in receipts_where(
@@ -1053,7 +1086,7 @@ pub(crate) fn hold_before_taking(
 
 pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM answer_receipts", [])?;
-    conn.execute("DELETE FROM removals_taken", [])?;
+    conn.execute("DELETE FROM events_taken", [])?;
     crate::restored_rows::forget(conn)
 }
 
@@ -1949,8 +1982,8 @@ mod tests {
         keep_receipt(conn, write, Some(body)).unwrap();
     }
 
-    fn removals(conn: &Connection) -> i64 {
-        conn.query_row("SELECT count(*) FROM removals_taken", [], |row| row.get(0))
+    fn events_taken(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM events_taken", [], |row| row.get(0))
             .unwrap()
     }
 
@@ -1968,7 +2001,7 @@ mod tests {
             let conn = testing::conn();
             let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
             receipts_seen(&conn, "item.purged", &taken).unwrap();
-            assert_eq!(removals(&conn), 1);
+            assert_eq!(events_taken(&conn), 1);
 
             answer(&conn, &update, &answered_at(2, LIFE));
 
@@ -1978,7 +2011,7 @@ mod tests {
                 vec![("a".into(), Some(2), false)]
             };
             assert_eq!(unseen(&conn), left, "{taken:?}");
-            assert_eq!(removals(&conn), 0, "kept once no write to it waits");
+            assert_eq!(events_taken(&conn), 0, "kept once no write to it waits");
         }
     }
 
@@ -1987,11 +2020,55 @@ mod tests {
         let conn = testing::conn();
         queued(&conn, WriteKind::UpdateItem, "b", Some(1));
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
-        assert_eq!(removals(&conn), 0);
+        assert_eq!(events_taken(&conn), 0);
         // The witness: the same purge is kept while a write to its row waits.
         queued(&conn, WriteKind::UpdateItem, "a", Some(1));
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
-        assert_eq!(removals(&conn), 1);
+        assert_eq!(events_taken(&conn), 1);
+    }
+
+    #[test]
+    fn an_answer_recorded_after_the_stream_took_its_own_event_and_a_later_one_is_shown_by_it() {
+        let titled = |title: &str, version: i64| {
+            let mut item = testing::note("a", title, "b", LIFE);
+            item.version = version;
+            item
+        };
+        for (kind, answered, shown) in [
+            (WriteKind::UpdateItem, "mine", true),
+            (WriteKind::UpdateItem, "other", false),
+            (WriteKind::TransitionItem, "mine", false),
+        ] {
+            let conn = testing::conn();
+            let write = queued(&conn, kind, "a", Some(1));
+            for item in [titled("mine", 2), titled("later", 3)] {
+                let event = EventPayload {
+                    event_type: "item.updated".into(),
+                    item: Some(item),
+                    ..EventPayload::default()
+                };
+                receipts_seen(&conn, "item.updated", &event).unwrap();
+            }
+            assert_eq!(events_taken(&conn), 2);
+
+            let print = titled(answered, 2).fingerprint();
+            answer(
+                &conn,
+                &write,
+                &serde_json::json!({ "item": {
+                    "id": "a", "version": 2, "created_at": LIFE,
+                    "updated_at": "2026-11-19T11:00:00.000Z", "fingerprint": print,
+                }})
+                .to_string(),
+            );
+
+            let left = if shown {
+                vec![]
+            } else {
+                vec![("a".into(), Some(2), false)]
+            };
+            assert_eq!(unseen(&conn), left, "{kind:?} answered {answered}");
+        }
     }
 
     #[test]
@@ -2005,7 +2082,7 @@ mod tests {
         )
         .unwrap();
         receipts_seen(&conn, "item.purged", &purge_of("a", 3, LIFE, LIFE)).unwrap();
-        assert_eq!(removals(&conn), 1);
+        assert_eq!(events_taken(&conn), 2);
 
         answer(&conn, &update, &answered_at(3, LIFE));
 
@@ -2038,7 +2115,7 @@ mod tests {
         let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
         conn.execute(
-            "UPDATE removals_taken SET taken_at = ?1",
+            "UPDATE events_taken SET taken_at = ?1",
             [shown_floor(now_millis()) - 1],
         )
         .unwrap();
@@ -2046,7 +2123,7 @@ mod tests {
         answer(&conn, &update, &answered_at(2, LIFE));
 
         assert_eq!(unseen(&conn), vec![("a".into(), Some(2), false)]);
-        assert_eq!(removals(&conn), 0);
+        assert_eq!(events_taken(&conn), 0);
     }
 
     #[test]

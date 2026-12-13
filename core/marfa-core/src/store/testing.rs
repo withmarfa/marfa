@@ -66,7 +66,7 @@ pub fn as_schema_23(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
         .execute_batch(
-            "DROP TABLE removals_taken;
+            "DROP TABLE events_taken;
              PRAGMA user_version = 23;",
         )
         .unwrap();
