@@ -322,7 +322,7 @@ mod darwin {
             return Some(info);
         }
         match errno() {
-            // xnu's `vnode_getwithvid` answers ENOENT for a vnode being reclaimed, which no program can write.
+            // ENOENT is a reclaimed vnode (xnu `vnode_getwithvid`) or a failed stat of one; this process's own descriptor to it fails alike, so its file stays unknown.
             libc::EBADF | libc::ESRCH | libc::ENOENT => {}
             // The system withholds a few files, such as those under data
             // vault protection, even from their own user, while it shows the
