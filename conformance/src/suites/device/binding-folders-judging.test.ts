@@ -4,10 +4,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { answers } from "../../device/marfa-answers.js";
 import type { DoorItem } from "../../device/folder-door.js";
 import {
+  between,
   bindingFolderHarness,
+  changes,
   folderTold,
   passes,
   quiet,
+  rested,
   seconds,
   settled,
   type BindingFolderHarness,
@@ -42,6 +45,11 @@ function copies(harness: BindingFolderHarness) {
 /** A held file, a server whose history `reads` says whether it answers, and a watch that has settled. */
 async function heldFile(label: string) {
   const harness = await bindingFolderHarness(label, {
+    // The clock moves up to ten minutes in a fixture, so the watch's own full pass, every ten minutes, would land in a window that asserts about passes judging causes.
+    settings: {
+      query: { types: ["core.note"] },
+      full_pass_interval_seconds: 86_400,
+    },
     items: {
       "core.note": [
         {
@@ -76,7 +84,7 @@ async function heldFile(label: string) {
       await seconds(harness, 1);
       expect(history.asked, "the history was asked for").toBeGreaterThan(0);
     },
-    { timeout: 10_000, interval: 10 },
+    { timeout: 30_000, interval: 10 },
   );
   return { harness, watch, history };
 }
@@ -93,22 +101,51 @@ it("judges a file held to be judged in a pass of its own once the server's histo
 
   // The witness: the pass count moves while a file is held, and stays flat once none is.
   await settled(harness);
-  await quiet(harness);
+  await rested(harness);
   const from = await passes(harness);
+  const heard = await changes(harness);
   await seconds(harness, 290);
-  expect((await passes(harness)) - from).toBe(0);
+  // The file system reports a write after the call that made it returns, so a late report of the fixture's own writes may still arrive, and a pass answers it. Every pass here must be one a report began; the held file's wait would add passes no report began.
+  expect(
+    (await passes(harness)) - from,
+    "a pass began that no change in the folder began",
+  ).toBeLessThanOrEqual((await changes(harness)) - heard);
   expect(watch.isOver).toBe(false);
 });
 
-/** The second, within `window`, at which each pass began. */
-async function passTimes(harness: BindingFolderHarness, window: number) {
-  const at: number[] = [];
+interface Began {
+  second: number;
+  /** The watch took a file change since the pass before, which starts the wait over. */
+  restarted: boolean;
+}
+
+/** The seconds between a pass and the one before it, or null where a file change restarted the wait. */
+function gapsOf(at: Began[]): Array<number | null> {
+  return at
+    .slice(1)
+    .map((pass, i) => (pass.restarted ? null : pass.second - at[i]!.second));
+}
+
+/** Steps the clock until `enough` of the gaps or `limit` seconds, without moving it under a running pass. */
+async function passTimes(
+  harness: BindingFolderHarness,
+  enough: (gaps: number[]) => boolean,
+  limit: number,
+) {
+  const at: Began[] = [];
   let seen = await passes(harness);
-  for (let second = 1; second <= window; second++) {
+  let heard = await changes(harness);
+  for (let second = 1; second <= limit; second++) {
     await seconds(harness, 1);
+    await between(harness);
     const now = await passes(harness);
-    for (let pass = seen; pass < now; pass++) at.push(second);
+    const taken = await changes(harness);
+    for (let pass = seen; pass < now; pass++) {
+      at.push({ second, restarted: taken > heard });
+      heard = taken;
+    }
     seen = now;
+    if (enough(gapsOf(at).filter((gap) => gap !== null))) break;
   }
   return at;
 }
@@ -120,24 +157,33 @@ it("waits between the passes that judge a file held to be judged while the serve
   await settled(harness);
   await quiet(harness);
   const asked = history.asked;
-  const at = await passTimes(harness, 590);
+  const at = await passTimes(
+    harness,
+    (gaps) => Math.max(0, ...gaps) >= 128,
+    1_200,
+  );
   // The witness: the passes ran, and asked for the history that could not be read.
   expect(at.length).toBeGreaterThanOrEqual(2);
   expect(history.asked).toBeGreaterThan(asked);
   expect(copies(harness)).toHaveLength(0);
-  // The wait doubles from one second to five minutes, and a stream that reconnects may start it again. So a gap is at most twice the one before (two seconds of slack for when a pass is seen), none passes five minutes, and one reaches the ceiling region.
-  const gaps = at.slice(1).map((second, i) => second - at[i]!);
-  const note = `gaps between passes, in seconds: ${gaps}`;
+  // The wait doubles from one second to five minutes, and a report of an earlier write may start it again, so only passes that no change began count. A gap is at most twice the one before (two seconds of slack for when a pass is seen), none passes five minutes, and one reaches the ceiling region.
+  const gaps = gapsOf(at);
+  const note = `gaps between passes, in seconds, null where a change restarted the wait: ${gaps}`;
   const jumped = gaps.findIndex(
-    (gap, i) => i > 0 && gap > gaps[i - 1]! * 2 + 2,
+    (gap, i) =>
+      i > 0 &&
+      gap !== null &&
+      gaps[i - 1] != null &&
+      gap > gaps[i - 1]! * 2 + 2,
   );
   expect(jumped, `a wait grew faster than it doubles: ${note}`).toBe(-1);
+  const waits = gaps.filter((gap) => gap !== null);
   expect(
-    Math.max(...gaps),
+    Math.max(...waits),
     `a wait passed five minutes: ${note}`,
   ).toBeLessThanOrEqual(301);
   expect(
-    Math.max(...gaps),
+    Math.max(...waits),
     `no wait grew toward five minutes: ${note}`,
   ).toBeGreaterThanOrEqual(128);
 

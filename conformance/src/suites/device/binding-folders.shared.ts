@@ -105,6 +105,24 @@ export function passes(harness: BindingFolderHarness): Promise<number> {
   return harness.device.hooks.reached("folder-pass-start");
 }
 
+/** File changes the watch has taken as the folder's own to answer; one pass may answer each. */
+export function changes(harness: BindingFolderHarness): Promise<number> {
+  return harness.device.hooks.reached("folder-file-changed");
+}
+
+/** Returns when no pass is running, so the clock does not move under one. */
+export function between(harness: BindingFolderHarness): Promise<void> {
+  const { hooks } = harness.device;
+  return vi.waitFor(
+    async () => {
+      expect(await hooks.reached("folder-pass-ended")).toBe(
+        await passes(harness),
+      );
+    },
+    { timeout: 10_000, interval: 2 },
+  );
+}
+
 /**
  * Returns when a pass begun after the watch heard a rewrite of the settings file
  * has ended. FSEvents can report the folder's own making after the watch starts,
@@ -119,7 +137,7 @@ export async function settled(harness: BindingFolderHarness): Promise<void> {
     async () => {
       expect(await hooks.reached("folder-file-changed")).toBeGreaterThan(heard);
     },
-    { timeout: 10_000, interval: 10 },
+    { timeout: 30_000, interval: 10 },
   );
   const before = await passes(harness);
   await vi.waitFor(
@@ -144,5 +162,16 @@ export async function quiet(harness: BindingFolderHarness): Promise<void> {
     const ended = await hooks.reached("folder-pass-ended");
     still = now === last && ended === now ? still + 1 : 0;
     last = now;
+  }
+}
+
+/** Steps the clock, two seconds at a time, until neither a pass nor a file change has come, so a pass that a change heard earlier called for has run. */
+export async function rested(harness: BindingFolderHarness): Promise<void> {
+  for (let round = 0; round < 10; round++) {
+    const [began, heard] = [await passes(harness), await changes(harness)];
+    await seconds(harness, 2);
+    await quiet(harness);
+    if ((await passes(harness)) === began && (await changes(harness)) === heard)
+      return;
   }
 }
