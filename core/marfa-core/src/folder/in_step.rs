@@ -10,10 +10,12 @@ use crate::Result;
 use crate::priority::lowered;
 
 /// What a watch kept in step tells its caller, each when it happens.
-#[derive(Debug, Clone)]
-pub enum StepEvent {
-    /// What the watch itself tells. The first [`WatchEvent::Watching`] after the folder was let go is not told: [`StepEvent::TakenBack`] or [`StepEvent::WatchedAgain`] stands in for it.
-    Watch(WatchEvent),
+pub enum StepEvent<'a> {
+    /// What the watch itself tells, with the folder it holds. The first [`WatchEvent::Watching`] after the folder was let go is not told: [`StepEvent::TakenBack`] or [`StepEvent::WatchedAgain`] stands in for it.
+    Watch {
+        folder: &'a Folder,
+        event: WatchEvent,
+    },
     /// A command or another call asked for the folder, and the watch let it go. Told once until the folder is watched again.
     HandedOver,
     /// The directory's sync is paused, and the watch let the folder go and waits, holding nothing, until it resumes. Told for each pause.
@@ -43,7 +45,7 @@ impl Folder {
         stop: &AtomicBool,
         record: Option<&WatchRecord>,
         reopen: impl FnMut(&Path) -> Result<Folder>,
-        tell: impl FnMut(StepEvent) -> std::result::Result<(), E>,
+        tell: impl FnMut(StepEvent<'_>) -> std::result::Result<(), E>,
     ) -> std::result::Result<(), WatchError<E>> {
         let _lowered = lowered();
         stepping(
@@ -74,9 +76,9 @@ fn stepping<E>(
         &mut dyn FnMut(WatchEvent) -> std::result::Result<(), E>,
     ) -> std::result::Result<WatchEnd, WatchError<E>>,
     mut reopen: impl FnMut(&Path) -> Result<Folder>,
-    mut tell: impl FnMut(StepEvent) -> std::result::Result<(), E>,
+    mut tell: impl FnMut(StepEvent<'_>) -> std::result::Result<(), E>,
 ) -> std::result::Result<(), WatchError<E>> {
-    let mut back: Option<StepEvent> = None;
+    let mut back: Option<StepEvent<'static>> = None;
     let mut let_go = false;
     let mut begun = false;
     loop {
@@ -92,7 +94,10 @@ fn stepping<E>(
                     let_go = false;
                     return tell(again);
                 }
-                tell(StepEvent::Watch(event))
+                tell(StepEvent::Watch {
+                    folder: &folder,
+                    event,
+                })
             })?
         };
         if end == WatchEnd::Stopped {
@@ -160,6 +165,8 @@ mod tests {
     };
 
     type Told = mpsc::Receiver<&'static str>;
+    type Said = std::result::Result<(), ()>;
+    type Watched = std::result::Result<WatchEnd, WatchError<()>>;
 
     fn bound_folder() -> (tempfile::TempDir, std::path::PathBuf) {
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
@@ -179,10 +186,13 @@ mod tests {
         request
     }
 
-    fn named(event: &StepEvent) -> &'static str {
+    fn named(event: &StepEvent<'_>) -> &'static str {
         match event {
-            StepEvent::Watch(WatchEvent::Watching { .. }) => "Watching",
-            StepEvent::Watch(_) => "Watch",
+            StepEvent::Watch {
+                event: WatchEvent::Watching { .. },
+                ..
+            } => "Watching",
+            StepEvent::Watch { .. } => "Watch",
             StepEvent::HandedOver => "HandedOver",
             StepEvent::Paused => "Paused",
             StepEvent::HeldElsewhere => "HeldElsewhere",
@@ -216,10 +226,7 @@ mod tests {
     // Tells `Watching` unless a command already asks, then holds the folder until a command asks or the stop is raised, as the real watch does.
     fn holding(
         stop: &AtomicBool,
-    ) -> impl FnMut(
-        &Folder,
-        &mut dyn FnMut(WatchEvent) -> std::result::Result<(), ()>,
-    ) -> std::result::Result<WatchEnd, WatchError<()>> {
+    ) -> impl FnMut(&Folder, &mut dyn FnMut(WatchEvent) -> Said) -> Watched {
         move |folder, tell| {
             let root = folder.root().to_path_buf();
             if !Folder::asked_at(&root) {
@@ -263,7 +270,7 @@ mod tests {
                     PACE,
                     all_listed,
                     holding(&stop),
-                    |root| reopening(root),
+                    reopening,
                     told_by(sender),
                 )
             });
@@ -313,7 +320,7 @@ mod tests {
                     PACE,
                     all_listed,
                     holding(&stop),
-                    |root| reopening(root),
+                    reopening,
                     told_by(sender),
                 )
             });
@@ -369,7 +376,7 @@ mod tests {
             PACE,
             all_listed,
             watch,
-            |root| reopening(root),
+            reopening,
             told_by(sender),
         )
         .unwrap();
@@ -465,7 +472,7 @@ mod tests {
                     PACE,
                     all_listed,
                     handing,
-                    |root| reopening(root),
+                    reopening,
                     told_by(sender),
                 )
             });
@@ -495,7 +502,7 @@ mod tests {
                     PACE,
                     all_listed,
                     handed_once,
-                    |root| reopening(root),
+                    reopening,
                     told_by(sender),
                 )
             });
@@ -524,7 +531,7 @@ mod tests {
             PACE,
             |_| Some(calls.fetch_add(1, Ordering::SeqCst) == 0),
             handing,
-            |root| reopening(root),
+            reopening,
             told_by(sender),
         )
         .unwrap();
@@ -547,7 +554,7 @@ mod tests {
             PACE,
             all_listed,
             handing,
-            |root| reopening(root),
+            reopening,
             told_by(sender),
         )
         .unwrap();
@@ -571,7 +578,7 @@ mod tests {
             PACE,
             all_listed,
             handing,
-            |root| reopening(root),
+            reopening,
             |_| Err("the caller went away"),
         );
         assert!(matches!(
