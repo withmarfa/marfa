@@ -653,11 +653,12 @@ describe("an edge or tag line a buffer read before its item left the folder neve
   it("keeps an edge another client added after its item came back from the bin, when a buffer read before an upgrade from a release with no edge record is saved", async () => {
     const pulledNote = await pulled("folder-edge-upgraded-away-and-back");
     const { made, elsewhere, edges } = pulledNote;
+    const current = storeVersion(made);
     const buffer = read(made, "Kept.md");
     expect(buffer).not.toContain("Shelf");
     asStoreFromReleaseBeforeItemRecord(made);
     const back = await awayAndBack(pulledNote, () => elsewhere.addAbout());
-    expect(storeVersion(made), "the push upgraded the store").toBe(24);
+    expect(storeVersion(made), "the push upgraded the store").toBe(current);
     expect(back, "the pull wrote the edge line").toContain("[[Shelf]]");
 
     const mark = made.server.requests.length;
@@ -684,6 +685,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
   it("keeps an edge and a tag another client added after its item came back from the bin, when the item was in the bin at an upgrade from a release with no edge record and a buffer read before is saved", async () => {
     const pulledNote = await pulled("folder-edge-upgraded-in-the-bin");
     const { made, elsewhere, edges } = pulledNote;
+    const current = storeVersion(made);
     const buffer = read(made, "Kept.md");
     expect(buffer).not.toContain("Shelf");
     expect(buffer).not.toContain("\n  - k9\n");
@@ -696,7 +698,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
       },
       () => asStoreFromReleaseBeforeItemRecord(made),
     );
-    expect(storeVersion(made), "the push upgraded the store").toBe(24);
+    expect(storeVersion(made), "the push upgraded the store").toBe(current);
     expect(back, "the pull wrote the edge line").toContain("[[Shelf]]");
     expect(back, "the pull wrote the tag").toContain("\n  - k9\n");
 
@@ -750,6 +752,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
       about,
     ]);
     const { made, elsewhere, edges } = pulledNote;
+    const current = storeVersion(made);
     const buffer = read(made, "Kept.md");
     expect(buffer, "the buffer shows the edge").toContain("[[Shelf]]");
     expect(buffer, "the buffer shows the tag").toContain("\n  - a\n");
@@ -762,7 +765,7 @@ describe("an edge or tag line a buffer read before its item left the folder neve
       },
       () => asStoreFromReleaseBeforeItemRecord(made),
     );
-    expect(storeVersion(made), "the push upgraded the store").toBe(24);
+    expect(storeVersion(made), "the push upgraded the store").toBe(current);
     expect(back, "the pull took the edge line out").not.toContain("[[Shelf]]");
     expect(back, "the pull took the tag out").not.toContain("\n  - a\n");
 
@@ -1375,6 +1378,7 @@ describe("an edge line a save on this device wrote", () => {
 describe("an edge line in a file an earlier release bound", () => {
   it("removes the edge whose line a buffer read after an upgrade from a release with no edge record takes out, at once", async () => {
     const { made, edges } = await pulled("folder-edge-earlier-build", [about]);
+    const current = storeVersion(made);
     asStoreFromReleaseBeforeItemRecord(made);
     const shown = read(made, "Kept.md");
     expect(shown).toContain("[[Shelf]]");
@@ -1384,7 +1388,7 @@ describe("an edge line in a file an earlier release bound", () => {
     put(made, "Kept.md", withBody(withoutAbout(shown), "Kept, mine"));
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(storeVersion(made), "the push upgraded the store").toBe(24);
+    expect(storeVersion(made), "the push upgraded the store").toBe(current);
     expect(edgeDeletes(made, mark).map((request) => request.pathname)).toEqual([
       `/edges/${about.id}`,
     ]);
@@ -1396,6 +1400,7 @@ describe("an edge line in a file an earlier release bound", () => {
 describe("a tag line in a file an earlier release bound", () => {
   it("removes the tag a buffer read after an upgrade from a release with no edge record takes out, at once", async () => {
     const { made } = await pulled("folder-tag-earlier-build");
+    const current = storeVersion(made);
     asStoreFromReleaseBeforeItemRecord(made);
     const shown = read(made, "Kept.md");
     expect(shown).toContain("\n  - a\n");
@@ -1405,7 +1410,7 @@ describe("a tag line in a file an earlier release bound", () => {
     put(made, "Kept.md", shown.replace("\n  - a\n", "\n"));
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(storeVersion(made), "the push upgraded the store").toBe(24);
+    expect(storeVersion(made), "the push upgraded the store").toBe(current);
     expect(
       tagWrites(made, mark).map(
         (request) => `${request.method} ${request.pathname}`,

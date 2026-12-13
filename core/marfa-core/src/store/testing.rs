@@ -62,7 +62,61 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+// Each binding's hold back to the words schema 24 kept for it.
+pub fn as_schema_24(path: &std::path::Path) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(
+        "DROP INDEX folder_files_item;
+         ALTER TABLE folder_files RENAME TO folder_files_made;
+         CREATE TABLE folder_files (
+           path TEXT PRIMARY KEY,
+           item_id TEXT NOT NULL,
+           identity TEXT,
+           content_hash TEXT NOT NULL,
+           presentation TEXT,
+           blob TEXT,
+           written_hash TEXT,
+           links TEXT NOT NULL,
+           edge_lines TEXT NOT NULL,
+           edit_line INTEGER,
+           held TEXT,
+           writes TEXT NOT NULL DEFAULT '{}',
+           seen_at TEXT NOT NULL,
+           embeds TEXT,
+           bases TEXT
+         ) WITHOUT ROWID;
+         INSERT INTO folder_files (path, item_id, identity, content_hash, presentation, blob,
+           written_hash, links, edge_lines, edit_line, writes, seen_at, embeds, bases)
+           SELECT path, item_id, identity, content_hash, presentation, blob, written_hash,
+             links, edge_lines, edit_line, writes, seen_at, embeds, bases
+           FROM folder_files_made;
+         CREATE INDEX folder_files_item ON folder_files (item_id);",
+    )
+    .unwrap();
+    let holds: Vec<(String, String, Option<String>)> = conn
+        .prepare("SELECT path, hold, hold_detail FROM folder_files_made WHERE hold IS NOT NULL")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for (path, kind, detail) in holds {
+        let hold = crate::folder::Hold::stored(&kind, detail).unwrap();
+        conn.execute(
+            "UPDATE folder_files SET held = ?2 WHERE path = ?1",
+            [path, hold.to_string()],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(
+        "DROP TABLE folder_files_made;
+         PRAGMA user_version = 24;",
+    )
+    .unwrap();
+}
+
 pub fn as_schema_23(path: &std::path::Path) {
+    as_schema_24(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

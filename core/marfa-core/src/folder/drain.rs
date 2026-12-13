@@ -1,13 +1,11 @@
 use super::bases::{self, Bases, Generation};
 use super::judge::Judging;
 use super::{
-    Folder, HashSet, Result, Serialize, Value, WriteKind, default_edges, local_admission_refusal,
-    local_refusal_reason, over_limit_held, over_limit_words, removal_holds, state, waited_on,
+    Folder, HashSet, Hold, Result, Serialize, Value, WriteKind, default_edges,
+    local_admission_refusal, local_refusal_reason, over_limit_held, removal_holds, state,
+    waited_on,
 };
 use crate::drain::Cut;
-
-/// The words a file held from the pull after its edit's base was gone shows.
-pub const BASE_GONE: &str = "the version it was edited from is no longer on the server";
 
 /// folder-documents/version-ancestor-unproven: in the transaction that blocks `row`, its file is held from the pull and the unsent writes of that save and later ones are withdrawn. Gives the withdrawn writes' ids.
 pub(crate) fn hold_unproven_edit(
@@ -56,7 +54,7 @@ pub(crate) fn hold_unproven_edit(
     for id in &withdrawn {
         bound.bases.remove_sent(id);
     }
-    bound.held = Some(format!("{}{BASE_GONE}", state::JUDGING));
+    bound.held = Some(Hold::BaseGone);
     state::bind(conn, &bound)?;
     Ok(withdrawn)
 }
@@ -531,12 +529,7 @@ impl Folder {
                     Some(crate::model::Verdict::Dead) => continue,
                     _ => continue,
                 }
-                if ends_size_hold
-                    && bound
-                        .held
-                        .as_deref()
-                        .is_some_and(|held| over_limit_words(held).is_some())
-                {
+                if ends_size_hold && matches!(bound.held, Some(Hold::OverLimit(_))) {
                     bound.held = None;
                 }
                 let spent = bound.writes.queued.remove(at).line;

@@ -147,6 +147,7 @@ pub(super) fn reported(path: &str, reason: String) -> Flagged {
         flag: "embed",
         reason,
         item: None,
+        over_limit: false,
     }
 }
 
@@ -436,6 +437,7 @@ impl Folder {
                         name_of(&path)
                     ),
                     item: None,
+                    over_limit: false,
                 });
             }
             if let Some(path) = cleaned(&path) {

@@ -379,6 +379,7 @@ impl Folder {
                     flag: "unwritten",
                     reason: "the pull did not write it".into(),
                     item: Some(item_id.clone()),
+                    over_limit: false,
                 }),
             );
         }
@@ -1387,6 +1388,7 @@ mod tests {
                 flag: "unwritten",
                 reason: "a reason".into(),
                 item: Some(item),
+                over_limit: false,
             }],
             ..super::super::PullReport::default()
         };
@@ -1794,6 +1796,7 @@ mod tests {
             flag,
             reason: format!("{flag} at {path}"),
             item: item.map(str::to_string),
+            over_limit: false,
         }
     }
 

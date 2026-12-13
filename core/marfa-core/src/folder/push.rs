@@ -4,11 +4,10 @@ use super::bases::{Bases, Generation, Mapped};
 use super::lines::{Unmade, Unsent};
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
-    HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
-    Retitle, Scanned, Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter,
-    document, executable, fields, identity, local_admission_refusal, local_properties_refusal,
-    local_refusal_reason, name_of, names, placement, pull, removal_holds, shown, state,
-    state_conflict, title_of,
+    HashSet, Hold, Item, ItemState, Kept, Map, Names, Path, Resolver, Result, Retitle, Scanned,
+    Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter, document, executable,
+    fields, identity, local_admission_refusal, local_properties_refusal, local_refusal_reason,
+    name_of, names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
 };
 
 fn named_item(queued: crate::model::QueuedWrite, key: &str) -> Result<String> {
@@ -34,6 +33,7 @@ fn record_refused_state(
         },
         reason: reason.clone(),
         item: None,
+        over_limit: false,
     });
     writes.keep_refused(state::Refused {
         change: state::Change::State(state),
@@ -62,9 +62,6 @@ impl OwnChanges {
             && self.occurred_at.is_none()
     }
 }
-
-/// The words a file held because no version it can have been read from is known shows.
-pub const BASE_UNPROVEN: &str = "Marfa can't tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches";
 
 /// A version a save is based on, with the fingerprint it names.
 #[derive(Debug, Clone, PartialEq)]
@@ -402,7 +399,7 @@ pub(super) fn new_document(
         .clone()
         .unwrap_or_else(|| settings.new_type(catalog));
     if let Some(reason) = unsuited_type(&r#type, catalog) {
-        return Err(Flagged::of(key, &format!("{}{reason}", state::REFUSED)));
+        return Err(Flagged::of(key, &Hold::Refused(reason)));
     }
     let mut properties = std::mem::take(&mut read.properties);
     properties.insert(
@@ -467,10 +464,9 @@ pub(super) fn file_item_draft(
 
 pub(super) fn admission_hold(catalog: &Catalog, key: &str, draft: &Draft) -> Option<Flagged> {
     match crate::check_create(catalog, draft) {
-        Err(error) if local_admission_refusal(&error) => Some(Flagged::of(
-            key,
-            &format!("{LOCAL_ADMISSION_REFUSAL}{error}"),
-        )),
+        Err(error) if local_admission_refusal(&error) => {
+            Some(Flagged::of(key, &Hold::refused_locally(&error)))
+        }
         _ => None,
     }
 }
@@ -505,10 +501,7 @@ impl Folder {
             };
         let created = match self.core.write_create(&draft, crate::Body::Folder) {
             Err(error) if local_admission_refusal(&error) => {
-                flagged.push(Flagged::of(
-                    &file.key,
-                    &format!("{LOCAL_ADMISSION_REFUSAL}{error}"),
-                ));
+                flagged.push(Flagged::of(&file.key, &Hold::refused_locally(&error)));
                 return Ok(false);
             }
             other => other?,
@@ -818,8 +811,8 @@ impl Folder {
                 named.as_ref(),
             )?;
             let now = state::bound_at(&*self.core.conn()?, &file.key)?;
-            if let Some(reason) = now.as_ref().and_then(|now| now.held.as_deref()) {
-                flagged.push(Flagged::of(&file.key, reason));
+            if let Some(hold) = now.as_ref().and_then(|now| now.held.as_ref()) {
+                flagged.push(Flagged::of(&file.key, hold));
             }
             return Ok(false);
         }
@@ -852,6 +845,7 @@ impl Folder {
                 flag: "behind",
                 reason: reason.clone(),
                 item: None,
+                over_limit: false,
             });
         }
         let changes = own.changes;
@@ -900,7 +894,7 @@ impl Folder {
             }
         }
         if let Err(error) = marfa_rules::validation::property_names(&properties) {
-            let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
+            let held_for = Hold::RefusedLocally(error.to_string());
             flagged.push(Flagged::of(&file.key, &held_for));
             return self
                 .bind_held(file, item_id, bound, held_for, named.as_ref())
@@ -965,16 +959,15 @@ impl Folder {
                 .as_deref()
                 .and_then(|to| unsuited_type(to, catalog))
             {
-                let prefix = if changes
+                let held_for = if changes
                     .r#type
                     .as_deref()
                     .is_some_and(|to| !catalog.known(to))
                 {
-                    LOCAL_ADMISSION_REFUSAL
+                    Hold::RefusedLocally(reason)
                 } else {
-                    state::REFUSED
+                    Hold::Refused(reason)
                 };
-                let held_for = format!("{prefix}{reason}");
                 flagged.push(Flagged::of(&file.key, &held_for));
                 return self
                     .bind_held(file, item_id, bound, held_for, named.as_ref())
@@ -993,7 +986,7 @@ impl Folder {
                 .and_then(|()| marfa_rules::validation::tag_count(kept.len(), after.len()))
                 .map_err(CoreError::from)
             {
-                let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
+                let held_for = Hold::refused_locally(&error);
                 flagged.push(Flagged::of(&file.key, &held_for));
                 return self
                     .bind_held(file, item_id, bound, held_for, named.as_ref())
@@ -1055,7 +1048,7 @@ impl Folder {
                 };
                 let id = match updated {
                     Err(error) if local_admission_refusal(&error) => {
-                        let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
+                        let held_for = Hold::refused_locally(&error);
                         flagged.push(Flagged::of(&file.key, &held_for));
                         let removing = bound.filter(|_| !queued.is_empty()).map(|bound| {
                             let mut kept = bound.clone();
@@ -1118,7 +1111,7 @@ impl Folder {
         } else if let Some(retitle) = retitle {
             match self.queue_title(item_id, retitle, &retitle.title, file.line) {
                 Err(error) if local_admission_refusal(&error) => {
-                    let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
+                    let held_for = Hold::refused_locally(&error);
                     flagged.push(Flagged::of(&file.key, &held_for));
                     return self
                         .bind_held(file, item_id, bound, held_for, named.as_ref())
@@ -1198,10 +1191,7 @@ impl Folder {
         edge_types: &EdgeTypes,
         named: Option<&(String, Option<Value>)>,
     ) -> Result<()> {
-        let judging = bound
-            .held
-            .as_deref()
-            .is_some_and(|reason| reason.starts_with(state::JUDGING));
+        let judging = bound.held == Some(Hold::BaseGone);
         if !judging && self.shows_current(held, file, bound, catalog, edge_types)? {
             let conn = self.core.conn()?;
             let mut bases = bound.bases.clone();
@@ -1237,9 +1227,10 @@ impl Folder {
                 kept,
             );
         }
-        let reason = match &bound.held {
-            Some(reason) if judging => reason.clone(),
-            _ => format!("{}{BASE_UNPROVEN}", state::UNPROVEN),
+        let reason = if judging {
+            Hold::BaseGone
+        } else {
+            Hold::BaseUnproven
         };
         let mut writes = bound.writes.clone();
         writes.save += 1;
@@ -1488,8 +1479,8 @@ impl Folder {
                 None,
             )?;
             let now = state::bound_at(&*self.core.conn()?, &file.key)?;
-            if let Some(reason) = now.as_ref().and_then(|now| now.held.as_deref()) {
-                flagged.push(Flagged::of(&file.key, reason));
+            if let Some(hold) = now.as_ref().and_then(|now| now.held.as_ref()) {
+                flagged.push(Flagged::of(&file.key, hold));
             }
             return Ok(false);
         }

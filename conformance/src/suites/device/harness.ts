@@ -66,8 +66,42 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before folders kept each hold by its kind left it, at schema 24, where each binding held the words its hold showed. */
+export function asStoreBeforeHoldKinds(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "ALTER TABLE folder_files ADD COLUMN held TEXT",
+        `UPDATE folder_files SET held = CASE hold
+           WHEN 'refused' THEN 'refused: ' || hold_detail
+           WHEN 'refused_locally' THEN 'refused: local item validation: ' || hold_detail
+           WHEN 'over_limit' THEN 'refused: local item validation: validation (over_request_limit): This write is ' || hold_detail
+           WHEN 'base_unproven' THEN 'unproven: Marfa can''t tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches'
+           WHEN 'base_gone' THEN 'judging: the version it was edited from is no longer on the server'
+           WHEN 'copy_withdrawn' THEN 'unproven: the conflicted copy asked for it was withdrawn'
+           WHEN 'same_as_copy' THEN 'unproven: it holds the text of a conflicted copy another file here is bound to'
+           WHEN 'copy_refused' THEN 'unproven: ' || hold_detail
+           WHEN 'not_utf8' THEN 'unreadable: it is not UTF-8 text; saved as UTF-8, it is sent'
+           WHEN 'holds_nul' THEN 'unreadable: it holds a NUL byte, as UTF-16 text does, so it is not read as text; saved as UTF-8 with no NUL, it is sent'
+           WHEN 'unreadable' THEN 'unreadable: ' || hold_detail
+           WHEN 'edges' THEN 'edges: ' || hold_detail
+           ELSE 'edges, waiting: ' || hold_detail
+         END
+         WHERE hold IS NOT NULL`,
+        "ALTER TABLE folder_files DROP COLUMN hold_detail",
+        "ALTER TABLE folder_files DROP COLUMN hold",
+        "PRAGMA user_version = 24",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before its items held their own read-only mark left it, at schema 22. */
 export function asStoreBeforeReadOnlyMark(store: string): void {
+  asStoreBeforeHoldKinds(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(

@@ -50,7 +50,7 @@ fn forget_queue(folder: &Folder) {
 fn hold_for_judging(folder: &Folder, path: &str) {
     let conn = folder.core.conn().unwrap();
     let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
-    bound.held = Some(super::judge::unproven_hold());
+    bound.held = Some(super::Hold::BaseUnproven);
     state::bind(&conn, &bound).unwrap();
 }
 
@@ -1361,30 +1361,4 @@ fn a_pull_proves_no_line_a_binding_carried_before_the_store_held_it() {
     // The witness: where no binding carried the line first, the same save deletes the edge.
     let (deleted, flagged) = bound_ahead_of_the_store(false);
     assert_eq!(deleted, 1, "{flagged:?}");
-}
-
-#[test]
-fn a_file_held_for_an_unproven_base_before_the_upgrade_from_schema_21_is_judged_after_it() {
-    let (_dir, folder) = setup();
-    let conn = folder.core.conn().unwrap();
-    conn.execute(
-        "UPDATE folder_files SET held = 'unproven: its base is unproven' WHERE path = 'n.md'",
-        [],
-    )
-    .unwrap();
-    // The witness: judging finds no file held in the words schema 21 stored.
-    assert!(
-        state::bound_judging(&conn, &super::judge::unproven_hold())
-            .unwrap()
-            .is_empty()
-    );
-    crate::store::testing::folder_shown_from_21(&conn, &[]);
-    let judged = state::bound_judging(&conn, &super::judge::unproven_hold()).unwrap();
-    assert_eq!(
-        judged
-            .iter()
-            .map(|bound| bound.path.as_str())
-            .collect::<Vec<_>>(),
-        ["n.md"]
-    );
 }

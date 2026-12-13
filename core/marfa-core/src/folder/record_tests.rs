@@ -101,7 +101,7 @@ fn an_upgraded_note_behind_the_copy_is_seeded_empty_and_its_save_is_held() {
     assert!(updates(&folder, &item_id).is_empty());
     let held = bound(&folder, "a.md");
     assert!(held.unproven(), "{:?}", held.held);
-    assert!(held.held.unwrap().ends_with(push::BASE_UNPROVEN));
+    assert_eq!(held.held, Some(super::Hold::BaseUnproven));
 
     // The witness: the same save on a record that holds line 2 is sent.
     let (dir, folder, item_id) = pulled_note();

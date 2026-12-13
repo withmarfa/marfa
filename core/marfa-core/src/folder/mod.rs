@@ -16,6 +16,7 @@ mod forget;
 mod form;
 mod handover;
 mod held;
+mod hold;
 pub mod identity;
 mod in_step;
 mod judge;
@@ -75,6 +76,7 @@ pub use forget::{
 };
 pub use handover::{HANDOVER_WAIT, held_by_another, not_handed_over};
 pub use held::{HeldFile, Settle, Settled};
+pub use hold::Hold;
 pub use in_step::StepEvent;
 pub use status::{FileStatus, FirstSyncStatus, Paused, StatusReport};
 pub use storage::StorageCause;
@@ -150,10 +152,6 @@ fn near(limit: Option<usize>) -> usize {
 const NOT_UTF8: &str = "it is not UTF-8 text; saved as UTF-8, it is sent";
 const HOLDS_NUL: &str = "it holds a NUL byte, as UTF-16 text does, so it is not read as text; saved as UTF-8 with no NUL, it is sent";
 
-fn encoding(reason: &str) -> bool {
-    reason == NOT_UTF8 || reason == HOLDS_NUL
-}
-
 /// UTF-8 holding no NUL, or why not: UTF-16 with no byte-order mark decodes
 /// as UTF-8 where its letters are ASCII, each beside a NUL.
 fn text_of(bytes: &[u8]) -> std::result::Result<&str, &'static str> {
@@ -201,6 +199,7 @@ fn near_limit(key: &str, text: &str, limit: Option<usize>) -> Option<Flagged> {
             size.saturating_mul(100) / most
         ),
         item: None,
+        over_limit: false,
     })
 }
 
@@ -321,6 +320,9 @@ pub struct Flagged {
     /// The item whose file this is, where a pull did not write it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// The hold is `Hold::OverLimit`: set from the kind, never read back from the words.
+    #[serde(skip)]
+    pub over_limit: bool,
 }
 
 /// A scan's flagged files and then a pull's, each once: two items a pull did
@@ -349,50 +351,19 @@ impl Flagged {
             flag: DEFAULT_EDGE_REFUSED,
             reason: reason.into(),
             item: None,
+            over_limit: false,
         }
     }
 
-    fn of(path: &str, held: &str) -> Flagged {
-        let (flag, reason) = if let Some(reason) = held.strip_prefix(state::UNREADABLE) {
-            (
-                if encoding(reason) {
-                    "encoding"
-                } else {
-                    "unreadable"
-                },
-                reason,
-            )
-        } else if let Some(reason) = held
-            .strip_prefix(state::EDGES)
-            .or_else(|| held.strip_prefix(state::EDGES_WAITING))
-        {
-            let held_back = held.starts_with(state::EDGES_WAITING)
-                && reason.contains(crate::store::ITEM_BEING_REMOVED);
-            (if held_back { "waiting" } else { "edges" }, reason)
-        } else if let Some(reason) = held.strip_prefix(state::UNPROVEN) {
-            ("unproven", reason)
-        } else if let Some(reason) = held.strip_prefix(state::JUDGING) {
-            ("judging", reason)
-        } else if let Some(words) = over_limit_words(held) {
-            return Flagged {
-                path: path.to_string(),
-                flag: "refused",
-                reason: format!("{OVER_LIMIT_SAID}{words}"),
-                item: None,
-            };
-        } else {
-            ("refused", held.strip_prefix(state::REFUSED).unwrap_or(held))
-        };
+    fn of(path: &str, hold: &Hold) -> Flagged {
+        let (flag, reason) = hold.shown();
         Flagged {
             path: path.to_string(),
             flag,
-            reason: reason.to_string(),
+            reason,
             item: None,
+            over_limit: matches!(hold, Hold::OverLimit(_)),
         }
-    }
-
-    fn over_limit(&self) -> bool {
-        self.flag == "refused" && self.reason.starts_with(OVER_LIMIT_SAID)
     }
 }
 
@@ -1320,6 +1291,7 @@ fn one_per_name(
                     keys[held]
                 ),
                 item: None,
+                over_limit: false,
             });
         }
     }
@@ -1559,7 +1531,7 @@ impl Folder {
         file: &Scanned,
         item_id: &str,
         bound: Option<&state::Bound>,
-        held: String,
+        held: Hold,
         named: Option<&(String, Option<Value>)>,
     ) -> Result<()> {
         let links = bound.map(|bound| bound.links.clone()).unwrap_or_default();
@@ -1587,10 +1559,6 @@ impl Folder {
             && was.is_none_or(|was| was.trim().is_empty() || names::in_step(name, was))
     }
 }
-
-const LOCAL_ADMISSION_REFUSAL: &str = "refused: local item validation: ";
-
-const OVER_LIMIT_SAID: &str = "This file is ";
 
 // folder-documents/old-buffer-edges
 fn lines_shown(
@@ -1646,32 +1614,17 @@ fn lines_shown(
     (had, shown, original.is_some())
 }
 
-fn over_limit_words(held: &str) -> Option<&str> {
-    held.strip_prefix(LOCAL_ADMISSION_REFUSAL)?
-        .strip_prefix("validation (over_request_limit): ")?
-        .strip_prefix(crate::model::OVER_REQUEST_LIMIT_WRITE)
-}
-
-fn over_limit_held(reason: &str, refusal: Option<&crate::model::Refusal>) -> Option<String> {
+fn over_limit_held(reason: &str, refusal: Option<&crate::model::Refusal>) -> Option<Hold> {
     refusal?.request_limit?;
-    Some(format!(
-        "{LOCAL_ADMISSION_REFUSAL}validation ({}): {reason}",
-        crate::model::OVER_REQUEST_LIMIT,
-    ))
-}
-
-fn local_refusal_prefix() -> &'static str {
-    LOCAL_ADMISSION_REFUSAL
-        .strip_prefix(state::REFUSED)
-        .unwrap_or(LOCAL_ADMISSION_REFUSAL)
+    Some(Hold::over_limit(reason))
 }
 
 fn local_refusal_reason(error: &CoreError) -> String {
-    format!("{}{error}", local_refusal_prefix())
+    format!("{}{error}", hold::LOCAL_REFUSAL)
 }
 
 fn copy_refused(refused: &state::Refused) -> bool {
-    refused.reason.starts_with(local_refusal_prefix())
+    refused.reason.starts_with(hold::LOCAL_REFUSAL)
 }
 
 fn local_admission_refusal(error: &CoreError) -> bool {
@@ -1697,10 +1650,7 @@ fn state_conflict(error: &CoreError) -> bool {
 }
 
 fn local_properties_refusal(bound: &state::Bound) -> bool {
-    bound
-        .held
-        .as_deref()
-        .is_some_and(|reason| reason.starts_with(LOCAL_ADMISSION_REFUSAL))
+    bound.held.as_ref().is_some_and(Hold::local_refusal)
 }
 
 fn waited_on(bound: &state::Bound) -> Vec<String> {
@@ -1722,7 +1672,7 @@ struct Kept {
     edit_line: Option<i64>,
     // folder-documents/old-buffer-tags: the item's tag record, or what a copy keeps of its original's, kept in the binding's transaction.
     tags: Option<Tags>,
-    held: Option<String>,
+    held: Option<Hold>,
     writes: state::Writes,
     named: Option<(String, Option<Value>)>,
     bytes: bool,
@@ -1852,6 +1802,8 @@ mod gone_peer_tests;
 mod held_links_tests;
 #[cfg(test)]
 mod held_tests;
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod item_record_tests;
 #[cfg(test)]

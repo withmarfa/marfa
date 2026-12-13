@@ -652,14 +652,16 @@ CREATE TABLE IF NOT EXISTS folder_files (
   links TEXT NOT NULL,
   edge_lines TEXT NOT NULL,
   edit_line INTEGER,
-  held TEXT,
   writes TEXT NOT NULL DEFAULT '{}',
   seen_at TEXT NOT NULL,
   -- The file items the body's embeds named, apart from `links`, since only
   -- an embed new to the body attaches its file. Null where never recorded.
   embeds TEXT,
   -- The versions the file's buffer can be based on; null until seeded.
-  bases TEXT
+  bases TEXT,
+  -- Why the file is held back. Only the kinds whose words vary carry a detail.
+  hold TEXT CHECK (hold IN ('refused', 'refused_locally', 'over_limit', 'base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'copy_refused', 'not_utf8', 'holds_nul', 'unreadable', 'edges', 'edges_waiting', 'edges_removing')),
+  hold_detail TEXT CHECK ((hold_detail IS NULL) = (hold IS NULL OR hold IN ('base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'not_utf8', 'holds_nul')))
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS folder_files_item ON folder_files (item_id);
 

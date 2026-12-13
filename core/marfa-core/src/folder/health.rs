@@ -1435,6 +1435,7 @@ pub(in crate::folder) mod tests {
             flag,
             reason: Some("private content and /private/path".into()),
             warning: Some("private hash".into()),
+            over_limit: false,
         };
         let status = StatusReport {
             files: vec![
@@ -1476,6 +1477,7 @@ pub(in crate::folder) mod tests {
                 flag: "absent",
                 reason: "private".into(),
                 item: Some("item".into()),
+                over_limit: false,
             }],
             ..PullReport::default()
         };
@@ -1492,6 +1494,7 @@ pub(in crate::folder) mod tests {
             flag: Some("refused"),
             reason: Some("example.unknown is not a type this copy holds".into()),
             warning: None,
+            over_limit: false,
         };
         let snapshot = local_snapshot(&StatusReport {
             files: vec![held],
@@ -1797,6 +1800,7 @@ pub(in crate::folder) mod tests {
                 item: Some("pending".into()),
                 flag: "unwritten",
                 reason: "private".into(),
+                over_limit: false,
             }],
             ..PullReport::default()
         };

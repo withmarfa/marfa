@@ -4,21 +4,15 @@ use std::collections::{HashMap, HashSet};
 use super::bases::{Bases, Generation, Since};
 use super::elsewhere::MovedCopy;
 use super::lines::{Unmade, Unsent};
-use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
+use super::push::{file_item_draft, new_document};
 use super::{
-    BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
-    Resolver, Result, ScanReport, Scanned, Settings, Value, bytes_of, bytes_type,
+    BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Hold, Item, ItemState,
+    Names, Resolver, Result, ScanReport, Scanned, Settings, Value, bytes_of, bytes_type,
     carries_frontmatter, document, executable, fields, identity, is_document,
     local_admission_refusal, shown, state,
 };
 use crate::model::{QueuedWrite, Verdict};
 use crate::wire::WireSnapshot;
-
-/// The words a file shows while the conflicted copy asked for it is withdrawn.
-pub const COPY_WITHDRAWN: &str = "the conflicted copy asked for it was withdrawn";
-/// The words a file shows that holds the text of a conflicted copy another file here is bound to.
-pub const SAME_AS_COPY: &str =
-    "it holds the text of a conflicted copy another file here is bound to";
 
 // folder-files/unproven-copy-moved
 fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
@@ -47,12 +41,12 @@ fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Judging {
     // Each file judging looked at, with the hold and writes it had then.
-    looked_at: HashMap<String, (Option<String>, Vec<String>)>,
+    looked_at: HashMap<String, (Option<Hold>, Vec<String>)>,
     /// Judging stopped because the server was out of reach or the disk full, with files left to judge.
     pub(super) cut: bool,
 }
 
-fn hold_of(bound: &state::Bound) -> (Option<String>, Vec<String>) {
+fn hold_of(bound: &state::Bound) -> (Option<Hold>, Vec<String>) {
     (
         bound.held.clone(),
         bound
@@ -73,10 +67,6 @@ fn out_for_every_file(error: &CoreError) -> bool {
         CoreError::StorageFull(_) => true,
         _ => error.is_unreachable(),
     }
-}
-
-pub(super) fn unproven_hold() -> String {
-    format!("{}{BASE_UNPROVEN}", state::UNPROVEN)
 }
 
 /// The history the server holds of each item read this pass; `None` where it holds none the key may read.
@@ -130,7 +120,7 @@ impl Folder {
         judging: &mut Judging,
     ) -> Result<bool> {
         let mut queued = self.place_copies()? | self.give_judged_beside()?;
-        let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
+        let held = state::bound_judging(&*self.core.conn()?)?;
         if held.is_empty() {
             return Ok(queued);
         }
@@ -177,7 +167,7 @@ impl Folder {
 
     /// The files held to be judged now that judging did not look at as they are held: one held after it ran, or held again with other writes.
     pub(super) fn held_again(&self, judging: &Judging) -> Result<HashSet<String>> {
-        let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
+        let held = state::bound_judging(&*self.core.conn()?)?;
         Ok(held
             .iter()
             .filter(|bound| judging.looked_at.get(&bound.path) != Some(&hold_of(bound)))
@@ -246,7 +236,9 @@ impl Folder {
         }
         if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types, names)? {
             let Ok(copy) = found else {
-                return self.hold_judged(bound, &file, SAME_AS_COPY).map(|()| false);
+                return self
+                    .hold_judged(bound, &file, Hold::SameAsCopy)
+                    .map(|()| false);
             };
             let print = super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
             return match self.bind_judged(
@@ -716,9 +708,9 @@ impl Folder {
         Ok(Some(queued))
     }
 
-    fn hold_judged(&self, bound: &state::Bound, file: &Scanned, reason: &str) -> Result<()> {
+    fn hold_judged(&self, bound: &state::Bound, file: &Scanned, hold: Hold) -> Result<()> {
         let mut kept = bound.clone();
-        kept.held = Some(format!("{}{reason}", state::UNPROVEN));
+        kept.held = Some(hold);
         kept.content_hash = file.hash.clone();
         state::bind(&*self.core.conn()?, &kept)
     }
@@ -821,7 +813,7 @@ impl Folder {
                     made.draft
                 }
                 Err(flagged) => {
-                    self.hold_judged(bound, file, &flagged.reason)?;
+                    self.hold_judged(bound, file, Hold::CopyRefused(flagged.reason))?;
                     return Ok(false);
                 }
             }
@@ -920,7 +912,7 @@ impl Folder {
         };
         match made {
             Err(error) if local_admission_refusal(&error) => {
-                self.hold_judged(bound, file, &error.to_string())?;
+                self.hold_judged(bound, file, Hold::CopyRefused(error.to_string()))?;
                 return Ok(false);
             }
             other => other?,
@@ -1065,7 +1057,6 @@ impl Folder {
         work: &mut Vec<super::EdgeWork>,
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
-        let reason = unproven_hold();
         let held = state::Bound {
             path: file.key.clone(),
             item_id: item_id.to_string(),
@@ -1078,7 +1069,7 @@ impl Folder {
             embeds: Vec::new(),
             lines: Vec::new(),
             edit_line: None,
-            held: Some(reason.clone()),
+            held: Some(Hold::BaseUnproven),
             writes: state::Writes {
                 beside: self.replaced_at(&file.key, item_id)?,
                 ..state::Writes::default()
@@ -1107,7 +1098,7 @@ impl Folder {
             return Ok(());
         }
         state::bind(&*self.core.conn()?, &held)?;
-        flagged.push(Flagged::of(&file.key, &reason));
+        flagged.push(Flagged::of(&file.key, &Hold::BaseUnproven));
         Ok(())
     }
 
@@ -1140,7 +1131,7 @@ impl Folder {
                 embeds: Vec::new(),
                 lines: Vec::new(),
                 edit_line: None,
-                held: Some(format!("{}{COPY_WITHDRAWN}", state::UNPROVEN)),
+                held: Some(Hold::CopyWithdrawn),
                 writes: state::Writes::default(),
                 bases: Bases::fresh(),
             },
@@ -1176,5 +1167,6 @@ fn unmade_flag(
         flag: "behind",
         reason: unsent.flag(&unmade).unwrap_or_default(),
         item: None,
+        over_limit: false,
     }
 }

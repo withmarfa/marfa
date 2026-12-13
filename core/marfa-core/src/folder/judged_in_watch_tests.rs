@@ -47,9 +47,7 @@ fn bound(folder: &Folder, path: &str) -> state::Bound {
 }
 
 fn waiting_to_be_judged(folder: &Folder, path: &str) -> bool {
-    bound(folder, path)
-        .held
-        .is_some_and(|held| held.starts_with(state::JUDGING) || held.starts_with(state::UNPROVEN))
+    bound(folder, path).unproven()
 }
 
 fn no_history() -> Answer {

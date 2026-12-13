@@ -510,6 +510,7 @@ impl Folder {
                             joined(&row.dir, &row.displacement.target)
                         ),
                         item: None,
+                        over_limit: false,
                     },
                 )
             })
@@ -551,6 +552,7 @@ impl Folder {
             flag: "kept",
             reason: retained.remove(path).unwrap_or_else(|| "Marfa moved this file out of its path and could not tell whether it holds a change; check it, and delete it when it is not needed".into()),
             item: None,
+            over_limit: false,
         })
     }
 
@@ -580,6 +582,7 @@ impl Folder {
                 flag: "kept",
                 reason,
                 item: None,
+                over_limit: false,
             })
             .collect())
     }

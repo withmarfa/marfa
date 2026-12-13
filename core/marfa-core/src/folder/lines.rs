@@ -200,7 +200,7 @@ pub(super) struct Outcome {
     pub embedded: Vec<String>,
     pub unattached: Vec<String>,
     pub lines: Vec<Line>,
-    pub held: Option<String>,
+    pub held: Option<super::Hold>,
     pub refused: Vec<(Line, String)>,
     pub embeds: Vec<String>,
     pub refused_lookups: BTreeMap<String, String>,
@@ -947,12 +947,12 @@ impl Folder {
         lines.sort();
         lines.dedup();
         let held = (!reasons.is_empty()).then(|| {
-            let prefix = if unresolved.waiting {
-                state::EDGES_WAITING
+            let reasons = reasons.join("; ");
+            if unresolved.waiting {
+                super::Hold::EdgesWaiting(reasons)
             } else {
-                state::EDGES
-            };
-            format!("{prefix}{}", reasons.join("; "))
+                super::Hold::Edges(reasons)
+            }
         });
         Ok(Outcome {
             links,
