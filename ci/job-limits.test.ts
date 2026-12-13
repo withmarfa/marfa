@@ -115,7 +115,7 @@ const KEPT_ON_SUCCESS = new Set([
   "ci.yml:rust-contract-release-check:Keep the report",
   "ci.yml:rust-contract-macos:Keep what is under test",
   "ci.yml:rust-contract-macos-shards:Keep the report",
-  // A shard passes when a test fails, which only the score reports, so its log is kept for that failure.
+  // A test that failed and then passed on its retry leaves the shard green, so its log is kept to show why the first try failed.
   "ci.yml:rust-contract-shards:Keep the server log",
   "ci.yml:rust-contract-release-check:Keep the server log",
   // Both nightly jobs download it, so it is an input and not a diagnostic.

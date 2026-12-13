@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
@@ -154,6 +155,7 @@ describe("the Rust server a release ships", () => {
     expect(run).toContain("--retry=1");
     expect(run).not.toContain("--retry=0");
     expect(run).toContain('test -s "$report"');
+    expect(run.trimEnd().endsWith('exit "$status"')).toBe(true);
     const keep = step(releaseCheck, "Keep the report");
     expect(keep.if).toBe("always()");
     expect(keep.with?.name).toBe("rust-contract-report-release");
@@ -249,6 +251,7 @@ describe("the Rust contract shards", () => {
     expect(run).not.toContain("--retry=0");
     expect(run).toContain("|| status=$?");
     expect(run).toContain('test -s "$report"');
+    expect(run.trimEnd().endsWith('exit "$status"')).toBe(true);
     const keep = step(shards, "Keep the report");
     expect(keep.if).toBe("always()");
     expect(keep.with?.name).toBe("rust-contract-report-${{ matrix.slug }}");
@@ -299,15 +302,66 @@ describe("the Rust contract score", () => {
     expect(score?.if).toBe(
       "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false') }}",
     );
-    const first = score?.steps[0];
-    expect(first?.run).toContain('[ "$BUILD" != success ]');
-    expect(first?.run).toContain('[ "$SHARDS" != success ]');
-    expect(first?.run).toContain('[ "$RELEASE_OWED" = true ]');
-    expect(first?.run).toContain('[ "$RELEASE" != success ]');
-    expect(first?.run).toContain('[ "$RELEASE_CHECK" != success ]');
-    expect(first?.env?.RELEASE_OWED).toBe(
+    expect(score?.steps[0]?.env?.RELEASE_OWED).toBe(
       "${{ needs.changes.result != 'success' || needs.changes.outputs.rust-contract-release != 'false' }}",
     );
+  });
+
+  // A shard fails its job on a failed test, so that a rerun of failed jobs reruns it; the score
+  // must still run then and read every report, and refuse only a build or shard that did not run.
+  describe("as the first step reads the results of the jobs it waits on", () => {
+    const guard = (env: Record<string, string>): number => {
+      try {
+        execFileSync("bash", ["-c", score?.steps[0]?.run ?? "exit 99"], {
+          env: { ...process.env, ...env },
+          stdio: "pipe",
+        });
+        return 0;
+      } catch (error) {
+        return (error as { status: number }).status;
+      }
+    };
+    const results = (over: Record<string, string> = {}) => ({
+      BUILD: "success",
+      SHARDS: "success",
+      RELEASE_OWED: "true",
+      RELEASE: "success",
+      RELEASE_CHECK: "success",
+      ...over,
+    });
+
+    it("goes on to score when every job passed, or a shard or the fixture failed", () => {
+      expect(guard(results())).toBe(0);
+      expect(guard(results({ SHARDS: "failure" }))).toBe(0);
+      expect(guard(results({ RELEASE_CHECK: "failure" }))).toBe(0);
+    });
+
+    it("stops when the build, the shards or an owed fixture did not run", () => {
+      const refused: Record<string, string>[] = [
+        { BUILD: "failure" },
+        { BUILD: "skipped" },
+        { SHARDS: "skipped" },
+        { SHARDS: "cancelled" },
+        { RELEASE: "failure" },
+        { RELEASE_CHECK: "skipped" },
+        { RELEASE_CHECK: "cancelled" },
+      ];
+      for (const over of refused) {
+        expect(guard(results(over)), JSON.stringify(over)).toBe(1);
+      }
+    });
+
+    it("leaves the fixture's results alone when it is not owed", () => {
+      expect(
+        guard(
+          results({
+            RELEASE_OWED: "false",
+            RELEASE: "skipped",
+            RELEASE_CHECK: "skipped",
+          }),
+        ),
+      ).toBe(0);
+    });
   });
 
   it("scores the reports of every shard into the job summary", () => {
