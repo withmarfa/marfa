@@ -512,7 +512,7 @@ When an item that `items/natural-key-expired-freed` took the natural key from is
 
 ### `items/natural-key-expired-once`
 
-When two writes of `POST /items` name the natural key of an item in the bin that the `feed-expiry` job moved there, and each is one `items/natural-key-expired` applies to, the server MUST make one item of them, so that the one it admits second answers under `items/natural-key-upsert`.
+When two writes of `POST /items` name the natural key of an item in the bin that records no mover (`trashed_by` null), and each is one `items/natural-key-expired` applies to, the server MUST make one item of them, so that the one it admits second answers under `items/natural-key-upsert`.
 
 **Tests:** `compliance/housekeeping-feed-expiry.test.ts › makes one item of two such writes sent at once`, `› applies a repeat of the write as an upsert onto the new item`.
 
