@@ -11,8 +11,12 @@ import {
   answers,
   bulkGetOf,
   certifiedRead,
+  refusal,
   SCRIPTED_REACH,
 } from "./marfa-answers.js";
+
+const SERVER_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const CONTRACT_HEADER = "X-Marfa-Contract";
 
@@ -151,6 +155,8 @@ export class ScriptedServer {
   contract: string | null = BUILT_FOR;
   /** Answers every fingerprint as `null`, as `versions/fingerprint-disclosure` does for a key that may not read every field. */
   fingerprintsWithheld = false;
+  /** Refuses a bulk read that names an id that is not a lowercase UUIDv7 with `400 invalid_id`, as the server does; off, the fixtures' short ids are read. */
+  idsChecked = false;
   /** Rewrites the text of every answer, as a server that stores the same values spells them: a number written another way, keys in another order. */
   respelled?: (text: string) => string;
   private recorded: RecordedRequest[] = [];
@@ -336,6 +342,14 @@ export class ScriptedServer {
         });
       } catch {
         return answers.validation("validation_error", "the body is not JSON");
+      }
+      const malformed = this.idsChecked
+        ? ids.find((id) => !SERVER_ID.test(id))
+        : undefined;
+      if (malformed !== undefined) {
+        return refusal(400, "invalid_id", `Invalid item id: ${malformed}`, {
+          id: malformed,
+        });
       }
       const reads: Answer[] = [];
       for (const id of ids) {

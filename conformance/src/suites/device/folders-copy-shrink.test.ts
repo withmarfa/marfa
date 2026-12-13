@@ -1364,6 +1364,45 @@ describe("a file naming an item a narrowed copy leaves out", () => {
       unknown(7),
     ]);
   });
+
+  it("sends a file whose id line is malformed as a new item and still reads the other files' ids", async () => {
+    harness = await folderHarness("copy-query-malformed-id", {
+      settings: { query: { types: ["core.note"], filter: TAGGED_A } },
+      items: { "core.note": [note(1, "member", ["a"])] },
+    });
+    scriptFolderWrites(harness);
+    harness.server.idsChecked = true;
+    value(await harness.folder.pull());
+    put(
+      harness,
+      "garbled.md",
+      "---\nmarfa_id: not-an-id\ntitle: garbled\n---\nfrom a backup\n",
+    );
+    put(
+      harness,
+      "unknown.md",
+      `---\nmarfa_id: ${id(1000)}\ntitle: unknown\n---\nfrom a backup\n`,
+    );
+    const asked = () =>
+      harness!.server.requests
+        .filter(
+          (request) =>
+            request.method === "POST" && request.pathname === "/items/bulk-get",
+        )
+        .flatMap(
+          (request) => (JSON.parse(request.body) as { ids: string[] }).ids,
+        );
+    const before = asked().length;
+
+    const pushed = value(await harness.folder.push());
+    expect(asked().slice(before)).toEqual([id(1000)]);
+    expect(pushed.scan.flagged).toEqual([]);
+    expect(
+      sentCreates(harness)
+        .map((sent) => (sent.properties as Record<string, unknown>).title)
+        .sort(),
+    ).toEqual(["garbled", "unknown"]);
+  });
 });
 
 describe("giving a shrunk copy's freed pages back to the disk", () => {
