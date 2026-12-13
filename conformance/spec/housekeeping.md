@@ -789,7 +789,7 @@ When the `feed-expiry` job moves items to the bin, the server MUST record an aud
 
 ### `housekeeping/feed-expiry-key-freed`
 
-When a write names the natural key of an item the `feed-expiry` job moved to the bin, the server MUST create a new item and take the key off the item in the bin, as `items/natural-key-expired` states.
+When a create without `mode: create_only` names the natural key of an item the `feed-expiry` job moved to the bin, the server MUST create a new item and take the key off the item in the bin, as `items/natural-key-expired` states.
 
 **Reason:** the job moves what a feed's source still lists, so the next sync of that source must be able to bring the entry back. It is not a person's choice to be respected, as a deleted item is.
 

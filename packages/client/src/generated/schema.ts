@@ -4484,7 +4484,7 @@ export interface components {
         ItemWithMetadata: {
             item: components["schemas"]["Item"] & unknown;
             metadata: components["schemas"]["Metadata"] & unknown;
-            /** @description `true` when Marfa accepted a write and stored nothing: a create repeats an `id` you already created, its natural key matches a trashed item, or an update or upsert leaves the item as it is, so `item` is at the version it holds. Absent otherwise. */
+            /** @description `true` when Marfa accepted a write and stored nothing: a create repeats an `id` you already created, its natural key matches a trashed item the `feed-expiry` job did not move, or an update or upsert leaves the item as it is, so `item` is at the version it holds. Absent otherwise. */
             acknowledged?: boolean;
         };
         /** @description An error response. */
@@ -5064,7 +5064,7 @@ export interface components {
              */
             id?: string;
             /**
-             * @description Why a `skipped` entry wrote nothing. Under `create_only`, a match exists: `duplicate_source` by natural key, `duplicate_id` by `id`, `duplicate_edge` by its ends and edge type. Under `upsert`: `trashed`, a trashed item matches, or `unchanged`.
+             * @description Why a `skipped` entry wrote nothing. Under `create_only`, a match exists: `duplicate_source` by natural key, `duplicate_id` by `id`, `duplicate_edge` by its ends and edge type. Under `upsert`: `trashed`, a trashed item that the `feed-expiry` job did not move matches, or `unchanged`.
              * @enum {string}
              */
             reason?: "duplicate_edge" | "duplicate_id" | "duplicate_source" | "trashed" | "unchanged";
@@ -16659,7 +16659,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns `counts` and a `results` entry for each item, in order: `created`, `updated`, `skipped` or `errored`. Under `upsert`, an entry is `skipped` with reason `trashed` where it matches a trashed item, or `unchanged` where it would leave its item as it is. Under `create_only`, a matching entry is `skipped` with reason `duplicate_source` or `duplicate_id`. */
+            /** @description Returns `counts` and a `results` entry for each item, in order: `created`, `updated`, `skipped` or `errored`. Under `upsert`, an entry is `skipped` with reason `trashed` where it matches a trashed item the `feed-expiry` job did not move, `created` where it matches one the job moved (Marfa takes the natural key off that item), or `skipped` with reason `unchanged` where it would leave its item as it is. Under `create_only`, a matching entry is `skipped` with reason `duplicate_source` or `duplicate_id`. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
