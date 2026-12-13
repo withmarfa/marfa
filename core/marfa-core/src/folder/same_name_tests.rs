@@ -217,9 +217,7 @@ fn names_are_given_by_when_items_were_made_and_files_are_written_in_the_listing_
     assert_eq!(folder.file_of(2), "Brief.md", "a later pull keeps it too");
 }
 
-#[test]
-fn a_first_sync_plan_leaves_a_note_placed_at_a_held_file_ahead_of_it_unwritten() {
-    let folder = pulling();
+fn note_placed_at_a_held_file(folder: &Pulling) -> String {
     folder.arrives(2, "Plan", 10);
     folder.pull();
     let held = folder.file_of(2);
@@ -230,19 +228,24 @@ fn a_first_sync_plan_leaves_a_note_placed_at_a_held_file_ahead_of_it_unwritten()
     .unwrap();
     folder.folder.scan().unwrap();
     let placed = folder.arrives(3, "Draft", 20);
-    {
-        let conn = folder.folder.core.conn().unwrap();
-        let bound = state::bound_at(&conn, &held).unwrap().unwrap();
-        assert!(bound.held.is_some(), "{held} is not held: {bound:?}");
-        let mut edge = store::testing::wire_edge(
-            "01a00000-0000-7000-8000-0000000000e1",
-            &placed,
-            &folder.folder.folder,
-            placement::PLACEMENT_EDGE,
-        );
-        edge.properties.insert("path".into(), held.clone().into());
-        store::put_server_edge(&conn, &edge).unwrap();
-    }
+    let conn = folder.folder.core.conn().unwrap();
+    let bound = state::bound_at(&conn, &held).unwrap().unwrap();
+    assert!(bound.held.is_some(), "{held} is not held: {bound:?}");
+    let mut edge = store::testing::wire_edge(
+        "01a00000-0000-7000-8000-0000000000e1",
+        &placed,
+        &folder.folder.folder,
+        placement::PLACEMENT_EDGE,
+    );
+    edge.properties.insert("path".into(), held.clone().into());
+    store::put_server_edge(&conn, &edge).unwrap();
+    held
+}
+
+#[test]
+fn a_first_sync_plan_leaves_a_note_placed_at_a_held_file_ahead_of_it_unwritten() {
+    let folder = pulling();
+    let held = note_placed_at_a_held_file(&folder);
     let mut plan = PullPlan::default();
     folder
         .folder
@@ -251,6 +254,49 @@ fn a_first_sync_plan_leaves_a_note_placed_at_a_held_file_ahead_of_it_unwritten()
     assert_eq!(
         (plan.write, plan.beside, plan.left),
         (0, 0, 1),
-        "{plan:?}: the note stays unwritten at the held file's path"
+        "{plan:?}: the note stays unwritten at {held}"
+    );
+}
+
+fn unwritten_reasons(pulled: &PullReport, path: &str) -> Vec<String> {
+    pulled
+        .flagged
+        .iter()
+        .filter(|flagged| flagged.path == path && flagged.flag == "unwritten")
+        .map(|flagged| flagged.reason.clone())
+        .collect()
+}
+
+#[test]
+fn a_note_left_unwritten_at_a_held_file_says_the_file_there_is_held() {
+    let folder = pulling();
+    let held = note_placed_at_a_held_file(&folder);
+    let pulled = folder.pull();
+    assert_eq!(pulled.unwritten, 1, "{pulled:?}");
+    assert_eq!(
+        unwritten_reasons(&pulled, &held),
+        [
+            "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
+        ],
+        "{:?}",
+        pulled.flagged
+    );
+}
+
+#[test]
+fn a_note_left_unwritten_at_a_file_the_folder_did_not_write_keeps_that_reason() {
+    let folder = pulling();
+    std::fs::write(
+        folder.dir.path().join("Plan.md"),
+        "---\ntitle: Mine\n---\nmine\n",
+    )
+    .unwrap();
+    folder.arrives(2, "Plan", 10);
+    let pulled = folder.pull();
+    assert_eq!(
+        unwritten_reasons(&pulled, "Plan.md"),
+        ["a file the folder did not write is at the path"],
+        "{:?}",
+        pulled.flagged
     );
 }

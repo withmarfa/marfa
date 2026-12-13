@@ -1255,12 +1255,17 @@ impl Folder {
             if leaving.is_some_and(|leaving| leaving.contains(&marfa_rules::names::folded(&want))) {
                 return Ok(PlacementWrite::Waiting);
             }
-            report.not_written(
-                NotWritten::Unwritten,
-                &item.id,
-                &want,
-                "a file the folder did not write is at the path",
-            );
+            let reason = if state::bound_held_or_refused(&*self.core.conn()?)?
+                .iter()
+                .any(|held| {
+                    marfa_rules::names::same(&held.path, &want)
+                        && (held.held.is_some() || held.holds_refusal())
+                }) {
+                "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
+            } else {
+                "a file the folder did not write is at the path"
+            };
+            report.not_written(NotWritten::Unwritten, &item.id, &want, reason);
             return Ok(PlacementWrite::Done);
         }
         if rebound {
@@ -1295,7 +1300,6 @@ impl Folder {
                             Generation {
                                 bytes: Some(hash),
                                 read_back: true,
-                                own: Some(fields::Own::of(item)),
                                 ..Generation::written(
                                     item.version,
                                     bases::print_at(&tx, &item.id, item.version)?,
@@ -1401,7 +1405,6 @@ impl Folder {
             Generation {
                 bytes: Some(hash.clone()),
                 read_back: true,
-                own: Some(fields::Own::of(item)),
                 ..Generation::written(item.version, print, line)
             },
             since,
@@ -2564,7 +2567,6 @@ impl Folder {
             Generation {
                 bytes: Some(bound.content_hash.clone()),
                 read_back: true,
-                own: (line == item.version).then(|| fields::Own::of(item)),
                 ..Generation::written(
                     line,
                     bases::print_at(&*self.core.conn()?, &item.id, line)?,
@@ -2633,7 +2635,6 @@ impl Folder {
             Generation {
                 bytes: Some(bound.content_hash.clone()),
                 read_back: true,
-                own: Some(fields::Own::of(item)),
                 ..Generation::written(item.version, print, line)
             },
             Since::Nothing,

@@ -238,6 +238,50 @@ describe("where a file sits", () => {
     expect(pulled.value.moved).toBe(1);
   });
 
+  it("follows another Mac's move of a note whatever tags it carries", async () => {
+    const plain = "01a00000-0000-7000-8000-0000000016f8";
+    const tagged = "01a00000-0000-7000-8000-0000000016f9";
+    const placed = await placedHarness("placement-every-mac-tagged", [
+      { id: plain, title: "Plain", path: "Projects/Plain.md" },
+      {
+        id: tagged,
+        title: "Tagged",
+        path: "Projects/Tagged.md",
+        tags: ["placement_due", "copy_of"],
+      },
+    ]);
+    harness = placed.harness;
+    second = await folderHarness("placement-other-mac-tagged", {
+      sharing: { server: harness.server, key: "another-mac-key" },
+      folder: harness.settings,
+    });
+    for (const mac of [harness, second]) {
+      expect((await mac.folder.pull()).ok).toBe(true);
+    }
+
+    mkdirSync(join(harness.dir, "Archive"));
+    for (const name of ["Plain", "Tagged"]) {
+      renameSync(
+        join(harness.dir, "Projects", `${name}.md`),
+        join(harness.dir, "Archive", `${name}.md`),
+      );
+    }
+    expect((await harness.folder.push()).ok).toBe(true);
+    const followed = await second.folder.push();
+    expect(followed.ok, JSON.stringify(followed)).toBe(true);
+    if (!followed.ok) return;
+    expect(
+      followed.value.pull?.moved,
+      "the move of a note whose tags share a name with the folder's own bookkeeping did not reach the other Mac",
+    ).toBe(2);
+    for (const name of ["Plain", "Tagged"]) {
+      expect(existsSync(join(second.dir, "Archive", `${name}.md`))).toBe(true);
+      expect(existsSync(join(second.dir, "Projects", `${name}.md`))).toBe(
+        false,
+      );
+    }
+  });
+
   it("counts as put back a file a restore wrote where another Mac moved it while the removal waited", async () => {
     const notes = [0, 1, 2, 3, 4, 5].map((n) => ({
       id: `01a00000-0000-7000-8000-0000000016c${String(n)}`,

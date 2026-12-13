@@ -817,12 +817,20 @@ pub fn bound_judging(conn: &Connection, unproven: &str) -> Result<Vec<Bound>, Co
 
 /// Bindings of files bound to a conflicted copy of the item they name.
 pub fn bound_to_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(conn, "WHERE instr(bases, '\"copy_of\"') > 0", [])
+    bound_where(
+        conn,
+        "WHERE json_valid(bases) AND json_type(bases, '$.copy_of') = 'text'",
+        [],
+    )
 }
 
 /// Bindings of copies whose placement is not yet shown: `folder-files/unproven-copy-placed-held`.
 pub fn bound_placement_due(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(conn, "WHERE instr(bases, '\"placement_due\"') > 0", [])
+    bound_where(
+        conn,
+        "WHERE json_valid(bases) AND json_extract(bases, '$.placement_due') = 1",
+        [],
+    )
 }
 
 pub fn bound_refused(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
@@ -849,11 +857,13 @@ pub fn bound_awaiting(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     )
 }
 
-/// Bindings with a send not yet answered, or a write queued from their file.
+/// Bindings with a send not yet answered, or a write queued from their file. The text test only skips rows that cannot match; the generations decide.
 pub fn bound_sending(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(
         conn,
-        "WHERE instr(bases, '\"kind\":\"sent\"') > 0
+        "WHERE (instr(bases, '\"sent\"') > 0 AND json_valid(bases)
+              AND EXISTS (SELECT 1 FROM json_each(bases, '$.held')
+                          WHERE json_extract(value, '$.how.kind') = 'sent'))
            OR (json_valid(writes) AND json_array_length(writes, '$.queued') > 0)",
         [],
     )
@@ -1690,6 +1700,98 @@ mod tests {
             paths(super::bound_held_or_refused(&conn).unwrap()),
             ["c.md", "d.md"]
         );
+    }
+
+    fn bound_with(path: &str, bases: super::super::bases::Bases) -> super::Bound {
+        super::Bound {
+            path: path.into(),
+            item_id: path.into(),
+            identity: None,
+            content_hash: "h".into(),
+            presentation: None,
+            blob: None,
+            written_hash: None,
+            links: Vec::new(),
+            embeds: Vec::new(),
+            lines: Vec::new(),
+            edit_line: None,
+            held: None,
+            writes: super::Writes::default(),
+            bases,
+        }
+    }
+
+    // What a person writes into an item that the record keeps: the names and values of the fields an edit sent.
+    fn kept_from_a_person(text: &str) -> super::super::bases::Bases {
+        use super::super::bases::{Bases, Generation};
+        let kept: serde_json::Map<String, serde_json::Value> = [
+            (text.to_string(), serde_json::json!(text)),
+            ("kind".into(), serde_json::json!(text)),
+        ]
+        .into_iter()
+        .collect();
+        Bases::of(Generation {
+            kept: Some(kept),
+            ..Generation::written(1, None, Some(1))
+        })
+    }
+
+    fn marked(
+        conn: &rusqlite::Connection,
+        find: fn(&rusqlite::Connection) -> Result<Vec<super::Bound>, crate::error::CoreError>,
+    ) -> Vec<String> {
+        find(conn)
+            .unwrap()
+            .into_iter()
+            .map(|bound| bound.path)
+            .collect()
+    }
+
+    // One binding carries each real mark, and three carry a mark's name where a person wrote it.
+    fn bound_with_marks_and_names(conn: &rusqlite::Connection) {
+        use super::super::bases::{Bases, Generation, How};
+        for text in ["copy_of", "placement_due", "sent"] {
+            super::bind(
+                conn,
+                &bound_with(&format!("{text}.md"), kept_from_a_person(text)),
+            )
+            .unwrap();
+        }
+        let mut copy = Bases::fresh();
+        copy.copy_of = Some("original".into());
+        super::bind(conn, &bound_with("copy.md", copy)).unwrap();
+        let mut due = Bases::fresh();
+        due.placement_due = true;
+        super::bind(conn, &bound_with("due.md", due)).unwrap();
+        let sending = Bases::of(Generation {
+            how: How::Sent {
+                write: "w".into(),
+                outside: false,
+            },
+            ..Generation::written(1, None, Some(1))
+        });
+        super::bind(conn, &bound_with("sending.md", sending)).unwrap();
+    }
+
+    #[test]
+    fn only_a_mark_binds_a_file_to_a_conflicted_copy() {
+        let conn = crate::store::open_in_memory().unwrap();
+        bound_with_marks_and_names(&conn);
+        assert_eq!(marked(&conn, super::bound_to_copies), ["copy.md"]);
+    }
+
+    #[test]
+    fn only_a_mark_makes_a_copys_placement_due() {
+        let conn = crate::store::open_in_memory().unwrap();
+        bound_with_marks_and_names(&conn);
+        assert_eq!(marked(&conn, super::bound_placement_due), ["due.md"]);
+    }
+
+    #[test]
+    fn only_a_send_not_yet_answered_makes_a_binding_sending() {
+        let conn = crate::store::open_in_memory().unwrap();
+        bound_with_marks_and_names(&conn);
+        assert_eq!(marked(&conn, super::bound_sending), ["sending.md"]);
     }
 
     #[test]
