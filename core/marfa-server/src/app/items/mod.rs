@@ -250,6 +250,11 @@ pub(crate) fn parsed(text: &str) -> Result<Map<String, Value>> {
 }
 
 impl Item {
+    // An item in the bin with no mover recorded: what the server's own `feed-expiry` job leaves.
+    fn binned_without_mover(&self) -> bool {
+        self.state == "trashed" && self.trashed_by.is_none()
+    }
+
     fn head(&self, read_only: Option<bool>, links: Option<&Links>, shown: Marks) -> ItemHead<'_> {
         let mark = self.mark.as_ref();
         let named = mark.filter(|mark| match shown {

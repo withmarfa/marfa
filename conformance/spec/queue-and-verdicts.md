@@ -1148,7 +1148,7 @@ When the server answers a write `2xx` with a body the device reads as its operat
 
 **Reason:** the three verdicts a success can carry are told apart by what the answer reports about resolving, never by comparing the item that came back with the item sent: every answer carries fields the server stamps.
 
-**Tests:** `device/verdicts.test.ts › tells the three successful verdicts apart by the resolution the answer carries`, `› accepted: adopts the item the server returned`.
+**Tests:** `device/verdicts.test.ts › tells the three successful verdicts apart by the resolution the answer carries`, `› accepted: adopts the item the server returned`, `device/natural-key-expired-live.test.ts › lands a keyed create on a new item where the feed's expiry binned the item and the copy has caught up, and frees the key on the binned one`, `› lands a keyed create on a new item where the feed's expiry binned the item and the copy has not caught up, and frees the key on the binned one`.
 
 ### `queue-and-verdicts/success-merged`
 
