@@ -2735,7 +2735,7 @@ impl Folder {
         }
         let mut replaced: Vec<state::Bound> = Vec::new();
         for ((file, claim), aside) in files.iter().zip(&claims).zip(&aside) {
-            // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path; one a held file replaced waits for its judging.
+            // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path; folder-files/replaced-file-written-again: one a held file replaced waits for its judging.
             if claim.as_ref().is_some_and(|claim| {
                 file.id.as_deref() != Some(claim.item_id.as_str())
                     || claim.bound.is_none()
@@ -3351,7 +3351,7 @@ impl Folder {
             .map(|bound| bound.item_id))
     }
 
-    /// folder-files/unproven-copy-moved-over: the item a held file replaced gets a file beside once judging takes the file as its own item's, and keeps its path where judging made a conflicted copy. Answers whether it placed one.
+    /// folder-files/replaced-file-written-again: the item a held file replaced gets a file beside once judging takes the file as its own item's, and keeps its path where judging made a conflicted copy. Answers whether it placed one.
     pub(super) fn give_judged_beside(&self) -> Result<bool> {
         let mut placed = false;
         let due = state::bound_giving_beside(&*self.core.conn()?)?;
