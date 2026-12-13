@@ -564,10 +564,10 @@ impl Folder {
             Vec::new(),
             Kept {
                 writes,
-                bases: Some(recorded(
-                    None,
-                    Some((sending(&create, 0, None, &file.hash), None)),
-                )),
+                bases: Some(Bases {
+                    made_from: file.id.clone().filter(|named| *named != item_id),
+                    ..recorded(None, Some((sending(&create, 0, None, &file.hash), None)))
+                }),
                 ..Kept::default()
             },
         )?;

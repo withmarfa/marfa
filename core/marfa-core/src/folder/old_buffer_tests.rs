@@ -917,3 +917,289 @@ fn a_file_of_a_note_another_directory_of_the_folder_holds_saved_over_a_notes_fil
         assert_eq!(elsewhere.body(X), "x one");
     }
 }
+
+/// What the server answers when a narrowed store asks for the note that left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    Archived,
+    Active,
+    Unlisted,
+    NotFound,
+    Forbidden,
+    Unavailable,
+    Offline,
+}
+
+fn bulk_get(asked: Asked) -> crate::scripted::Answer {
+    use crate::scripted::{certified, json, refusal};
+    let shown = |state: &str, version: i64| {
+        certified(json(
+            200,
+            &json!({
+                "listed": [true],
+                "data": [{
+                    "id": X, "type": "core.note", "state": state, "tier": "library",
+                    "properties": { "title": "Other", "body": "x one" },
+                    "version": version, "schema_version": 1, "source": "test",
+                    "occurred_at": "2026-01-01T00:00:00Z",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-03-01T00:00:00Z", "last_activity_at": "2026-03-01T00:00:00Z"
+                }],
+                "metadata": [{ "item_id": X, "tags": [] }]
+            })
+            .to_string(),
+        ))
+    };
+    match asked {
+        Asked::Archived => shown("archived", 2),
+        Asked::Active => shown("active", 3),
+        Asked::Unlisted => certified(json(200, r#"{"data":[],"metadata":[],"listed":[]}"#)),
+        Asked::NotFound => certified(refusal(404, "not_found")),
+        Asked::Forbidden => certified(refusal(403, "forbidden")),
+        Asked::Unavailable => json(503, "{}"),
+        Asked::Offline => unreachable!("an offline device asks no server"),
+    }
+}
+
+/// X left a folder of active notes and the device's store, narrowed to active notes, let go of it; the device is opened again reaching a server that answers `asked` in turn.
+fn narrowed_without_x(asked: &[Asked]) -> (World, String, Option<crate::scripted::Scripted>) {
+    let (world, old) = y_in_the_place_of_x_that_left();
+    {
+        let conn = world.folder.core.conn().unwrap();
+        meta_set(&conn, store::META_SLICE_QUERY, r#"{"states":["active"]}"#).unwrap();
+        store::forget_item(&conn, X).unwrap();
+    }
+    let server = (asked != [Asked::Offline]).then(|| {
+        let server = crate::scripted::Scripted::start();
+        server.on(
+            "/items/bulk-get",
+            asked.iter().map(|asked| bulk_get(*asked)).collect(),
+        );
+        server
+    });
+    let World {
+        dir,
+        folder,
+        edge_version,
+    } = world;
+    drop(folder);
+    let folder = Folder::open(
+        dir.path(),
+        server.as_ref().map(|server| crate::Server {
+            url: server.url(),
+            key: "fixture".into(),
+        }),
+    )
+    .unwrap();
+    assert!(
+        folder.core.get(X).unwrap().is_none(),
+        "the witness: the device does not hold X"
+    );
+    (
+        World {
+            dir,
+            folder,
+            edge_version,
+        },
+        old,
+        server,
+    )
+}
+
+fn bound_at(world: &World, path: &str) -> Option<String> {
+    state::bound_at(&world.folder.core.conn().unwrap(), path)
+        .unwrap()
+        .map(|bound| bound.item_id)
+}
+
+fn no_edit_of_y(world: &World) {
+    assert_eq!(world.body(Y), "y one");
+    assert!(
+        world.folder.core.queue().unwrap().iter().all(|write| {
+            write.item_id.as_deref() != Some(Y) || write.kind != crate::model::WriteKind::UpdateItem
+        }),
+        "an edit of the other note was queued"
+    );
+}
+
+#[test]
+fn on_a_narrowed_store_an_old_buffer_of_a_note_the_server_shows_outside_the_folder_is_a_copy() {
+    for asked in [
+        Asked::Archived,
+        Asked::Unlisted,
+        Asked::NotFound,
+        Asked::Forbidden,
+    ] {
+        for atomic in [false, true] {
+            let (world, old, server) = narrowed_without_x(&[asked]);
+            world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+            let report = world.folder.scan().unwrap();
+            let server = server.unwrap();
+            assert_eq!(
+                server.seen("/items/bulk-get").len(),
+                1,
+                "{asked:?} {atomic}"
+            );
+            assert_eq!(
+                (report.created, report.updated),
+                (1, 0),
+                "{asked:?} {atomic}: {report:?}"
+            );
+            no_edit_of_y(&world);
+            let copy = bound_at(&world, "Other.md").expect("the copy holds the save's file");
+            assert!(copy != X && copy != Y, "{asked:?} {atomic}: {copy}");
+            assert!(world.read("Other.md").unwrap().contains("x one more"));
+            assert!(
+                !store::pinned(&world.folder.core.conn().unwrap(), X).unwrap(),
+                "{asked:?} {atomic}: the read left the note that left pinned"
+            );
+        }
+    }
+}
+
+#[test]
+fn on_a_narrowed_store_an_old_buffer_waits_while_the_server_cannot_say_whose_it_is() {
+    for asked in [Asked::Unavailable, Asked::Offline] {
+        for atomic in [false, true] {
+            let answers = match asked {
+                Asked::Offline => vec![asked],
+                _ => vec![asked, Asked::Unlisted],
+            };
+            let (world, old, server) = narrowed_without_x(&answers);
+            world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+            let report = world.folder.scan().unwrap();
+            assert_eq!(
+                (report.created, report.updated),
+                (0, 0),
+                "{asked:?} {atomic}: {report:?}"
+            );
+            assert!(
+                report
+                    .flagged
+                    .iter()
+                    .any(|flagged| flagged.path == "Other.md" && flagged.flag == "waiting"),
+                "{asked:?} {atomic}: {report:?}"
+            );
+            no_edit_of_y(&world);
+            assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(Y));
+            assert!(world.read("Other.md").unwrap().contains("x one more"));
+
+            // The witness: once the server answers that it shows no such note, the save is a copy.
+            if server.is_some() {
+                let report = world.folder.scan().unwrap();
+                assert_eq!(report.created, 1, "{asked:?} {atomic}: {report:?}");
+                no_edit_of_y(&world);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_copy_the_server_took_before_a_pull_wrote_its_id_is_made_once() {
+    for binned in [false, true] {
+        for atomic in [false, true] {
+            let (world, old) = if binned {
+                let (world, old) = y_in_the_place_of_x(&["Moved.md"]);
+                world.state_elsewhere(X, "trashed");
+                (world, old)
+            } else {
+                y_in_the_place_of_x_that_left()
+            };
+            let saved = old.replace("x one", "x one more");
+            world.save("Other.md", &saved, atomic);
+            assert_eq!(world.folder.scan().unwrap().created, 1, "{binned} {atomic}");
+            let copy = super::test_support::landed(&world.folder, "Other.md");
+            assert!(
+                world.read("Other.md").unwrap().contains(X),
+                "the witness: the copy's file still names {X}"
+            );
+            for again in [false, true] {
+                if again {
+                    world.save("Other.md", &saved, atomic);
+                }
+                let report = world.folder.scan().unwrap();
+                assert_eq!(
+                    (report.created, report.updated),
+                    (0, 0),
+                    "{binned} {atomic} {again}: {report:?}"
+                );
+                assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(copy.as_str()));
+            }
+            no_edit_of_y(&world);
+            world.settle();
+            assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(copy.as_str()));
+            assert!(world.read("Other.md").unwrap().contains(&copy));
+            let bound = state::bound_at(&world.folder.core.conn().unwrap(), "Other.md")
+                .unwrap()
+                .unwrap();
+            assert!(
+                !bound.bases.still_names(X),
+                "{binned} {atomic}: the copy's file is still taken as naming {X} once it names the copy"
+            );
+            let again = world
+                .files()
+                .into_iter()
+                .find(|(_, id)| id == Y)
+                .map(|(name, _)| name)
+                .expect("the other note has its file again");
+            y_has_its_file(&world, &again);
+            assert_eq!(world.deletes(), 0);
+        }
+    }
+}
+
+#[test]
+fn on_a_narrowed_store_a_note_the_server_shows_in_the_folder_takes_its_old_buffer() {
+    const W: &str = "01a00000-0000-7000-8000-0000000000c4";
+    let mut world = World::under(
+        json!({ "query": { "state": ["active"] } }),
+        &[
+            (X, "Other.md", "x one"),
+            (Y, "Y.md", "y one"),
+            (Z, "Z.md", "z one"),
+            (W, "W.md", "w one"),
+        ],
+    );
+    let (x_old, z_old) = (world.read("Other.md").unwrap(), world.read("Z.md").unwrap());
+    world.state_elsewhere(Z, "archived");
+    world.state_elsewhere(X, "archived");
+    world.place(Y, "Other.md");
+    {
+        let conn = world.folder.core.conn().unwrap();
+        meta_set(&conn, store::META_SLICE_QUERY, r#"{"states":["active"]}"#).unwrap();
+        store::forget_item(&conn, X).unwrap();
+        store::pin(&conn, Z).unwrap();
+    }
+    let server = crate::scripted::Scripted::start();
+    server.on("/items/bulk-get", vec![bulk_get(Asked::Active)]);
+    let World {
+        dir,
+        folder,
+        edge_version,
+    } = world;
+    drop(folder);
+    let folder = Folder::open(
+        dir.path(),
+        Some(crate::Server {
+            url: server.url(),
+            key: "fixture".into(),
+        }),
+    )
+    .unwrap();
+    let world = World {
+        dir,
+        folder,
+        edge_version,
+    };
+    // Z, held outside the folder, is judged before the server is asked for X, which it shows back in the folder.
+    world.save("W.md", &z_old.replace("z one", "z one more"), true);
+    world.save("Other.md", &x_old, true);
+    let report = world.folder.scan().unwrap();
+    assert_eq!(server.seen("/items/bulk-get").len(), 1);
+    assert_eq!(
+        bound_at(&world, "Other.md").as_deref(),
+        Some(X),
+        "{report:?}"
+    );
+    no_edit_of_y(&world);
+}
