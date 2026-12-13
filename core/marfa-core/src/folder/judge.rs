@@ -163,7 +163,7 @@ impl Folder {
         Ok(queued)
     }
 
-    /// Whether a file is held for judging that this pass's judging did not look at, as one held after it.
+    /// Whether a file is held to be judged that this pass's judging did not look at, such as one held after judging ran.
     pub(super) fn held_after_judging(&self, judging: &Judging) -> Result<bool> {
         let held = state::paths_judging(&*self.core.conn()?, &unproven_hold())?;
         Ok(held.iter().any(|path| !judging.looked_at.contains(path)))
