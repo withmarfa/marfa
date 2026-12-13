@@ -129,7 +129,7 @@ impl Folder {
         flagged: &mut Vec<Flagged>,
         judging: &mut Judging,
     ) -> Result<bool> {
-        let mut queued = self.place_copies()?;
+        let mut queued = self.place_copies()? | self.give_judged_beside()?;
         let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
         if held.is_empty() {
             return Ok(queued);
@@ -172,7 +172,7 @@ impl Folder {
                 Err(error) => crate::telemetry::degraded!(&error),
             }
         }
-        Ok(queued)
+        Ok(self.give_judged_beside()? || queued)
     }
 
     /// The files held to be judged now that judging did not look at as they are held: one held after it ran, or held again with other writes.
@@ -621,6 +621,11 @@ impl Folder {
         let mut writes = state::Writes {
             save: bound.writes.save + 1,
             refused: bound.writes.refused.clone(),
+            beside: bound
+                .writes
+                .beside
+                .clone()
+                .filter(|_| item.id == bound.item_id),
             ..state::Writes::default()
         };
         // folder-files/unproven-adds-only, folder-files/unproven-adds-taken-out
@@ -1074,7 +1079,10 @@ impl Folder {
             lines: Vec::new(),
             edit_line: None,
             held: Some(reason.clone()),
-            writes: state::Writes::default(),
+            writes: state::Writes {
+                beside: self.replaced_at(&file.key, item_id)?,
+                ..state::Writes::default()
+            },
             bases: Bases::fresh(),
         };
         // folder-files/unproven-same-adopted: decided here when the copy shows it, with no history to read.
@@ -1098,25 +1106,7 @@ impl Folder {
             work.push(self.edge_work(file, item_id, bound.as_ref())?);
             return Ok(());
         }
-        state::bind(
-            &*self.core.conn()?,
-            &state::Bound {
-                path: file.key.clone(),
-                item_id: item_id.to_string(),
-                identity: file.recorded_mark(),
-                content_hash: file.hash.clone(),
-                presentation: None,
-                blob: None,
-                written_hash: None,
-                links: Vec::new(),
-                embeds: Vec::new(),
-                lines: Vec::new(),
-                edit_line: None,
-                held: Some(reason.clone()),
-                writes: state::Writes::default(),
-                bases: Bases::fresh(),
-            },
-        )?;
+        state::bind(&*self.core.conn()?, &held)?;
         flagged.push(Flagged::of(&file.key, &reason));
         Ok(())
     }

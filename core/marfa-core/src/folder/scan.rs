@@ -350,6 +350,7 @@ impl Folder {
             ControlFlow::Continue(work) => work,
         };
         self.queue_edge_work(&mut scan, work)?;
+        self.give_judged_beside()?;
         self.send_forms(
             &scan.files,
             &scan.snapshot,
@@ -1409,13 +1410,17 @@ impl Folder {
                     if let Some(theirs) = carried {
                         // folder-files/unproven-held: a file held where it was stays held here until it is judged.
                         if let Some(hold) = theirs.held.clone().filter(|_| theirs.unproven()) {
+                            let beside = self.replaced_at(&file.key, &item_id)?;
                             state::bind(
                                 &*self.core.conn()?,
                                 &state::Bound {
                                     path: file.key.clone(),
                                     identity: file.recorded_mark(),
                                     content_hash: file.hash.clone(),
-                                    writes: state::Writes::default(),
+                                    writes: state::Writes {
+                                        beside,
+                                        ..state::Writes::default()
+                                    },
                                     written_hash: None,
                                     ..theirs
                                 },
@@ -1423,6 +1428,9 @@ impl Folder {
                             report.flagged.push(Flagged::of(&file.key, &hold));
                             report.unchanged += 1;
                             continue;
+                        }
+                        if let Some(other) = self.replaced_at(&file.key, &item_id)? {
+                            self.give_file_beside(&other, &file.key)?;
                         }
                         // Written bytes and own lines are judged against this folder's render, not the other's.
                         let bound = state::Bound {
@@ -2346,54 +2354,101 @@ impl Folder {
                             && other.id.as_deref().is_none_or(|id| id == row.item_id)))
             })
         };
-        // folder-files/id-line-names-other-note
-        let names_another = |file: &Scanned| -> Option<&state::Bound> {
-            let id = file.id.as_deref()?;
-            let bound = by_path.get(file.key.as_str()).copied()?;
-            (bound.item_id != id
-                && by_item.get(id).map_or_else(
-                    || {
-                        self.core
-                            .conn()
-                            .is_ok_and(|conn| crate::store::in_bin(&conn, id).unwrap_or(false))
-                    },
-                    |row| has_own_file(row, &file.key),
-                )
-                && bound.bases.copy_of.as_deref() != Some(id)
-                && self
-                    .core
-                    .get(&bound.item_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|item| item.version > 0))
-            .then_some(bound)
+        let members = OnceCell::new();
+        // The item `id` is bound here and another file of this scan is at its path or carries its ID or identity.
+        let present = |id: &str, here: &str| {
+            by_item.get(id).is_some_and(|row| {
+                files.iter().any(|other| {
+                    other.key != here
+                        && (other.key == row.path
+                            || other.id.as_deref() == Some(id)
+                            || row.identity.is_some() && other.mark == row.identity)
+                })
+            })
         };
-        let named = |file: &Scanned| -> Option<&state::Bound> {
-            if names_another(file).is_some() {
-                return None;
-            }
-            match file.mark.as_deref().and_then(|mark| by_mark.get(mark)) {
-                Some(bound) => Some(bound),
-                None => by_path.get(file.key.as_str()).copied(),
-            }
+        // folder-files/id-line-names-other-note: the note bound at the file's path took a new file, or the file at `id`'s path carries that note's ID.
+        let traded = |file: &Scanned, id: &str| {
+            by_path.get(file.key.as_str()).is_some_and(|other| {
+                other.identity.is_some() && other.identity != file.mark
+                    || by_item.get(id).is_some_and(|row| {
+                        files.iter().any(|at| {
+                            at.key == row.path && at.id.as_deref() == Some(other.item_id.as_str())
+                        })
+                    })
+            })
+        };
+        // folder-files/id-line-names-other-note: the items bound at the file's path or identity that it is no file of.
+        let aside: Vec<Vec<&state::Bound>> = files
+            .iter()
+            .map(|file| -> Result<Vec<&state::Bound>> {
+                let Some(id) = file.id.as_deref() else {
+                    return Ok(Vec::new());
+                };
+                let here: Vec<&state::Bound> = by_path
+                    .get(file.key.as_str())
+                    .into_iter()
+                    .chain(file.mark.as_deref().and_then(|mark| by_mark.get(mark)))
+                    .copied()
+                    .collect();
+                if here.iter().any(|bound| bound.item_id == id)
+                    || present(id, &file.key)
+                        && traded(file, id)
+                        && !by_item
+                            .get(id)
+                            .is_some_and(|row| has_own_file(row, &file.key))
+                {
+                    return Ok(Vec::new());
+                }
+                let mut bound: Vec<&state::Bound> = Vec::new();
+                for candidate in here {
+                    if !candidate.bases.still_names(id)
+                        && self
+                            .core
+                            .get(&candidate.item_id)?
+                            .is_some_and(|item| item.version > 0)
+                    {
+                        bound.push(candidate);
+                    }
+                }
+                bound.dedup_by(|a, b| a.item_id == b.item_id);
+                Ok(bound)
+            })
+            .collect::<Result<_>>()?;
+        let refuses = |at: usize, bound: &state::Bound| {
+            aside[at].iter().any(|other| other.item_id == bound.item_id)
+        };
+        let outside = |id: &str| {
+            self.core.conn().map_or(true, |conn| {
+                crate::store::in_bin(&conn, id).unwrap_or(true)
+                    || !crate::store::item_held(&conn, id).unwrap_or(false)
+            }) || !self.holds(id, settings, &members)
+        };
+        let named = |at: usize| -> Option<&state::Bound> {
+            let file = &files[at];
+            file.mark
+                .as_deref()
+                .and_then(|mark| by_mark.get(mark))
+                .or_else(|| by_path.get(file.key.as_str()))
+                .copied()
+                .filter(|bound| !refuses(at, bound))
         };
 
         // folder-files/unproven-copy-bound: a file bound to a copy still names the original until a pull writes the copy's ID.
         let kept_by_path = |file: &Scanned, id: &str| {
             by_path.get(file.key.as_str()).is_some_and(|bound| {
                 bound.item_id != id
-                    && (bound.identity == file.mark || bound.bases.copy_of.as_deref() == Some(id))
+                    && (bound.identity == file.mark && present(id, &file.key)
+                        || bound.bases.still_names(id))
             }) || file
                 .mark
                 .as_deref()
                 .and_then(|mark| by_mark.get(mark))
-                .is_some_and(|bound| {
-                    bound.item_id != id && bound.bases.copy_of.as_deref() == Some(id)
-                })
+                .is_some_and(|bound| bound.item_id != id && bound.bases.still_names(id))
         };
-        let arriving = |file: &Scanned, id: &str| {
-            !kept_by_path(file, id) && named(file).is_none_or(|bound| bound.item_id != id)
+        let arriving = |at: usize, id: &str| {
+            !kept_by_path(&files[at], id) && named(at).is_none_or(|bound| bound.item_id != id)
         };
+        // folder-files/id-line-names-other-note: a file set aside from the item bound at it is never read from the server.
         let unheld = self.read_arrivals(
             files,
             &files
@@ -2402,7 +2457,7 @@ impl Folder {
                 .filter_map(|(at, file)| {
                     file.id
                         .as_deref()
-                        .filter(|id| arriving(file, id))
+                        .filter(|id| aside[at].is_empty() && arriving(at, id))
                         .map(|id| (at, id))
                 })
                 .collect::<Vec<_>>(),
@@ -2411,15 +2466,16 @@ impl Folder {
 
         let mut contests: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut waiting = Waiting::new();
-        let members = OnceCell::new();
         for (at, file) in files.iter().enumerate() {
             let Some(id) = file.id.as_deref() else {
                 continue;
             };
-            if kept_by_path(file, id) || names_another(file).is_some() {
+            if kept_by_path(file, id)
+                || !aside[at].is_empty() && (present(id, &file.key) || outside(id))
+            {
                 continue;
             }
-            if arriving(file, id) {
+            if arriving(at, id) {
                 match self.arrival(id, settings, peers, &members, &unheld) {
                     Arrival::Copy => continue,
                     Arrival::Waits(reason) => {
@@ -2445,7 +2501,7 @@ impl Folder {
             {
                 continue;
             }
-            if let Some(bound) = named(file)
+            if let Some(bound) = named(at)
                 && let Some(members) = contests.get_mut(bound.item_id.as_str())
             {
                 members.push(at);
@@ -2478,10 +2534,11 @@ impl Folder {
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() || names_another(file).is_some() {
+            if claims[at].is_some() {
                 continue;
             }
             if let Some(bound) = file.mark.as_deref().and_then(|mark| by_mark.get(mark))
+                && !refuses(at, bound)
                 && taken.insert(bound.item_id.clone())
             {
                 claims[at] = Some(Claim {
@@ -2491,10 +2548,11 @@ impl Folder {
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() || waiting.contains_key(&at) || names_another(file).is_some() {
+            if claims[at].is_some() || waiting.contains_key(&at) {
                 continue;
             }
             if let Some(bound) = by_path.get(file.key.as_str())
+                && !refuses(at, bound)
                 && taken.insert(bound.item_id.clone())
             {
                 claims[at] = Some(Claim {
@@ -2686,12 +2744,28 @@ impl Folder {
                 None => {}
             }
         }
-        let replaced = files
-            .iter()
-            .zip(&claims)
-            .filter(|(_, claim)| claim.is_none())
-            .filter_map(|(file, _)| names_another(file).cloned())
-            .collect();
+        let mut replaced: Vec<state::Bound> = Vec::new();
+        for ((file, claim), aside) in files.iter().zip(&claims).zip(&aside) {
+            // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path; folder-files/replaced-file-written-again: one a held file replaced waits for its judging.
+            if claim.as_ref().is_some_and(|claim| {
+                file.id.as_deref() != Some(claim.item_id.as_str())
+                    || claim.bound.is_none()
+                    || peers
+                        .copy_moved(
+                            file.recorded_mark().as_deref(),
+                            &claim.item_id,
+                            &self.folder,
+                        )
+                        .is_some()
+            }) {
+                continue;
+            }
+            for bound in aside {
+                if !replaced.iter().any(|kept| kept.item_id == bound.item_id) {
+                    replaced.push((*bound).clone());
+                }
+            }
+        }
         Ok((claims, waiting, replaced))
     }
 
@@ -3279,6 +3353,42 @@ impl Folder {
         }
         wanting.dedup();
         Ok(wanting)
+    }
+
+    /// The item bound at `path` that a file naming `item_id` replaces there.
+    pub(super) fn replaced_at(&self, path: &str, item_id: &str) -> Result<Option<String>> {
+        Ok(state::bound_at(&*self.core.conn()?, path)?
+            .filter(|bound| bound.item_id != item_id)
+            .map(|bound| bound.item_id))
+    }
+
+    /// folder-files/replaced-file-written-again: the item a held file replaced gets a file beside once judging takes the file as its own item's, and keeps its path where judging made a conflicted copy. Answers whether it placed one.
+    pub(super) fn give_judged_beside(&self) -> Result<bool> {
+        let mut placed = false;
+        let due = state::bound_giving_beside(&*self.core.conn()?)?;
+        for bound in due {
+            let Some(other) = bound.writes.beside.clone().filter(|_| bound.held.is_none()) else {
+                continue;
+            };
+            landing::stop_if_asked(&self.root.join(&bound.path), "crash-judged-before-beside");
+            let at_path = self.placement(&other)?.is_some_and(|edge| {
+                placement::path_of(&edge)
+                    .is_some_and(|path| placement::same_path(path, &bound.path))
+            });
+            if at_path && state::bound_to_item(&*self.core.conn()?, &other)?.is_none() {
+                self.place_beside_file_at(&other, &bound.path)?;
+                placed = true;
+            }
+            let conn = self.core.conn()?;
+            if let Some(mut now) = state::bound_at(&conn, &bound.path)?
+                && now.item_id == bound.item_id
+                && now.writes.beside.as_deref() == Some(other.as_str())
+            {
+                now.writes.beside = None;
+                state::bind(&conn, &now)?;
+            }
+        }
+        Ok(placed)
     }
 
     fn give_file_beside(&self, item_id: &str, path: &str) -> Result<()> {

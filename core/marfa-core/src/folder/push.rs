@@ -564,10 +564,15 @@ impl Folder {
             Vec::new(),
             Kept {
                 writes,
-                bases: Some(recorded(
-                    None,
-                    Some((sending(&create, 0, None, &file.hash), None)),
-                )),
+                bases: Some({
+                    let made_from = file.id.clone().filter(|named| *named != item_id);
+                    // folder-files/id-line-names-other-note: a later save carries the line of the item it named.
+                    let line = file.line.filter(|_| made_from.is_some());
+                    Bases {
+                        made_from,
+                        ..recorded(None, Some((sending(&create, 0, line, &file.hash), None)))
+                    }
+                }),
                 ..Kept::default()
             },
         )?;
@@ -774,7 +779,9 @@ impl Folder {
                 &bound.bases,
                 (
                     file.line,
-                    bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id,
+                    file.id
+                        .as_deref()
+                        .is_some_and(|id| bound.bases.still_names(id)),
                 ),
                 &held,
                 print.as_deref(),

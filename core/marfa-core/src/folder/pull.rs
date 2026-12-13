@@ -1357,6 +1357,8 @@ impl Folder {
         let mut bases = bound
             .as_ref()
             .map_or_else(Bases::fresh, |bound| bound.bases.clone());
+        // The file now names its own item.
+        bases.made_from = None;
         let line = carries_frontmatter(Path::new(&want)).then_some(item.version);
         // folder-documents/behind-edges: an item with a record but no binding was in the folder, so a buffer may carry its line.
         let taken = written_record(

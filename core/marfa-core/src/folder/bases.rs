@@ -27,6 +27,9 @@ pub struct Bases {
     /// folder-files/unproven-copy-bound: the original a file bound to its conflicted copy still names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<String>,
+    /// folder-files/copy-new-item: the other item's ID the file carried when its item was made from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_from: Option<String>,
     /// folder-files/unproven-copy-edges: the file's edge lines wait to be added to its copy once it lands.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub edges_due: bool,
@@ -169,6 +172,11 @@ impl Bases {
             seeded: true,
             ..Bases::default()
         }
+    }
+
+    /// folder-files/id-line-names-other-note: a buffer naming `id` is this file's own until a pull writes the item's ID.
+    pub fn still_names(&self, id: &str) -> bool {
+        self.copy_of.as_deref() == Some(id) || self.made_from.as_deref() == Some(id)
     }
 
     /// A new record that starts from one generation written to the file.

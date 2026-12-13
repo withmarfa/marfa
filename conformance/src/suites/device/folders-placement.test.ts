@@ -3612,11 +3612,16 @@ describe("where a file sits", () => {
 
     async function twoNotesPlaced(
       label: string,
+      settings?: FolderSettings,
     ): Promise<{ edges: EdgeDoor; held: Map<string, DoorItem> }> {
-      const placed = await placedHarness(label, [
-        { id: NOTE, title: "Plan", path: "Plan.md" },
-        { id: OTHER, title: "Notes", path: "Notes.md" },
-      ]);
+      const placed = await placedHarness(
+        label,
+        [
+          { id: NOTE, title: "Plan", path: "Plan.md" },
+          { id: OTHER, title: "Notes", path: "Notes.md" },
+        ],
+        settings,
+      );
       harness = placed.harness;
       expect((await harness.folder.pull()).ok).toBe(true);
       expect(idIn(harness, "Plan.md")).toBe(NOTE);
@@ -3918,6 +3923,94 @@ describe("where a file sits", () => {
       const file = await otherKept(harness!, held);
       expect(file).not.toBe("Plan.md");
       expect(read(harness!, "Plan.md")).toContain("Plan, saved late\n");
+    });
+
+    /** The first note leaves a folder of active notes, as another client archives it, after the second took the name it left. Returns the first note's buffer from before. */
+    async function noteThatLeft(
+      label: string,
+    ): Promise<{ held: Map<string, DoorItem>; buffer: string }> {
+      const { edges, held } = await twoNotesPlaced(label, {
+        query: { types: ["core.note"], state: ["active"] },
+      });
+      const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
+      edges.events.push(
+        copyItemEvent(
+          String(edges.events.length + 2),
+          "item.updated",
+          wireItem({
+            id: NOTE,
+            type: "core.note",
+            state: "archived",
+            version: 99,
+            properties: { title: "Roadmap", body: "Plan\n" },
+          }),
+        ),
+      );
+      held.set(NOTE, { ...held.get(NOTE)!, state: "archived", version: 99 });
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(existsSync(join(harness!.dir, "Roadmap.md"))).toBe(false);
+      return { held, buffer };
+    }
+
+    function asked(mac: FolderHarness): number {
+      return mac.server.requests.filter(
+        (request) =>
+          request.method === "POST" && request.pathname === "/items/bulk-get",
+      ).length;
+    }
+
+    it("makes a copy of an old buffer of a note that left the folder, and keeps the other note's text and file", async () => {
+      const { held, buffer } = await noteThatLeft(
+        "title-old-buffer-of-a-note-that-left",
+      );
+      const before = asked(harness!);
+      put(
+        harness!,
+        "Plan.md",
+        buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n"),
+      );
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        asked(harness!),
+        "the copy, narrowed to active notes, asked the server about a note named at another note's path",
+      ).toBe(before);
+      expect(
+        sentCreates(harness!),
+        "an old buffer of a note that left the folder was not made a copy",
+      ).toHaveLength(1);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Plan.md");
+      expect(read(harness!, "Plan.md")).toContain("Plan, saved late\n");
+      expect(
+        sentCreates(harness!),
+        "a later scan made another copy of the same old buffer",
+      ).toHaveLength(1);
+    });
+
+    it("makes a copy of a file naming a note the copy never held, saved over another note's file, and asks the server nothing", async () => {
+      const { held } = await twoNotesPlaced("title-unknown-id-over-other", {
+        query: { types: ["core.note"], state: ["active"] },
+      });
+      const before = asked(harness!);
+      const stranger = read(harness!, "Notes.md")
+        .replace(OTHER, "01a00000-0000-7000-8000-0000000019a9")
+        .replace(/\nNotes\n$/, "\nFrom another computer\n");
+      expect(stranger).toContain("From another computer");
+      put(harness!, "Notes.md", stranger);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(
+        asked(harness!),
+        "the copy asked the server about a note named at another note's path",
+      ).toBe(before);
+      expect(
+        sentCreates(harness!),
+        "a file naming a note the copy never held was not made a copy",
+      ).toHaveLength(1);
+      const file = await otherKept(harness!, held);
+      expect(file).not.toBe("Notes.md");
+      expect(read(harness!, "Notes.md")).toContain("From another computer\n");
     });
 
     it("keeps the other note's file through a stop while a copy is made over it", async () => {
