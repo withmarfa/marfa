@@ -1261,7 +1261,7 @@ impl Folder {
                     marfa_rules::names::same(&held.path, &want)
                         && (held.held.is_some() || held.holds_refusal())
                 }) {
-                "a held file is at the path, so the note waits until that file is fixed or moved, as its own status says"
+                "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
             } else {
                 "a file the folder did not write is at the path"
             };

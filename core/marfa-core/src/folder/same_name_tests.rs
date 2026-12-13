@@ -276,7 +276,7 @@ fn a_note_left_unwritten_at_a_held_file_says_the_file_there_is_held() {
     assert_eq!(
         unwritten_reasons(&pulled, &held),
         [
-            "a held file is at the path, so the note waits until that file is fixed or moved, as its own status says"
+            "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
         ],
         "{:?}",
         pulled.flagged
