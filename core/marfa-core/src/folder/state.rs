@@ -50,6 +50,9 @@ pub struct Writes {
     /// The path the file left while a hold kept its rename back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed_from: Option<String>,
+    /// The item bound at the path until this held file replaced it, given a file beside once judging takes the file as its own item's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 impl Writes {
@@ -822,6 +825,10 @@ pub fn bound_to_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
         "WHERE json_valid(bases) AND json_type(bases, '$.copy_of') = 'text'",
         [],
     )
+}
+
+pub fn bound_giving_beside(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    bound_where(conn, "WHERE instr(writes, '\"beside\"') > 0", [])
 }
 
 /// Bindings of copies whose placement is not yet shown: `folder-files/unproven-copy-placed-held`.

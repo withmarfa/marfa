@@ -1249,7 +1249,12 @@ fn a_file_of_a_note_another_folder_holds_saved_over_a_notes_file_is_taken_only_b
                 store::put_server_item(&conn, &item, None, &catalog).unwrap();
             }
             let theirs = elsewhere.read("Other.md").unwrap();
-            here.save("Y.md", &theirs.replace("x one", "x one more"), atomic);
+            // A member's file showing X's text is judged X's in the scan that holds it.
+            let saved = match member {
+                true => theirs,
+                false => theirs.replace("x one", "x one more"),
+            };
+            here.save("Y.md", &saved, atomic);
             let report = here.folder.scan().unwrap();
             if member {
                 assert_eq!(bound_at(&here, "Y.md").as_deref(), Some(X), "{report:?}");
@@ -1268,6 +1273,14 @@ fn a_file_of_a_note_another_folder_holds_saved_over_a_notes_file_is_taken_only_b
 /// X, which left, is back in the folder as the device holds it, and no pull has written its file here yet.
 fn x_back_with_no_file_here() -> (World, String) {
     let (world, old) = y_in_the_place_of_x_that_left();
+    // As a drain leaves it: judging waits while a write of X is unsent.
+    world
+        .folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
     world.serve_state(X, "active");
     assert!(world.read("Other.md").unwrap().contains(Y));
     assert_eq!(world.files(), [("Other.md".to_string(), Y.to_string())]);
@@ -1279,7 +1292,8 @@ fn an_old_buffer_of_a_note_the_folder_holds_with_no_file_here_is_its_and_the_oth
  {
     for atomic in [false, true] {
         let (world, old) = x_back_with_no_file_here();
-        world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+        // Showing X's text, so the scan that holds it also judges it X's.
+        world.save("Other.md", &old, atomic);
         let report = world.folder.scan().unwrap();
         assert_eq!(
             bound_at(&world, "Other.md").as_deref(),
@@ -1383,16 +1397,83 @@ fn a_copy_of_an_old_buffer_stays_one_copy_when_its_note_joins_the_folder_again()
 
 #[cfg(debug_assertions)]
 #[test]
-fn a_stop_while_the_other_note_is_given_a_file_beside_a_note_taking_its_old_buffer_leaves_it_a_file()
+fn a_stop_after_judging_takes_an_old_buffer_as_its_notes_gives_the_other_note_its_file_on_the_next_pass()
  {
-    let (world, old) = x_back_with_no_file_here();
-    world.save("Other.md", &old.replace("x one", "x one more"), false);
-    let world = stopped_between_the_steps(world);
-    let report = world.folder.scan().unwrap();
-    assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
-    y_kept(&world, "Other.md");
-    world.settle();
-    y_kept_beside(&world, "Other.md");
+    for atomic in [false, true] {
+        let (world, old) = x_back_with_no_file_here();
+        // Showing X's text, so the scan that holds it also judges it X's.
+        world.save("Other.md", &old, atomic);
+        let world = {
+            let _stop = crate::fault::fail_on_this_thread("crash-judged-before-beside");
+            let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                world.folder.scan().unwrap();
+            }));
+            assert!(stopped.is_err(), "{atomic}: the scan was not stopped");
+            reopened(world, None)
+        };
+        let bound = state::bound_at(&world.folder.core.conn().unwrap(), "Other.md")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (bound.item_id.as_str(), bound.held.as_deref()),
+            (X, None),
+            "{atomic}: the witness: judging took the file as X's before the stop"
+        );
+        assert_eq!(bound.writes.beside.as_deref(), Some(Y), "{atomic}");
+        let report = world.folder.scan().unwrap();
+        assert_eq!((report.missing, report.deleted), (0, 0), "{report:?}");
+        y_kept(&world, "Other.md");
+        world.settle();
+        y_kept_beside(&world, "Other.md");
+        assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(X));
+    }
+}
+
+/// A server that holds no earlier version of X.
+fn no_history_of_x() -> crate::scripted::Scripted {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        &format!("/items/{X}/versions"),
+        vec![crate::scripted::certified(crate::scripted::json(
+            200,
+            &json!({ "data": [], "next_cursor": null }).to_string(),
+        ))],
+    );
+    server
+}
+
+#[test]
+fn an_old_buffer_of_a_note_held_with_no_file_here_judged_a_copy_goes_to_a_free_name_and_the_other_note_keeps_its_path()
+ {
+    for atomic in [false, true] {
+        let server = no_history_of_x();
+        let (world, old) = x_back_with_no_file_here();
+        let world = reopened(world, Some(&server));
+        world.save("Other.md", &old.replace("x one", "x one more"), atomic);
+        world.folder.scan().unwrap();
+        assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(X), "{atomic}");
+        y_kept(&world, "Other.md");
+        world.folder.judge_held(true, &mut Vec::new()).unwrap();
+        a_copy_at(&world, "Other.md");
+        let world = reopened(world, None);
+        let copy = super::test_support::landed(&world.folder, "Other.md");
+        world.folder.place_landed_copies().unwrap();
+        world.settle();
+        no_edit_of_y(&world);
+        assert_eq!(world.deletes(), 0, "{atomic}");
+        assert_eq!(bound_at(&world, "Other.md").as_deref(), Some(Y), "{atomic}");
+        y_has_its_file(&world, "Other.md");
+        let theirs: Vec<String> = world
+            .files()
+            .into_iter()
+            .filter(|(_, id)| *id == copy)
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(theirs.len(), 1, "{atomic}: {:?}", world.files());
+        assert_ne!(theirs[0], "Other.md");
+        assert!(world.read(&theirs[0]).unwrap().contains("x one more"));
+        assert_eq!(world.body(X), "x one");
+    }
 }
 
 #[test]

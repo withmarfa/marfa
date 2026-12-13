@@ -350,6 +350,7 @@ impl Folder {
             ControlFlow::Continue(work) => work,
         };
         self.queue_edge_work(&mut scan, work)?;
+        self.give_judged_beside()?;
         self.send_forms(
             &scan.files,
             &scan.snapshot,
@@ -1415,7 +1416,10 @@ impl Folder {
                                     path: file.key.clone(),
                                     identity: file.recorded_mark(),
                                     content_hash: file.hash.clone(),
-                                    writes: state::Writes::default(),
+                                    writes: state::Writes {
+                                        beside: self.replaced_at(&file.key, &item_id)?,
+                                        ..state::Writes::default()
+                                    },
                                     written_hash: None,
                                     ..theirs
                                 },
@@ -1423,6 +1427,9 @@ impl Folder {
                             report.flagged.push(Flagged::of(&file.key, &hold));
                             report.unchanged += 1;
                             continue;
+                        }
+                        if let Some(other) = self.replaced_at(&file.key, &item_id)? {
+                            self.give_file_beside(&other, &file.key)?;
                         }
                         // Written bytes and own lines are judged against this folder's render, not the other's.
                         let bound = state::Bound {
@@ -2727,9 +2734,10 @@ impl Folder {
         }
         let mut replaced: Vec<state::Bound> = Vec::new();
         for ((file, claim), aside) in files.iter().zip(&claims).zip(&aside) {
-            // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path.
+            // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path; one a held file replaced waits for its judging.
             if claim.as_ref().is_some_and(|claim| {
                 file.id.as_deref() != Some(claim.item_id.as_str())
+                    || claim.bound.is_none()
                     || peers
                         .copy_moved(
                             file.recorded_mark().as_deref(),
@@ -3333,6 +3341,42 @@ impl Folder {
         }
         wanting.dedup();
         Ok(wanting)
+    }
+
+    /// The item bound at `path` that a file naming `item_id` replaces there.
+    pub(super) fn replaced_at(&self, path: &str, item_id: &str) -> Result<Option<String>> {
+        Ok(state::bound_at(&*self.core.conn()?, path)?
+            .filter(|bound| bound.item_id != item_id)
+            .map(|bound| bound.item_id))
+    }
+
+    /// folder-files/unproven-copy-moved-over: the item a held file replaced gets a file beside once judging takes the file as its own item's, and keeps its path where judging made a conflicted copy. Answers whether it placed one.
+    pub(super) fn give_judged_beside(&self) -> Result<bool> {
+        let mut placed = false;
+        let due = state::bound_giving_beside(&*self.core.conn()?)?;
+        for bound in due {
+            let Some(other) = bound.writes.beside.clone().filter(|_| bound.held.is_none()) else {
+                continue;
+            };
+            landing::stop_if_asked(&self.root.join(&bound.path), "crash-judged-before-beside");
+            let at_path = self.placement(&other)?.is_some_and(|edge| {
+                placement::path_of(&edge)
+                    .is_some_and(|path| placement::same_path(path, &bound.path))
+            });
+            if at_path && state::bound_to_item(&*self.core.conn()?, &other)?.is_none() {
+                self.place_beside_file_at(&other, &bound.path)?;
+                placed = true;
+            }
+            let conn = self.core.conn()?;
+            if let Some(mut now) = state::bound_at(&conn, &bound.path)?
+                && now.item_id == bound.item_id
+                && now.writes.beside.as_deref() == Some(other.as_str())
+            {
+                now.writes.beside = None;
+                state::bind(&conn, &now)?;
+            }
+        }
+        Ok(placed)
     }
 
     fn give_file_beside(&self, item_id: &str, path: &str) -> Result<()> {
