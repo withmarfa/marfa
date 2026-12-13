@@ -61,6 +61,7 @@ jobs:
       clients-freshness: ${{ steps.classify.outputs.clients-freshness }}
       core: ${{ steps.classify.outputs.core }}
       core-advisories: ${{ steps.classify.outputs.core-advisories }}
+      core-macos: ${{ steps.classify.outputs.core-macos }}
       full: ${{ steps.classify.outputs.full }}
       rust-shards: ${{ steps.classify.outputs.rust-shards }}
       rust-projects: ${{ steps.classify.outputs.rust-projects }}
@@ -1474,6 +1475,7 @@ jobs:
     uses: ./.github/workflows/core-live.yml
     with:
       swift-built: ${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}
+      macos: ${{ needs.changes.outputs.core-macos != 'false' }}
 
   # A skipped job passes a required check, so a draft's gate is named `Draft CI` and the required
   # `Full CI` stays expected. It also runs after a cancel when a job it waits for failed.

@@ -331,7 +331,10 @@ describe("scripts/report-nightly-failure.sh", () => {
     const result = run("timed-out", {
       FAKE_JOBS: JSON.stringify({
         jobs: [
-          { name: "Core / Rust, bindings, live", conclusion: "cancelled" },
+          {
+            name: "Core / Rust, bindings, live (macOS)",
+            conclusion: "cancelled",
+          },
           { name: "Core checks (Linux)", conclusion: "failure" },
           { name: "Restore drill", conclusion: "skipped" },
         ],
@@ -339,7 +342,7 @@ describe("scripts/report-nightly-failure.sh", () => {
     });
     expect(result.status).toBe(0);
     expect(result.body).toContain(
-      "- Core / Rust, bindings, live: cancelled or timed out",
+      "- Core / Rust, bindings, live (macOS): cancelled or timed out",
     );
     expect(result.body).toContain("- Core checks (Linux): failed");
     expect(result.body).not.toContain("Restore drill");

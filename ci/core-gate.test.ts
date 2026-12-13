@@ -94,10 +94,14 @@ describe("the core's live checks under Full CI", () => {
       with: {
         "swift-built":
           "${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}",
+        macos: "${{ needs.changes.outputs.core-macos != 'false' }}",
       },
     });
     expect(jobs.changes?.outputs?.core).toBe(
       "${{ steps.classify.outputs.core }}",
+    );
+    expect(jobs.changes?.outputs?.["core-macos"]).toBe(
+      "${{ steps.classify.outputs.core-macos }}",
     );
   });
 
@@ -137,15 +141,52 @@ describe("the core's live checks under Full CI", () => {
             type: "boolean",
             default: false,
           },
+          macos: {
+            description:
+              "Also run the part that needs a Mac, the folder watch and the Swift package",
+            type: "boolean",
+            default: true,
+          },
         },
       },
     });
     expect(concurrency).toBeUndefined();
     expect(permissions).toEqual({ contents: "read" });
-    expect(Object.keys(jobs)).toEqual(["live"]);
-    expect(jobs.live?.name).toBe("Rust, bindings, live");
-    expect(jobs.live?.["runs-on"]).toBe("macos-26");
-    expect(jobs.live?.permissions).toBeUndefined();
+    expect(Object.keys(jobs)).toEqual(["live-linux", "live-macos"]);
+    expect(jobs["live-linux"]?.name).toBe("Rust, bindings, live (Linux)");
+    expect(jobs["live-linux"]?.["runs-on"]).toBe("ubuntu-latest");
+    expect(jobs["live-linux"]?.if).toBeUndefined();
+    expect(jobs["live-macos"]?.name).toBe("Rust, bindings, live (macOS)");
+    expect(jobs["live-macos"]?.["runs-on"]).toBe("macos-26");
+    expect(jobs["live-macos"]?.if).toBe("${{ inputs.macos }}");
+    for (const job of Object.values(jobs)) {
+      expect(job.permissions).toBeUndefined();
+      expect(job.needs).toBeUndefined();
+    }
     expect(text).not.toMatch(/\$\{\{\s*secrets\./);
+  });
+
+  it("run the live tests and the Node module on Linux, and only the folder watch and the Swift package on a Mac", () => {
+    const { jobs } = workflow("core-live.yml");
+    const runs = (id: string): string =>
+      (jobs[id]?.steps ?? []).map((step) => step.run ?? "").join("\n");
+    const linux = runs("live-linux");
+    const mac = runs("live-macos");
+    expect(linux).toContain(
+      "cargo nextest run --locked --workspace --run-ignored only",
+    );
+    expect(linux).toContain("pnpm --ignore-workspace run build");
+    expect(linux).toContain("pnpm --ignore-workspace run test");
+    expect(linux).toContain("scripts/binding-proof.sh");
+    expect(linux).not.toContain("build.sh\n");
+    expect(mac).toContain(
+      "cargo nextest run --locked -p marfa-core --test live_folders --run-ignored only",
+    );
+    expect(mac).toContain("./build.sh");
+    expect(mac).not.toMatch(/pnpm|binding-proof|--workspace/);
+    for (const text of [linux, mac]) {
+      expect(text).toContain("cargo build --locked --release -p marfa-server");
+      expect(text).toContain("scripts/server-up.sh");
+    }
   });
 });

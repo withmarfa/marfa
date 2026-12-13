@@ -59,8 +59,10 @@ const LIMITS: Record<string, number> = {
   "ci.yml:clients-freshness": 15,
   "ci.yml:gate": 3,
   "ci.yml:report-failure": 5,
-  // Room for a slow Mac, with the Swift package built and the Node module tests still to run.
-  "core-live.yml:live": 75,
+  // No run on Linux is measured yet: room for a cold build of the server and of the tests, then the Node module.
+  "core-live.yml:live-linux": 60,
+  // Room for a slow Mac, with the Swift package built.
+  "core-live.yml:live-macos": 75,
   "core.yml:report-failure": 5,
   // The Rust analysis takes 11 to 17 minutes; the others a few.
   "codeql.yml:analyze": 30,

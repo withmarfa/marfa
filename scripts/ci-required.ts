@@ -25,8 +25,10 @@ export const JOBS = [
   "types-freshness",
   "version-fields",
   "clients-freshness",
-  // `core-live.yml`, which `ci.yml` calls for a pull request.
+  // `core-live.yml`, which `ci.yml` calls for a pull request: the live tests and the Node module, on Linux.
   "core",
+  // The part of `core-live.yml` that needs a Mac: the folder watch and the Swift package.
+  "core-macos",
 ] as const;
 
 export type Job = (typeof JOBS)[number];
@@ -66,11 +68,12 @@ const CONTRACT: readonly Job[] = ["conformance-offline", ...CONTRACT_SHARDS];
 
 const FIXTURES: readonly Job[] = ["workspace", ...CONTRACT];
 
-const MACOS: readonly Job[] = ["core-checks", "core"];
+// `core-macos` runs wherever `core` and `core-checks` both do, so a change with no Apple side never waits for a Mac.
+const MACOS: readonly Job[] = ["core-checks", "core-macos"];
 
-const RUST: readonly Job[] = [...RUST_LINUX, ...MACOS];
+const RUST: readonly Job[] = [...RUST_LINUX, "core", ...MACOS];
 
-const DEVICE: readonly Job[] = [...DEVICE_LINUX, ...MACOS];
+const DEVICE: readonly Job[] = [...DEVICE_LINUX, "core", ...MACOS];
 
 const WORKSPACE: readonly Job[] = [
   "workspace",
@@ -87,7 +90,10 @@ const WORKSPACE: readonly Job[] = [
 export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^scripts\/ci-required\.ts$/, ALL],
   [/^\.github\/workflows\/ci\.yml$/, ALL],
-  [/^\.github\/workflows\/core-live\.yml$/, ["workspace", "core"]],
+  [
+    /^\.github\/workflows\/core-live\.yml$/,
+    ["workspace", "core", "core-macos"],
+  ],
   [/^\.github\/workflows\/advisories\.yml$/, ["workspace", "core-deny"]],
   // `ci/` tests read every workflow.
   [/^\.github\/workflows\//, ["workspace"]],
@@ -333,6 +339,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "core-checks-linux",
       "core-fault-injection",
       "core",
+      "core-macos",
       "workspace",
       "types-freshness",
       "clients-freshness",
@@ -347,19 +354,28 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "core-checks-linux",
       "core-fault-injection",
       "core",
+      "core-macos",
       "workspace",
       "types-freshness",
       "clients-freshness",
     ],
   ],
-  [/^core\/scripts\/(server-up|server-down|seed|binding-proof)\.sh$/, ["core"]],
-  [/^core\/scripts\//, ["core-checks", "core-checks-linux", "core"]],
+  // Only the Linux job proves the Node binding; both jobs boot a server.
+  [/^core\/scripts\/binding-proof\.sh$/, ["core"]],
+  [/^core\/scripts\/(server-up|server-down|seed)\.sh$/, ["core", "core-macos"]],
+  [
+    /^core\/scripts\//,
+    ["core-checks", "core-checks-linux", "core", "core-macos"],
+  ],
   // `ci/` tests read the manifest and the lockfile: the budget and the `jiff-tzdb` pin.
   [
     /^core\/bindings\/swift\/(Cargo\.(toml|lock)|\.config\/)/,
-    ["core-checks", "core", "workspace", "swift-package"],
+    ["core-checks", "core", "core-macos", "workspace", "swift-package"],
   ],
-  [/^core\/bindings\/swift\//, ["core-checks", "core", "swift-package"]],
+  [
+    /^core\/bindings\/swift\//,
+    ["core-checks", "core", "core-macos", "swift-package"],
+  ],
   [/^core\/bindings\/node\/(test|scripts)\//, ["core"]],
   // The device fixtures drive a debug build that `napi build` makes from these.
   [
@@ -369,9 +385,18 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^core\/bindings\/node\/(index\.js|index\.d\.ts|tsconfig\.json)$/, ["core"]],
   [
     /^core\/bindings\/node\/(src\/|Cargo\.toml$|build\.rs$)/,
-    ["core-checks", "core-checks-linux", "core", ...DEVICE_SHARDS],
+    [
+      "core-checks",
+      "core-checks-linux",
+      "core",
+      "core-macos",
+      ...DEVICE_SHARDS,
+    ],
   ],
-  [/^core\/bindings\//, ["core-checks", "core-checks-linux", "core"]],
+  [
+    /^core\/bindings\//,
+    ["core-checks", "core-checks-linux", "core", "core-macos"],
+  ],
   [
     /^core\/marfa-enrichment\/native\//,
     ["core-native", "image", ...RUST_SERVER],
@@ -414,11 +439,19 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^core\/marfa-server\/src\/http\/document\.rs$/,
     ["core-checks-linux", "conformance-offline", ...RUST_SERVER],
   ],
+  // The one live test that drives the folder watch, which uses another watcher on a Mac.
+  [
+    /^core\/marfa-core\/tests\/live_folders\.rs$/,
+    ["core-checks-linux", "core", "core-macos"],
+  ],
   [/^core\/[^/]+\/tests\/live[^/]*\.rs$/, ["core-checks-linux", "core"]],
   // `cargo build` makes the program from `src/` and the manifest, so only the core's own checks run these.
   [/^core\/marfa-server\/tests\//, ["core-checks-linux"]],
   [/^core\/marfa-server\//, ["core-checks-linux", ...RUST_SERVER]],
-  [/^core\/[^/]+\/tests\//, ["core-checks", "core-checks-linux", "core"]],
+  [
+    /^core\/[^/]+\/tests\//,
+    ["core-checks", "core-checks-linux", "core", "core-macos"],
+  ],
   [
     /^core\/marfa-rules\/(examples\/|Cargo\.toml$)/,
     [...RUST, "types-freshness", "clients-freshness"],
