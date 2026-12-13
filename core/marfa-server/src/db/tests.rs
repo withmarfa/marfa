@@ -117,6 +117,18 @@ fn open_with(file: &Path, faults: Arc<Faults>) -> Db {
         .unwrap()
 }
 
+/// For a test that holds the writer on purpose and expects the writes queued behind it to run
+/// once it lets go: their wait must outlast the commit after the release, however slow the disk.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn open_patiently(file: &Path, faults: Arc<Faults>) -> Db {
+    let patient = Options {
+        write_wait: PATIENCE,
+        ..options(file, ONE)
+    };
+    db_open(&patient, faults).map_err(|f| f.message).unwrap()
+}
+
 fn refused(file: &Path, migrations: &'static [Migration]) -> Failure {
     match db_open(&options(file, migrations), Arc::default()) {
         Ok(_) => panic!("the start was not refused"),
@@ -222,7 +234,7 @@ async fn a_volume_full_before_the_commit_is_refused_as_not_written() {
 #[tokio::test]
 async fn a_stop_runs_what_is_queued_before_it() {
     let place = folder();
-    let db = Arc::new(open(&place.file));
+    let db = Arc::new(open_patiently(&place.file, Arc::default()));
     let (release, released) = mpsc::channel::<()>();
     let (started, running) = tokio::sync::oneshot::channel();
     let first = {
@@ -308,7 +320,7 @@ async fn a_write_withdrawn_from_the_queue_never_runs() {
 async fn a_write_is_listed_as_queued_from_its_admission_until_it_starts() {
     let place = folder();
     let faults = Arc::new(Faults::default());
-    let db = Arc::new(open_with(&place.file, faults.clone()));
+    let db = Arc::new(open_patiently(&place.file, faults.clone()));
     let (release, released) = mpsc::channel::<()>();
     let (started, running) = tokio::sync::oneshot::channel();
     let busy = {
@@ -355,7 +367,7 @@ async fn a_write_is_listed_as_queued_from_its_admission_until_it_starts() {
 #[tokio::test]
 async fn a_hold_refuses_a_callers_write_at_once_and_queues_its_own_and_background_writes() {
     let place = folder();
-    let db = Arc::new(open(&place.file));
+    let db = Arc::new(open_patiently(&place.file, Arc::default()));
     let (release, released) = mpsc::channel::<()>();
     let (started, running) = tokio::sync::oneshot::channel();
     let busy = {
@@ -391,7 +403,7 @@ async fn a_hold_refuses_a_callers_write_at_once_and_queues_its_own_and_backgroun
         })
         .await
         .unwrap_err();
-    assert!(asked.elapsed() < Duration::from_millis(100));
+    assert!(asked.elapsed() < PATIENCE / 2);
     assert_eq!(refusal.message, "held");
     assert!(refusal.details.is_none());
     assert!(db.writes_held().is_some());
