@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -30,7 +30,20 @@ pub(super) const UPGRADES: &[&str] = &[
     LAST_ACTIVITY,
     FOLDER_SHOWN,
     ITEM_READ_ONLY_MARK,
+    REMOVALS_TAKEN,
 ];
+
+const REMOVALS_TAKEN: &str = "
+CREATE TABLE removals_taken (
+  subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
+  id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,
+  PRIMARY KEY (subject, id, created_at)
+) WITHOUT ROWID;
+CREATE INDEX removals_taken_at ON removals_taken (taken_at);
+";
 
 const ITEM_READ_ONLY_MARK: &str = "
 ALTER TABLE items ADD COLUMN read_only_marked INTEGER NOT NULL DEFAULT 0;

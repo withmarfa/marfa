@@ -62,7 +62,18 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_23(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE removals_taken;
+             PRAGMA user_version = 23;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_22(path: &std::path::Path) {
+    as_schema_23(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(
