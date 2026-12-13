@@ -1670,7 +1670,7 @@ When a device keeps the answer to a create or an edit of an item or edge, and in
 
 **Reason:** a stream that takes another client's purge before the device records the answer leaves no event to show the write, so the next catch-up would read the row as one a restore lost and expire the copy with a false notice. A purge of the same life at the answer's version or later was made over the write. A purge of an earlier version or of another life shows nothing, so a restore that lost the write is still found. The device keeps a purge it took only while a write to that row waits for its answer, and for 30 days, as it keeps a shown answer (`device/receipt-shown-kept`); an answer recorded later is judged by the read after the stream's replay.
 
-**Tests:** `device/server-restored-live.test.ts › reports no restore for an update to %s whose %s the copy took before the answer, where the removal taken is %s`.
+**Tests:** `device/server-restored-live.test.ts › %s for an update to %s whose %s the copy took before the answer, where the removal taken is %s`.
 
 ### `device/read-back-missing-kept`
 
@@ -2018,7 +2018,7 @@ When a device compares with the server's an edge that a kept answer to a create 
 
 **Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content at the answer's version or earlier may be the server's state from before the write, and the write stays blocked for the person to release. A later version is another writer's change made after the write, and putting the write back would undo it. A restored server whose other writers renumber the edge past the answer's version is taken the same way: with no history, it cannot be told apart.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`, `› takes this device's edge update as %s where another client %s`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`, `› takes this device's edge update as %s where %s`.
 
 ### `device/restored-edge-observed`
 

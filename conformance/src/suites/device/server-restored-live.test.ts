@@ -2891,12 +2891,12 @@ describe("a server that was not restored", () => {
 
 describe("a write answered after the copy took another client's removal of what it names", () => {
   it.each([
-    ["an item", "purge", "fresh"],
-    ["an edge", "deletion", "fresh"],
-    ["an item", "purge", "aged past thirty days"],
+    ["reports no restore", "an item", "purge", "fresh"],
+    ["reports no restore", "an edge", "deletion", "fresh"],
+    ["reports a restore", "an item", "purge", "aged past thirty days"],
   ] as const)(
-    "reports no restore for an update to %s whose %s the copy took before the answer, where the removal taken is %s",
-    async (subject, _removal, age) => {
+    "%s for an update to %s whose %s the copy took before the answer, where the removal taken is %s",
+    async (_outcome, subject, _removal, age) => {
       const aged = age !== "fresh";
       const w = await world(`removed-before-answer-${subject}-${age}`);
       const from = await note(w.client(), "removed elsewhere");

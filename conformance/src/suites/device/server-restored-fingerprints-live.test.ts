@@ -978,14 +978,14 @@ describe("an edge the copy held is compared with the restored server's by conten
 
 describe("an edge this device wrote is compared by version and content through a hydration of another slice before any catch-up", () => {
   it.each([
-    ["held", "moved the edge past this device's answer", false],
+    ["held", "another client moved the edge past this device's answer", false],
     [
       "lost",
-      "was restored before the write and another client wrote the edge at its version",
+      "the server was restored before the write and another client wrote the edge at its version",
       true,
     ],
   ] as const)(
-    "takes this device's edge update as %s where another client %s",
+    "takes this device's edge update as %s where %s",
     async (outcome, _name, restored) => {
       const w = await world(`fp-edge-other-slice-${outcome}`);
       const from = await note(w.client(), "from");
