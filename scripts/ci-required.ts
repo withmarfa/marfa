@@ -712,6 +712,7 @@ interface PushEvent {
 
 interface WorkflowRun {
   id?: number;
+  display_title?: string | null;
   event: string;
   head_branch: string | null;
   head_sha: string;
@@ -727,6 +728,8 @@ interface JobResult {
 
 const COMMIT = /^[a-f0-9]{40}$/;
 
+export const NIGHTLY_RUN_NAME = "Nightly run";
+
 const MACOS_JOB = "Core checks";
 
 const LOOKBACK_COMMITS = 60;
@@ -736,6 +739,11 @@ const MAX_JOB_PAGES = 5;
 
 function readEvent(): unknown {
   return JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
+}
+
+function nightlyDispatched(): boolean {
+  const { inputs } = readEvent() as { inputs?: { nightly?: unknown } | null };
+  return String(inputs?.nightly) === "true";
 }
 
 // `--no-renames`: moving code into a documentation path must still count the deletion.
@@ -781,6 +789,7 @@ function passed(commit: string): boolean {
     (run) =>
       run.head_sha === commit &&
       run.conclusion === "success" &&
+      run.display_title !== NIGHTLY_RUN_NAME &&
       ((run.event === "push" && run.head_branch === "main") ||
         run.event === "workflow_dispatch"),
   );
@@ -966,6 +975,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const event = readEvent() as PushEvent;
       ({ jobs: answer, advisories } = forPush(event));
     } else if (process.env.GITHUB_EVENT_NAME === "schedule") {
+      answer =
+        process.env.NIGHTLY_COVERED === "true" ? forHeld() : forNightly();
+      advisories = false;
+    } else if (
+      process.env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+      nightlyDispatched()
+    ) {
       answer = forNightly();
       advisories = false;
     }

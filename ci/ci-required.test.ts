@@ -26,6 +26,7 @@ import {
   forDraft,
   forNightly,
   NIGHTLY_JOBS,
+  NIGHTLY_RUN_NAME,
   JOBS,
   projectsOf,
   RULES,
@@ -1561,7 +1562,7 @@ const buildGate =
   "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false' || needs.changes.outputs.mcp-conformance != 'false' || needs.changes.outputs.restore-drill != 'false') }}";
 
 const macGate =
-  "${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}";
+  "${{ !cancelled() && (github.event_name == 'schedule' || inputs.nightly || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}";
 
 describe("each job reads its own answer", () => {
   it("ci.yml runs a job only when the classifier says so, and every one when it cannot tell", () => {
@@ -1581,8 +1582,8 @@ describe("each job reads its own answer", () => {
         "rust-contract",
       ].sort(),
     );
-    expect(jobs.changes?.outputs).toEqual(
-      Object.fromEntries(
+    expect(jobs.changes?.outputs).toEqual({
+      ...Object.fromEntries(
         [
           ...JOBS,
           "core-advisories",
@@ -1591,7 +1592,8 @@ describe("each job reads its own answer", () => {
           "rust-projects",
         ].map((job) => [job, `\${{ steps.classify.outputs.${job} }}`]),
       ),
-    );
+      "nightly-covered": "${{ steps.covered.outputs.covered }}",
+    });
     const booted = ["mcp-conformance", "restore-drill"];
     for (const name of gated) {
       expect(jobs[name]?.needs, name).toEqual(
@@ -1615,7 +1617,10 @@ describe("each job reads its own answer", () => {
     });
     expect(
       jobs.changes?.steps?.find((step) => step.id === "classify")?.env,
-    ).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    ).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      NIGHTLY_COVERED: "${{ steps.covered.outputs.covered }}",
+    });
   });
 
   it("Quick checks checks formatting, these rules, the vendor check, the contract's references and the comment check for any change and the rest only for the workspace", () => {
@@ -3081,6 +3086,56 @@ process.stdout.write(fs.readFileSync(file("response")));
     expect(forNightly()).toEqual(
       Object.fromEntries(JOBS.map((job) => [job, NIGHTLY_JOBS.includes(job)])),
     );
+    expect(night["core-advisories"]).toBe("false");
+  });
+
+  it("runs on a nightly dispatch what the nightly runs, and every job on any other dispatch", () => {
+    const base = commits.base ?? "";
+    const docs = commits.docs ?? "";
+    const night = run("workflow_dispatch", { inputs: { nightly: "true" } });
+    expect(JOBS.filter((job) => night[job] === "true")).toEqual(
+      JOBS.filter((job) => NIGHTLY_JOBS.includes(job)),
+    );
+    expect(night).toEqual(outputs("schedule", base, docs));
+    expect(night["core-advisories"]).toBe("false");
+    for (const inputs of [{ nightly: "false" }, { macos: "true" }, {}]) {
+      expect(
+        run("workflow_dispatch", { inputs }),
+        JSON.stringify(inputs),
+      ).toEqual(every("true"));
+    }
+    expect(run("workflow_dispatch", { inputs: null })).toEqual(every("true"));
+  });
+
+  it("runs no job on a scheduled run a nightly dispatch covered, and the whole night otherwise", () => {
+    const base = commits.base ?? "";
+    const docs = commits.docs ?? "";
+    expect(run("schedule", {}, { NIGHTLY_COVERED: "true" })).toEqual(
+      every("false"),
+    );
+    expect(
+      run("schedule", {}, { NIGHTLY_COVERED: "true" })["core-advisories"],
+    ).toBe("false");
+    for (const covered of ["false", "", undefined]) {
+      expect(
+        run("schedule", {}, { NIGHTLY_COVERED: covered }),
+        String(covered),
+      ).toEqual(outputs("schedule", base, docs));
+    }
+    expect(
+      run(
+        "workflow_dispatch",
+        { inputs: { nightly: "true" } },
+        { NIGHTLY_COVERED: "true" },
+      ),
+    ).toEqual(outputs("schedule", base, docs));
+    expect(
+      run(
+        "push",
+        { before: "0".repeat(40), after: base },
+        { NIGHTLY_COVERED: "true" },
+      ),
+    ).toEqual(every("true"));
   });
 
   describe("on a push to main", () => {
@@ -3089,6 +3144,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       head_branch: string | null;
       head_sha: string;
       conclusion: string | null;
+      display_title?: string;
     }
     const green = (
       sha: string,
@@ -3174,6 +3230,15 @@ process.stdout.write(fs.readFileSync(file("response")));
       ],
       ["passed only on another commit", () => [green("f".repeat(40))]],
       ["passed only on a nightly run", (before) => [green(before, "schedule")]],
+      [
+        "passed only as a nightly dispatch, which runs what needs a Mac and nothing else",
+        (before) => [
+          {
+            ...green(before, "workflow_dispatch"),
+            display_title: NIGHTLY_RUN_NAME,
+          },
+        ],
+      ],
       ["cannot be asked about", () => undefined],
       ["answers something that is not JSON", () => "not json"],
       ["answers JSON without runs", () => "{}"],

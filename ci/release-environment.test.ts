@@ -104,6 +104,7 @@ describe("Require green CI accepts a run of main only for a tag", () => {
   interface Ci {
     event: string;
     branch: string;
+    title?: string;
   }
 
   function gate(eventName: string, runs: Ci[]) {
@@ -117,6 +118,7 @@ describe("Require green CI accepts a run of main only for a tag", () => {
           workflow_runs: runs.map((run) => ({
             event: run.event,
             head_branch: run.branch,
+            display_title: run.title,
           })),
         }),
       );
@@ -156,6 +158,24 @@ jq -r "$filter" "${answer}"
     expect(
       gate("push", [{ event: "workflow_dispatch", branch: "main" }]).status,
     ).toBe(0);
+  });
+
+  it("refuses a nightly dispatch, which runs only what needs a Mac, and accepts any other dispatch", () => {
+    const nightly = {
+      event: "workflow_dispatch",
+      branch: "main",
+      title: "Nightly run",
+    };
+    const refused = gate("push", [nightly]);
+    expect(refused.status).toBe(1);
+    expect(refused.said).toContain("No successful ci.yml run");
+    expect(
+      gate("push", [
+        nightly,
+        { event: "push", branch: "main", title: "fix: a thing" },
+      ]).status,
+    ).toBe(0);
+    expect(gate("workflow_dispatch", [nightly]).status).toBe(0);
   });
 
   it("refuses a dispatch run of another branch, a push run of one, and a pull request's run for a tag", () => {

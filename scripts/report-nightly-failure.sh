@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reports a failed scheduled run. The `report-failure` job of each scheduled
+# Reports a failed nightly run. The `report-failure` job of each scheduled
 # workflow runs this, after a job of the workflow failed or was cancelled. A job
 # that reaches its `timeout-minutes` ends as cancelled, so a cancelled job is
 # reported as "cancelled or timed out".
@@ -32,7 +32,7 @@ open=$(
 )
 
 if [[ -n "${open}" ]]; then
-  gh issue comment "${open}" --repo "${repo}" --body "The scheduled run failed again: ${run_url}
+  gh issue comment "${open}" --repo "${repo}" --body "The nightly run failed again: ${run_url}
 
 Commit: \`${sha}\`
 
@@ -48,7 +48,7 @@ trap 'rm -f "${body}"' EXIT
 cat >"${body}" <<EOF
 ## Summary
 
-The scheduled run of the ${workflow} workflow failed, or a job in it was cancelled or timed out. The cause is not known yet.
+The nightly run of the ${workflow} workflow failed, or a job in it was cancelled or timed out. The cause is not known yet.
 
 ## Context
 
@@ -68,7 +68,7 @@ ${failed}
 
 ## Notes
 
-This issue was opened by the workflow. Each later failure of the scheduled run comments here until the issue is closed.
+This issue was opened by the workflow. Each later failure of the nightly run comments here until the issue is closed.
 EOF
 
 gh issue create --repo "${repo}" --title "${title}" \
