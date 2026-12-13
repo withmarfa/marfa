@@ -212,9 +212,3 @@ impl fmt::Display for Hold {
         }
     }
 }
-
-impl rusqlite::types::ToSql for Hold {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(self.kind().into())
-    }
-}
