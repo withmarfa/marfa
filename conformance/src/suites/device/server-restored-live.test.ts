@@ -3028,6 +3028,47 @@ describe("an edge update answered after the copy took its own event and another 
   );
 });
 
+describe("an edit sent again after a restore, answered as the event the copy took of it before the restore", () => {
+  it(
+    "reports a second restore that loses the edit sent again, where the copy took the edit's own event before its first answer",
+    async () => {
+      const w = await world("resent-after-restore");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      w.loseAnswers(
+        (method, lost) => method !== "GET" && lost === `/items/${held.id}`,
+      );
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "after the backup" },
+          version: held.version,
+        }),
+      );
+      value(await w.device.drain());
+      w.loseAnswers(() => false);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      const second = await w.image();
+      // The edit still waits for its first answer, so it is sent again and answered at the version, life and content of the event the copy took on the log the first restore replaced.
+      expect((await sent(w.device)).answered).toBe(1);
+      expect(await title(w.client(), held.id)).toBe("after the backup");
+
+      // The copy takes no event after the answer, so its cursor stays level with the second restore's log and only the answer shows the loss.
+      await w.restore(second);
+      expect(await title(w.client(), held.id)).toBe("before the backup");
+      expect(
+        expired(await w.device.catchUp()),
+        "an answer shown by an event taken before the restore hid the write the second restore lost",
+      ).toBe("copy_expired");
+    },
+    TIMEOUT,
+  );
+});
+
 describe("a server restored behind nothing this device holds", () => {
   it(
     "clears and fills as before where the copy holds nothing the restored server lacks",

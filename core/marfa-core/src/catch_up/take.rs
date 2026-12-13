@@ -89,7 +89,10 @@ pub(super) fn take(
     stop: &AtomicBool,
 ) -> Result<Taken> {
     if leave_skipped && untouched(core, catalog, slice, kind, payload)? {
-        store::restored::receipts_seen(&*core.conn()?, kind, payload)?;
+        let conn = core.conn()?;
+        if !(store::restored::removes_row(kind) && store::restored::restore_held(&conn)?) {
+            store::restored::receipts_seen(&conn, kind, payload)?;
+        }
         return Ok(Taken {
             change: None,
             rows: Vec::new(),

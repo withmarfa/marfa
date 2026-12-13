@@ -1096,7 +1096,7 @@ pub(crate) fn hold_before_taking(
 
 pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM answer_receipts", [])?;
-    conn.execute("DELETE FROM events_taken", [])?;
+    forget_events_taken(conn)?;
     crate::restored_rows::forget(conn)
 }
 
@@ -1162,6 +1162,12 @@ pub(crate) fn anchor(conn: &Connection) -> Result<Option<(u64, String)>, CoreErr
 
 pub(crate) fn forget_anchor(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_cached("DELETE FROM event_anchor", [])?;
+    forget_events_taken(conn)
+}
+
+// `device/receipt-event-taken-first`: an event shows an answer only under the anchor that took it.
+fn forget_events_taken(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_cached("DELETE FROM events_taken", [])?;
     Ok(())
 }
 
@@ -1421,6 +1427,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     hold_edges(conn, edges)?;
     crate::restored_rows::hold_copy(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
+    forget_events_taken(conn)?;
     super::meta_set(conn, META_RESTORE_FOUND, "true")
 }
 
@@ -2129,6 +2136,54 @@ mod tests {
         answer(&conn, &update, &answered_at(3, LIFE));
 
         assert_eq!(unseen(&conn), vec![]);
+    }
+
+    #[test]
+    fn an_event_taken_under_a_log_anchor_the_device_since_let_go_of_shows_no_answer() {
+        type LetGo = fn(&Connection) -> Result<(), CoreError>;
+        let restore_found: LetGo = hold_copy;
+        let anchor_forgotten: LetGo = forget_anchor;
+        for (let_go, shown) in [
+            (None, true),
+            (Some(restore_found), false),
+            (Some(anchor_forgotten), false),
+        ] {
+            let conn = testing::conn();
+            let update = sent(&conn, WriteKind::UpdateItem, "a");
+            let mut item = testing::note("a", "mine", "b", LIFE);
+            item.version = 2;
+            item.created_at = LIFE.into();
+            let print = item.fingerprint();
+            let own = EventPayload {
+                event_type: "item.updated".into(),
+                item: Some(item),
+                ..EventPayload::default()
+            };
+            receipts_seen(&conn, "item.updated", &own).unwrap();
+            assert_eq!(events_taken(&conn), 1);
+            if let Some(let_go) = let_go {
+                let_go(&conn).unwrap();
+                send_afresh(&conn, &update.id).unwrap();
+                super::super::verdicts::mark_sent(&conn, &update.id).unwrap();
+            }
+
+            answer(
+                &conn,
+                &update,
+                &serde_json::json!({ "item": {
+                    "id": "a", "version": 2, "created_at": LIFE,
+                    "updated_at": "2026-11-19T11:00:00.000Z", "fingerprint": print,
+                }})
+                .to_string(),
+            );
+
+            let left = if shown {
+                vec![]
+            } else {
+                vec![("a".into(), Some(2), false)]
+            };
+            assert_eq!(unseen(&conn), left, "let go {}", let_go.is_some());
+        }
     }
 
     #[test]
