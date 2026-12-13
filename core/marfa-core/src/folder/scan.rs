@@ -1410,6 +1410,7 @@ impl Folder {
                     if let Some(theirs) = carried {
                         // folder-files/unproven-held: a file held where it was stays held here until it is judged.
                         if let Some(hold) = theirs.held.clone().filter(|_| theirs.unproven()) {
+                            let beside = self.replaced_at(&file.key, &item_id)?;
                             state::bind(
                                 &*self.core.conn()?,
                                 &state::Bound {
@@ -1417,7 +1418,7 @@ impl Folder {
                                     identity: file.recorded_mark(),
                                     content_hash: file.hash.clone(),
                                     writes: state::Writes {
-                                        beside: self.replaced_at(&file.key, &item_id)?,
+                                        beside,
                                         ..state::Writes::default()
                                     },
                                     written_hash: None,
