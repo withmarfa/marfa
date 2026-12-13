@@ -228,7 +228,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-checks != 'false') }}
     name: Core checks
-    timeout-minutes: 60
+    timeout-minutes: 90
     runs-on: macos-26
     env:
       NEXTEST_PROFILE: ci

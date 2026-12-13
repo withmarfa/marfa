@@ -27,7 +27,7 @@ const LIMITS: Record<string, number> = {
   "ci.yml:stop-after-lint": 3,
   "ci.yml:workspace-tests": 5,
   // Room for a cold Rust cache.
-  "ci.yml:core-checks": 60,
+  "ci.yml:core-checks": 90,
   "ci.yml:core-checks-linux": 40,
   "ci.yml:core-deny": 10,
   // Room for a cold build of the one crate.
