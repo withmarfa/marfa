@@ -97,11 +97,6 @@ impl Hold {
         )
     }
 
-    /// Held until the folder judges the file: `folder-files/unproven-held`.
-    pub fn judged(&self) -> bool {
-        matches!(self, Hold::BaseUnproven | Hold::BaseGone)
-    }
-
     pub(super) fn local_refusal(&self) -> bool {
         matches!(self, Hold::RefusedLocally(_) | Hold::OverLimit(_))
     }
