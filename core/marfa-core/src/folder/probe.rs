@@ -51,6 +51,10 @@ impl Probe {
             .any(|path| path.file_name() == Some(name))
     }
 
+    pub(super) fn changes(&self) -> usize {
+        held(&self.changed).len()
+    }
+
     pub(super) fn changes_to(&self, name: &OsStr) -> usize {
         held(&self.changed)
             .iter()
