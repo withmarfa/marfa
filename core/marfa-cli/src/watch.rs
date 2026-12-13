@@ -22,12 +22,39 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 const POLL: Duration = Duration::from_millis(100);
 
+// launchd starts a job with a soft limit of 256 open files, far below the hard limit.
+#[cfg(unix)]
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is plain data the call writes.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    // setrlimit(2) on macOS refuses a soft limit above OPEN_MAX, 10240 in `sys/syslimits.h`.
+    #[cfg(target_os = "macos")]
+    let most = limit.rlim_max.min(10240);
+    #[cfg(not(target_os = "macos"))]
+    let most = limit.rlim_max;
+    if limit.rlim_cur < most {
+        limit.rlim_cur = most;
+        // SAFETY: `limit` is plain data the call reads.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+    }
+}
+
+#[cfg(not(unix))]
+fn raise_open_file_limit() {}
+
 pub fn watch(
     dir: &Path,
     named: &Named,
     stop_after: Option<Duration>,
     json: bool,
 ) -> Result<(), CliError> {
+    raise_open_file_limit();
     let (server, renew) = folders::kept_session(named.session()?);
     let folder = folders::reopened(dir, &server, renew.as_ref())?;
     // Once the folder is open, so that an interrupt before then ends the
@@ -69,6 +96,7 @@ pub fn watch_every(named: &Named, stop_after: Option<u64>, json: bool) -> Result
             None,
         )
     })?;
+    raise_open_file_limit();
     interrupt::stop_on_interrupt();
     let stop = interrupt::stop_after(stop_after);
     crate::errln!(
