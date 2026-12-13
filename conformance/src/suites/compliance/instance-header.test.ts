@@ -5,6 +5,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
+import { controlRequest } from "../../utils/control-request.js";
+import {
+  bootFreshServer,
+  FRESH_SERVER_TIMEOUT_MS,
+  type FreshServer,
+} from "../../utils/fresh-server.js";
+import {
+  connect,
+  issuerOrigin,
+  registerApp,
+  signIn,
+} from "../../utils/signed-in.js";
 import { connectorFor } from "../../utils/registered-connector.js";
 import { publishedOperations } from "../../utils/openapi.js";
 
@@ -314,12 +326,12 @@ describe("a write that names an instance", () => {
     expect(await codeOf(own400)).toBe("validation_error");
   });
 
-  it("refuses another instance on every write operation the document publishes outside /auth, /oauth and /grants", async () => {
+  it("refuses another instance on every write operation the document publishes outside /auth and /oauth", async () => {
     const writes = (await publishedOperations()).filter(
       (op) =>
         op.method !== "GET" &&
         op.method !== "HEAD" &&
-        !/^\/(auth|oauth|grants)(\/|$)/.test(op.path),
+        !/^\/(auth|oauth)(\/|$)/.test(op.path),
     );
     // The positive control: an empty walk would pass the loop below.
     expect(writes.length).toBeGreaterThan(50);
@@ -337,7 +349,7 @@ describe("a write that names an instance", () => {
     expect(missed).toEqual([]);
   });
 
-  it("answers a GET, a request under /auth, /oauth or /grants and an inbound delivery as it answers one without the header", async () => {
+  it("answers a GET, a request under /auth or /oauth and an inbound delivery as it answers one without the header", async () => {
     for (const value of [OTHER, "not-an-instance"]) {
       const read = await fetch(
         `${apiUrl}/items?type=core.note&source=${encodeURIComponent(ctx.source)}`,
@@ -357,16 +369,14 @@ describe("a write that names an instance", () => {
     expect(named.status).toBe(plain.status);
     expect(named.headers.get("X-Error-Code")).not.toBe("instance_changed");
 
-    const grant = uuidv7();
-    const revoke = (headers: Record<string, string>) =>
-      fetch(`${apiUrl}/grants/${grant}`, {
-        method: "DELETE",
+    const listed = (headers: Record<string, string>) =>
+      fetch(`${apiUrl}/grants`, {
         headers: { Authorization: `Bearer ${apiKey}`, ...headers },
       });
-    const unnamed = await revoke({});
-    const elsewhere = await revoke({ [HEADER]: OTHER });
-    expect(elsewhere.status).toBe(unnamed.status);
-    expect(elsewhere.headers.get("X-Error-Code")).not.toBe("instance_changed");
+    const plainList = await listed({});
+    const namedList = await listed({ [HEADER]: OTHER });
+    expect(namedList.status).toBe(plainList.status);
+    expect(namedList.headers.get("X-Error-Code")).not.toBe("instance_changed");
 
     const sender = await connectorFor(ctx, "inbound");
     const endpoint = await sender.client.createInboundEndpoint(sender.id, {});
@@ -407,3 +417,202 @@ function deliver(path: string, headers: string[]): Promise<number> {
     req.end(bytes);
   });
 }
+
+describe("an owner's write on an app's grant that names an instance", () => {
+  // Boots a server of its own: a grant needs a person's approval and an instance has one owner.
+  let server: FreshServer;
+  let origin: string;
+  let cookie: string;
+  let instance: string;
+  let owner: string;
+
+  const SCOPE = "content:write metadata.types:write keys.mint";
+
+  beforeAll(async () => {
+    server = await bootFreshServer("instance-header-grants");
+    origin = await issuerOrigin(server);
+    cookie = await signIn(server, origin);
+    const root = await fetch(`${server.apiUrl}/`, {
+      headers: { Accept: "application/json" },
+    });
+    instance = ((await root.json()) as { instance_id: string }).instance_id;
+    const minted = await controlRequest(server.controlSocket, "/keys", {
+      method: "POST",
+      body: {
+        label: "instance-header-grants",
+        source: `instance-header-${randomUUID().slice(0, 8)}`,
+        permissions: ["grants.manage", "items.purge", "schema.write"],
+        type_permissions: { "app.*": "write" },
+      },
+    });
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+    owner = minted.body.key as string;
+  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await server.stop();
+  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  function asOwner(
+    path: string,
+    init: {
+      method?: string;
+      body?: unknown;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<Response> {
+    return fetch(`${server.apiUrl}${path}`, {
+      method: init.method ?? "GET",
+      headers: {
+        Authorization: `Bearer ${owner}`,
+        ...(init.body === undefined
+          ? {}
+          : { "Content-Type": "application/json" }),
+        ...init.headers,
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  }
+
+  async function status(credential: string, path: string): Promise<number> {
+    const res = await fetch(`${server.apiUrl}${path}`, {
+      headers: { Authorization: `Bearer ${credential}` },
+    });
+    await res.body?.cancel();
+    return res.status;
+  }
+
+  async function standing(clientId: string) {
+    const listed = (await (await asOwner("/grants")).json()) as {
+      data: Array<{ id: string; client_id: string; scopes: string[] }>;
+    };
+    return listed.data.find((grant) => grant.client_id === clientId);
+  }
+
+  async function connected() {
+    const app = await registerApp(server, SCOPE);
+    const signed = await connect(server, origin, cookie, app, SCOPE);
+    const token = signed.access_token!;
+    const vendor = `app.grant${randomUUID().replaceAll("-", "").replace(/\d/g, "x").slice(0, 8)}`;
+    const type = `${vendor}.setting`;
+    const registered = await fetch(`${server.apiUrl}/types`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        id: type,
+        version: 1,
+        fields: { title: { type: "string" } },
+      }),
+    });
+    expect(registered.status, await registered.clone().text()).toBe(201);
+    const made = await fetch(`${server.apiUrl}/items`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ type, properties: { title: "kept" } }),
+    });
+    expect(made.status).toBe(201);
+    const keyed = await fetch(`${server.apiUrl}/keys`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        label: "app-made",
+        source: `app-made-${randomUUID().slice(0, 8)}`,
+        type_permissions: {},
+        permissions: [],
+      }),
+    });
+    expect(keyed.status).toBe(201);
+    const key = ((await keyed.json()) as { key: string }).key;
+    const grant = await standing(app.clientId);
+    expect(grant, "the approved app is not listed").toBeDefined();
+    const item = ((await made.json()) as { item: { id: string } }).item.id;
+    return { app, token, key, grant: grant!, type, item };
+  }
+
+  it("refuses a narrow and a revoke naming another instance 409 instance_changed, leaving the grant, its keys and its data as they were", async () => {
+    const { app, token, key, grant, item } = await connected();
+    const unchanged = async () => {
+      expect(await standing(app.clientId)).toEqual(grant);
+      expect(await status(token, "/items?limit=1")).toBe(200);
+      expect(await status(key, "/keys/current")).toBe(200);
+      expect(await status(owner, `/items/${item}`), "the app's item").toBe(200);
+    };
+
+    const list = await asOwner("/grants", { headers: { [HEADER]: OTHER } });
+    expect(list.status, "a list naming another instance").toBe(200);
+
+    const narrowed = await asOwner(`/grants/${grant.id}`, {
+      method: "PATCH",
+      body: { scopes: [], expected_scopes: grant.scopes },
+      headers: { [HEADER]: OTHER },
+    });
+    expect(narrowed.status).toBe(409);
+    expect(await codeOf(narrowed)).toBe("instance_changed");
+    await unchanged();
+
+    for (const query of [
+      "?revoke_keys=true&remove_data=true",
+      "?dry_run=true",
+      "",
+    ]) {
+      const revoked = await asOwner(`/grants/${grant.id}${query}`, {
+        method: "DELETE",
+        headers: { [HEADER]: OTHER },
+      });
+      expect(revoked.status, query).toBe(409);
+      expect(await codeOf(revoked), query).toBe("instance_changed");
+      await unchanged();
+    }
+
+    const malformed = await asOwner(`/grants/${grant.id}`, {
+      method: "DELETE",
+      headers: { [HEADER]: "not-an-instance" },
+    });
+    expect(malformed.status).toBe(400);
+    expect(await codeOf(malformed)).toBe("validation_error");
+    await unchanged();
+
+    // The witnesses: the same narrow and revoke naming no instance take effect.
+    const narrowedNaming = await asOwner(`/grants/${grant.id}`, {
+      method: "PATCH",
+      body: { scopes: [], expected_scopes: grant.scopes },
+    });
+    expect(narrowedNaming.status).toBe(200);
+    expect((await standing(app.clientId))?.scopes).toEqual([]);
+    expect(await status(token, "/items?limit=1")).toBe(401);
+    const revokedNaming = await asOwner(
+      `/grants/${grant.id}?revoke_keys=true&remove_data=true`,
+      { method: "DELETE" },
+    );
+    expect(revokedNaming.status, await revokedNaming.clone().text()).toBe(200);
+    expect(await standing(app.clientId)).toBeUndefined();
+    expect(await status(key, "/keys/current")).toBe(401);
+    expect(await status(owner, `/items/${item}`)).toBe(404);
+  });
+
+  it("takes a narrow and a revoke naming this instance", async () => {
+    const { app, token, grant } = await connected();
+    const narrowed = await asOwner(`/grants/${grant.id}`, {
+      method: "PATCH",
+      body: { scopes: [], expected_scopes: grant.scopes },
+      headers: { [HEADER]: instance },
+    });
+    expect(narrowed.status, await narrowed.clone().text()).toBe(200);
+    expect(await status(token, "/items?limit=1")).toBe(401);
+    const revoked = await asOwner(`/grants/${grant.id}`, {
+      method: "DELETE",
+      headers: { [HEADER]: instance },
+    });
+    expect(revoked.status, await revoked.clone().text()).toBe(200);
+    expect(await standing(app.clientId)).toBeUndefined();
+  });
+});

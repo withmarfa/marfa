@@ -340,13 +340,13 @@ When the server answers `PUT /config`, the server MUST go on answering at the ro
 
 ## A write that names an instance
 
-A client that keeps a copy of one instance names that instance in `X-Marfa-Instance-Id` on what it sends, so a write that reaches another instance at the same address is refused where it lands. In this section a write is a `POST`, `PUT`, `PATCH` or `DELETE` to an operation outside `/auth`, `/oauth` and `/grants`, `POST /items/bulk-get`, `POST /items/lookup` and `POST /items/counts` among them. An inbound webhook address is served ahead of any credential and is not one.
+A client that keeps a copy of one instance names that instance in `X-Marfa-Instance-Id` on what it sends, so a write that reaches another instance at the same address is refused where it lands. In this section a write is a `POST`, `PUT`, `PATCH` or `DELETE` to an operation outside `/auth` and `/oauth`, `POST /items/bulk-get`, `POST /items/lookup` and `POST /items/counts` among them. An inbound webhook address is served ahead of any credential and is not one.
 
 ### `instance/write-names-own`
 
 When a write names in `X-Marfa-Instance-Id` the instance's own `instance_id`, the server MUST answer it as it answers the same write without the header.
 
-**Tests:** `compliance/instance-header.test.ts › takes a write naming this instance, and refuses one naming another 409 instance_changed without writing it`, `› keeps no refusal under an Idempotency-Key, and replays the first answer whatever instance the repeat names`, `› refuses another instance on POST /items/bulk-get and POST /items/lookup`.
+**Tests:** `compliance/instance-header.test.ts › takes a write naming this instance, and refuses one naming another 409 instance_changed without writing it`, `› keeps no refusal under an Idempotency-Key, and replays the first answer whatever instance the repeat names`, `› refuses another instance on POST /items/bulk-get and POST /items/lookup`, `› takes a narrow and a revoke naming this instance`.
 
 ### `instance/write-names-other`
 
@@ -354,13 +354,13 @@ If a write names in `X-Marfa-Instance-Id` a UUIDv7 other than the instance's own
 
 **Reason:** another instance at the address the client knew holds none of the items its copy was built from, so a write sent there would land on items the client never read.
 
-**Tests:** `compliance/instance-header.test.ts › takes a write naming this instance, and refuses one naming another 409 instance_changed without writing it`, `› refuses another instance on every write operation the document publishes outside /auth, /oauth and /grants`, `› refuses a count naming another instance 409 instance_changed, answering no count`.
+**Tests:** `compliance/instance-header.test.ts › takes a write naming this instance, and refuses one naming another 409 instance_changed without writing it`, `› refuses another instance on every write operation the document publishes outside /auth and /oauth`, `› refuses a count naming another instance 409 instance_changed, answering no count`, `› refuses a narrow and a revoke naming another instance 409 instance_changed, leaving the grant, its keys and its data as they were`.
 
 ### `instance/write-names-other-unwritten`
 
 When the server answers a write `409 instance_changed`, the server MUST leave unchanged everything the write would have changed.
 
-**Tests:** `compliance/instance-header.test.ts › takes a write naming this instance, and refuses one naming another 409 instance_changed without writing it`, `› keeps no refusal under an Idempotency-Key, and replays the first answer whatever instance the repeat names`.
+**Tests:** `compliance/instance-header.test.ts › takes a write naming this instance, and refuses one naming another 409 instance_changed without writing it`, `› keeps no refusal under an Idempotency-Key, and replays the first answer whatever instance the repeat names`, `› refuses a narrow and a revoke naming another instance 409 instance_changed, leaving the grant, its keys and its data as they were`.
 
 ### `instance/write-instance-optional`
 
@@ -402,15 +402,15 @@ When a write repeats an `Idempotency-Key` and its body, naming the instance's ow
 
 The server MUST judge `X-Marfa-Instance-Id` on every write.
 
-**Tests:** `compliance/instance-header.test.ts › refuses another instance on every write operation the document publishes outside /auth, /oauth and /grants`, `› refuses another instance on POST /items/bulk-get and POST /items/lookup`.
+**Tests:** `compliance/instance-header.test.ts › refuses another instance on every write operation the document publishes outside /auth and /oauth`, `› refuses another instance on POST /items/bulk-get and POST /items/lookup`.
 
 ### `instance/write-instance-ignored`
 
-When a `GET`, a request to an operation under `/auth`, `/oauth` or `/grants`, or a delivery to an inbound webhook address names `X-Marfa-Instance-Id`, the server MUST answer it as it answers the same request without the header.
+When a `GET`, a request to an operation under `/auth` or `/oauth`, or a delivery to an inbound webhook address names `X-Marfa-Instance-Id`, the server MUST answer it as it answers the same request without the header.
 
-**Reason:** a read of a copy is held to the instance by its reach (`reach/conditional-certified`), and the sign-in operations, the OAuth operations, the app grants and inbound senders hold no copy.
+**Reason:** a read of a copy is held to the instance by its reach (`reach/conditional-certified`), and the sign-in operations, the OAuth operations and inbound senders hold no copy.
 
-**Tests:** `compliance/instance-header.test.ts › answers a GET, a request under /auth, /oauth or /grants and an inbound delivery as it answers one without the header`.
+**Tests:** `compliance/instance-header.test.ts › answers a GET, a request under /auth or /oauth and an inbound delivery as it answers one without the header`.
 
 ## What it advertises
 

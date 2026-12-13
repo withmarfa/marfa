@@ -591,10 +591,10 @@ fn item_page_doors() -> Routes {
         .unjudged()
 }
 
-/// Sign-in, grant and OAuth callers hold no copy of the instance.
+/// Sign-in and OAuth callers hold no copy of the instance.
 fn public_doors(app: Arc<App>) -> Routes {
     shared(app)
-        .merge(oauth::grant_doors().unjudged())
+        .merge(oauth::grant_doors())
         .merge(auth::doors().unjudged())
         .merge(oauth::doors().unjudged())
         .merge(mcp::doors())
@@ -625,7 +625,7 @@ pub(crate) async fn no_store(request: Request, next: Next) -> Response {
 
 fn control_doors(app: &Arc<App>) -> Routes {
     let routes = shared(app.clone())
-        .merge(oauth::grant_doors().unjudged())
+        .merge(oauth::grant_doors())
         .route("/_control/setup/status", get(control::setup_status))
         .route("/_control/setup/claim", post(control::setup_claim))
         .route("/_control/setup/code", post(control::setup_code))
