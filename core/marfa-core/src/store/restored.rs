@@ -212,7 +212,7 @@ pub(crate) fn keep_receipt(
         },
         now,
     )?;
-    let_go_of_events(conn, now)
+    let_go_of_events(conn, now, subject, &id)
 }
 
 /// A row an event carried or an answer gave; `fingerprint` is `None` for a removal, or for an answer no content event shows.
@@ -230,8 +230,8 @@ fn event_taken(conn: &Connection, answer: &Taken<'_>, now: i64) -> Result<bool, 
         .prepare_cached(
             "SELECT 1 FROM events_taken
               WHERE subject = ?1 AND id = ?2 AND taken_at >= ?3
-                AND (removal = 1 AND created_at = ?4 AND version >= ?5
-                     OR removal = 0 AND version = ?5 AND fingerprint = ?6)",
+                AND created_at = ?4
+                AND (removal = 1 AND version >= ?5 OR removal = 0 AND version = ?5 AND fingerprint = ?6)",
         )?
         .query_row(
             params![
@@ -252,18 +252,7 @@ fn take_event(conn: &Connection, event: &Taken<'_>) -> Result<(), CoreError> {
     let (Some(created_at), removal) = (event.created_at, event.fingerprint.is_none()) else {
         return Ok(());
     };
-    let column = match event.subject {
-        Subject::Item => "item_id",
-        Subject::Edge => "edge_id",
-    };
-    if conn
-        .prepare_cached(&format!(
-            "SELECT 1 FROM queue WHERE {column} = ?1 AND {WAITING} LIMIT 1"
-        ))?
-        .query_row([event.id], |_| Ok(()))
-        .optional()?
-        .is_none()
-    {
+    if !sent_write_waits(conn, event.subject, event.id)? {
         return Ok(());
     }
     let now = now_millis();
@@ -282,19 +271,40 @@ fn take_event(conn: &Connection, event: &Taken<'_>) -> Result<(), CoreError> {
         event.fingerprint,
         now
     ])?;
-    let_go_of_events(conn, now)
+    let_go_of_old_events(conn, now)
 }
 
-fn let_go_of_events(conn: &Connection, now: i64) -> Result<(), CoreError> {
-    conn.prepare_cached(&format!(
-        "DELETE FROM events_taken
-          WHERE taken_at < ?1
-             OR (subject = 'item' AND NOT EXISTS (
-                   SELECT 1 FROM queue WHERE queue.item_id = events_taken.id AND {WAITING}))
-             OR (subject = 'edge' AND NOT EXISTS (
-                   SELECT 1 FROM queue WHERE queue.edge_id = events_taken.id AND {WAITING}))"
-    ))?
-    .execute([shown_floor(now)])?;
+fn sent_write_waits(conn: &Connection, subject: Subject, id: &str) -> Result<bool, CoreError> {
+    let column = match subject {
+        Subject::Item => "item_id",
+        Subject::Edge => "edge_id",
+    };
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT 1 FROM queue WHERE {column} = ?1 AND sent = 1 AND {WAITING} LIMIT 1"
+        ))?
+        .query_row([id], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+fn let_go_of_old_events(conn: &Connection, now: i64) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM events_taken WHERE taken_at < ?1")?
+        .execute([shown_floor(now)])?;
+    Ok(())
+}
+
+fn let_go_of_events(
+    conn: &Connection,
+    now: i64,
+    subject: Subject,
+    id: &str,
+) -> Result<(), CoreError> {
+    let_go_of_old_events(conn, now)?;
+    if !sent_write_waits(conn, subject, id)? {
+        conn.prepare_cached("DELETE FROM events_taken WHERE subject = ?1 AND id = ?2")?
+            .execute(params![subject_name(subject), id])?;
+    }
     Ok(())
 }
 
@@ -1982,6 +1992,12 @@ mod tests {
         keep_receipt(conn, write, Some(body)).unwrap();
     }
 
+    fn sent(conn: &Connection, kind: WriteKind, id: &str) -> QueuedWrite {
+        let write = queued(conn, kind, id, Some(1));
+        super::super::verdicts::mark_sent(conn, &write.id).unwrap();
+        write
+    }
+
     fn events_taken(conn: &Connection) -> i64 {
         conn.query_row("SELECT count(*) FROM events_taken", [], |row| row.get(0))
             .unwrap()
@@ -1999,7 +2015,7 @@ mod tests {
             (purged(3, "2026-11-19T08:00:00.000Z"), false),
         ] {
             let conn = testing::conn();
-            let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
+            let update = sent(&conn, WriteKind::UpdateItem, "a");
             receipts_seen(&conn, "item.purged", &taken).unwrap();
             assert_eq!(events_taken(&conn), 1);
 
@@ -2016,32 +2032,50 @@ mod tests {
     }
 
     #[test]
-    fn a_purge_taken_with_no_write_to_its_row_waiting_is_not_kept() {
-        let conn = testing::conn();
-        queued(&conn, WriteKind::UpdateItem, "b", Some(1));
-        receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
-        assert_eq!(events_taken(&conn), 0);
-        // The witness: the same purge is kept while a write to its row waits.
-        queued(&conn, WriteKind::UpdateItem, "a", Some(1));
-        receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
-        assert_eq!(events_taken(&conn), 1);
+    fn an_event_is_kept_only_while_a_sent_write_to_its_row_waits() {
+        for (row, sent_, verdict, kept) in [
+            ("a", true, None, 1),
+            ("a", true, Some("blocked"), 1),
+            ("a", true, Some("dead"), 1),
+            ("a", false, None, 0),
+            ("a", false, Some("blocked"), 0),
+            ("a", true, Some("accepted"), 0),
+            ("b", true, None, 0),
+        ] {
+            let conn = testing::conn();
+            let write = if sent_ {
+                sent(&conn, WriteKind::UpdateItem, row)
+            } else {
+                queued(&conn, WriteKind::UpdateItem, row, Some(1))
+            };
+            conn.execute(
+                "UPDATE queue SET verdict = ?2 WHERE id = ?1",
+                params![write.id, verdict],
+            )
+            .unwrap();
+            receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
+            assert_eq!(events_taken(&conn), kept, "{row} sent {sent_} {verdict:?}");
+        }
     }
 
     #[test]
     fn an_answer_recorded_after_the_stream_took_its_own_event_and_a_later_one_is_shown_by_it() {
-        let titled = |title: &str, version: i64| {
+        let titled = |title: &str, version: i64, life: &str| {
             let mut item = testing::note("a", title, "b", LIFE);
             item.version = version;
+            item.created_at = life.into();
             item
         };
-        for (kind, answered, shown) in [
-            (WriteKind::UpdateItem, "mine", true),
-            (WriteKind::UpdateItem, "other", false),
-            (WriteKind::TransitionItem, "mine", false),
+        let earlier = "2026-11-19T08:00:00.000Z";
+        for (kind, answered, life, shown) in [
+            (WriteKind::UpdateItem, "mine", LIFE, true),
+            (WriteKind::UpdateItem, "other", LIFE, false),
+            (WriteKind::UpdateItem, "mine", earlier, false),
+            (WriteKind::TransitionItem, "mine", LIFE, false),
         ] {
             let conn = testing::conn();
-            let write = queued(&conn, kind, "a", Some(1));
-            for item in [titled("mine", 2), titled("later", 3)] {
+            let write = sent(&conn, kind, "a");
+            for item in [titled("mine", 2, life), titled("later", 3, life)] {
                 let event = EventPayload {
                     event_type: "item.updated".into(),
                     item: Some(item),
@@ -2051,7 +2085,7 @@ mod tests {
             }
             assert_eq!(events_taken(&conn), 2);
 
-            let print = titled(answered, 2).fingerprint();
+            let print = titled(answered, 2, LIFE).fingerprint();
             answer(
                 &conn,
                 &write,
@@ -2067,14 +2101,18 @@ mod tests {
             } else {
                 vec![("a".into(), Some(2), false)]
             };
-            assert_eq!(unseen(&conn), left, "{kind:?} answered {answered}");
+            assert_eq!(
+                unseen(&conn),
+                left,
+                "{kind:?} answered {answered} after {life}"
+            );
         }
     }
 
     #[test]
     fn a_purge_taken_while_the_write_is_dead_shows_the_answer_its_release_records() {
         let conn = testing::conn();
-        let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
+        let update = sent(&conn, WriteKind::UpdateItem, "a");
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
         conn.execute(
             "UPDATE queue SET verdict = 'dead' WHERE id = ?1",
@@ -2083,6 +2121,10 @@ mod tests {
         .unwrap();
         receipts_seen(&conn, "item.purged", &purge_of("a", 3, LIFE, LIFE)).unwrap();
         assert_eq!(events_taken(&conn), 2);
+        assert!(super::super::verdicts::release(&conn, &update.id).unwrap());
+        super::super::verdicts::mark_sent(&conn, &update.id).unwrap();
+        receipts_seen(&conn, "item.purged", &purge_of("a", 4, LIFE, LIFE)).unwrap();
+        assert_eq!(events_taken(&conn), 3);
 
         answer(&conn, &update, &answered_at(3, LIFE));
 
@@ -2100,7 +2142,7 @@ mod tests {
         };
         let update = {
             let conn = opened();
-            let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
+            let update = sent(&conn, WriteKind::UpdateItem, "a");
             receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
             update
         };
@@ -2112,7 +2154,7 @@ mod tests {
     #[test]
     fn a_purge_taken_longer_ago_than_a_shown_receipt_is_kept_shows_no_answer() {
         let conn = testing::conn();
-        let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
+        let update = sent(&conn, WriteKind::UpdateItem, "a");
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
         conn.execute(
             "UPDATE events_taken SET taken_at = ?1",
