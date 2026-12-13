@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use super::Cached;
 use super::queue::{untaken_create_for_edge, untaken_creates_for_item};
+use super::rows::WAITING;
 use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
 use crate::error::CoreError;
@@ -235,16 +236,14 @@ fn take_removal(
     created_at: &str,
     version: i64,
 ) -> Result<(), CoreError> {
-    let waiting = match subject {
-        Subject::Item => {
-            "SELECT 1 FROM queue WHERE item_id = ?1 AND (verdict IS NULL OR verdict = 'blocked') LIMIT 1"
-        }
-        Subject::Edge => {
-            "SELECT 1 FROM queue WHERE edge_id = ?1 AND (verdict IS NULL OR verdict = 'blocked') LIMIT 1"
-        }
+    let column = match subject {
+        Subject::Item => "item_id",
+        Subject::Edge => "edge_id",
     };
     if conn
-        .prepare_cached(waiting)?
+        .prepare_cached(&format!(
+            "SELECT 1 FROM queue WHERE {column} = ?1 AND {WAITING} LIMIT 1"
+        ))?
         .query_row([id], |_| Ok(()))
         .optional()?
         .is_none()
@@ -263,16 +262,14 @@ fn take_removal(
 }
 
 fn let_go_of_removals(conn: &Connection, now: i64) -> Result<(), CoreError> {
-    conn.prepare_cached(
+    conn.prepare_cached(&format!(
         "DELETE FROM removals_taken
           WHERE taken_at < ?1
              OR (subject = 'item' AND NOT EXISTS (
-                   SELECT 1 FROM queue WHERE queue.item_id = removals_taken.id
-                     AND (queue.verdict IS NULL OR queue.verdict = 'blocked')))
+                   SELECT 1 FROM queue WHERE queue.item_id = removals_taken.id AND {WAITING}))
              OR (subject = 'edge' AND NOT EXISTS (
-                   SELECT 1 FROM queue WHERE queue.edge_id = removals_taken.id
-                     AND (queue.verdict IS NULL OR queue.verdict = 'blocked')))",
-    )?
+                   SELECT 1 FROM queue WHERE queue.edge_id = removals_taken.id AND {WAITING}))"
+    ))?
     .execute([shown_floor(now)])?;
     Ok(())
 }
@@ -1995,6 +1992,24 @@ mod tests {
         queued(&conn, WriteKind::UpdateItem, "a", Some(1));
         receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
         assert_eq!(removals(&conn), 1);
+    }
+
+    #[test]
+    fn a_purge_taken_while_the_write_is_dead_shows_the_answer_its_release_records() {
+        let conn = testing::conn();
+        let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
+        receipts_seen(&conn, "item.purged", &purge_of("a", 2, LIFE, LIFE)).unwrap();
+        conn.execute(
+            "UPDATE queue SET verdict = 'dead' WHERE id = ?1",
+            [&update.id],
+        )
+        .unwrap();
+        receipts_seen(&conn, "item.purged", &purge_of("a", 3, LIFE, LIFE)).unwrap();
+        assert_eq!(removals(&conn), 1);
+
+        answer(&conn, &update, &answered_at(3, LIFE));
+
+        assert_eq!(unseen(&conn), vec![]);
     }
 
     #[test]
