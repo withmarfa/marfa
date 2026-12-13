@@ -198,6 +198,7 @@ fn near_limit(key: &str, text: &str, limit: Option<usize>) -> Option<Flagged> {
             size.saturating_mul(100) / most
         ),
         item: None,
+        over_limit: false,
     })
 }
 
@@ -318,6 +319,9 @@ pub struct Flagged {
     /// The item whose file this is, where a pull did not write it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// The hold is `Hold::OverLimit`: set from the kind, never read back from the words.
+    #[serde(skip)]
+    pub over_limit: bool,
 }
 
 /// A scan's flagged files and then a pull's, each once: two items a pull did
@@ -346,6 +350,7 @@ impl Flagged {
             flag: DEFAULT_EDGE_REFUSED,
             reason: reason.into(),
             item: None,
+            over_limit: false,
         }
     }
 
@@ -356,11 +361,8 @@ impl Flagged {
             flag,
             reason,
             item: None,
+            over_limit: matches!(hold, Hold::OverLimit(_)),
         }
-    }
-
-    fn over_limit(&self) -> bool {
-        self.flag == "refused" && self.reason.starts_with(hold::OVER_LIMIT_SAID)
     }
 }
 
@@ -1288,6 +1290,7 @@ fn one_per_name(
                     keys[held]
                 ),
                 item: None,
+                over_limit: false,
             });
         }
     }

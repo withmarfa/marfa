@@ -208,6 +208,7 @@ impl PullReport {
             flag,
             reason: reason.into(),
             item: Some(item.to_string()),
+            over_limit: false,
         });
     }
 }
@@ -683,6 +684,7 @@ impl Folder {
                             "its file is now {carrier}, which the folder holds for its name or does not send, so the pull writes no second file"
                         ),
                         item: Some(item.id.clone()),
+                        over_limit: false,
                     }),
                     state::Kept::Unsure(_) => {}
                 }
@@ -911,6 +913,7 @@ impl Folder {
                             flag: "refused",
                             reason: refused.reason.clone(),
                             item: None,
+                            over_limit: false,
                         });
                     let default = bound
                         .writes
@@ -1737,6 +1740,7 @@ impl Folder {
                             edge.from_id
                         ),
                         item: Some(edge.from_id),
+                        over_limit: false,
                     });
                 }
             }

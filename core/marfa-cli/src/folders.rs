@@ -3154,6 +3154,7 @@ mod tests {
             flag: Some(flag),
             reason: Some(reason.into()),
             warning: None,
+            over_limit: false,
         }
     }
 
@@ -3206,6 +3207,7 @@ mod tests {
             flag: "refused",
             reason: "x".into(),
             item: None,
+            over_limit: false,
         });
         assert!(describe_scan(&report).contains("1 held, not sent"));
     }
@@ -3227,6 +3229,7 @@ mod tests {
             flag: "refused",
             reason: "x".into(),
             item: None,
+            over_limit: false,
         }]);
         assert!(held[0].contains("held, not sent"), "{held:?}");
     }

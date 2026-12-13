@@ -33,6 +33,7 @@ fn record_refused_state(
         },
         reason: reason.clone(),
         item: None,
+        over_limit: false,
     });
     writes.keep_refused(state::Refused {
         change: state::Change::State(state),
@@ -844,6 +845,7 @@ impl Folder {
                 flag: "behind",
                 reason: reason.clone(),
                 item: None,
+                over_limit: false,
             });
         }
         let changes = own.changes;

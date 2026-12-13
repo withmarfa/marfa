@@ -30,6 +30,9 @@ pub struct FileStatus {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Held as `Hold::OverLimit`: set from the hold's kind, never read back from the words.
+    #[serde(skip)]
+    pub over_limit: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -94,6 +97,7 @@ impl FileStatus {
             flag: None,
             reason: None,
             warning: None,
+            over_limit: false,
         }
     }
 
@@ -101,6 +105,11 @@ impl FileStatus {
         self.flag = Some(flag);
         self.reason = Some(reason.into());
         self
+    }
+
+    fn flagged(mut self, flagged: Flagged) -> FileStatus {
+        self.over_limit = flagged.over_limit;
+        self.because(flagged.flag, flagged.reason)
     }
 }
 
@@ -256,8 +265,7 @@ impl Folder {
             let item_id = by_path
                 .get(held.path.as_str())
                 .map(|row| row.item_id.as_str());
-            files
-                .push(FileStatus::new(&held.path, item_id, "held").because(held.flag, held.reason));
+            files.push(FileStatus::new(&held.path, item_id, "held").flagged(held));
         }
         for kept in self
             .unsettled(&walked.kept)?
@@ -266,9 +274,7 @@ impl Folder {
             .chain(self.walked_kept(&walked.kept))
         {
             if seen.insert(kept.path.clone()) {
-                files.push(
-                    FileStatus::new(&kept.path, None, "held").because(kept.flag, kept.reason),
-                );
+                files.push(FileStatus::new(&kept.path, None, "held").flagged(kept));
             }
         }
         for (path, key) in paths.iter().zip(&keys) {
@@ -330,14 +336,10 @@ impl Folder {
                 usize::try_from(captured.metadata.borrow().len())
                     .is_ok_and(|len| len.saturating_mul(6) < near(limit))
             });
-            let held_for_size = entry
-                .reason
-                .as_deref()
-                .is_some_and(|reason| reason.starts_with(super::hold::OVER_LIMIT_SAID));
             entry.warning = (!file_item
                 && is_document(path)
                 && !short
-                && !held_for_size
+                && !entry.over_limit
                 && unchanged.is_none())
             .then(|| found.bytes())
             .flatten()
@@ -480,8 +482,7 @@ impl Folder {
                 return Ok(waits(entry, vec!["scan"]));
             }
             if let Some(held) = self.create_over_limit(&bound.item_id)? {
-                let flagged = Flagged::of(&bound.path, &held);
-                return Ok(entry.because(flagged.flag, flagged.reason));
+                return Ok(entry.flagged(Flagged::of(&bound.path, &held)));
             }
             let refused = bound
                 .writes
@@ -504,8 +505,7 @@ impl Folder {
             });
         }
         if let Some(held) = &bound.held {
-            let flagged = Flagged::of(&bound.path, held);
-            return Ok(entry.because(flagged.flag, flagged.reason));
+            return Ok(entry.flagged(Flagged::of(&bound.path, held)));
         }
         if let Some(refused) = bound
             .writes
@@ -579,7 +579,7 @@ impl Folder {
             && let Some(held) =
                 self.held_document(key, path, bytes, (settings, catalog, edge_types))
         {
-            return FileStatus::new(key, None, "held").because(held.flag, held.reason);
+            return FileStatus::new(key, None, "held").flagged(held);
         }
         if self.pushes(path, settings, catalog) {
             return waits(FileStatus::new(key, None, "waiting"), vec!["scan"]);

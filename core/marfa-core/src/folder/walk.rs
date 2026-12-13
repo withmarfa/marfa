@@ -87,6 +87,7 @@ impl Walked {
                 flag,
                 reason,
                 item: None,
+                over_limit: false,
             });
         }
         why
@@ -330,6 +331,7 @@ fn walk_at(
                     flag: "package",
                     reason: "is a package, which macOS opens as one thing, so the folder does not walk into it".into(),
                     item: None,
+                    over_limit: false,
                 });
             } else {
                 match route.child(&name, &child) {

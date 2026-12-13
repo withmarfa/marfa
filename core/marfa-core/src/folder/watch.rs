@@ -2459,6 +2459,7 @@ mod tests {
             flag: "embed",
             reason: "embeds a file the folder does not hold".into(),
             item: None,
+            over_limit: false,
         }
     }
 
@@ -2752,6 +2753,7 @@ mod tests {
             flag: "outside",
             reason: "the folder's lists do not take the path".into(),
             item: Some(item.into()),
+            over_limit: false,
         };
         let mut telling = Telling::default();
         let Some(WatchEvent::Passed(pass)) = telling.passed(

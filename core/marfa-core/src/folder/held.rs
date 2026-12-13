@@ -199,6 +199,7 @@ impl Folder {
                         "the folder's query no longer holds its item, so it is not written again"
                             .into(),
                     item: Some(item_id.clone()),
+                    over_limit: false,
                 });
             }
             self.end_placement(item_id, path)?;
@@ -235,6 +236,7 @@ impl Folder {
                         flag: "unwritten",
                         reason: "the pull did not write it".into(),
                         item: Some(item_id.clone()),
+                        over_limit: false,
                     }
                 }),
             );

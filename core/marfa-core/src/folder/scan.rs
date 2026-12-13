@@ -43,6 +43,7 @@ impl RemovalWaits {
             flag: "waiting",
             reason,
             item: None,
+            over_limit: false,
         });
         self.0.push(path.to_string());
     }
@@ -451,7 +452,7 @@ impl Folder {
     }
 
     fn note_limit_holds(&self, report: &ScanReport, full: bool) -> Result<()> {
-        let held = report.flagged.iter().any(Flagged::over_limit);
+        let held = report.flagged.iter().any(|flagged| flagged.over_limit);
         if held || full {
             crate::store::note_limit_held(&*self.core.conn()?, held)?;
         }
@@ -1190,6 +1191,7 @@ impl Folder {
                     flag: "waiting",
                     reason,
                     item: None,
+                    over_limit: false,
                 });
                 continue;
             }
@@ -1201,6 +1203,7 @@ impl Folder {
                     item: by_path
                         .get(file.key.as_str())
                         .map(|bound| bound.item_id.clone()),
+                    over_limit: false,
                 });
                 continue;
             }
@@ -1283,6 +1286,7 @@ impl Folder {
                             flag: "refused",
                             reason: refused.reason.clone(),
                             item: Some(item_id.clone()),
+                            over_limit: false,
                         });
                         report.renamed += usize::from(bound.path != file.key);
                         self.follow_refused_state(bound, file)?;
@@ -1790,6 +1794,7 @@ impl Folder {
                     flag: "behind",
                     reason: reason.clone(),
                     item: None,
+                    over_limit: false,
                 });
             }
             // folder-documents/old-buffer-edges: what an edge work that could not run left proves nothing new.
@@ -1835,6 +1840,7 @@ impl Folder {
                     flag: "refused",
                     reason: reason.clone(),
                     item: None,
+                    over_limit: false,
                 });
                 let change = state::Change::Edge { line, shown: true };
                 writes
@@ -1947,6 +1953,7 @@ impl Folder {
                     flag: super::pull::REMOVING,
                     reason: why.clone(),
                     item: Some(item_id.clone()),
+                    over_limit: false,
                 });
                 continue;
             }
@@ -2000,6 +2007,7 @@ impl Folder {
                                 "{error}, so this pass journals no missing file until it can be read"
                             ),
                             item: None,
+                            over_limit: false,
                         });
                         incomplete = true;
                         continue;

@@ -262,3 +262,17 @@ fn the_store_refuses_a_hold_of_no_kind_and_a_detail_its_kind_does_not_carry() {
     assert!(insert("refused", None).is_err());
     assert!(insert("base_unproven", Some("why")).is_err());
 }
+
+#[test]
+fn only_the_over_limit_kind_is_over_the_limit_whatever_its_words() {
+    use super::Flagged;
+    let words = "3 MB, over the 2 MB a write may be";
+    assert!(Flagged::of("a.md", &Hold::OverLimit(words.into())).over_limit);
+    for hold in [
+        Hold::Refused(format!("This file is {words}")),
+        Hold::RefusedLocally(format!("This file is {words}")),
+        Hold::CopyRefused(format!("This file is {words}")),
+    ] {
+        assert!(!Flagged::of("a.md", &hold).over_limit, "{hold:?}");
+    }
+}
