@@ -395,7 +395,9 @@ impl Folder {
         tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
         health: &Mutex<FollowHealth>,
     ) -> Result<WatchEnd, WatchError<E>> {
-        let absolute = std::path::absolute(&self.root)
+        // FSEvents names paths as stored on disk, whatever letter case the folder was added in.
+        let absolute = std::fs::canonicalize(&self.root)
+            .or_else(|_| std::path::absolute(&self.root))
             .map_err(|error| WatchError::Unwatchable(error.to_string()))?;
         let dir = &absolute;
         let watcher = notify::recommended_watcher(move |event| {
@@ -474,10 +476,10 @@ impl Folder {
                         tell(WatchEvent::WatcherFailed(said)).map_err(WatchError::Told)?;
                     }
                     self.count_unwatched(&listening, &mut telling);
-                    if !listening
-                        .reach
-                        .passes_over(&event, dir, |path| self.stands_as_read(path))
-                    {
+                    if !listening.reach.passes_over(&event, dir, |path| {
+                        path.strip_prefix(dir)
+                            .is_ok_and(|inner| self.stands_as_read(&self.root.join(inner)))
+                    }) {
                         touched.hear(dir, &event);
                         changed = true;
                         backoff.reset();
@@ -3187,6 +3189,70 @@ mod backoff_tests {
                 .as_deref(),
             Some("whole")
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_named_in_another_letter_case_rests_while_a_path_it_leaves_out_changes() {
+        let alone = crate::clock::alone();
+        let (dir, folder, server) = online_folder(nothing_found());
+        std::fs::write(
+            folder.root().join("Waiting.md"),
+            "a write the server never takes\n",
+        )
+        .unwrap();
+        let url = server.url();
+        drop((folder, server));
+        let name = dir.path().file_name().unwrap().to_string_lossy();
+        let swapped: String = name
+            .chars()
+            .map(|c| match c.is_ascii_uppercase() {
+                true => c.to_ascii_lowercase(),
+                false => c.to_ascii_uppercase(),
+            })
+            .collect();
+        let spelled = dir.path().with_file_name(swapped);
+        assert_ne!(spelled, dir.path());
+        let server = crate::Server {
+            url,
+            key: "fixture".into(),
+        };
+        let folder = Folder::open_without_listing(spelled, Some(server), None).unwrap();
+        let _clock = crate::clock::ManualClock::set(alone);
+        let probe = Arc::new(Probe::default());
+        let (stop, ended, watching) = (
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+        );
+        let mut rested = None;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _heard = probe.install();
+                let _ = folder.watch(&stop, |event| {
+                    if matches!(event, WatchEvent::Watching { .. }) {
+                        watching.store(true, Ordering::SeqCst);
+                    }
+                    Ok::<(), ()>(())
+                });
+                ended.store(true, Ordering::SeqCst);
+            });
+            let _stop = Raise(&stop);
+            let beat = folder.root().join(".beat");
+            until("the watch never heard its folder", &ended, || {
+                if watching.load(Ordering::SeqCst) {
+                    std::fs::write(&beat, "").unwrap();
+                }
+                probe.heard(OsStr::new(".beat"))
+            });
+            let before = probe.passes();
+            ten_minutes(&probe, &ended, |_| std::fs::write(&beat, "").unwrap());
+            rested = (!ended.load(Ordering::SeqCst)).then(|| probe.passes() - before);
+            stop.store(true, Ordering::SeqCst);
+        });
+        let passes = rested.expect("the watch ended before it was stopped");
+        // Failing passes back off, so only a change heard as the folder's restarts them each second.
+        assert!(passes <= 12, "{passes} passes in ten minutes");
     }
 
     #[test]
