@@ -57,6 +57,10 @@ fn no_history() -> Answer {
 }
 
 pub(super) fn server_fault() -> Answer {
+    refusal(500, "internal")
+}
+
+pub(super) fn server_unavailable() -> Answer {
     refusal(503, "unavailable")
 }
 
@@ -128,6 +132,26 @@ fn a_watch_judges_a_held_file_once_the_history_it_could_not_read_comes_back() {
     assert!(
         judged,
         "the held file was not judged: {:?}",
+        bound(&held.folder, "A.md").held
+    );
+}
+
+#[test]
+fn a_server_briefly_unavailable_while_judging_cuts_judging_and_is_retried() {
+    let mut held = held_while(&["A.md", "B.md"], server_unavailable);
+    assert!(
+        held.passes.failing(),
+        "a 503 beyond one file is a failing pass"
+    );
+    held.history(0, no_history());
+    held.history(1, no_history());
+    let judged = (0..TICKS).any(|_| {
+        held.passes.tick(&held.folder).unwrap();
+        !held.waiting("A.md") && !held.waiting("B.md")
+    });
+    assert!(
+        judged,
+        "the files were not judged once the server answered: {:?}",
         bound(&held.folder, "A.md").held
     );
 }

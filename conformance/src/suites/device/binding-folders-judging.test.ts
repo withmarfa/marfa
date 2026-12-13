@@ -100,22 +100,46 @@ it("judges a file held to be judged in a pass of its own once the server's histo
   expect(watch.isOver).toBe(false);
 });
 
+/** The second, within `window`, at which each pass began. */
+async function passTimes(harness: BindingFolderHarness, window: number) {
+  const at: number[] = [];
+  let seen = await passes(harness);
+  for (let second = 1; second <= window; second++) {
+    await seconds(harness, 1);
+    const now = await passes(harness);
+    for (let pass = seen; pass < now; pass++) at.push(second);
+    seen = now;
+  }
+  return at;
+}
+
 it("waits between the passes that judge a file held to be judged while the server's history stays out of reach, by a wait that doubles to five minutes", async () => {
   const { harness, watch, history } = await heldFile(
     "binding-folder-judging-out",
   );
   await settled(harness);
   await quiet(harness);
-  const from = await passes(harness);
   const asked = history.asked;
-  await seconds(harness, 590);
-  const failing = (await passes(harness)) - from;
+  const at = await passTimes(harness, 590);
   // The witness: the passes ran, and asked for the history that could not be read.
-  expect(failing).toBeGreaterThanOrEqual(2);
+  expect(at.length).toBeGreaterThanOrEqual(2);
   expect(history.asked).toBeGreaterThan(asked);
   expect(copies(harness)).toHaveLength(0);
-  // One second doubling to five minutes allows ten passes in 590 seconds.
-  expect(failing).toBeLessThanOrEqual(12);
+  // The wait doubles from one second to five minutes, and a stream that reconnects may start it again. So a gap is at most twice the one before (two seconds of slack for when a pass is seen), none passes five minutes, and one reaches the ceiling region.
+  const gaps = at.slice(1).map((second, i) => second - at[i]!);
+  const note = `gaps between passes, in seconds: ${gaps}`;
+  const jumped = gaps.findIndex(
+    (gap, i) => i > 0 && gap > gaps[i - 1]! * 2 + 2,
+  );
+  expect(jumped, `a wait grew faster than it doubles: ${note}`).toBe(-1);
+  expect(
+    Math.max(...gaps),
+    `a wait passed five minutes: ${note}`,
+  ).toBeLessThanOrEqual(301);
+  expect(
+    Math.max(...gaps),
+    `no wait grew toward five minutes: ${note}`,
+  ).toBeGreaterThanOrEqual(128);
 
   history.reads = true;
   for (let second = 0; second < 330 && copies(harness).length === 0; second++) {

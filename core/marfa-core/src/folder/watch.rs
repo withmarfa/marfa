@@ -3550,8 +3550,8 @@ mod gate_tests {
 
     #[test]
     fn a_watch_out_of_reach_rests_with_a_file_held_to_be_judged() {
-        use crate::folder::judged_in_watch_tests::{held_while, server_fault};
-        let mut held = held_while(&["A.md"], server_fault);
+        use crate::folder::judged_in_watch_tests::{held_while, server_unavailable};
+        let mut held = held_while(&["A.md"], server_unavailable);
         closed(&held.passes);
         held.passes
             .reach(&held.folder, Some("the server could not be reached".into()))

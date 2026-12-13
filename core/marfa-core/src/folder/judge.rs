@@ -65,11 +65,10 @@ fn hold_of(bound: &state::Bound) -> (Option<String>, Vec<String>) {
     )
 }
 
+/// Only a `500` is taken for one bad item; a `502`, `503` or `504` is the server, for every file.
 fn out_for_every_file(error: &CoreError) -> bool {
     match error {
-        CoreError::Server { status, .. } | CoreError::Unnamed { status, .. }
-            if matches!(status, 500..=599) =>
-        {
+        CoreError::Server { status, .. } | CoreError::Unnamed { status, .. } if *status == 500 => {
             false
         }
         CoreError::StorageFull(_) => true,
