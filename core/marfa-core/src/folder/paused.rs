@@ -6,7 +6,7 @@ use super::Folder;
 use crate::error::CoreError;
 use crate::{Result, store};
 
-const PAUSE_LOOK: Duration = Duration::from_secs(1);
+pub(super) const PAUSE_LOOK: Duration = Duration::from_secs(1);
 
 const POLL: Duration = Duration::from_millis(100);
 
@@ -28,14 +28,6 @@ impl Folder {
             Ok(folder) => folder.is_paused().unwrap_or(false),
             Err(error) => super::every::paused_unopened(root.as_ref(), &error),
         }
-    }
-
-    /// Waits, holding no folder, until the directory at `root` is no longer
-    /// paused or is gone, and answers `true`; answers `false` where `stop` is
-    /// set first. The command line's watch and a watch an app runs through a
-    /// binding share it, so each waits out a pause the same way.
-    pub fn wait_resumed(root: &Path, stop: &AtomicBool) -> bool {
-        resumed(root, stop, PAUSE_LOOK)
     }
 
     /// Pauses the directory's sync; `false` where it was paused already.
@@ -107,7 +99,8 @@ impl Folder {
     }
 }
 
-fn resumed(root: &Path, stop: &AtomicBool, look: Duration) -> bool {
+// Waits, holding no folder, until the directory at `root` is no longer paused or is gone; `false` where `stop` is set first.
+pub(super) fn resumed(root: &Path, stop: &AtomicBool, look: Duration) -> bool {
     let mut looked = Instant::now();
     loop {
         if stop.load(Ordering::SeqCst) {
