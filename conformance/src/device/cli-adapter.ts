@@ -1388,8 +1388,8 @@ export interface PullReport {
   uncarried: Array<{ type: string; property: string }>;
   embeds: FlaggedFile[];
   root_gone: string | null;
-  /** `null` where no server was named, so nothing was caught up. */
-  catch_up: CatchUpOutcome | null;
+  /** Only in the report of `folders pull`; `null` where it caught up with nothing, because no server was named or `--no-catch-up` was given. */
+  catch_up?: CatchUpOutcome | null;
 }
 
 export interface CatchUpOutcome {
