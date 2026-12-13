@@ -2380,9 +2380,9 @@ impl Folder {
         // folder-files/id-line-names-other-note: the items bound at the file's path or identity that it is no file of.
         let aside: Vec<Vec<&state::Bound>> = files
             .iter()
-            .map(|file| {
+            .map(|file| -> Result<Vec<&state::Bound>> {
                 let Some(id) = file.id.as_deref() else {
-                    return Vec::new();
+                    return Ok(Vec::new());
                 };
                 let here: Vec<&state::Bound> = by_path
                     .get(file.key.as_str())
@@ -2397,24 +2397,23 @@ impl Folder {
                             .get(id)
                             .is_some_and(|row| has_own_file(row, &file.key))
                 {
-                    return Vec::new();
+                    return Ok(Vec::new());
                 }
-                let mut bound: Vec<&state::Bound> = here
-                    .into_iter()
-                    .filter(|bound| {
-                        !bound.bases.still_names(id)
-                            && self
-                                .core
-                                .get(&bound.item_id)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|item| item.version > 0)
-                    })
-                    .collect();
+                let mut bound: Vec<&state::Bound> = Vec::new();
+                for candidate in here {
+                    if !candidate.bases.still_names(id)
+                        && self
+                            .core
+                            .get(&candidate.item_id)?
+                            .is_some_and(|item| item.version > 0)
+                    {
+                        bound.push(candidate);
+                    }
+                }
                 bound.dedup_by(|a, b| a.item_id == b.item_id);
-                bound
+                Ok(bound)
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let refuses = |at: usize, bound: &state::Bound| {
             aside[at].iter().any(|other| other.item_id == bound.item_id)
         };

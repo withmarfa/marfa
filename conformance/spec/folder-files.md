@@ -126,7 +126,7 @@ When a file at the path of a file bound to one item, or carrying that file's ide
 
 ### `folder-files/id-line-names-other-note-judged-here`
 
-When a file at the path of a file bound to one item, or carrying that file's identity, carries the ID line of another item, and neither exception of `folder-files/id-line-names-other-note` applies, a device MUST judge whose the file is from what its copy holds, without reading the named item from the server, and make the file a new item when the copy does not hold that item, the item is in the bin, or the folder's query does not hold it.
+When a file at the path of a file bound to one item, or carrying that file's identity, carries the ID line of another item, and no exception of `folder-files/id-line-names-other-note` applies, a device MUST judge whose the file is from what its copy holds, without reading the named item from the server, and make the file a new item when the copy does not hold that item, the item is in the bin, or the folder's query does not hold it.
 
 **Reason:** a read the server answers slowly, or not at all, would leave the file between two notes, and a device that holds only part of the store cannot tell a note that left the folder from one it never held. A copy keeps every text, and the person can delete it.
 
