@@ -1668,7 +1668,7 @@ When an event, or the read after a stream's replay, shows that the server holds 
 
 When a device keeps the answer to a create or an edit of an item or edge, and in the 30 days before it took an `item.purged` or `edge.deleted` of that row while the write waited for its answer, carrying the `created_at` the answer gave and a version no earlier than the answer's, a device MUST take that write as shown (`device/expire-write-lost`).
 
-**Reason:** a stream that takes another client's purge before the device records the answer leaves no event to show the write, so the next catch-up would read the row as one a restore lost and expire the copy with a false notice. A purge of the same life at the answer's version or later was made over the write. A purge of an earlier version or of another life shows nothing, so a restore that lost the write is still found. The device keeps a purge it took only while a write to that row waits for its answer, and for 30 days, as it keeps a shown answer (`device/receipt-shown-kept`); an answer recorded later is judged by the read after the stream's replay.
+**Reason:** a stream that takes another client's purge before the device records the answer leaves no event to show the write, so the next catch-up would read the row as one a restore lost and expire the copy with a false notice. A purge of the same life at the answer's version or later was made over the write. A purge of an earlier version or of another life shows nothing, so a restore that lost the write is still found. The device keeps a purge it took only while a write to that row waits for its answer (a blocked or dead write still waits, to be released, and its answer can come from the server's key record), and for 30 days, as it keeps a shown answer (`device/receipt-shown-kept`); an answer recorded later is judged by the read after the stream's replay.
 
 **Tests:** `device/server-restored-live.test.ts › %s for an update to %s whose %s the copy took before the answer, where the removal taken is %s`.
 
@@ -2014,19 +2014,19 @@ When a device compares an item the copy held with the server's under `device/res
 
 ### `device/restored-edge-held`
 
-When a device compares with the server's an edge that a kept answer to a create or update of this device names, a device MUST take it as held only where the server holds the edge with the fingerprint that answer gave or at a later version than that answer.
+When a device compares with the server's an edge that a kept answer to a create or update of this device names, and the copy holds the edge at no later version than that answer, a device MUST take it as held only where the server holds the edge with the fingerprint that answer gave, or, where the device had not found the server restored before the comparison, at a later version than that answer.
 
-**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content at the answer's version or earlier may be the server's state from before the write, and the write stays blocked for the person to release. A later version is another writer's change made after the write, and putting the write back would undo it. A restored server whose other writers renumber the edge past the answer's version is taken the same way: with no history, it cannot be told apart.
+**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content at the answer's version or earlier may be the server's state from before the write, and the write stays blocked for the person to release. Before any restore is found, as in a hydration of another slice (`device/restored-checked-before-clear`), a later version is another writer's change made after the write, and putting the write back would undo it; a restored server whose other writers renumber the edge past the answer's version is taken the same way, since with no history it cannot be told apart. Once a catch-up or a fill has found the server restored, a later version proves nothing, since a restored server gives later versions to content that never held the write, so the write is kept, as an item's is (`device/restored-same-content`). An edge the copy holds at a later version than the answer holds another writer's change the copy took, and is compared under `device/restored-edge-observed`.
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`, `› takes this device's edge update as %s where %s`.
 
 ### `device/restored-edge-observed`
 
-When a device compares with the server's an edge the copy held that no kept answer to a create or update of this device names, a device MUST take it as held where the server holds the edge with the copy's fingerprint or at a later version.
+When a device compares with the server's an edge the copy held that no kept answer to a create or update of this device names, or that the copy holds at a later version than the latest such answer, a device MUST take it as held where the server holds the edge with the copy's fingerprint or at a later version.
 
-**Reason:** the copy only took the edge from the server, so an edge at a later version was moved on by another writer and the copy holds no work of the person's in it.
+**Reason:** the copy only took the edge from the server, or took another writer's change over this device's write, so an edge at a later version was moved on by another writer and the copy holds no work of the person's in it. An edge at the copy's version or earlier with other content lacks a change the copy held, and is put back, whatever this device's answer gave.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › takes the edge as held where the restored server holds the edge with the copy's fingerprint`, `› takes the edge as held where the restored server holds the edge at a later version`, `› takes the edge as lost where the restored server holds the edge %s`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes the edge as held where the restored server holds the edge with the copy's fingerprint`, `› takes the edge as held where the restored server holds the edge at a later version`, `› takes the edge as lost where the restored server holds the edge %s`, `› takes the edge as lost where the restored server holds it behind the later change the copy took over this device's update`.
 
 ### `device/restored-edge-release`
 
