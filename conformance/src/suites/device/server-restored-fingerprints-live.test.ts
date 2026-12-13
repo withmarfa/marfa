@@ -961,13 +961,66 @@ describe("an edge the copy held is compared with the restored server's by conten
       3,
     ],
     ["lost", "holds the edge before the write", 0],
+    [
+      "lost",
+      "holds the edge at a later version than the answer with other content",
+      4,
+    ],
   ] as const)(
     "takes this device's edge update as %s where the restored server %s",
     async (outcome, _name, weight) => {
       const { w, edgeId } = await edgeAfterRestoreBase(`fp-edge-${weight}`, {
         mine: 2,
-        theirs: weight === 0 ? null : weight,
+        theirs: weight === 0 ? [] : weight === 4 ? [3, 4] : [weight],
       });
+      if (outcome === "held") expect(await queue(w.device)).toEqual([]);
+      else
+        expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("an edge this device wrote is compared by version and content through a hydration of another slice before any catch-up", () => {
+  it.each([
+    ["held", "another client moved the edge past this device's answer", false],
+    [
+      "lost",
+      "the server was restored before the write and another client wrote the edge at its version",
+      true,
+    ],
+  ] as const)(
+    "takes this device's edge update as %s where %s",
+    async (outcome, _name, restored) => {
+      const w = await world(`fp-edge-other-slice-${outcome}`);
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      const made = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const edgeId = made.data.edge.id;
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.updateEdge(edgeId, {
+          properties: { weight: 2 },
+          version: made.data.edge.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      if (restored) await w.restore(image);
+      const theirs = await w.client().updateEdge(edgeId, {
+        properties: { weight: 3 },
+        version: made.data.edge.version + (restored ? 0 : 1),
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
       if (outcome === "held") expect(await queue(w.device)).toEqual([]);
       else
         expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
@@ -979,7 +1032,7 @@ describe("an edge the copy held is compared with the restored server's by conten
 /** An edge this device updated after a backup, and the restored server's edge another writer then moved. */
 async function edgeAfterRestoreBase(
   label: string,
-  weights: { mine: number; theirs: number | null },
+  weights: { mine: number; theirs: number[] },
 ): Promise<{ w: World; edgeId: string }> {
   const w = await world(label);
   const from = await note(w.client(), "from");
@@ -1002,12 +1055,14 @@ async function edgeAfterRestoreBase(
   );
   expect((await sent(w.device)).answered).toBe(1);
   await w.restore(image);
-  if (weights.theirs !== null) {
+  let version = made.data.edge.version;
+  for (const weight of weights.theirs) {
     const moved = await w.client().updateEdge(edgeId, {
-      properties: { weight: weights.theirs },
-      version: made.data.edge.version,
+      properties: { weight },
+      version,
     });
     expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+    version += 1;
   }
   expired(await w.device.catchUp());
   value(await w.device.hydrate(["core.note"], "library"));
@@ -1081,6 +1136,51 @@ describe("an edge the copy only took is compared with the restored server's by c
       const { w, edgeId } = await observedEdge("fp-observed-lost", [
         ...weights,
       ]);
+      expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("an edge this device wrote and another client then moved is compared as one the copy only took", () => {
+  it(
+    "takes the edge as lost where the restored server holds it behind the later change the copy took over this device's update",
+    async () => {
+      const w = await world("fp-edge-written-then-taken");
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      const made = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const edgeId = made.data.edge.id;
+      value(await w.device.catchUp());
+      value(
+        await w.device.updateEdge(edgeId, {
+          properties: { weight: 2 },
+          version: made.data.edge.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      const theirs = async (weight: number, version: number) => {
+        const moved = await w.client().updateEdge(edgeId, {
+          properties: { weight },
+          version,
+        });
+        expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      };
+      await theirs(3, made.data.edge.version + 1);
+      const image = await w.original.image();
+      await theirs(4, made.data.edge.version + 2);
+      value(await w.device.catchUp());
+      expect(value(await w.device.edge(edgeId)).properties.weight).toBe(4);
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+
       expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
     },
     TIMEOUT,

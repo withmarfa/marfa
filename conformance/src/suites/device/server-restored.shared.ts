@@ -24,9 +24,11 @@ import {
   advanceClock,
   bootServer,
   stopServer,
+  takeImage,
 } from "../../../scripts/marfa-server.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
 
 export const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
@@ -75,6 +77,8 @@ export interface World {
   deviceWith(key: string, label: string): CliDevice;
   /** A key that may only `write` each type named. */
   keyFor(types: Record<string, string>): Promise<string>;
+  /** An image of the server this world's proxy reaches now, the original or a restored one. */
+  image(): Promise<string>;
   restore(image: string): Promise<void>;
   answerInstead(answer: Instead): void;
   loseAnswers(lose: (method: string, path: string) => boolean): void;
@@ -246,8 +250,15 @@ export async function world(
       parseEnvFile(readFileSync(join(state, "env"), "utf8"))
         .MARFA_CONTROL_SOCKET ?? "",
     upstream: () => upstream,
+    async image() {
+      if (state === original.stateDir) return original.image();
+      const to = tempFolder("marfa-image-");
+      takeImage(state, to);
+      return to;
+    },
     async restore(image) {
-      await original.stop();
+      if (state === original.stateDir) await original.stop();
+      else await stopServer({ state });
       restoredStates.push(image);
       await bootServer({ state: image });
       const restored = parseEnvFile(

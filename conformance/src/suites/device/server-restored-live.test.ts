@@ -1068,8 +1068,15 @@ describe("a server restored behind work this device sent it", () => {
   it(
     "keeps nothing of an item another client tagged, edited and purged after this device edited it, where the copy took its edit's event before the answer",
     async () => {
-      for (const tagged of [true, false]) {
-        const w = await world(`purged-tagged-${String(tagged)}`);
+      for (const [tagged, aged] of [
+        [true, false],
+        [false, false],
+        [true, true],
+        [false, true],
+      ]) {
+        const w = await world(
+          `purged-tagged-${String(tagged)}-${aged ? "aged" : "fresh"}`,
+        );
         const held = await note(w.client(), "tagged elsewhere");
         value(await w.device.catchUp());
         // The answer is lost, so the copy takes the edit's event first and keeps its receipt, unshown, from the answer sent again.
@@ -1085,7 +1092,14 @@ describe("a server restored behind work this device sent it", () => {
         value(await w.device.drain());
         w.loseAnswers(() => false);
         value(await w.device.catchUp());
-        expect((await sent(w.device)).answered).toBe(1);
+        // Aged, the answer is recorded more than thirty days after the copy took the edit's event, which then shows it no longer (`device/receipt-event-taken-first`).
+        if (aged)
+          process.env.MARFA_TEST_FAULT = `clock-offset=${String(31 * DAY_MS)}`;
+        try {
+          expect((await sent(w.device)).answered).toBe(1);
+        } finally {
+          delete process.env.MARFA_TEST_FAULT;
+        }
 
         if (tagged)
           expect(
@@ -1101,13 +1115,13 @@ describe("a server restored behind work this device sent it", () => {
 
         value(await w.device.hydrate(["core.note", "core.task"], "library"));
 
-        // The witness: with no tag write, nothing after the copy's cursor shows the version set aside.
+        // The witness: aged and with no tag write, nothing shows the version set aside.
         expect(
           await keptBlocked(w.device),
-          tagged
-            ? "a tag write showing the version set aside did not let the purged item go"
+          tagged || !aged
+            ? "the edit's own event or a tag write showing the version set aside did not let the purged item go"
             : "an item with no write after the cursor showing the version set aside was let go",
-        ).toEqual(tagged ? [] : [["create_item", held.id]]);
+        ).toEqual(tagged || !aged ? [] : [["create_item", held.id]]);
       }
     },
     TIMEOUT * 2,
@@ -2884,6 +2898,172 @@ describe("a server that was not restored", () => {
         w.sent.slice(before).filter((line) => line.startsWith("GET /items/")),
         "the stream showed the trash, yet the device read the item again",
       ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a write answered after the copy took another client's removal of what it names", () => {
+  it.each([
+    ["reports no restore", "an item", "purge", "fresh"],
+    ["reports no restore", "an edge", "deletion", "fresh"],
+    ["reports a restore", "an item", "purge", "aged past thirty days"],
+  ] as const)(
+    "%s for an update to %s whose %s the copy took before the answer, where the removal taken is %s",
+    async (_outcome, subject, _removal, age) => {
+      const aged = age !== "fresh";
+      const w = await world(`removed-before-answer-${subject}-${age}`);
+      const from = await note(w.client(), "removed elsewhere");
+      const to = await note(w.client(), "linked to");
+      const linked = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+      const edge = linked.data.edge;
+      value(await w.device.catchUp());
+      const path =
+        subject === "an item" ? `/items/${from.id}` : `/edges/${edge.id}`;
+      w.loseAnswers((method, lost) => method !== "GET" && lost === path);
+      if (subject === "an item")
+        value(
+          await w.device.update(from.id, {
+            properties: { title: "edited here" },
+            version: from.version,
+          }),
+        );
+      else
+        value(
+          await w.device.updateEdge(edge.id, {
+            properties: { weight: 2 },
+            version: edge.version,
+          }),
+        );
+      value(await w.device.drain());
+      w.loseAnswers(() => false);
+      if (subject === "an item") {
+        expect((await w.client().deleteItem(from.id)).ok).toBe(true);
+        expect((await w.client().purgeItem(from.id)).ok).toBe(true);
+      } else expect((await w.client().deleteEdge(edge.id)).ok).toBe(true);
+      value(await w.device.catchUp());
+
+      // The witness: a removal the copy took longer ago than the device keeps it leaves the answer unseen, which a restore that lost the write leaves too.
+      if (aged)
+        process.env.MARFA_TEST_FAULT = `clock-offset=${String(31 * DAY_MS)}`;
+      try {
+        expect((await sent(w.device)).answered).toBe(1);
+        expect(
+          expired(await w.device.catchUp()),
+          aged
+            ? "an answer no event showed was not taken as lost to a restore"
+            : "a write answered after the copy took its subject's removal was taken as lost to a restore",
+        ).toBe(aged ? "copy_expired" : "caught up");
+      } finally {
+        delete process.env.MARFA_TEST_FAULT;
+      }
+    },
+    TIMEOUT,
+  );
+});
+
+describe("an edge update answered after the copy took its own event and another client's later change", () => {
+  it.each([
+    ["reports no restore", "fresh"],
+    ["reports a restore", "aged past thirty days"],
+  ] as const)(
+    "%s where the copy took the update's own event before the answer and another client moved the edge on, where the event taken is %s",
+    async (_outcome, age) => {
+      const aged = age !== "fresh";
+      const w = await world(
+        `own-event-before-answer-${aged ? "aged" : "fresh"}`,
+      );
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      const linked = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+      const edge = linked.data.edge;
+      value(await w.device.catchUp());
+      w.loseAnswers(
+        (method, lost) => method !== "GET" && lost === `/edges/${edge.id}`,
+      );
+      value(
+        await w.device.updateEdge(edge.id, {
+          properties: { weight: 2 },
+          version: edge.version,
+        }),
+      );
+      value(await w.device.drain());
+      w.loseAnswers(() => false);
+      value(await w.device.catchUp());
+      const theirs = await w.client().updateEdge(edge.id, {
+        properties: { weight: 3 },
+        version: edge.version + 1,
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      value(await w.device.catchUp());
+
+      // The witness: an event the copy took longer ago than the device keeps it leaves the answer unseen, which a restore that lost the write leaves too.
+      if (aged)
+        process.env.MARFA_TEST_FAULT = `clock-offset=${String(31 * DAY_MS)}`;
+      try {
+        expect((await sent(w.device)).answered).toBe(1);
+        expect(
+          expired(await w.device.catchUp()),
+          aged
+            ? "an answer no event showed was not taken as lost to a restore"
+            : "a write whose own event the copy took before the answer was taken as lost to a restore",
+        ).toBe(aged ? "copy_expired" : "caught up");
+      } finally {
+        delete process.env.MARFA_TEST_FAULT;
+      }
+    },
+    TIMEOUT,
+  );
+});
+
+describe("an edit sent again after a restore, answered as the event the copy took of it before the restore", () => {
+  it(
+    "reports a second restore that loses the edit sent again, where the copy took the edit's own event before its first answer",
+    async () => {
+      const w = await world("resent-after-restore");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      w.loseAnswers(
+        (method, lost) => method !== "GET" && lost === `/items/${held.id}`,
+      );
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "after the backup" },
+          version: held.version,
+        }),
+      );
+      value(await w.device.drain());
+      w.loseAnswers(() => false);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      const second = await w.image();
+      // The edit still waits for its first answer, so it is sent again and answered at the version, life and content of the event the copy took on the log the first restore replaced.
+      expect((await sent(w.device)).answered).toBe(1);
+      expect(await title(w.client(), held.id)).toBe("after the backup");
+
+      // The copy takes no event after the answer, so its cursor stays level with the second restore's log and only the answer shows the loss.
+      await w.restore(second);
+      expect(await title(w.client(), held.id)).toBe("before the backup");
+      expect(
+        expired(await w.device.catchUp()),
+        "an answer shown by an event taken before the restore hid the write the second restore lost",
+      ).toBe("copy_expired");
     },
     TIMEOUT,
   );

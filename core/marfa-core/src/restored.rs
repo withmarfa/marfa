@@ -412,8 +412,13 @@ fn item_against(
     )
 }
 
-/// `device/restored-edge-held` and `device/restored-edge-observed`.
-fn edge_against(conn: &Connection, held: &Edge, server: Option<&Edge>) -> Result<Against> {
+/// `device/restored-edge-held` and `device/restored-edge-observed`; `restore_found` where a catch-up or a fill found the server restored.
+fn edge_against(
+    conn: &Connection,
+    held: &Edge,
+    server: Option<&Edge>,
+    restore_found: bool,
+) -> Result<Against> {
     let Some(server) = server else {
         return Ok(Against::Gone);
     };
@@ -423,13 +428,17 @@ fn edge_against(conn: &Connection, held: &Edge, server: Option<&Edge>) -> Result
     } else {
         Against::Later
     };
+    let observed = print == held.fingerprint() || server.version > held.version;
     let written = store::restored::edge_answer(conn, &held.id)?;
-    if let Some((_, own)) = written.as_ref().and_then(Receipt::answered) {
-        return Ok(if print == own {
-            held_there
-        } else {
-            Against::Behind
-        });
+    let at_answer = match written.as_ref().and_then(Receipt::answered) {
+        Some((version, own)) if held.version <= version => {
+            Some(print == own || !restore_found && server.version > version)
+        }
+        Some(_) => Some(observed),
+        None => None,
+    };
+    if let Some(kept) = at_answer {
+        return Ok(if kept { held_there } else { Against::Behind });
     }
     if written.is_some() && held.fingerprint() != print {
         return Ok(by_time(
@@ -438,13 +447,11 @@ fn edge_against(conn: &Connection, held: &Edge, server: Option<&Edge>) -> Result
             same_edge_fields(held, server),
         ));
     }
-    Ok(
-        if print == held.fingerprint() || server.version > held.version {
-            held_there
-        } else {
-            Against::Behind
-        },
-    )
+    Ok(if observed {
+        held_there
+    } else {
+        Against::Behind
+    })
 }
 
 enum LostItem {
@@ -991,7 +998,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Edge, &held.id)?;
             continue;
         };
-        let against = edge_against(&*core.conn()?, &held, server.as_ref())?;
+        let against = edge_against(&*core.conn()?, &held, server.as_ref(), restored)?;
         match (against, server) {
             (Against::Later, Some(server))
                 if store::refused_older(&*core.conn()?, Subject::Edge, &held.id)? =>
@@ -1047,7 +1054,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     unheard(Subject::Edge, &id)?;
                     continue;
                 };
-                let against = edge_against(&*core.conn()?, &held, server.as_ref())?;
+                let against = edge_against(&*core.conn()?, &held, server.as_ref(), restored)?;
                 match (against, server) {
                     (Against::Same | Against::Later, Some(server)) => {
                         lost.taken_edges.push(server);
@@ -1873,6 +1880,58 @@ mod tests {
         let edge = receipt(true, None, None);
         assert!(edge_lost(&edge, Some(&edge_at(1, TEN, "1:a"))));
         assert!(!edge_lost(&edge, None));
+    }
+
+    fn edge(version: i64, weight: i64) -> Edge {
+        Edge {
+            id: "e".into(),
+            from_id: "a".into(),
+            to_id: "b".into(),
+            edge_type: "references".into(),
+            properties: serde_json::json!({ "weight": weight })
+                .as_object()
+                .unwrap()
+                .clone(),
+            version,
+            created_at: TEN.into(),
+            updated_at: TEN.into(),
+        }
+    }
+
+    #[test]
+    fn an_edge_this_device_wrote_is_lost_at_or_below_its_answer_s_version_with_other_content() {
+        let conn = store::testing::conn();
+        let mine = edge(2, 2);
+        conn.execute(
+            "INSERT INTO answer_receipts
+               (write_id, subject, id, version, removal, answered_at, seen, fingerprint, kind, base)
+             VALUES ('w', 'edge', 'e', 2, 0, ?1, 0, ?2, 'update_edge', 'unproven')",
+            rusqlite::params![store::now_millis(), mine.fingerprint()],
+        )
+        .unwrap();
+        let against = |held: &Edge, server: Edge, restore_found: bool| {
+            edge_against(&conn, held, Some(&server), restore_found).unwrap()
+        };
+
+        for restore_found in [false, true] {
+            assert_eq!(against(&mine, edge(2, 2), restore_found), Against::Same);
+            assert_eq!(against(&mine, edge(3, 2), restore_found), Against::Later);
+            assert_eq!(against(&mine, edge(2, 3), restore_found), Against::Behind);
+            assert_eq!(against(&mine, edge(1, 1), restore_found), Against::Behind);
+            // The copy took another writer's later change: judged as an edge it only took.
+            let theirs = edge(4, 4);
+            assert_eq!(against(&theirs, edge(3, 3), restore_found), Against::Behind);
+            assert_eq!(against(&theirs, edge(3, 2), restore_found), Against::Behind);
+            assert_eq!(against(&theirs, edge(4, 4), restore_found), Against::Same);
+            assert_eq!(against(&theirs, edge(5, 5), restore_found), Against::Later);
+            assert_eq!(
+                edge_against(&conn, &mine, None, restore_found).unwrap(),
+                Against::Gone
+            );
+        }
+        // Another writer moved the edge past this device's answer, unless a restore was found.
+        assert_eq!(against(&mine, edge(3, 3), false), Against::Later);
+        assert_eq!(against(&mine, edge(3, 3), true), Against::Behind);
     }
 
     #[test]

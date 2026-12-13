@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 23] = [
+const SHAPES: [&str; 24] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -879,6 +879,7 @@ const SHAPES: [&str; 23] = [
     "054f6bd88c6f52fd",
     "56de57c1153f3699",
     "7e9cbaad9d678f29",
+    "d22ac08407229055",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
