@@ -1,3 +1,4 @@
+import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -7,6 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import type { SseEvent } from "../../utils/sse.js";
+import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import {
   DAY_MS,
@@ -620,6 +622,301 @@ describe("what the move to the bin takes with it", () => {
     const states = await statesOf(type);
     expect(states[held]).toBe("active");
     expect(states[free]).toBe("trashed");
+  });
+});
+
+describe("a natural-key write after the job binned the item", () => {
+  const peek = (id: string) => writer.getItem(id, "any");
+
+  type Created = Awaited<ReturnType<MarfaClient["createItem"]>>;
+
+  function keyed(type: string, source_id: string, title: string) {
+    return writer.createItem({
+      type,
+      tier: "feed",
+      source_id,
+      properties: { title },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+  }
+
+  async function expiredKeyed(
+    signal: AbortSignal,
+    days = 1,
+  ): Promise<{ type: string; id: string; key: string }> {
+    const type = await register({ feed_days: days });
+    const key = `nk/${String(Date.now())}-${String(++sequence)}`;
+    const id = await add(type, { source_id: key });
+    await clock.advance((days + 2) * DAY_MS);
+    await expire(signal);
+    expect(await stateOf(type, id)).toBe("trashed");
+    return { type, id, key };
+  }
+
+  function createdAs(made: Created, old: string): string {
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    expect(made.data.acknowledged).toBeUndefined();
+    expect(made.data.item.id).not.toBe(old);
+    expect(made.data.item.state).toBe("active");
+    return made.data.item.id;
+  }
+
+  it("creates a new item, moves the key off the binned one and announces both", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const before = (await peek(id)).data.item;
+    expect(before.source_id).toBe(key);
+    const cursor = await cursorNow();
+
+    const made = await keyed(type, key, "raised again");
+    const fresh = createdAs(made, id);
+    expect(made.data.item.source_id).toBe(key);
+    expect(made.data.item.properties.title).toBe("raised again");
+
+    const old = (await peek(id)).data.item;
+    expect(old.state).toBe("trashed");
+    expect(old.source_id ?? null).toBeNull();
+    expect(old.version).toBe(before.version + 1);
+    expect(old.properties.title).toBe(before.properties.title);
+
+    const events = await readFrom(cursor, (seen) =>
+      seen.some((e) => e.event === "item.created" && itemOf(e) === fresh),
+    );
+    const moved = events.find(
+      (e) => e.event === "item.updated" && itemOf(e) === id,
+    );
+    expect(
+      moved,
+      "no event told of the key leaving the binned item",
+    ).toBeDefined();
+    const announced = (
+      moved!.data as { item: { source_id?: string; state: string } }
+    ).item;
+    expect(announced.state).toBe("trashed");
+    expect(announced.source_id).toBeUndefined();
+    const order = events.map((e) => itemOf(e));
+    expect(order.indexOf(id)).toBeLessThan(order.indexOf(fresh));
+
+    const found = await writer.lookupItems({
+      type,
+      source_ids: [key],
+      source: made.data.item.source ?? undefined,
+    });
+    expect(found.data.data.map((item) => item.id)).toEqual([fresh]);
+  });
+
+  it("answers an item a person trashed as acknowledged and writes nothing, where an expired one beside it is replaced", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const mine = `nk/mine-${String(Date.now())}-${String(++sequence)}`;
+    const trashedId = await add(type, { source_id: mine });
+    expect((await writer.deleteItem(trashedId)).status).toBe(200);
+    const held = (await peek(trashedId)).data.item;
+
+    const ack = await keyed(type, mine, "again");
+    expect(ack.status, JSON.stringify(ack.error)).toBe(200);
+    expect(ack.data.acknowledged).toBe(true);
+    expect(ack.data.item.id).toBe(trashedId);
+    expect(ack.data.item.state).toBe("trashed");
+    const after = (await peek(trashedId)).data.item;
+    expect(after.version).toBe(held.version);
+    expect(after.source_id).toBe(mine);
+
+    // The witness: the same write by the expired item's key does write.
+    createdAs(await keyed(type, key, "again"), id);
+  });
+
+  it("creates the item for a bulk entry under upsert, and skips one that a person trashed", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const mine = `nk/mine-${String(Date.now())}-${String(++sequence)}`;
+    const trashedId = await add(type, { source_id: mine });
+    expect((await writer.deleteItem(trashedId)).status).toBe(200);
+
+    const page = await writer.bulkItems({
+      mode: "upsert",
+      items: [
+        { type, tier: "feed", source_id: mine, properties: { title: "p" } },
+        { type, tier: "feed", source_id: key, properties: { title: "e" } },
+      ],
+    });
+    expect(page.status, JSON.stringify(page.error)).toBe(200);
+    expect(page.data.results[0]).toMatchObject({
+      outcome: "skipped",
+      reason: "trashed",
+      id: trashedId,
+    });
+    const entry = page.data.results[1]!;
+    expect(entry.outcome).toBe("created");
+    expect(entry.id).not.toBe(id);
+    const old = (await peek(id)).data.item;
+    expect(old.state).toBe("trashed");
+    expect(old.source_id ?? null).toBeNull();
+    const fresh = (await peek(entry.id!)).data.item;
+    expect(fresh).toMatchObject({ state: "active", source_id: key });
+    expect(fresh.properties.title).toBe("e");
+  });
+
+  it("creates the item when the binned item went with its host", async ({
+    signal,
+  }) => {
+    const type = await register({ feed_days: 3 });
+    const parent = await add(type);
+    const key = `nk/child-${String(Date.now())}-${String(++sequence)}`;
+    const child = await add(type, { source_id: key });
+    const edge = await writer.createEdge({
+      from_id: parent,
+      to_id: child,
+      edge_type: "parent-of",
+    });
+    expect(edge.status, JSON.stringify(edge.error)).toBe(201);
+    await clock.advance(5 * DAY_MS);
+    expect((await expire(signal)).moved).toBeGreaterThanOrEqual(2);
+    const binned = (await peek(child)).data.item;
+    expect(binned.trashed_with, "the child was not binned with its host").toBe(
+      parent,
+    );
+
+    const fresh = createdAs(await keyed(type, key, "after"), child);
+    const old = (await peek(child)).data.item;
+    expect(old.source_id ?? null).toBeNull();
+    expect(old.trashed_with).toBe(parent);
+    expect((await peek(fresh)).data.item.source_id).toBe(key);
+  });
+
+  it("brings the binned item back without the key, and the new item keeps it", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const fresh = createdAs(await keyed(type, key, "new"), id);
+
+    const restored = await writer.restoreItem(id);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data.item.state).toBe("active");
+    expect(restored.data.item.source_id ?? null).toBeNull();
+    expect((await peek(fresh)).data.item.source_id).toBe(key);
+  });
+
+  it("applies a repeat of the write as an upsert onto the new item", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const fresh = createdAs(await keyed(type, key, "first"), id);
+
+    const again = await keyed(type, key, "second");
+    expect(again.status, JSON.stringify(again.error)).toBe(200);
+    expect(again.data.item.id).toBe(fresh);
+    expect(again.data.item.properties.title).toBe("second");
+    expect(again.data.acknowledged).toBeUndefined();
+  });
+
+  it("makes one item of two such writes sent at once", async ({ signal }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const answers = await Promise.all([
+      keyed(type, key, "left"),
+      keyed(type, key, "right"),
+    ]);
+    expect(answers.map((made) => made.status).sort()).toEqual([200, 201]);
+    expect(answers[0].data.item.id).toBe(answers[1].data.item.id);
+    expect(answers[0].data.item.id).not.toBe(id);
+    const found = await writer.lookupItems({
+      type,
+      source_ids: [key],
+      source: answers[0].data.item.source,
+    });
+    expect(found.data.data).toHaveLength(1);
+  });
+
+  it("creates the item whatever version and edges the write read of the binned one", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const held = (await peek(id)).data.item;
+    const made = await writer.createItem({
+      type,
+      tier: "feed",
+      source_id: key,
+      version: held.version,
+      properties: { title: "read the old one" },
+      edges: { "parent-of": [] },
+      read_edges: { "parent-of": [{ id, version: 1 }] },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    createdAs(made, id);
+    expect(made.data.item.version).toBe(1);
+  });
+
+  it("creates the item on a save through marfa_create", async ({ signal }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const mcp = await connectMcp(server.apiUrl, server.workingKey);
+    try {
+      const saved = toolResult(
+        await callTool(mcp, "marfa_create", {
+          type,
+          properties: { title: "saved again" },
+          source_id: key,
+        }),
+      );
+      expect(saved).toMatchObject({ created: true, updated: false });
+      expect(saved.id).not.toBe(id);
+      expect((await peek(saved.id as string)).data.item).toMatchObject({
+        state: "active",
+        source_id: key,
+      });
+      expect((await peek(id)).data.item.source_id ?? null).toBeNull();
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("creates the item under an id no item holds", async ({ signal }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const named = uuidv7();
+    const made = await writer.createItem({
+      type,
+      id: named,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "named" },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(createdAs(made, id)).toBe(named);
+  });
+
+  it("acknowledges a write that names the binned item's own id with its key, and writes nothing", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const held = (await peek(id)).data.item;
+    const ack = await writer.createItem({
+      type,
+      id,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "by id" },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(ack.status, JSON.stringify(ack.error)).toBe(200);
+    expect(ack.data.acknowledged).toBe(true);
+    const after = (await peek(id)).data.item;
+    expect(after.state).toBe("trashed");
+    expect(after.version).toBe(held.version);
+    expect(after.source_id).toBe(key);
+  });
+
+  it("refuses a write that names the key of a binned item and the id of another, and leaves the key", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const other = await add(type);
+    const refused = await writer.createItem({
+      type,
+      id: other,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "mismatch" },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(refused.status).toBe(400);
+    expect((await peek(id)).data.item.source_id).toBe(key);
   });
 });
 

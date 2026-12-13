@@ -1080,6 +1080,14 @@ If an entry of `POST /items/bulk` under `mode: upsert` resolves an item out of t
 
 **Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses only the bulk entries whose read edges are stale, and writes the others`, `› rolls an atomic bulk page back for one entry whose read edges are stale`.
 
+### `edges/inline-read-expired`
+
+When `POST /items` creates an item under `items/natural-key-expired`, the server MUST do so whatever `read_edges` names.
+
+**Reason:** `read_edges` names the edges the writer read of the item in the bin, which the new item does not hold.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item whatever version and edges the write read of the binned one`.
+
 ### `edges/inline-read-upsert-unwritten`
 
 If `POST /items` names a list under `read_edges` that is not the item's edges, and it resolves an item by a natural key that resolves an item in the bin (`items/natural-key-trashed`), by `mode: create_only` and a natural key that resolves an item (`items/create-only-source`), or by an `id` that an item holds and no natural key that resolves an item (`items/create-repeat`, `items/create-only-id`), then the server MUST answer as it answers the same write without `read_edges`.

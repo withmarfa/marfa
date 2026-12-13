@@ -787,6 +787,14 @@ When the `feed-expiry` job moves items to the bin, the server MUST record an aud
 
 **Tests:** `compliance/housekeeping-feed-expiry.test.ts › records an audit entry naming the type and the items it moved`.
 
+### `housekeeping/feed-expiry-key-freed`
+
+When a write names the natural key of an item the `feed-expiry` job moved to the bin, the server MUST create a new item and take the key off the item in the bin, as `items/natural-key-expired` states.
+
+**Reason:** the job moves what a feed's source still lists, so the next sync of that source must be able to bring the entry back. It is not a person's choice to be respected, as a deleted item is.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates a new item, moves the key off the binned one and announces both`.
+
 ### `housekeeping/feed-expiry-keeps-library-item`
 
 When the `feed-expiry` job moves a feed item to the bin, the server MUST leave a library item linked to it by a `derived-from` edge active and unchanged.

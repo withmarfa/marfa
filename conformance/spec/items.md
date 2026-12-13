@@ -472,11 +472,41 @@ If the natural key of `POST /items`, or of a `POST /items/bulk` entry under `mod
 
 ### `items/natural-key-trashed`
 
-When the natural key or the `id` of `POST /items`, without `mode: create_only`, resolves an item in the bin, of the type the create declares, that the key may read, the server MUST answer `200` with that item, still in the bin, and `acknowledged: true`.
+When the natural key or the `id` of `POST /items`, without `mode: create_only`, resolves an item in the bin, of the type the create declares, that the key may read, and `items/natural-key-expired` does not apply, the server MUST answer `200` with that item, still in the bin, and `acknowledged: true`.
 
 **Reason:** a connector re-syncing an item the person trashed must neither bring it back nor fail.
 
-**Tests:** `compliance/cascade-marks.test.ts › marks an item a cascade trashed on the acknowledgement of a create naming its source and source id, and names the item trashed only to a key that may read its type`, `› marks an item a cascade trashed on the answer to a create repeated under its id, and names the item trashed only to a key that may read its type`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › answers an item a person trashed as acknowledged and writes nothing, where an expired one beside it is replaced`, `› acknowledges a write that names the binned item's own id with its key, and writes nothing`, `compliance/cascade-marks.test.ts › marks an item a cascade trashed on the acknowledgement of a create naming its source and source id, and names the item trashed only to a key that may read its type`, `› marks an item a cascade trashed on the answer to a create repeated under its id, and names the item trashed only to a key that may read its type`.
+
+### `items/natural-key-expired`
+
+When the natural key of `POST /items`, without `mode: create_only`, resolves an item in the bin that the `feed-expiry` job moved there, alone or with its host, of the type the create declares, and the create names no `id` or an `id` that no item holds, the server MUST create a new item from the write and answer `201`, whatever `version` and `read_edges` the write names.
+
+**Reason:** the job moves an item to the bin that a connector's feed still lists, so the connector's next sync would otherwise be acknowledged for ever and the item never come back. Restoring the item would only have the next run move it again. An item a person, a key or an app moved to the bin is another matter (`items/natural-key-trashed`): that was a choice. A `version` or `read_edges` names what the writer read of the item in the bin, which the new item is not (`versions/create-expired-version`, `edges/inline-read-expired`). A write that names the id of the item in the bin is a repeat of a create, answered under `items/natural-key-trashed`.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates a new item, moves the key off the binned one and announces both`, `› creates the item when the binned item went with its host`, `› creates the item under an id no item holds`, `› creates the item on a save through marfa_create`, `› answers an item a person trashed as acknowledged and writes nothing, where an expired one beside it is replaced`.
+
+### `items/natural-key-expired-freed`
+
+When the server creates an item under `items/natural-key-expired`, the server MUST remove the natural key from the item in the bin, as a new version of it announced with `item.updated`, in the write that creates the new item.
+
+**Reason:** the key is held by one item at most, so a person who restores the item in the bin finds it without the key, and not a restore refused for a key the new item holds. The item stays in the bin, and a reader of the events sees the key leave one item before it arrives on the other.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates a new item, moves the key off the binned one and announces both`, `› brings the binned item back without the key, and the new item keeps it`.
+
+### `items/natural-key-expired-once`
+
+When two writes of `POST /items` name the natural key of an item in the bin that the `feed-expiry` job moved there, and each is one `items/natural-key-expired` applies to, the server MUST make one item of them, so that the one it admits second answers under `items/natural-key-upsert`.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › makes one item of two such writes sent at once`, `› applies a repeat of the write as an upsert onto the new item`.
+
+### `items/natural-key-expired-bulk`
+
+When a `POST /items/bulk` entry under `mode: upsert` names a natural key that resolves an item in the bin that the `feed-expiry` job moved there, of the type the entry declares, and names no `id` an item holds, the server MUST create a new item from the entry, report it `created`, and remove the natural key from the item in the bin as `items/natural-key-expired-freed` states.
+
+**Reason:** the bulk door is how a connector syncs a page, so it meets the expired item as the single door does. An entry that names an item a person trashed is still `skipped` (`items/bulk-trashed`).
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item for a bulk entry under upsert, and skips one that a person trashed`.
 
 ### `items/create-only-source`
 
@@ -2404,11 +2434,11 @@ When the server reports a `POST /items/bulk` entry `skipped` for an item of a ty
 
 ### `items/bulk-trashed`
 
-When a `POST /items/bulk` entry under `mode: upsert` names a natural key or an `id` that resolves an item in the bin, of a type the key may write and the entry declares, the server MUST report it `skipped` with `reason: "trashed"` and the item's `id`.
+When a `POST /items/bulk` entry under `mode: upsert` names a natural key or an `id` that resolves an item in the bin, of a type the key may write and the entry declares, and `items/natural-key-expired-bulk` does not apply, the server MUST report it `skipped` with `reason: "trashed"` and the item's `id`.
 
 **Reason:** a connector re-syncing a page that holds an item the person trashed must neither revive it nor fail the page.
 
-**Tests:** `compliance/bulk.test.ts › reads a natural key over trashed items, as the single create does`, `› acknowledges an upsert entry naming the id of an item in the bin, and refuses one of another type`, `compliance/schema-enforcement.test.ts › answers a trashed item the same on POST /items and on a bulk entry, whatever the list names`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item for a bulk entry under upsert, and skips one that a person trashed`, `compliance/bulk.test.ts › reads a natural key over trashed items, as the single create does`, `› acknowledges an upsert entry naming the id of an item in the bin, and refuses one of another type`, `compliance/schema-enforcement.test.ts › answers a trashed item the same on POST /items and on a bulk entry, whatever the list names`.
 
 ### `items/bulk-trashed-unwritable`
 

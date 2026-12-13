@@ -1160,6 +1160,14 @@ When the server acknowledges `POST /items` under `items/natural-key-trashed`, th
 
 **Tests:** `sync/acknowledged.test.ts › acknowledges a create naming the natural key of an item in the bin whatever version it names, and writes nothing`.
 
+### `versions/create-expired-version`
+
+When `POST /items` creates an item under `items/natural-key-expired`, the server MUST do so whatever `version` it names, and create it at version 1.
+
+**Reason:** a device whose copy has not caught up to the job still holds the item, and sends the version it holds for a create carrying a natural key. That version names the item now in the bin, which the new item is not.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item whatever version and edges the write read of the binned one`, `device/natural-key-expired-live.test.ts › lands a keyed create on a new item where the feed's expiry binned the item and the copy has not caught up, and frees the key on the binned one`.
+
 ### `versions/bulk-claim-none`
 
 When a `POST /items/bulk` entry names a `version` of 0, a natural key no item holds and no `id` an item holds, the server MUST create the item at version 1, under `mode: upsert` and under `mode: create_only`.

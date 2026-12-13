@@ -20421,7 +20421,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the existing item and its metadata:\n- `source_id` matched a live item: Marfa updated it, or wrote nothing and set `acknowledged: true` if that changed nothing.\n- `source_id` matched a trashed item: Marfa wrote nothing and set `acknowledged: true`.\n- `id` repeated a create you made: Marfa wrote nothing and set `acknowledged: true`, in any state.",
+            "description": "Returns the existing item and its metadata:\n- `source_id` matched a live item: Marfa updated it, or wrote nothing and set `acknowledged: true` if that changed nothing.\n- `source_id` matched a trashed item the `feed-expiry` job didn't move: Marfa wrote nothing and set `acknowledged: true`.\n- `id` repeated a create you made: Marfa wrote nothing and set `acknowledged: true`, in any state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20477,7 +20477,7 @@
             }
           },
           "201": {
-            "description": "Returns the new item and its metadata.",
+            "description": "Returns the new item and its metadata. Marfa also creates a new item when `source_id` matches an item the `feed-expiry` job moved to the bin, and takes `source_id` off that item.",
             "content": {
               "application/json": {
                 "schema": {

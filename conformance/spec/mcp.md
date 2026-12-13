@@ -2534,11 +2534,19 @@ When `marfa_create` lands on an active or archived item by its `source_id` or it
 
 ### `mcp/create-source-id-bin`
 
-When `marfa_create` names a `source_id` that an item of the credential's source in the trash holds, of the type the call names, the server MUST leave the item as it stands, in the trash.
+When `marfa_create` names a `source_id` that an item of the credential's source in the trash holds, of the type the call names, and `items/natural-key-expired` does not apply, the server MUST leave the item as it stands, in the trash.
 
 **Reason:** an agent repeating a save must neither bring back an item the person deleted nor fail, as `POST /items` acknowledges it (`items/natural-key-trashed`).
 
 **Tests:** `compliance/mcp.test.ts › updates an archived item a source_id holds and leaves one in the trash as it stands`.
+
+### `mcp/create-source-id-expired`
+
+When `marfa_create` names a `source_id` that an item of the credential's source holds in the trash where `items/natural-key-expired` applies, the server MUST create a new item and answer `created: true`.
+
+**Reason:** an agent saving what a feed still lists gets the item back as `POST /items` gives it.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item on a save through marfa_create`.
 
 ### `mcp/create-bin-answer`
 

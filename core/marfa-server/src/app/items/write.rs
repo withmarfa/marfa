@@ -1450,7 +1450,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.gate().row_gate(&row)?;
         if row.state == "trashed" {
             require_declared(&put.type_id, &row)?;
-            return self.acknowledge(&row);
+            if !row.binned_by_server() || put.id.as_deref() == Some(row.id.as_str()) {
+                return self.acknowledge(&row);
+            }
+            let put = self.over_expired(&row, put, source)?;
+            return self.create(put, source);
         }
         if let Some(id) = put.id.as_deref()
             && id != row.id
@@ -1474,6 +1478,55 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 ..Writing::default()
             },
         )
+    }
+
+    fn over_expired(&self, row: &Item, mut put: Put, source: &str) -> Result<Put> {
+        if let Some(id) = put.id.as_deref()
+            && rows::by_id(self.unit.tx(), id)?.is_some()
+        {
+            return Err(id_mismatch(id, row, source, put.source_id.as_deref()));
+        }
+        refuse_uncreatable(&put)?;
+        self.caller().require_item_creation(&put.type_id, source)?;
+        self.refuse_unlisted_source(&put.type_id, source)?;
+        self.release_key(row)?;
+        // What the writer read was the binned item, which the new one is not.
+        if let Some(edges) = &mut put.edges {
+            edges.read.clear();
+        }
+        Ok(put)
+    }
+
+    fn release_key(&self, row: &Item) -> Result<()> {
+        let properties = parsed(&row.properties)?;
+        let key = title_key(&self.catalog.rules, &row.type_id, &properties);
+        let item = rows::advance(
+            self.unit.tx(),
+            row,
+            &Uuid::now_v7().to_string(),
+            &Landed {
+                type_id: &row.type_id,
+                tier: &row.tier,
+                source_id: None,
+                link: row.link.as_deref(),
+                properties: &number::object(&properties),
+                title_key: key.as_deref(),
+                schema_version: row.schema_version,
+                occurred_at: &row.occurred_at,
+                at: &self.unit.at,
+                writer: self.writer().as_ref(),
+                by_source: self.unit.caller.writes_as_source(&row.source),
+                read_only_reason: row.read_only_reason.as_deref(),
+                moves_activity: false,
+            },
+        )?;
+        self.unit.audit_also(
+            "item.update",
+            "item",
+            &item.id,
+            Some(json!({ "type": item.type_id })),
+        )?;
+        self.announce("item.updated", &item)
     }
 
     fn create(&self, put: Put, source: &str) -> Result<Done> {
@@ -2634,6 +2687,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if row.state == "trashed" {
             if !retype {
                 refuse_other_type(&row, &put.type_id, named_by_id)?;
+            }
+            if !named_by_id
+                && row.binned_by_server()
+                && row.type_id == put.type_id
+                && put.id.as_deref() != Some(row.id.as_str())
+            {
+                let put = self.over_expired(&row, put, &source)?;
+                return Ok(Entered::Created(self.created(put, &source)?.id));
             }
             return Ok(Entered::Skipped {
                 id: Some(row.id),

@@ -24,7 +24,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Save an item",
-        description: "Use to save something new: a note, task, record or other item, or a file from a web address or the chat. Read the type with marfa_overview first, several at once if you are choosing, and pick the type whose guidance fits. To change an existing item, use marfa_update instead. Give source_id to have a repeat call update the item that holds it rather than save another, such as one open notice a check raises each time it runs; send the item's version, as read, so a change made since is not overwritten. An item in the trash is left as it stands. Give the person the item's web_url.",
+        description: "Use to save something new: a note, task, record or other item, or a file from a web address or the chat. Read the type with marfa_overview first, several at once if you are choosing, and pick the type whose guidance fits. To change an existing item, use marfa_update instead. Give source_id to have a repeat call update the item that holds it rather than save another, such as one open notice a check raises each time it runs; send the item's version, as read, so a change made since is not overwritten. An item someone put in the trash is left as it stands. Give the person the item's web_url.",
         input: json!({
             "type": "object",
             "properties": {

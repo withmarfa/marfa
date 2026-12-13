@@ -12870,7 +12870,7 @@ export interface operations {
             /**
              * @description Returns the existing item and its metadata:
              *     - `source_id` matched a live item: Marfa updated it, or wrote nothing and set `acknowledged: true` if that changed nothing.
-             *     - `source_id` matched a trashed item: Marfa wrote nothing and set `acknowledged: true`.
+             *     - `source_id` matched a trashed item the `feed-expiry` job didn't move: Marfa wrote nothing and set `acknowledged: true`.
              *     - `id` repeated a create you made: Marfa wrote nothing and set `acknowledged: true`, in any state.
              */
             200: {
@@ -12921,7 +12921,7 @@ export interface operations {
                     "application/json": components["schemas"]["ItemWithMetadata"];
                 };
             };
-            /** @description Returns the new item and its metadata. */
+            /** @description Returns the new item and its metadata. Marfa also creates a new item when `source_id` matches an item the `feed-expiry` job moved to the bin, and takes `source_id` off that item. */
             201: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
