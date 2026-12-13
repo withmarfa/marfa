@@ -1692,8 +1692,8 @@ mod tests {
         let conn = crate::store::open_in_memory().unwrap();
         let insert = |path: &str, held: Option<&str>, writes: &str| {
             conn.execute(
-                "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, held, writes, seen_at)
-                 VALUES (?1, ?1, 'h', '[]', '[]', ?2, ?3, 'then')",
+                "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, hold, hold_detail, writes, seen_at)
+                 VALUES (?1, ?1, 'h', '[]', '[]', iif(?2 IS NULL, NULL, 'refused'), ?2, ?3, 'then')",
                 rusqlite::params![path, held, writes],
             )
             .unwrap();
@@ -1929,8 +1929,8 @@ mod tests {
         let row = |conn: &rusqlite::Connection| {
             conn.execute("DELETE FROM folder_files", []).unwrap();
             conn.execute(
-                "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, blob, embeds, seen_at)
-                 VALUES ('a.md', 'item', 'id', 'hash', NULL, '[]', '[]', 1, NULL, '{}', NULL, NULL, NULL, 'then')",
+                "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, seen_at, hold, hold_detail)
+                 VALUES ('a.md', 'item', 'id', 'hash', NULL, '[]', '[]', 1, '{}', NULL, NULL, NULL, 'then', 'refused', 'why')",
                 [],
             )
             .unwrap();
@@ -1940,10 +1940,10 @@ mod tests {
 
         for column in &columns {
             row(&conn);
-            let changed = if *column == "edit_line" {
-                "2"
-            } else {
-                "'changed'"
+            let changed = match *column {
+                "edit_line" => "2",
+                "hold" => "'over_limit'",
+                _ => "'changed'",
             };
             conn.execute(&format!("UPDATE folder_files SET {column} = {changed}"), [])
                 .unwrap();
@@ -1955,7 +1955,7 @@ mod tests {
         }
 
         row(&conn);
-        conn.execute("UPDATE folder_files SET held = 'x'", [])
+        conn.execute("UPDATE folder_files SET hold_detail = 'x'", [])
             .unwrap();
         let (_, held) = digest_of_only_row(&conn);
         row(&conn);
