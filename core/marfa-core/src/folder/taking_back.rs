@@ -7,61 +7,41 @@ use super::watch::WatchError;
 use super::{Folder, RETRY_HANDED, handover};
 use crate::Result;
 use crate::error::CoreError;
-use crate::priority::lowered;
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// What became of a folder a watch let go.
-pub enum TakeBack {
-    /// The folder, opened again. `held` says that another process, with no command asking for it, kept the folder past [`HANDOVER_WAIT`](super::HANDOVER_WAIT) first.
+pub(super) enum TakeBack {
+    // `held`: another process, with no command asking for it, kept the folder past the time a command waits first.
     Folder { folder: Box<Folder>, held: bool },
-    /// The watch was stopped while the folder was away.
     Stopped,
-    /// The command removed the folder's state.
     Removed,
-    /// The command took the folder off the registry and left its state.
     Unlisted,
 }
 
 #[derive(Clone, Copy)]
-struct Timing {
-    retry: Duration,
-    held: Duration,
+pub(super) struct Timing {
+    pub(super) retry: Duration,
+    pub(super) held: Duration,
+}
+
+impl Timing {
+    pub(super) const HANDED: Timing = Timing {
+        retry: RETRY_HANDED,
+        held: handover::HANDOVER_WAIT,
+    };
 }
 
 impl Folder {
-    /// Whether the machine's registry lists the folder at `root`; `None` where there is none or it cannot be read. Read before a folder is let go, it is what [`Folder::take_back`] compares the registry with.
-    pub fn listed_at(root: &Path) -> Option<bool> {
+    // Read before a folder is let go: opened, a folder would be listed again, so `taking_back` compares the registry with this to tell a folder a command took off it.
+    pub(super) fn listed_at(root: &Path) -> Option<bool> {
         let registry = Registry::located()?;
         let entries = registry.read().ok()??;
         Some(entries.iter().any(|entry| entry.dir == root))
     }
-
-    /// Reopens the folder at `root` that a watch let go to a command, once the command lets it go, trying every [`RETRY_HANDED`] through `reopen`, which must not ask for the folder. A folder some process holds with no command asking for it for longer than a command waits is another process's: `held_elsewhere` is called once for it, and the folder is tried on until that process lets it go. `listed_before` is [`Folder::listed_at`] from before it was let go: opened, a folder would be listed again, so one a command took off the registry is not opened. On Apple platforms the calling thread runs at utility quality of service until this returns.
-    pub fn take_back<E>(
-        root: &Path,
-        listed_before: Option<bool>,
-        stop: &AtomicBool,
-        reopen: impl FnMut() -> Result<Folder>,
-        held_elsewhere: impl FnMut() -> std::result::Result<(), E>,
-    ) -> std::result::Result<TakeBack, WatchError<E>> {
-        let _lowered = lowered();
-        taking_back(
-            root,
-            listed_before,
-            stop,
-            Timing {
-                retry: RETRY_HANDED,
-                held: handover::HANDOVER_WAIT,
-            },
-            Folder::listed_at,
-            reopen,
-            held_elsewhere,
-        )
-    }
 }
 
-fn taking_back<E>(
+// `reopen` must not ask for the folder: a folder some process holds past `timing.held` with no command asking is another process's, said once through `held_elsewhere`, and tried on until it lets go.
+pub(super) fn taking_back<E>(
     root: &Path,
     listed_before: Option<bool>,
     stop: &AtomicBool,

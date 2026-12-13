@@ -17,6 +17,7 @@ mod form;
 mod handover;
 mod held;
 pub mod identity;
+mod in_step;
 mod judge;
 mod landing;
 mod lines;
@@ -74,12 +75,12 @@ pub use forget::{
 };
 pub use handover::{HANDOVER_WAIT, held_by_another, not_handed_over};
 pub use held::{HeldFile, Settle, Settled};
+pub use in_step::StepEvent;
 pub use status::{FileStatus, FirstSyncStatus, Paused, StatusReport};
 pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport};
-pub use taking_back::TakeBack;
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{

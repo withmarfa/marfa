@@ -402,6 +402,7 @@ pub enum FolderEvent {
     HeldElsewhere,
     Paused,
     TakenBack,
+    WatchedAgain,
     Removed,
     Unlisted,
 }
@@ -1370,81 +1371,38 @@ fn folder_removal(removal: marfa_core::Removal) -> FolderRemoval {
 }
 
 fn keep_in_step(
-    mut folder: marfa_core::Folder,
+    folder: marfa_core::Folder,
     server: Option<marfa_core::Server>,
     stop: &AtomicBool,
     tell: &(impl Fn(Told) + Send + Sync),
 ) -> std::result::Result<(), marfa_core::WatchError<CoreError>> {
-    use marfa_core::folder::TakeBack;
-    let mut back = false;
-    // A directory paused before the watch began is refused; one paused under it is waited for.
-    let mut begun = false;
-    loop {
-        let paused = begun && folder.is_paused()?;
-        let end = (if paused {
-            Ok(marfa_core::WatchEnd::HandedOver)
-        } else {
-            folder.watch_handing_over(stop, |event| {
-                if matches!(
-                    event,
+    use marfa_core::folder::StepEvent;
+    folder.watch_in_step(
+        stop,
+        None,
+        |root| marfa_core::Folder::open(root, server.clone()),
+        |step| {
+            let told = match step {
+                StepEvent::Watch { event, .. } => match event {
                     marfa_core::WatchEvent::Busy { .. }
-                        | marfa_core::WatchEvent::Limited { .. }
-                        | marfa_core::WatchEvent::Missed { .. }
-                        | marfa_core::WatchEvent::Reclaimed { .. }
-                        | marfa_core::WatchEvent::ReclaimFailed(_)
-                ) {
-                    return Ok(());
-                }
-                if back && matches!(event, marfa_core::WatchEvent::Watching { .. }) {
-                    back = false;
-                    tell(Told::Event(Box::new(FolderEvent::TakenBack)));
-                    return Ok(());
-                }
-                tell(Told::Event(Box::new(event_of(event)?)));
-                Ok::<(), CoreError>(())
-            })
-        })?;
-        if end == marfa_core::WatchEnd::Stopped {
-            return Ok(());
-        }
-        begun = true;
-        let root = folder.root().to_path_buf();
-        let listed = marfa_core::Folder::listed_at(&root);
-        drop(folder);
-        if paused {
-            tell(Told::Event(Box::new(FolderEvent::Paused)));
-            if !marfa_core::Folder::wait_resumed(&root, stop) {
-                return Ok(());
-            }
-        } else {
-            tell(Told::Event(Box::new(FolderEvent::HandedOver)));
-        }
-        let taken = marfa_core::Folder::take_back(
-            &root,
-            listed,
-            stop,
-            || marfa_core::Folder::open(&root, server.clone()),
-            || {
-                tell(Told::Event(Box::new(FolderEvent::HeldElsewhere)));
-                Ok::<(), CoreError>(())
-            },
-        )?;
-        folder = match taken {
-            TakeBack::Folder { folder, .. } => {
-                back = true;
-                *folder
-            }
-            TakeBack::Stopped => return Ok(()),
-            TakeBack::Removed => {
-                tell(Told::Event(Box::new(FolderEvent::Removed)));
-                return Ok(());
-            }
-            TakeBack::Unlisted => {
-                tell(Told::Event(Box::new(FolderEvent::Unlisted)));
-                return Ok(());
-            }
-        };
-    }
+                    | marfa_core::WatchEvent::Limited { .. }
+                    | marfa_core::WatchEvent::Missed { .. }
+                    | marfa_core::WatchEvent::Reclaimed { .. }
+                    | marfa_core::WatchEvent::ReclaimFailed(_) => return Ok(()),
+                    event => event_of(event)?,
+                },
+                StepEvent::HandedOver => FolderEvent::HandedOver,
+                StepEvent::Paused => FolderEvent::Paused,
+                StepEvent::HeldElsewhere => FolderEvent::HeldElsewhere,
+                StepEvent::TakenBack => FolderEvent::TakenBack,
+                StepEvent::WatchedAgain => FolderEvent::WatchedAgain,
+                StepEvent::Removed => FolderEvent::Removed,
+                StepEvent::Unlisted => FolderEvent::Unlisted,
+            };
+            tell(Told::Event(Box::new(told)));
+            Ok(())
+        },
+    )
 }
 
 fn said(fault: &(dyn std::any::Any + Send)) -> String {
