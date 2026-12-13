@@ -163,7 +163,7 @@ impl Folder {
                 flagged,
             ) {
                 Ok(made) => queued |= made,
-                // Left held where its own failure ended it, and judged again on a later pass only where the cause lies beyond it.
+                // A fault in this file leaves it held and judging goes on; a fault beyond it cuts judging, and the failing pass retries.
                 Err(error) if error.is_environmental() => {
                     crate::telemetry::degraded!(&error);
                     if out_for_every_file(&error) {
