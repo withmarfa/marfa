@@ -2354,6 +2354,123 @@ describe("files and items", () => {
     ).toEqual([null, null]);
   });
 
+  it("takes another device's change at a pull alone, without a hydration", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000d1";
+    harness = await folderHarness("folder-pull-catches-up", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "pulled", body: "as it was" },
+            },
+          },
+        ],
+      },
+      events: [
+        copyLiveReplay("2", [
+          copyItemEvent(
+            "2",
+            "item.updated",
+            wireItem({
+              id,
+              version: 2,
+              properties: {
+                title: "pulled",
+                body: "changed on another device",
+              },
+            }),
+          ),
+        ]),
+      ],
+    });
+    scriptFolderWrites(harness);
+    const asked = (): number =>
+      harness!.server.requests.filter(
+        (request) => request.pathname === "/events",
+      ).length;
+    const before = asked();
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(asked(), "a pull told not to catch up read the event log").toBe(
+      before,
+    );
+    // The witness: the copy as it stands holds the change from nowhere yet.
+    expect(read(harness, "pulled.md")).toContain("as it was");
+
+    const pulled = await harness.folder.pullCatchingUp();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    if (!pulled.ok) return;
+    expect(asked()).toBeGreaterThan(before);
+    expect(
+      read(harness, "pulled.md"),
+      "a pull wrote the folder out from a copy that never heard of the change another device made",
+    ).toContain("changed on another device");
+    expect(pulled.value.catch_up?.caught_up?.applied).toBe(1);
+    expect(pulled.value.catch_up?.hydrated ?? null).toBeNull();
+    expect(
+      harness.server.requests.filter(
+        (request) => request.method !== "GET" && request.method !== "POST",
+      ),
+      "a pull sent a write",
+    ).toEqual([]);
+  });
+
+  it("pulls the copy as the last catch-up left it from a server it cannot reach, and says the catch-up failed", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000d2";
+    harness = await folderHarness("folder-pull-offline", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "unreached", body: "as it was" },
+            },
+          },
+        ],
+      },
+      events: [
+        copyLiveReplay("2", [
+          copyItemEvent(
+            "2",
+            "item.updated",
+            wireItem({
+              id,
+              version: 2,
+              properties: { title: "unreached", body: "changed elsewhere" },
+            }),
+          ),
+        ]),
+      ],
+    });
+    scriptFolderWrites(harness);
+    expect(existsSync(join(harness.dir, "unreached.md"))).toBe(false);
+
+    await harness.server.offline();
+    const offline = await harness.folder.pullCatchingUp();
+    await harness.server.online();
+    expect(
+      offline.ok,
+      `a pull that could not reach the server failed rather than writing out what it holds: ${JSON.stringify(offline)}`,
+    ).toBe(true);
+    if (!offline.ok) return;
+    expect(offline.value.catch_up?.failed).toMatch(
+      /^request to http:\/\/127\.0\.0\.1:\d+ failed: /,
+    );
+    expect(
+      offline.value.exit,
+      "a pull that could not catch up ended 0, so nothing told a script to try again",
+    ).toBe(3);
+    expect(offline.value.written).toBe(1);
+    expect(read(harness, "unreached.md")).toContain("as it was");
+
+    // The witness: the same pull online catches up.
+    const online = await harness.folder.pullCatchingUp();
+    expect(online.ok, JSON.stringify(online)).toBe(true);
+    expect(read(harness, "unreached.md")).toContain("changed elsewhere");
+  });
+
   it("takes another device's change while watching, without a hydration", async () => {
     const id = "01a00000-0000-7000-8000-0000000000c2";
     harness = await folderHarness("folder-watch-follows", {
