@@ -837,10 +837,9 @@ guarded! {
         /// refused at once with `ReadingHandle`.
         ///
         /// A call of `Folders`, or a command, that works the folder asks for it.
-        /// The watch lets it go at the end of the step of its pass under way and
-        /// tells `HandedOver`, then takes the folder back once the call ends and
-        /// tells `TakenBack`. After a pause, or another process's hold, it tells
-        /// `WatchedAgain` instead.
+        /// The watch lets it go after the step under way and tells `HandedOver`,
+        /// then takes it back once the call ends and tells `TakenBack`, or
+        /// `WatchedAgain` after a pause or another process's hold.
         ///
         /// A folder removed or taken off the registry meanwhile ends the watch,
         /// after `Removed` or `Unlisted`. A pass under way when it is stopped
