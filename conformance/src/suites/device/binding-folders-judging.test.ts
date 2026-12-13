@@ -1,12 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { refusal } from "../../device/marfa-answers.js";
+import { answers } from "../../device/marfa-answers.js";
 import type { DoorItem } from "../../device/folder-door.js";
 import {
   bindingFolderHarness,
   folderTold,
   passes,
+  quiet,
   seconds,
   settled,
   type BindingFolderHarness,
@@ -38,8 +39,9 @@ function copies(harness: BindingFolderHarness) {
   );
 }
 
-it("judges a file held to be judged in a pass of its own once the server's history reads, with no other change in the directory, and then runs no pass", async () => {
-  const harness = await bindingFolderHarness("binding-folder-judging", {
+/** A held file, a server whose history `reads` says whether it answers, and a watch that has settled. */
+async function heldFile(label: string) {
+  const harness = await bindingFolderHarness(label, {
     items: {
       "core.note": [
         {
@@ -53,13 +55,12 @@ it("judges a file held to be judged in a pass of its own once the server's histo
     },
   });
   made.push(harness);
-  // The pass that holds the file asks for the history, and so do the passes after it that no other change calls for: all find it down.
-  let asked = 0;
+  const history = { reads: false, asked: 0 };
   const rows = scriptFolderWrites(harness, {
-    historying: () =>
-      ++asked <= 4
-        ? refusal(503, "unavailable", "The fixture's history is down")
-        : undefined,
+    historying: () => {
+      history.asked += 1;
+      return history.reads ? undefined : answers.dropped();
+    },
   });
   const synced = await harness.bound.sync();
   expect(synced.ok, JSON.stringify(synced)).toBe(true);
@@ -73,12 +74,18 @@ it("judges a file held to be judged in a pass of its own once the server's histo
   await vi.waitFor(
     async () => {
       await seconds(harness, 1);
-      expect(asked, "the history was asked for").toBeGreaterThan(0);
+      expect(history.asked, "the history was asked for").toBeGreaterThan(0);
     },
     { timeout: 10_000, interval: 10 },
   );
-  // The history is down for its first four asks, so only a pass the watch schedules for itself can judge the file, well before its full pass at ten minutes.
-  for (let second = 0; second < 120 && copies(harness).length === 0; second++) {
+  return { harness, watch, history };
+}
+
+it("judges a file held to be judged in a pass of its own once the server's history reads, with no other change in the directory, and then runs no pass", async () => {
+  const { harness, watch, history } = await heldFile("binding-folder-judging");
+  // The history is out until it reads, so only a pass the watch schedules for itself can judge the file, well before its full pass at ten minutes.
+  history.reads = true;
+  for (let second = 0; second < 300 && copies(harness).length === 0; second++) {
     await seconds(harness, 1);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -86,8 +93,38 @@ it("judges a file held to be judged in a pass of its own once the server's histo
 
   // The witness: the pass count moves while a file is held, and stays flat once none is.
   await settled(harness);
+  await quiet(harness);
   const from = await passes(harness);
   await seconds(harness, 290);
   expect((await passes(harness)) - from).toBe(0);
+  expect(watch.isOver).toBe(false);
+});
+
+it("waits between the passes that judge a file held to be judged while the server's history stays out of reach, by a wait that doubles to five minutes", async () => {
+  const { harness, watch, history } = await heldFile(
+    "binding-folder-judging-out",
+  );
+  await settled(harness);
+  await quiet(harness);
+  const from = await passes(harness);
+  const asked = history.asked;
+  await seconds(harness, 590);
+  const failing = (await passes(harness)) - from;
+  // The witness: the passes ran, and asked for the history that could not be read.
+  expect(failing).toBeGreaterThanOrEqual(2);
+  expect(history.asked).toBeGreaterThan(asked);
+  expect(copies(harness)).toHaveLength(0);
+  // One second doubling to five minutes allows ten passes in 590 seconds.
+  expect(failing).toBeLessThanOrEqual(12);
+
+  history.reads = true;
+  for (let second = 0; second < 330 && copies(harness).length === 0; second++) {
+    await seconds(harness, 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(
+    copies(harness),
+    "the file was judged once the history read",
+  ).toHaveLength(1);
   expect(watch.isOver).toBe(false);
 });

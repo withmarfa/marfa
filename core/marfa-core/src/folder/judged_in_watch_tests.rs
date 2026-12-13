@@ -1,8 +1,44 @@
+use std::os::unix::fs::PermissionsExt;
+
 use super::test_support::watched_notes;
 use super::*;
-use crate::scripted::{Scripted, certified, json, refusal};
+use crate::scripted::{Answer, Scripted, certified, json, refusal};
 
 const TICKS: usize = 60;
+
+pub(super) struct Held {
+    _dir: super::test_support::ScannedDir,
+    pub(super) folder: Folder,
+    server: Scripted,
+    pub(super) passes: watch::Passes,
+    ids: Vec<String>,
+}
+
+impl Held {
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.folder.root().join(name)
+    }
+
+    fn history(&self, at: usize, answer: Answer) {
+        let id = &self.ids[at];
+        self.server
+            .on(&format!("/items/{id}/versions"), vec![answer]);
+    }
+
+    pub(super) fn waiting(&self, name: &str) -> bool {
+        waiting_to_be_judged(&self.folder, name)
+    }
+
+    pub(super) fn ticks(&mut self) -> usize {
+        (0..TICKS)
+            .filter(|_| self.passes.tick(&self.folder).unwrap())
+            .count()
+    }
+
+    fn unreadable(&self, name: &str) {
+        std::fs::set_permissions(self.path(name), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+}
 
 fn bound(folder: &Folder, path: &str) -> state::Bound {
     state::bound_at(&folder.core.conn().unwrap(), path)
@@ -16,103 +52,180 @@ fn waiting_to_be_judged(folder: &Folder, path: &str) -> bool {
         .is_some_and(|held| held.starts_with(state::JUDGING) || held.starts_with(state::UNPROVEN))
 }
 
-fn history(server: &Scripted, id: &str, answer: crate::scripted::Answer) {
-    server.on(&format!("/items/{id}/versions"), vec![answer]);
-}
-
-fn no_history() -> crate::scripted::Answer {
+fn no_history() -> Answer {
     certified(json(200, r#"{"data":[],"next_cursor":null}"#))
 }
 
-/// A file whose edit the server refused as `ancestor_unavailable`, held to be judged, while the server's history is out.
-fn held_while_history_is_out() -> (
-    super::test_support::ScannedDir,
-    Folder,
-    Scripted,
-    watch::Passes,
-    String,
-) {
-    let (dir, folder, server, mut passes) = watched_notes(&["A.md"]);
-    let id = bound(&folder, "A.md").item_id;
-    server.on(
-        &format!("/items/{id}"),
-        vec![certified(refusal(409, "ancestor_unavailable"))],
-    );
-    history(&server, &id, refusal(503, "unavailable"));
-    let path = dir.path().join("A.md");
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, format!("{text}their own edit\n")).unwrap();
+pub(super) fn server_fault() -> Answer {
+    refusal(503, "unavailable")
+}
+
+/// Files whose edit the server refused as `ancestor_unavailable`, held to be judged, while the server's history answers `history`.
+pub(super) fn held_while(names: &[&str], history: fn() -> Answer) -> Held {
+    let (dir, folder, server, mut passes) = watched_notes(names);
+    let ids: Vec<String> = names
+        .iter()
+        .map(|name| bound(&folder, name).item_id)
+        .collect();
+    for (name, id) in names.iter().zip(&ids) {
+        server.on(
+            &format!("/items/{id}"),
+            vec![certified(refusal(409, "ancestor_unavailable"))],
+        );
+        server.on(&format!("/items/{id}/versions"), vec![history()]);
+        let path = folder.root().join(name);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{text}their own edit\n")).unwrap();
+    }
     passes.run(&folder, false).unwrap();
     assert!(
         server
             .paths()
             .iter()
-            .any(|path| path.ends_with(&format!("/items/{id}/versions"))),
-        "the witness: judging asked for the history",
+            .any(|path| path.ends_with("/versions")),
+        "the witness: judging asked for a history",
     );
-    assert!(
-        waiting_to_be_judged(&folder, "A.md"),
-        "the witness: the file is held to be judged, {:?}",
-        bound(&folder, "A.md").held
-    );
-    (dir, folder, server, passes, id)
+    for name in names {
+        assert!(
+            waiting_to_be_judged(&folder, name),
+            "the witness: {name} is held to be judged, {:?}",
+            bound(&folder, name).held
+        );
+    }
+    Held {
+        _dir: dir,
+        folder,
+        server,
+        passes,
+        ids,
+    }
+}
+
+fn history_dropped() -> Answer {
+    Answer::Dropped
 }
 
 #[test]
 fn a_watch_judges_a_held_file_once_the_history_it_could_not_read_comes_back() {
-    let (_dir, folder, server, mut passes, id) = held_while_history_is_out();
+    let mut held = held_while(&["A.md"], history_dropped);
+    assert!(
+        held.passes.failing(),
+        "the witness: judging cut by an unreachable server is a failing pass"
+    );
     for _ in 0..3 {
-        passes.tick(&folder).unwrap();
+        held.passes.tick(&held.folder).unwrap();
     }
     assert!(
-        waiting_to_be_judged(&folder, "A.md"),
+        held.waiting("A.md"),
         "the witness: the file stays held while the history is out"
     );
 
-    history(&server, &id, no_history());
+    held.history(0, no_history());
     let judged = (0..TICKS).any(|_| {
-        passes.tick(&folder).unwrap();
-        !waiting_to_be_judged(&folder, "A.md")
+        held.passes.tick(&held.folder).unwrap();
+        !held.waiting("A.md")
     });
     assert!(
         judged,
         "the held file was not judged: {:?}",
-        bound(&folder, "A.md").held
+        bound(&held.folder, "A.md").held
     );
 }
 
 #[test]
 fn a_watch_with_nothing_held_to_judge_runs_no_pass() {
-    let (_dir, folder, server, mut passes, id) = held_while_history_is_out();
-    history(&server, &id, no_history());
+    let mut held = held_while(&["A.md"], history_dropped);
+    held.history(0, no_history());
     let judged = (0..TICKS).any(|_| {
-        passes.tick(&folder).unwrap();
-        !waiting_to_be_judged(&folder, "A.md")
+        held.passes.tick(&held.folder).unwrap();
+        !held.waiting("A.md")
     });
     assert!(judged, "the witness: the file was judged");
-    let mut ran = 0;
-    for _ in 0..TICKS {
-        // A tick that settles what the judging sent may still pass; the rest must not.
-        ran += usize::from(passes.tick(&folder).unwrap());
-    }
-    let late = (0..TICKS).filter(|_| passes.tick(&folder).unwrap()).count();
-    assert_eq!(
-        late, 0,
-        "{late} passes ran with nothing held ({ran} before)"
-    );
+    // A tick that settles what the judging sent may still pass; the rest must not.
+    held.ticks();
+    assert_eq!(held.ticks(), 0, "passes ran with nothing held");
 }
 
 #[test]
-fn a_file_held_after_judging_looked_is_one_a_pass_must_come_again_for() {
-    let (_dir, folder, _server, _passes, _id) = held_while_history_is_out();
+fn a_file_judging_cannot_read_is_looked_at_and_left_held_without_a_pass_of_its_own() {
+    let mut held = held_while(&["A.md"], server_fault);
+    held.history(0, no_history());
+    held.unreadable("A.md");
+    held.passes.run(&held.folder, false).unwrap();
+    assert!(held.waiting("A.md"), "the witness: the file stays held");
+    assert!(
+        !held.passes.failing(),
+        "a file judging could not read is not a failing pass"
+    );
+    assert_eq!(held.ticks(), 0, "passes ran for a file already looked at");
+}
+
+#[test]
+fn a_file_the_server_failed_to_give_the_history_of_is_looked_at_and_left_held() {
+    let mut held = held_while(&["A.md"], server_fault);
+    held.passes.run(&held.folder, false).unwrap();
+    assert!(held.waiting("A.md"), "the witness: the file stays held");
+    assert!(
+        !held.passes.failing(),
+        "a server fault on one item is not a failing pass"
+    );
+    assert_eq!(held.ticks(), 0, "passes ran for a file already looked at");
+}
+
+#[test]
+fn a_file_judging_cannot_read_does_not_hold_back_the_files_after_it() {
+    for (bad, good) in [("A.md", "B.md"), ("B.md", "A.md")] {
+        let mut held = held_while(&["A.md", "B.md"], server_fault);
+        let at = usize::from(good == "B.md");
+        held.history(at, no_history());
+        held.unreadable(bad);
+        held.passes.run(&held.folder, false).unwrap();
+        assert!(held.waiting(bad), "the witness: {bad} stays held");
+        assert!(
+            !held.waiting(good),
+            "{good} was not judged after {bad}: {:?}",
+            bound(&held.folder, good).held
+        );
+    }
+}
+
+#[test]
+fn a_file_the_server_gives_no_history_of_does_not_hold_back_the_files_after_it() {
+    for (bad, good) in [("A.md", "B.md"), ("B.md", "A.md")] {
+        let mut held = held_while(&["A.md", "B.md"], server_fault);
+        let at = usize::from(good == "B.md");
+        held.history(at, no_history());
+        held.passes.run(&held.folder, false).unwrap();
+        assert!(held.waiting(bad), "the witness: {bad} stays held");
+        assert!(
+            !held.waiting(good),
+            "{good} was not judged after {bad}: {:?}",
+            bound(&held.folder, good).held
+        );
+    }
+}
+
+#[test]
+fn a_file_is_held_again_when_its_hold_changes_after_judging_looked_at_it() {
+    let held = held_while(&["A.md", "B.md"], server_fault);
     let mut judging = judge::Judging::default();
+    held.folder
+        .judge_held(true, &mut Vec::new(), &mut judging)
+        .unwrap();
     assert!(
-        folder.held_after_judging(&judging).unwrap(),
-        "the witness: judging looked at nothing, so the held file is new to it"
+        held.folder.held_again(&judging).unwrap().is_empty(),
+        "files judging looked at and left as they were are not held again"
     );
-    judging.looked_at.insert("A.md".into());
-    assert!(
-        !folder.held_after_judging(&judging).unwrap(),
-        "a file judging looked at and left held asked for a pass again"
-    );
+
+    // What a second refusal of an edit leaves: the hold with another write beneath it.
+    let mut refused = bound(&held.folder, "A.md");
+    refused.writes.queued.push(state::Queued {
+        id: "another".into(),
+        save: refused.writes.save,
+        line: None,
+        default: false,
+    });
+    state::bind(&held.folder.core.conn().unwrap(), &refused).unwrap();
+    let again = held.folder.held_again(&judging).unwrap();
+    assert_eq!(again.into_iter().collect::<Vec<_>>(), ["A.md"]);
 }

@@ -47,16 +47,33 @@ fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
 /// What a pass's judging left for a later pass to see to.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Judging {
-    /// The files judging looked at, which stay held where it decided nothing.
-    pub(super) looked_at: HashSet<String>,
-    /// Judging stopped on a failure a later attempt may not meet, with files left to judge.
+    // Each file judging looked at, with the hold and writes it had then.
+    looked_at: HashMap<String, (Option<String>, Vec<String>)>,
+    /// Judging stopped because the server was out of reach or the disk full, with files left to judge.
     pub(super) cut: bool,
 }
 
-impl Judging {
-    pub(super) fn absorb(&mut self, later: Judging) {
-        self.looked_at.extend(later.looked_at);
-        self.cut |= later.cut;
+fn hold_of(bound: &state::Bound) -> (Option<String>, Vec<String>) {
+    (
+        bound.held.clone(),
+        bound
+            .writes
+            .queued
+            .iter()
+            .map(|queued| queued.id.clone())
+            .collect(),
+    )
+}
+
+fn out_for_every_file(error: &CoreError) -> bool {
+    match error {
+        CoreError::Server { status, .. } | CoreError::Unnamed { status, .. }
+            if matches!(status, 500..=599) =>
+        {
+            false
+        }
+        CoreError::StorageFull(_) => true,
+        _ => error.is_unreachable(),
     }
 }
 
@@ -119,22 +136,17 @@ impl Folder {
         if held.is_empty() {
             return Ok(queued);
         }
-        judging
-            .looked_at
-            .extend(held.iter().map(|bound| bound.path.clone()));
+        judging.looked_at.extend(
+            held.iter()
+                .map(|bound| (bound.path.clone(), hold_of(bound))),
+        );
         // Judged on what the server holds now, so a copy another directory or device made is found; a watch's stream keeps the copy current itself.
         if !watched {
             match self.core.catch_up() {
                 Ok(_) => {}
-                Err(error) if error.is_environmental() => {
-                    judging.cut = true;
-                    return Ok(queued);
-                }
+                Err(error) if error.is_environmental() => return Ok(queued),
                 // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
-                Err(CoreError::CopyExpired { .. }) => {
-                    judging.cut = true;
-                    return Ok(queued);
-                }
+                Err(CoreError::CopyExpired { .. }) => return Ok(queued),
                 Err(error) => return Err(error),
             }
         }
@@ -151,11 +163,13 @@ impl Folder {
                 flagged,
             ) {
                 Ok(made) => queued |= made,
-                // Judged again on a later pass.
+                // Left held where its own failure ended it, and judged again on a later pass only where the cause lies beyond it.
                 Err(error) if error.is_environmental() => {
                     crate::telemetry::degraded!(&error);
-                    judging.cut = true;
-                    break;
+                    if out_for_every_file(&error) {
+                        judging.cut = true;
+                        break;
+                    }
                 }
                 Err(error) => crate::telemetry::degraded!(&error),
             }
@@ -163,10 +177,14 @@ impl Folder {
         Ok(queued)
     }
 
-    /// Whether a file is held to be judged that this pass's judging did not look at, such as one held after judging ran.
-    pub(super) fn held_after_judging(&self, judging: &Judging) -> Result<bool> {
-        let held = state::paths_judging(&*self.core.conn()?, &unproven_hold())?;
-        Ok(held.iter().any(|path| !judging.looked_at.contains(path)))
+    /// The files held to be judged now that judging did not look at as they are held: one held after it ran, or held again with other writes.
+    pub(super) fn held_again(&self, judging: &Judging) -> Result<HashSet<String>> {
+        let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
+        Ok(held
+            .iter()
+            .filter(|bound| judging.looked_at.get(&bound.path) != Some(&hold_of(bound)))
+            .map(|bound| bound.path.clone())
+            .collect())
     }
 
     fn judge(
@@ -178,9 +196,15 @@ impl Folder {
         flagged: &mut Vec<Flagged>,
     ) -> Result<bool> {
         super::landing::crash_if_named(&self.root.join(&bound.path), "crash-while-judging");
-        let Some(file) = self.read_now(&bound.path, edge_types)? else {
-            self.let_go_judged(bound)?;
-            return Ok(false);
+        let file = match self.read_now(&bound.path, edge_types) {
+            Ok(Some(file)) => file,
+            Ok(None) => {
+                self.let_go_judged(bound)?;
+                return Ok(false);
+            }
+            // As a file it cannot read: looked at, and left held.
+            Err(CoreError::Io(_)) => return Ok(false),
+            Err(error) => return Err(error),
         };
         if file.unreadable.is_some() {
             return Ok(false);

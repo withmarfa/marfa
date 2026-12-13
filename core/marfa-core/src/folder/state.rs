@@ -820,15 +820,6 @@ pub fn bound_to_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE instr(bases, '\"copy_of\"') > 0", [])
 }
 
-/// The paths of the files held until the folder judges them.
-pub fn paths_judging(conn: &Connection, unproven: &str) -> Result<Vec<String>, CoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT path FROM folder_files WHERE substr(held, 1, length(?1)) = ?1 OR held = ?2",
-    )?;
-    let paths = statement.query_map(params![JUDGING, unproven], |row| row.get(0))?;
-    Ok(paths.collect::<Result<_, _>>()?)
-}
-
 /// Bindings of copies whose placement is not yet shown: `folder-files/unproven-copy-placed-held`.
 pub fn bound_placement_due(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE instr(bases, '\"placement_due\"') > 0", [])

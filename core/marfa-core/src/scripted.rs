@@ -21,6 +21,7 @@ pub enum Answer {
         then: Then,
     },
     Stall,
+    Dropped,
     Titled {
         found: Vec<(String, String)>,
     },
@@ -431,6 +432,7 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
                 }
             }
         }
+        Answer::Dropped => {}
         Answer::Stall => {
             while !stopping.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(5));

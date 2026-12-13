@@ -133,3 +133,16 @@ export async function settled(harness: BindingFolderHarness): Promise<void> {
     { timeout: 10_000, interval: 10 },
   );
 }
+
+/** Returns when the watch has begun no pass for half a second of real time, so a late file event or stream frame has been taken. */
+export async function quiet(harness: BindingFolderHarness): Promise<void> {
+  const { hooks } = harness.device;
+  let last = await passes(harness);
+  for (let still = 0; still < 5;) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const now = await passes(harness);
+    const ended = await hooks.reached("folder-pass-ended");
+    still = now === last && ended === now ? still + 1 : 0;
+    last = now;
+  }
+}

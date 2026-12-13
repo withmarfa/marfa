@@ -242,7 +242,6 @@ impl Drained {
         self.gave_way += later.gave_way;
         self.withdrawn.extend(later.withdrawn);
         self.flagged.extend(later.flagged);
-        self.judging.absorb(later.judging);
         let withdrawn = &self.withdrawn;
         self.report
             .verdicts
@@ -294,6 +293,8 @@ impl Folder {
                 }
             })
             .err();
+        // Only a watch reads what judging left.
+        let judging = if watched { judging } else { Judging::default() };
         if let Some(drain_error) = ended {
             let error = self
                 .remember_refusals(&report)

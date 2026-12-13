@@ -152,11 +152,11 @@ If `folders watch` of one directory ends because the folder's server answers as 
 
 ### `folder-sync/watch-failing-passes-back-off`
 
-While a folder watch's passes keep ending with a problem, such as a server it cannot reach, a device MUST wait before each next pass for a time that starts at one second and doubles after each such pass up to five minutes.
+While a folder watch's passes keep ending with a problem, such as a server it cannot reach, or judging a held file that stopped because the server could not be reached, a device MUST wait before each next pass for a time that starts at one second and doubles after each such pass up to five minutes.
 
 **Reason:** A pass a second sends requests a second to a server that cannot answer them, and a fault that lasts would never let the watch rest.
 
-**Tests:** `device/binding-folders-backoff.test.ts › spaces passes that keep failing by a wait that doubles to five minutes, and runs one soon after a change on disk`.
+**Tests:** `device/binding-folders-backoff.test.ts › spaces passes that keep failing by a wait that doubles to five minutes, and runs one soon after a change on disk`, `device/binding-folders-judging.test.ts › waits between the passes that judge a file held to be judged while the server's history stays out of reach, by a wait that doubles to five minutes`.
 
 ### `folder-sync/watch-back-off-ends-on-change`
 
@@ -166,17 +166,17 @@ When a folder watch that waits between failing passes hears a change on disk tha
 
 ### `folder-sync/watch-judges-held-file`
 
-When a folder watch's pass leaves a file held to be judged that judging did not look at, or looked at and could not finish because the server was out of reach, a device MUST start a pass of its own that judges that file, without waiting for a change on disk or from the server.
+When a folder watch's pass leaves a file held to be judged that judging did not look at, or looked at and could not finish because the server was out of reach, a device MUST start a pass of its own that judges that file, after the wait that follows a failing pass where the server was out of reach, without waiting for a change on disk or from the server.
 
 **Reason:** Judging is the only way out of that hold, so a watch that waited for some other change would leave the file held, and nothing it made in the meantime could reach the server.
 
-**Tests:** `device/binding-folders-judging.test.ts › judges a file held to be judged in a pass of its own once the server's history reads, with no other change in the directory, and then runs no pass`.
+**Tests:** `device/binding-folders-judging.test.ts › judges a file held to be judged in a pass of its own once the server's history reads, with no other change in the directory, and then runs no pass`, `› waits between the passes that judge a file held to be judged while the server's history stays out of reach, by a wait that doubles to five minutes`.
 
 ### `folder-sync/watch-judged-file-rests`
 
-When judging has settled every file a folder watch held to be judged, a device MUST NOT start a pass until a change reaches the folder or its full pass is due.
+When judging has looked at every file a folder watch held to be judged, a device MUST NOT start a pass until a change reaches the folder or its full pass is due.
 
-**Reason:** A watch that kept making passes after judging was done would send requests for nothing, and a file judging leaves held would otherwise keep it making passes without end.
+**Reason:** A watch that kept making passes after judging had looked at every file would send requests for nothing, and a file judging leaves held would otherwise keep it making passes without end.
 
 **Tests:** `device/binding-folders-judging.test.ts › judges a file held to be judged in a pass of its own once the server's history reads, with no other change in the directory, and then runs no pass`.
 
