@@ -2727,10 +2727,17 @@ impl Folder {
         }
         let mut replaced: Vec<state::Bound> = Vec::new();
         for ((file, claim), aside) in files.iter().zip(&claims).zip(&aside) {
-            if claim
-                .as_ref()
-                .is_some_and(|claim| file.id.as_deref() != Some(claim.item_id.as_str()))
-            {
+            // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path.
+            if claim.as_ref().is_some_and(|claim| {
+                file.id.as_deref() != Some(claim.item_id.as_str())
+                    || peers
+                        .copy_moved(
+                            file.recorded_mark().as_deref(),
+                            &claim.item_id,
+                            &self.folder,
+                        )
+                        .is_some()
+            }) {
                 continue;
             }
             for bound in aside {
