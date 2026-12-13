@@ -164,6 +164,7 @@ export function scriptFolderWrites(
     /** An answer given instead of the door's, which then applies nothing. */
     updating?: (request: RecordedRequest) => Answer | undefined;
     reading?: (answer: Answer, request: RecordedRequest) => Answer;
+    historying?: (request: RecordedRequest) => Answer | undefined;
   } = {},
 ): Map<string, DoorItem> {
   const door = new FolderDoor(
@@ -233,7 +234,9 @@ export function scriptFolderWrites(
       },
     ],
     history: [
-      (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      (request) =>
+        options.historying?.(request) ??
+        door.versions(request.pathname.split("/").at(-2) ?? ""),
     ],
     tags: [
       (request) => {

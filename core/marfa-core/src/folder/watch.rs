@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -10,7 +11,7 @@ use super::selective::Selection;
 use super::watched::{Directories, Listening, Reach, settings_file};
 use super::{
     Barred, Drained, Flagged, Folder, PullReport, ScanReport, SettingsFileReport, StorageCause,
-    Uncarried, Unsure, landing,
+    Uncarried, Unsure, judge::Judging, landing,
 };
 use crate::error::CoreError;
 use crate::priority::{inheriting, lowered};
@@ -798,6 +799,7 @@ impl Folder {
                     gave_way: 0,
                     withdrawn: Default::default(),
                     flagged: Vec::new(),
+                    judging: Judging::default(),
                 };
                 drain.report.undelivered = self
                     .core
@@ -901,7 +903,9 @@ impl Folder {
                 .hydration_failing
                 .then(|| CoreError::Network("unavailable".into()))
         });
-        telling.failing = problem.is_some();
+        let judging_cut = drain.judging.cut;
+        telling.failing = problem.is_some() || judging_cut;
+        let judge_again = telling.rejudge(self.held_again(&drain.judging)?);
         let complete = full
             && pulls
             && progress.available()
@@ -955,6 +959,8 @@ impl Folder {
             && drain.report.unsent == 0
             && drain.report.held == 0
             && drain.report.unmade == 0
+            && !judging_cut
+            && !judge_again
             && !self.has_unanswered_writes()
             && self
                 .unread_give_ways
@@ -1146,6 +1152,10 @@ impl Passes {
     pub(super) fn elapse_key(&mut self, folder: &Folder, by: Duration) {
         folder.age_key_read(by);
         self.telling.key_due = self.telling.key_due.and_then(|due| due.checked_sub(by));
+    }
+
+    pub(super) fn failing(&self) -> bool {
+        self.telling.failing
     }
 
     pub(super) fn pulls(&mut self) -> usize {
@@ -1662,6 +1672,7 @@ pub(super) struct Telling {
     unreachable: bool,
     unsettled: Option<&'static str>,
     failing: bool,
+    rejudged: HashSet<String>,
     health_changed: bool,
     at_rest: bool,
     key_due: Option<Instant>,
@@ -1678,6 +1689,13 @@ pub(super) struct Telling {
 }
 
 impl Telling {
+    // Whether files held again after judging call for a pass, which they do once for each file until a pass finds none held again.
+    fn rejudge(&mut self, held_again: HashSet<String>) -> bool {
+        let new = !held_again.is_subset(&self.rejudged);
+        self.rejudged = held_again;
+        new
+    }
+
     fn rests(&self, full: bool, changed: bool) -> bool {
         !full
             && !changed
@@ -2425,6 +2443,7 @@ mod tests {
             gave_way: 0,
             withdrawn: std::collections::HashSet::new(),
             flagged: Vec::new(),
+            judging: Judging::default(),
         }
     }
 
@@ -3526,6 +3545,36 @@ mod gate_tests {
         assert!(
             passes.telling.failing && !passes.telling.at_rest,
             "a held watch with writes waiting did not back off"
+        );
+    }
+
+    #[test]
+    fn a_watch_out_of_reach_rests_with_a_file_held_to_be_judged() {
+        use crate::folder::judged_in_watch_tests::{held_while, server_unavailable};
+        let mut held = held_while(&["A.md"], server_unavailable);
+        closed(&held.passes);
+        held.passes
+            .reach(&held.folder, Some("the server could not be reached".into()))
+            .unwrap();
+        assert_eq!(held.ticks(), 0, "an unreachable watch passed on its own");
+        assert!(held.waiting("A.md"), "the witness: the file stays held");
+    }
+
+    #[test]
+    fn a_file_held_again_after_judging_calls_for_one_pass_until_a_pass_finds_none() {
+        let named = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let mut telling = Telling::default();
+        assert!(telling.rejudge(named(&["A.md"])), "the first sighting");
+        assert!(
+            !telling.rejudge(named(&["A.md"])),
+            "held again by that pass"
+        );
+        assert!(!telling.rejudge(named(&["A.md"])), "and by the next");
+        assert!(telling.rejudge(named(&["A.md", "B.md"])), "another file");
+        assert!(!telling.rejudge(named(&[])), "none held again");
+        assert!(
+            telling.rejudge(named(&["A.md"])),
+            "held again after a pass found none"
         );
     }
 
