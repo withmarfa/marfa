@@ -175,6 +175,32 @@ describe("a folder whose own server is rolled back to an earlier point", () => {
   );
 
   it(
+    "stops a pull that finds the server restored, and writes nothing",
+    async () => {
+      const w = await world("rolled-back-pull");
+      const { a } = await followed(w, "rolled-back-pull");
+      const id = idOf(a);
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      await w.restore(image);
+      await editedElsewhere(w, id, 3);
+      const on = files(a.dir);
+      const since = w.writes.length;
+      stopped(await a.pullCatchingUp());
+      expect(sentSince(w, since), "the pull sent after the rollback").toEqual(
+        [],
+      );
+      expect(
+        files(a.dir),
+        "the pull wrote the restored text over a file",
+      ).toEqual(on);
+      expect(on["Note.md"]).toContain("after the image");
+    },
+    TIMEOUT,
+  );
+
+  it(
     "stops when the server no longer holds a write it took from this folder, though its log reaches past the folder's cursor",
     async () => {
       const w = await world("rolled-back-write-lost");

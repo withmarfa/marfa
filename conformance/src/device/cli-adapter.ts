@@ -1388,6 +1388,14 @@ export interface PullReport {
   uncarried: Array<{ type: string; property: string }>;
   embeds: FlaggedFile[];
   root_gone: string | null;
+  /** Only in the report of `folders pull`; `null` where it caught up with nothing, because no server was named or `--no-catch-up` was given. */
+  catch_up?: CatchUpOutcome | null;
+}
+
+export interface CatchUpOutcome {
+  caught_up?: CatchUpReport | null;
+  hydrated?: HydrateReport | null;
+  failed?: string;
 }
 
 export interface SettingsFileReport {
@@ -1411,11 +1419,7 @@ export interface PushReport {
     /** Files judging bound that keep a line their item's record shows a pull took out; absent when none. */
     flagged?: FlaggedFile[];
   };
-  catch_up: {
-    caught_up?: CatchUpReport | null;
-    hydrated?: HydrateReport | null;
-    failed?: string;
-  };
+  catch_up: CatchUpOutcome;
   rebuilt: HydrateReport | null;
   pull: PullReport | null;
   exit: number;
@@ -1640,13 +1644,19 @@ export class CliFolder {
     return this.run<ScanReport>(["folders", "scan", this.dir]);
   }
 
+  /** Writes the copy as the last catch-up left it, so a fixture scripts each catch-up itself. */
   async pull(): Promise<Outcome<PullReport>> {
     return this.run<PullReport>([
       "folders",
       "pull",
       this.dir,
+      "--no-catch-up",
       ...this.server(),
     ]);
+  }
+
+  async pullCatchingUp(): Promise<Outcome<PullReport & { exit: number }>> {
+    return this.device().rootReport<PullReport>(["folders", "pull", this.dir]);
   }
 
   async push(): Promise<Outcome<PushReport>> {
@@ -1790,7 +1800,12 @@ export class CliFolder {
   }
 
   async pullText(): Promise<Outcome<string>> {
-    return this.device().rootText(["folders", "pull", this.dir]);
+    return this.device().rootText([
+      "folders",
+      "pull",
+      this.dir,
+      "--no-catch-up",
+    ]);
   }
 
   async pushText(): Promise<Outcome<string>> {

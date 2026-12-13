@@ -34,6 +34,14 @@ pub struct SyncReport {
     pub pull: Option<PullReport>,
 }
 
+/// What a pull that first caught up with the server did.
+#[derive(Debug, Clone)]
+pub struct CaughtPull {
+    /// Why the catch-up could not reach the server, where it could not; the pull then wrote the copy as the last catch-up left it.
+    pub catch_up: std::result::Result<CaughtUp, CoreError>,
+    pub pull: PullReport,
+}
+
 /// What a send-only run of a folder did, step by step.
 #[derive(Debug, Clone)]
 pub struct SendReport {
@@ -97,6 +105,28 @@ impl Folder {
             let _ = self.reclaim_space(&[]);
         }
         result
+    }
+
+    /// Catches up with the server, then pulls, and sends nothing. Where the server cannot be reached, pulls the copy as the last catch-up left it and says why in the report; a server found restored stops the folder before any file is written.
+    pub fn catch_up_and_pull(&self) -> Result<CaughtPull> {
+        self.refuse_while_stopped()?;
+        self.refuse_while_waiting()?;
+        let catch_up = match self.catch_up() {
+            Ok(caught) => Ok(caught),
+            Err(error) if error.is_environmental() => Err(error),
+            Err(error) => return Err(error),
+        };
+        let pull = match (self.pull(), &catch_up) {
+            (Ok(pulled), _) => pulled,
+            (Err(error), Err(unreached))
+                if matches!(error, CoreError::HydrationIncomplete)
+                    || super::pull::unchecked_copy(&error) =>
+            {
+                return Err(unreached.clone());
+            }
+            (Err(error), _) => return Err(error),
+        };
+        Ok(CaughtPull { catch_up, pull })
     }
 
     /// Scans the folder and sends what it holds, and goes no further: it writes no file into the directory and removes none. A copy that never hydrated hydrates first. Refused while the first sync waits to be confirmed.

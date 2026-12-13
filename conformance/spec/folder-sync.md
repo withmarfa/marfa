@@ -12,6 +12,40 @@ When a folder sync finishes its drain, a device MUST catch up the working copy b
 
 **Tests:** `device/folders.test.ts › takes another device's change at the next push, without a hydration`.
 
+### `folder-sync/pull-catches-up`
+
+When a directory is pulled with a server named and without `--no-catch-up`, a device MUST catch up the working copy before writing any file.
+
+**Reason:** a person who pulls to get what the server holds would otherwise get the state of the last catch-up, which a change another client made since, such as a move of an item's placement, is not in.
+
+**Tests:** `device/folders.test.ts › takes another device's change at a pull alone, without a hydration`, `device/folders-placement.test.ts › moves a file to the placement another client gave its item, at a pull alone`.
+
+### `folder-sync/pull-sends-nothing`
+
+When a directory is pulled with a server named and without `--no-catch-up`, a device MUST send no write to the server.
+
+**Tests:** `device/folders.test.ts › takes another device's change at a pull alone, without a hydration`.
+
+### `folder-sync/pull-keeps-unsent-edit`
+
+When a directory is pulled after a catch-up takes another client's change to an item whose edit the directory has queued and not sent, a device MUST keep the words of the edit in the item's file.
+
+**Reason:** the edit stays queued over the item the copy holds, so the file still matches it, and the next push sends it against the server's newer version under the rules for a write made from an older version.
+
+**Tests:** `device/folders.test.ts › keeps the words a person saved and a scan queued, when a pull catches up with another client's change to the same note`.
+
+### `folder-sync/pull-no-catch-up`
+
+When `folders pull` is given `--no-catch-up`, the CLI MUST write from the working copy as the last catch-up left it, reading no event from the server.
+
+**Tests:** `device/folders.test.ts › takes another device's change at a pull alone, without a hydration`.
+
+### `folder-sync/pull-restored-stops`
+
+When a pull's catch-up finds the folder's server restored (`folder-setup/restored-stops`), a device MUST write no file.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops a pull that finds the server restored, and writes nothing`.
+
 ### `folder-sync/watch-follows`
 
 While a folder watch runs, a device MUST apply server changes to the working copy without a full hydration while the cursor remains valid.
@@ -113,6 +147,44 @@ When a folder push’s catch-up fails environmentally but its copy remains usabl
 When a folder push’s catch-up fails environmentally, the CLI MUST report why catch-up failed.
 
 **Tests:** `device/folders.test.ts › pulls at a push that cannot reach the server, and says the catch-up failed`.
+
+### `folder-sync/pull-catchup-failure-pull`
+
+When a folder pull's catch-up fails environmentally but its copy remains usable, a device MUST pull from the held copy.
+
+**Tests:** `device/folders.test.ts › pulls the copy as the last catch-up left it from a server it cannot reach, and says the catch-up failed`.
+
+### `folder-sync/pull-catchup-failure-said`
+
+When a folder pull's catch-up fails environmentally, the CLI MUST report why catch-up failed.
+
+**Tests:** `device/folders.test.ts › pulls the copy as the last catch-up left it from a server it cannot reach, and says the catch-up failed`, `› writes no file from a copy whose catch-up broke off after taking an event, says the catch-up failed, and writes once a later catch-up completes`.
+
+### `folder-sync/pull-exit-catchup-failed`
+
+When a folder pull's catch-up fails environmentally, the CLI MUST exit 3.
+
+**Tests:** `device/folders.test.ts › pulls the copy as the last catch-up left it from a server it cannot reach, and says the catch-up failed`, `› writes no file from a copy whose catch-up broke off after taking an event, says the catch-up failed, and writes once a later catch-up completes`.
+
+### `folder-sync/pull-breakoff-writes-nothing`
+
+When a folder pull's catch-up fails environmentally after the copy took an event, a device MUST write no file.
+
+**Reason:** the events came from a stream that never passed its restore checks (`folder-setup/restored-checked-before-send`), so what the copy holds cannot yet be written out as the server's state.
+
+**Tests:** `device/folders.test.ts › writes no file from a copy whose catch-up broke off after taking an event, says the catch-up failed, and writes once a later catch-up completes`.
+
+### `folder-sync/pull-breakoff-said`
+
+When `folders pull --no-catch-up` is refused because a catch-up broke off after taking an event, the CLI MUST say to run `marfa folders pull` or `marfa folders push` with the server reachable.
+
+**Tests:** `device/folders.test.ts › writes no file from a copy whose catch-up broke off after taking an event, says the catch-up failed, and writes once a later catch-up completes`.
+
+### `folder-sync/pull-breakoff-recovers`
+
+When a folder pull catches up completely after an earlier catch-up broke off having taken an event, a device MUST write the files from the copy.
+
+**Tests:** `device/folders.test.ts › writes no file from a copy whose catch-up broke off after taking an event, says the catch-up failed, and writes once a later catch-up completes`.
 
 ### `folder-sync/watch-unretryable-failure`
 

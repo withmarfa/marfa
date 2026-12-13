@@ -2354,6 +2354,265 @@ describe("files and items", () => {
     ).toEqual([null, null]);
   });
 
+  it("takes another device's change at a pull alone, without a hydration", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000d1";
+    harness = await folderHarness("folder-pull-catches-up", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "pulled", body: "as it was" },
+            },
+          },
+        ],
+      },
+      events: [
+        copyLiveReplay("2", [
+          copyItemEvent(
+            "2",
+            "item.updated",
+            wireItem({
+              id,
+              version: 2,
+              properties: {
+                title: "pulled",
+                body: "changed on another device",
+              },
+            }),
+          ),
+        ]),
+      ],
+    });
+    scriptFolderWrites(harness);
+    const asked = (): number =>
+      harness!.server.requests.filter(
+        (request) => request.pathname === "/events",
+      ).length;
+    const before = asked();
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(asked(), "a pull told not to catch up read the event log").toBe(
+      before,
+    );
+    // The witness: the copy as it stands holds the change from nowhere yet.
+    expect(read(harness, "pulled.md")).toContain("as it was");
+
+    const pulled = await harness.folder.pullCatchingUp();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    if (!pulled.ok) return;
+    expect(asked()).toBeGreaterThan(before);
+    expect(
+      read(harness, "pulled.md"),
+      "a pull wrote the folder out from a copy that never heard of the change another device made",
+    ).toContain("changed on another device");
+    expect(pulled.value.catch_up?.caught_up?.applied).toBe(1);
+    expect(pulled.value.catch_up?.hydrated ?? null).toBeNull();
+    expect(
+      harness.server.requests.filter(
+        (request) => request.method !== "GET" && request.method !== "POST",
+      ),
+      "a pull sent a write",
+    ).toEqual([]);
+  });
+
+  it("keeps the words a person saved and a scan queued, when a pull catches up with another client's change to the same note", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000d3";
+    harness = await folderHarness("folder-pull-keeps-scanned", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "scanned", body: "as it was" },
+            },
+          },
+        ],
+      },
+      events: [
+        copyLiveReplay("2", [
+          copyItemEvent(
+            "2",
+            "item.updated",
+            wireItem({
+              id,
+              version: 2,
+              properties: {
+                title: "scanned",
+                body: "changed on another client",
+              },
+            }),
+          ),
+        ]),
+      ],
+    });
+    scriptFolderWrites(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const mine = read(harness, "scanned.md").replace(
+      "as it was",
+      "words I saved here",
+    );
+    expect(mine).toContain("words I saved here");
+    put(harness, "scanned.md", mine);
+    const scanned = await harness.folder.scan();
+    expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+    const queued = await harness.folder.device().queue();
+    expect(queued.ok, JSON.stringify(queued)).toBe(true);
+    // The witness: the scan queued the edit and sent nothing.
+    expect(queued.ok && queued.value.map((write) => write.kind)).toContain(
+      "update_item",
+    );
+
+    const pulled = await harness.folder.pullCatchingUp();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    if (!pulled.ok) return;
+    // The witness: the other client's change reached the copy.
+    expect(pulled.value.catch_up?.caught_up?.applied).toBe(1);
+    expect(pulled.value.unwritten).toBe(0);
+    expect(
+      read(harness, "scanned.md"),
+      "a pull wrote another client's text over a file whose edit was queued and not yet sent",
+    ).toContain("words I saved here");
+    expect(read(harness, "scanned.md")).not.toContain(
+      "changed on another client",
+    );
+    const after = await harness.folder.device().queue();
+    expect(after.ok && after.value.map((write) => write.kind)).toContain(
+      "update_item",
+    );
+  });
+
+  it("writes no file from a copy whose catch-up broke off after taking an event, says the catch-up failed, and writes once a later catch-up completes", async () => {
+    const ids = [
+      "01a00000-0000-7000-8000-0000000000e1",
+      "01a00000-0000-7000-8000-0000000000e2",
+    ];
+    const changed = wireItem({
+      id: ids[0]!,
+      version: 2,
+      properties: { title: "part 0", body: "changed elsewhere" },
+    });
+    // The first stream carries one event and no `stream_live`, so it stays open until the connection is cut.
+    let cut = false;
+    harness = await folderHarness("folder-pull-part-way", {
+      items: {
+        "core.note": ids.map((id, index) => ({
+          item: {
+            id,
+            version: 1,
+            properties: { title: `part ${String(index)}`, body: "as it was" },
+          },
+        })),
+      },
+      events: [
+        (): Answer =>
+          cut
+            ? copyLiveReplay("2", [copyItemEvent("2", "item.updated", changed)])
+            : {
+                kind: "sse",
+                hold: true,
+                frames: [
+                  connected,
+                  copyStreamCursor("2"),
+                  copyItemEvent("2", "item.updated", changed),
+                ],
+              },
+      ],
+    });
+    scriptFolderWrites(harness);
+    const running = harness.folder.pullCatchingUp();
+    await vi.waitFor(() =>
+      expect(
+        harness!.server.requests.some(
+          (request) => request.pathname === "/events",
+        ),
+      ).toBe(true),
+    );
+    // Nothing says when the device has taken the event; only time shows it has, and the witness below fails where it had not.
+    await pastSilentTurns(1_000);
+    await harness.server.offline();
+    const broken = await running;
+    cut = true;
+    await harness.server.online();
+    expect(broken.ok, "a pull whose catch-up broke off ended 0").toBe(false);
+    if (broken.ok) return;
+    expect(broken.refusal.raw).toContain('"exit":3');
+    expect(broken.refusal.raw).toContain("Peer disconnected");
+    expect(existsSync(join(harness.dir, "part 0.md"))).toBe(false);
+    expect(existsSync(join(harness.dir, "part 1.md"))).toBe(false);
+
+    // The witness that the copy took the event: it now refuses to write at all.
+    const held = await harness.folder.pull();
+    expect(held.ok).toBe(false);
+    if (held.ok) return;
+    expect(held.refusal.raw).toContain("restore_checks_pending");
+    expect(held.refusal.raw).toContain("marfa folders pull");
+    expect(existsSync(join(harness.dir, "part 0.md"))).toBe(false);
+
+    const later = await harness.folder.pullCatchingUp();
+    expect(later.ok, JSON.stringify(later)).toBe(true);
+    if (!later.ok) return;
+    expect(later.value.exit).toBe(0);
+    expect(read(harness, "part 0.md")).toContain("changed elsewhere");
+    expect(read(harness, "part 1.md")).toContain("as it was");
+  });
+
+  it("pulls the copy as the last catch-up left it from a server it cannot reach, and says the catch-up failed", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000d2";
+    harness = await folderHarness("folder-pull-offline", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "unreached", body: "as it was" },
+            },
+          },
+        ],
+      },
+      events: [
+        copyLiveReplay("2", [
+          copyItemEvent(
+            "2",
+            "item.updated",
+            wireItem({
+              id,
+              version: 2,
+              properties: { title: "unreached", body: "changed elsewhere" },
+            }),
+          ),
+        ]),
+      ],
+    });
+    scriptFolderWrites(harness);
+    expect(existsSync(join(harness.dir, "unreached.md"))).toBe(false);
+
+    await harness.server.offline();
+    const offline = await harness.folder.pullCatchingUp();
+    await harness.server.online();
+    expect(
+      offline.ok,
+      `a pull that could not reach the server failed rather than writing out what it holds: ${JSON.stringify(offline)}`,
+    ).toBe(true);
+    if (!offline.ok) return;
+    expect(offline.value.catch_up?.failed).toMatch(
+      /^request to http:\/\/127\.0\.0\.1:\d+ failed: /,
+    );
+    expect(
+      offline.value.exit,
+      "a pull that could not catch up ended 0, so nothing told a script to try again",
+    ).toBe(3);
+    expect(offline.value.written).toBe(1);
+    expect(read(harness, "unreached.md")).toContain("as it was");
+
+    // The witness: the same pull online catches up.
+    const online = await harness.folder.pullCatchingUp();
+    expect(online.ok, JSON.stringify(online)).toBe(true);
+    expect(read(harness, "unreached.md")).toContain("changed elsewhere");
+  });
+
   it("takes another device's change while watching, without a hydration", async () => {
     const id = "01a00000-0000-7000-8000-0000000000c2";
     harness = await folderHarness("folder-watch-follows", {

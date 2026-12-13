@@ -5492,7 +5492,7 @@ marfa folders scan [OPTIONS] <DIR>
 
 ### marfa folders pull
 
-Write what its folder's query matches out as files.
+Catch up with the server, then write what its folder's query matches out as files. Sends nothing. Where the server cannot be reached, writes the copy as the last catch-up left it, says why and exits 3; with no server named, writes that copy and says so. Refused where the server was found restored.
 
 ```text
 marfa folders pull [OPTIONS] <DIR>
@@ -5501,6 +5501,10 @@ marfa folders pull [OPTIONS] <DIR>
 | Argument | Description |
 | --- | --- |
 | `<DIR>` | The directory. |
+
+| Option | Description |
+| --- | --- |
+| `--no-catch-up` | Write the files this computer already holds, without asking the server what changed since: to lay files out quickly, or when the server is slow. Changes made elsewhere since the last catch-up are not in them. A server, where one is named, still supplies bytes the copy does not hold. |
 
 ### marfa folders push
 

@@ -216,6 +216,28 @@ describe("where a file sits", () => {
     expect(existsSync(join(second.dir, "Projects", "Plan.md"))).toBe(false);
   });
 
+  it("moves a file to the placement another client gave its item, at a pull alone", async () => {
+    const id = "01a00000-0000-7000-8000-0000000016a2";
+    const placed = await placedHarness("placement-pull-catches-up", [
+      { id, title: "Plan", path: "Plan.md" },
+    ]);
+    harness = placed.harness;
+    expect((await harness.folder.pull()).ok).toBe(true);
+    // The witness: the file is where its item was placed, and the move is still to come.
+    expect(existsSync(join(harness.dir, "Plan.md"))).toBe(true);
+
+    placed.edges.relocate(id, harness.settings.id, "Moved/Plan.md");
+    const pulled = await harness.folder.pullCatchingUp();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    if (!pulled.ok) return;
+    expect(
+      existsSync(join(harness.dir, "Moved", "Plan.md")),
+      "a pull left the file where its item was placed before another client moved it",
+    ).toBe(true);
+    expect(existsSync(join(harness.dir, "Plan.md"))).toBe(false);
+    expect(pulled.value.moved).toBe(1);
+  });
+
   it("counts as put back a file a restore wrote where another Mac moved it while the removal waited", async () => {
     const notes = [0, 1, 2, 3, 4, 5].map((n) => ({
       id: `01a00000-0000-7000-8000-0000000016c${String(n)}`,

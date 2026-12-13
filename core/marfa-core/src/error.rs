@@ -177,7 +177,7 @@ pub enum CoreError {
         reason: String,
         server: Option<Box<ServerAnswer>>,
     },
-    #[error("the event stream ended early: {reason}")]
+    #[error("{}", stream_incomplete(reason))]
     StreamIncomplete {
         reason: String,
         /// The server's answer, where one was read before the device ended the call.
@@ -793,6 +793,15 @@ fn unsent_differs(path: &str, unsent: Option<u64>) -> String {
 }
 
 /// The reason is a code for causes the core names and a sentence for the rest, so a person is never shown a bare code.
+fn stream_incomplete(reason: &str) -> String {
+    if reason == crate::store::restored::CHECKS_PENDING {
+        return format!(
+            "the event stream ended early: {reason}: an earlier catch-up broke off after taking events, so no file is written from this copy until a catch-up completes; run `marfa folders pull` or `marfa folders push` with the server reachable"
+        );
+    }
+    format!("the event stream ended early: {reason}")
+}
+
 fn copy_expired(reason: &str) -> String {
     let cause_and_advice = match reason {
         "credential_ended" => {
@@ -914,6 +923,24 @@ mod tests {
             release: Some("0.0.80".into()),
         }
         .to_string()
+    }
+
+    #[test]
+    fn a_copy_whose_restore_checks_are_pending_says_what_to_run() {
+        let said = CoreError::StreamIncomplete {
+            reason: crate::store::restored::CHECKS_PENDING.into(),
+            server: None,
+        }
+        .to_string();
+        assert!(said.contains("restore_checks_pending"), "{said}");
+        assert!(said.contains("`marfa folders pull`"), "{said}");
+        assert!(said.contains("`marfa folders push`"), "{said}");
+        let other = CoreError::StreamIncomplete {
+            reason: "stream_ended".into(),
+            server: None,
+        }
+        .to_string();
+        assert_eq!(other, "the event stream ended early: stream_ended");
     }
 
     #[test]

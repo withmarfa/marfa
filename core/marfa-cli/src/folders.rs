@@ -150,10 +150,21 @@ pub enum FoldersCommand {
         /// The directory.
         dir: PathBuf,
     },
-    /// Write what its folder's query matches out as files.
+    /// Catch up with the server, then write what its folder's query matches out
+    /// as files. Sends nothing. Where the server cannot be reached, writes the
+    /// copy as the last catch-up left it, says why and exits 3; with no server
+    /// named, writes that copy and says so. Refused where the server was found
+    /// restored.
     Pull {
         /// The directory.
         dir: PathBuf,
+        /// Write the files this computer already holds, without asking the
+        /// server what changed since: to lay files out quickly, or when the
+        /// server is slow. Changes made elsewhere since the last catch-up are
+        /// not in them. A server, where one is named, still supplies bytes the
+        /// copy does not hold.
+        #[arg(long)]
+        no_catch_up: bool,
     },
     /// Scan, drain, catch up, pull, and send the placements the pull queued:
     /// everything a directory does, once. Exits 3 where a write is left unsent or
@@ -411,7 +422,7 @@ pub fn run(
 ) -> Result<Exit, CliError> {
     let stops = match &command {
         FoldersCommand::Status { dir }
-        | FoldersCommand::Pull { dir }
+        | FoldersCommand::Pull { dir, .. }
         | FoldersCommand::Push { dir, .. }
         | FoldersCommand::Scan { dir }
         | FoldersCommand::Hydrate { dir }
@@ -712,10 +723,43 @@ fn run_command(
             let report = working(&dir, None)?.scan()?;
             output::report(&report, json, || describe_scan(&report))
         }
-        FoldersCommand::Pull { dir } => {
+        FoldersCommand::Pull { dir, no_catch_up } => {
             // Optional: without a server, unheld bytes are reported, not fetched.
-            let report = working(&dir, named.session_if_named()?)?.pull()?;
-            output::report(&report, json, || describe_pull(&report))
+            let session = named.session_if_named()?;
+            let named_server = session.is_some();
+            let folder = working(&dir, session)?;
+            let (caught, report) = if named_server && !no_catch_up {
+                let pulled = folder.catch_up_and_pull()?;
+                (Some(pulled.catch_up), pulled.pull)
+            } else {
+                (None, folder.pull()?)
+            };
+            if matches!(caught, Some(Err(_))) {
+                exit = Exit::Environment;
+            }
+            let caught_json = match &caught {
+                Some(Ok(caught)) => serde_json::to_value(caught)?,
+                Some(Err(error)) => serde_json::json!({ "failed": error.to_string() }),
+                None => serde_json::Value::Null,
+            };
+            let mut shown = serde_json::to_value(&report)?;
+            shown["catch_up"] = caught_json;
+            output::report(&shown, json, || {
+                let mut lines = vec![describe_pull(&report)];
+                match &caught {
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => lines.push(format!(
+                        "could not catch up with the server, so this wrote the copy as the last catch-up left it: {}",
+                        printable(&error.to_string())
+                    )),
+                    None if !named_server => lines.push(
+                        "no server is named, so this wrote the copy as the last catch-up left it"
+                            .into(),
+                    ),
+                    None => {}
+                }
+                lines.join("\n")
+            })
         }
         FoldersCommand::Push {
             dir,
