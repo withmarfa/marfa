@@ -9,6 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
+import { localFetch } from "../../utils/control-request.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import {
   DAY_MS,
@@ -468,6 +469,29 @@ describe("what the move to the bin is", () => {
     expect(await stateOf(type, id)).toBe("active");
   });
 
+  it("records no mover on an item it moved to the bin, where a key's delete records one", async ({
+    signal,
+  }) => {
+    const { type, id } = await expiredOne(signal);
+    const deleted = await add(type);
+    expect((await writer.deleteItem(deleted)).status).toBe(200);
+    const listed = await localFetch(
+      server.controlSocket,
+      `${server.apiUrl}/trash?limit=200`,
+    );
+    expect(listed.status).toBe(200);
+    const rows = (
+      (await listed.json()) as {
+        data: { id: string; trashed_by: { kind: string } | null }[];
+      }
+    ).data;
+    expect(rows.find((row) => row.id === id)?.trashed_by).toBeNull();
+    // The witness: a delete by a key records who moved the item.
+    expect(rows.find((row) => row.id === deleted)?.trashed_by?.kind).toBe(
+      "key",
+    );
+  });
+
   it("announces item.trashed for an expired item", async ({ signal }) => {
     const { id, cursor } = await expiredOne(signal);
     const events = await readFrom(cursor, (seen) =>
@@ -824,7 +848,7 @@ describe("a natural-key write after the job binned the item", () => {
     const found = await writer.lookupItems({
       type,
       source_ids: [key],
-      source: answers[0].data.item.source,
+      source: answers[0].data.item.source ?? undefined,
     });
     expect(found.data.data).toHaveLength(1);
   });
@@ -901,6 +925,129 @@ describe("a natural-key write after the job binned the item", () => {
     expect(after.state).toBe("trashed");
     expect(after.version).toBe(held.version);
     expect(after.source_id).toBe(key);
+  });
+
+  async function expiredLinked(
+    signal: AbortSignal,
+  ): Promise<{ type: string; id: string; key: string; link: string }> {
+    sequence += 1;
+    const type = `user.feed-expiry-linked-${String(Date.now())}-${String(sequence)}`;
+    const registered = await writer.registerType({
+      id: type,
+      fields: { title: { type: "string" }, url: { type: "string" } },
+      link_field: "url",
+      retention_policy: { feed_days: 1 },
+    } as Registration);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const key = `nk/linked-${String(Date.now())}-${String(sequence)}`;
+    const link = `https://example.test/${key}`;
+    const made = await writer.createItem({
+      type,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "linked", url: link },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const id = made.data.item.id;
+    await clock.advance(3 * DAY_MS);
+    await expire(signal);
+    expect(await stateOf(type, id)).toBe("trashed");
+    return { type, id, key, link };
+  }
+
+  it("takes the link off the binned item with its key, so a create of a type with a link succeeds", async ({
+    signal,
+  }) => {
+    const { type, id, key, link } = await expiredLinked(signal);
+
+    const made = await writer.createItem({
+      type,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "raised again", url: link },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    const fresh = createdAs(made, id);
+    expect(made.data.item.properties.url).toBe(link);
+
+    const old = (await peek(id)).data.item;
+    expect(old.state).toBe("trashed");
+    expect(old.source_id ?? null).toBeNull();
+    expect(old.properties.url).toBeUndefined();
+    expect(old.properties.title).toBe("linked");
+
+    const found = await writer.lookupItems({ type, links: [link] });
+    expect(found.data.data.map((item) => item.id)).toEqual([fresh]);
+
+    // The witness: a link that another item holds still refuses a write.
+    const taken = await writer.createItem({
+      type,
+      tier: "feed",
+      source_id: `${key}/other`,
+      properties: { title: "other", url: link },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(taken.status).toBe(409);
+    expect(taken.error?.error.code).toBe("link_taken");
+  });
+
+  it("brings a binned item back without its link, and the new item keeps the link", async ({
+    signal,
+  }) => {
+    const { type, id, key, link } = await expiredLinked(signal);
+    const fresh = createdAs(
+      await writer.createItem({
+        type,
+        tier: "feed",
+        source_id: key,
+        properties: { title: "new", url: link },
+      } as Parameters<MarfaClient["createItem"]>[0]),
+      id,
+    );
+
+    const restored = await writer.restoreItem(id);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data.item.state).toBe("active");
+    expect(restored.data.item.source_id ?? null).toBeNull();
+    expect(restored.data.item.properties.url).toBeUndefined();
+
+    const edited = await writer.updateItem(id, {
+      version: restored.data.item.version,
+      properties: { title: "edited after restore" },
+    } as Parameters<MarfaClient["updateItem"]>[1]);
+    expect(edited.status, JSON.stringify(edited.error)).toBe(200);
+    expect(edited.data.item.properties.url).toBeUndefined();
+    const held = await writer.lookupItems({ type, links: [link] });
+    expect(held.data.data.map((item) => item.id)).toEqual([fresh]);
+  });
+
+  it("creates the item for a bulk entry under upsert that names an id no item holds and a version", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const named = uuidv7();
+    const page = await writer.bulkItems({
+      mode: "upsert",
+      items: [
+        {
+          type,
+          id: named,
+          version: 3,
+          tier: "feed",
+          source_id: key,
+          properties: { title: "bulk with a version" },
+        },
+      ],
+    } as Parameters<MarfaClient["bulkItems"]>[0]);
+    expect(page.status, JSON.stringify(page.error)).toBe(200);
+    expect(page.data.results[0]).toMatchObject({
+      outcome: "created",
+      id: named,
+    });
+    expect((await peek(id)).data.item.source_id ?? null).toBeNull();
+    expect((await peek(named)).data.item).toMatchObject({
+      state: "active",
+      source_id: key,
+      version: 1,
+    });
   });
 
   it("refuses a write that names the key of a binned item and the id of another, and leaves the key", async ({

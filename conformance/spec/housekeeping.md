@@ -787,9 +787,17 @@ When the `feed-expiry` job moves items to the bin, the server MUST record an aud
 
 **Tests:** `compliance/housekeeping-feed-expiry.test.ts › records an audit entry naming the type and the items it moved`.
 
+### `housekeeping/feed-expiry-no-mover`
+
+When the `feed-expiry` job moves an item to the bin, the server MUST leave `trashed_by` null on the item, as `GET /trash` lists it.
+
+**Reason:** the job moves what a feed's source still lists, and every other way into the bin records the sign-in, key or app that moved the item. A write that names the natural key of an item with no mover recorded creates a new item (`items/natural-key-expired`), where one that names an item a person moved is acknowledged (`items/natural-key-trashed`).
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › records no mover on an item it moved to the bin, where a key's delete records one`.
+
 ### `housekeeping/feed-expiry-key-freed`
 
-When a create without `mode: create_only` names the natural key of an item the `feed-expiry` job moved to the bin, the server MUST create a new item and take the key off the item in the bin, as `items/natural-key-expired` states.
+When a create without `mode: create_only` names the natural key of an item in the bin that records no mover, such as one the `feed-expiry` job moved there (`housekeeping/feed-expiry-no-mover`), the server MUST create a new item and take the key off the item in the bin, as `items/natural-key-expired` states.
 
 **Reason:** the job moves what a feed's source still lists, so the next sync of that source must be able to bring the entry back. It is not a person's choice to be respected, as a deleted item is.
 

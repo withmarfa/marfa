@@ -480,9 +480,9 @@ When the natural key or the `id` of `POST /items`, without `mode: create_only`, 
 
 ### `items/natural-key-expired`
 
-When the natural key of `POST /items`, without `mode: create_only`, resolves an item in the bin that the `feed-expiry` job moved there, alone or with its host, of the type the create declares, and the create names no `id` or an `id` that no item holds, the server MUST create a new item from the write and answer `201`, whatever `version` and `read_edges` the write names.
+When the natural key of `POST /items`, without `mode: create_only`, resolves an item in the bin that records no mover (`trashed_by` null), of the type the create declares, and the create names no `id` or an `id` that no item holds, the server MUST create a new item from the write and answer `201`, whatever `version` and `read_edges` the write names.
 
-**Reason:** the job moves an item to the bin that a connector's feed still lists, so the connector's next sync would otherwise be acknowledged for ever and the item never come back. Restoring the item would only have the next run move it again. An item a person, a key or an app moved to the bin is another matter (`items/natural-key-trashed`): that was a choice. A `version` or `read_edges` names what the writer read of the item in the bin, which the new item is not (`versions/create-expired-version`, `edges/inline-read-expired`). A write that names the id of the item in the bin is a repeat of a create, answered under `items/natural-key-trashed`.
+**Reason:** the server reads an item in the bin with no mover recorded as one the `feed-expiry` job moved, which is how the job leaves it (`housekeeping/feed-expiry-no-mover`); every other way into the bin records the sign-in, key or app that moved it. An archive line of an item in the bin that records no `trashed_by` restores to the same state (`items/trash-archive-unrecorded`), so the server reads it the same way. The job moves an item to the bin that a connector's feed still lists, so the connector's next sync would otherwise be acknowledged for ever and the item never come back. Restoring the item would set its `restored_at`, and the job then leaves it in the feed for good (`housekeeping/feed-expiry-restored`), so the window would not start again; a new item starts the window from its own `created_at`. An item a person, a key or an app moved to the bin is another matter (`items/natural-key-trashed`): that was a choice. A `version` or `read_edges` names what the writer read of the item in the bin, which the new item is not (`versions/create-expired-version`, `edges/inline-read-expired`). A write that names the id of the item in the bin is a repeat of a create, answered under `items/natural-key-trashed`.
 
 **Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates a new item, moves the key off the binned one and announces both`, `› creates the item when the binned item went with its host`, `› creates the item under an id no item holds`, `› creates the item on a save through marfa_create`, `› answers an item a person trashed as acknowledged and writes nothing, where an expired one beside it is replaced`.
 
@@ -492,7 +492,23 @@ When the server creates an item under `items/natural-key-expired`, the server MU
 
 **Reason:** the key is held by one item at most, so a person who restores the item in the bin finds it without the key, and not a restore refused for a key the new item holds. The item stays in the bin, and a reader of the events sees the key leave one item before it arrives on the other.
 
-**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates a new item, moves the key off the binned one and announces both`, `› brings the binned item back without the key, and the new item keeps it`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates a new item, moves the key off the binned one and announces both`.
+
+### `items/natural-key-expired-link`
+
+When the server removes the natural key from the item in the bin under `items/natural-key-expired-freed` and the item's type names a `link_field`, the server MUST remove the link from the item in the same new version, with no value left in that field of its properties.
+
+**Reason:** a link is one item's within its type, in any state (`items/link-taken`), so an item in the bin that kept its link would refuse the create with `409 link_taken` and roll the key back. The value goes from the properties beside the link, as a keep-both copy leaves it off (`items/link-keep-both`), so the properties and the link say the same.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › takes the link off the binned item with its key, so a create of a type with a link succeeds`.
+
+### `items/natural-key-expired-restored`
+
+When an item that `items/natural-key-expired-freed` took the natural key from is restored, the server MUST bring it back active with no natural key and no value in its type's `link_field`, and leave the key and the link with the new item.
+
+**Reason:** the restore does not give back what the new item holds, so it is not refused for a key or a link the new item holds.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › brings the binned item back without the key, and the new item keeps it`, `› brings a binned item back without its link, and the new item keeps the link`.
 
 ### `items/natural-key-expired-once`
 
@@ -502,11 +518,11 @@ When two writes of `POST /items` name the natural key of an item in the bin that
 
 ### `items/natural-key-expired-bulk`
 
-When a `POST /items/bulk` entry under `mode: upsert` names a natural key that resolves an item in the bin that the `feed-expiry` job moved there, of the type the entry declares, and names no `id` an item holds, the server MUST create a new item from the entry, report it `created`, and remove the natural key from the item in the bin as `items/natural-key-expired-freed` states.
+When a `POST /items/bulk` entry under `mode: upsert` names a natural key that resolves an item in the bin that records no mover (`items/natural-key-expired`), of the type the entry declares, and names no `id` an item holds, the server MUST create a new item from the entry, whatever `version` it names, report it `created`, and remove the natural key from the item in the bin as `items/natural-key-expired-freed` states.
 
-**Reason:** the bulk door is how a connector syncs a page, so it meets the expired item as the single door does. An entry that names an item a person trashed is still `skipped` (`items/bulk-trashed`).
+**Reason:** the bulk door is how a connector syncs a page, so it meets the expired item as the single door does, and ignores a `version` there as `versions/create-expired-version` does. An entry that names an item a person trashed is still `skipped` (`items/bulk-trashed`).
 
-**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item for a bulk entry under upsert, and skips one that a person trashed`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item for a bulk entry under upsert, and skips one that a person trashed`, `› creates the item for a bulk entry under upsert that names an id no item holds and a version`.
 
 ### `items/create-only-source`
 

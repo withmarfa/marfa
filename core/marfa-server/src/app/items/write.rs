@@ -1450,7 +1450,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.gate().row_gate(&row)?;
         if row.state == "trashed" {
             require_declared(&put.type_id, &row)?;
-            if !row.binned_by_server() || put.id.as_deref() == Some(row.id.as_str()) {
+            if !row.binned_without_mover() || put.id.as_deref() == Some(row.id.as_str()) {
                 return self.acknowledge(&row);
             }
             let put = self.over_expired(&row, put, source)?;
@@ -1498,7 +1498,10 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn release_key(&self, row: &Item) -> Result<()> {
-        let properties = parsed(&row.properties)?;
+        let mut properties = parsed(&row.properties)?;
+        if let Some(field) = self.catalog.link_field(&row.type_id) {
+            properties.shift_remove(field);
+        }
         let key = title_key(&self.catalog.rules, &row.type_id, &properties);
         let item = rows::advance(
             self.unit.tx(),
@@ -1508,7 +1511,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 type_id: &row.type_id,
                 tier: &row.tier,
                 source_id: None,
-                link: row.link.as_deref(),
+                link: None,
                 properties: &number::object(&properties),
                 title_key: key.as_deref(),
                 schema_version: row.schema_version,
@@ -2673,7 +2676,12 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 )
             });
         }
-        if let Some(id) = put.id.as_deref()
+        let expired = !named_by_id
+            && row.binned_without_mover()
+            && row.type_id == put.type_id
+            && put.id.as_deref() != Some(row.id.as_str());
+        if !expired
+            && let Some(id) = put.id.as_deref()
             && id != row.id
             && put.version.is_some_and(|version| version != 0)
         {
@@ -2688,11 +2696,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             if !retype {
                 refuse_other_type(&row, &put.type_id, named_by_id)?;
             }
-            if !named_by_id
-                && row.binned_by_server()
-                && row.type_id == put.type_id
-                && put.id.as_deref() != Some(row.id.as_str())
-            {
+            if expired {
                 let put = self.over_expired(&row, put, &source)?;
                 return Ok(Entered::Created(self.created(put, &source)?.id));
             }
