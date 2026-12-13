@@ -1726,6 +1726,7 @@ describe("each job reads its own answer", () => {
     expect(core?.["working-directory"]).toBe("marfa-swift");
     expect(core?.env?.MARFA_CORE_LOCAL).toBe("${{ github.workspace }}");
     expect(core?.run).toContain("scripts/core.sh");
+    expect(core?.run).toContain("Frameworks/.local-core");
     const build = steps[at("Build the Swift package")];
     expect(build?.["working-directory"]).toBe("marfa-swift");
     expect(build?.run).toContain("swift build --build-tests");

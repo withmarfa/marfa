@@ -320,6 +320,11 @@ jobs:
             echo "::error title=marfa-swift no longer builds against this change::The core or the generated client could not be built from this pull request for withmarfa/marfa-swift ${SWIFT_REF}. Fix the binding or openapi.json, or push a branch named ${HEAD_REF} to withmarfa/marfa-swift with the matching fix; this check builds that branch."
             exit 1
           }
+          # A `core.sh` without the local mode would build the pinned core and pass without testing this change.
+          [[ "$(head -n 1 Frameworks/.local-core 2>/dev/null)" == "${MARFA_CORE_LOCAL}" ]] || {
+            echo "::error::withmarfa/marfa-swift ${SWIFT_REF} built its core from somewhere other than this pull request."
+            exit 1
+          }
       - name: Build the Swift package
         working-directory: marfa-swift
         env:
