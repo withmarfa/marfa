@@ -88,6 +88,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^scripts\/ci-required\.ts$/, ALL],
   [/^\.github\/workflows\/ci\.yml$/, ALL],
   [/^\.github\/workflows\/core-live\.yml$/, ["workspace", "core"]],
+  [/^\.github\/workflows\/advisories\.yml$/, ["workspace", "core-deny"]],
   // `ci/` tests read every workflow.
   [/^\.github\/workflows\//, ["workspace"]],
   [
@@ -453,6 +454,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   ],
 
   [/^scripts\/check-image\.sh$/, ["workspace", "image"]],
+  [/^scripts\/cargo-deny\.sh$/, ["workspace", "core-deny"]],
   [
     /^scripts\/release\/(build-programs\.sh|no-test-hooks\.sh|fetch-cloudflared\.sh|cloudflared(-pins\.sh|-modules\.sh|-licences\.txt|\.txt))$/,
     ["workspace", "image"],
@@ -517,6 +519,20 @@ function versioned(path: string): boolean {
 function readsDependencies(path: string): boolean {
   return /^core\/(deny\.toml|rust-toolchain\.toml|(bindings\/(node|swift)\/|[^/]+\/)?Cargo\.(toml|lock))$/.test(
     path,
+  );
+}
+
+// Advisories change without a commit, so `Rust dependencies` checks them only
+// for a change that can add one, and `advisories.yml` checks them each day.
+export function advisoriesDue(paths: readonly string[]): boolean {
+  return (
+    paths.length === 0 ||
+    paths.some(
+      (path) =>
+        readsDependencies(path) ||
+        path === "scripts/cargo-deny.sh" ||
+        path === ".github/workflows/advisories.yml",
+    )
   );
 }
 
@@ -848,37 +864,53 @@ function macosCovered(after: string): string | undefined {
   }
 }
 
-function forPush(event: PushEvent): Record<Job, boolean> {
+interface Plan {
+  jobs: Record<Job, boolean>;
+  advisories: boolean;
+}
+
+function forPush(event: PushEvent): Plan {
   const all = classify([]);
   if (event.forced === true || /^0+$/.test(event.before)) {
     console.log("A first or forced push; running every job.");
-    return all;
+    return { jobs: all, advisories: true };
   }
-  const answer = classify(changedPaths(event.before, event.after, ".."));
+  const paths = changedPaths(event.before, event.after, "..");
+  const answer = classify(paths);
   if (!documentationOnly(answer)) {
     const covering = answer["core-checks"]
       ? undefined
       : macosCovered(event.after);
-    if (covering === undefined) return all;
+    if (covering === undefined) {
+      // A path that reaches Core checks needs no lookup, so only the paths decide.
+      return {
+        jobs: all,
+        advisories: answer["core-checks"] ? advisoriesDue(paths) : true,
+      };
+    }
     console.log(
       `Core checks passed on ${covering} and nothing since reaches it.`,
     );
-    return { ...all, "core-checks": false };
+    return {
+      jobs: { ...all, "core-checks": false },
+      advisories: advisoriesDue(paths),
+    };
   }
   if (!passed(event.before)) {
     console.log(
       `This workflow has not passed on ${event.before}; running every job.`,
     );
-    return all;
+    return { jobs: all, advisories: true };
   }
   console.log(
     `Only documentation changed since ${event.before}, which passed.`,
   );
-  return answer;
+  return { jobs: answer, advisories: advisoriesDue(paths) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let answer = classify([]);
+  let advisories = true;
   let draft = false;
   const held =
     process.env.GITHUB_EVENT_NAME === "pull_request" &&
@@ -886,29 +918,34 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (held) {
       answer = forHeld();
+      advisories = false;
     } else if (process.env.GITHUB_EVENT_NAME === "pull_request") {
       const event = readEvent() as PullRequestEvent;
       draft = event.pull_request.draft === true;
-      answer = classify(
-        changedPaths(
-          event.pull_request.base.sha,
-          event.pull_request.head.sha,
-          "...",
-        ),
+      const paths = changedPaths(
+        event.pull_request.base.sha,
+        event.pull_request.head.sha,
+        "...",
       );
+      answer = classify(paths);
+      advisories = advisoriesDue(paths);
     } else if (process.env.GITHUB_EVENT_NAME === "push") {
-      answer = forPush(readEvent() as PushEvent);
+      const event = readEvent() as PushEvent;
+      ({ jobs: answer, advisories } = forPush(event));
     } else if (process.env.GITHUB_EVENT_NAME === "schedule") {
       answer = forNightly();
+      advisories = false;
     }
   } catch {
     console.log("Could not classify the change; running every job.");
+    advisories = true;
   }
   if (draft) answer = forDraft(answer);
   const shards = shardsFor(answer);
   appendFileSync(
     process.env.GITHUB_OUTPUT ?? "",
     JOBS.map((job) => `${job}=${String(answer[job])}\n`).join("") +
+      `core-advisories=${String(advisories)}\n` +
       `full=${String(!draft && !held)}\n` +
       `rust-shards=${JSON.stringify({ include: shards })}\n` +
       `rust-projects=${projectsOf(shards).join(",")}\n`,

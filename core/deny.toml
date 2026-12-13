@@ -1,4 +1,6 @@
-# `cargo deny check`, run from `core/` by the `Rust dependencies` job.
+# `cargo deny check`, run from `core/` by `scripts/cargo-deny.sh`: the `Rust dependencies` job
+# (licenses, bans and sources always, advisories when a manifest or lockfile changes),
+# `advisories.yml` each day and `release.yml` before a release.
 
 [graph]
 # The platforms the programs and the bindings are built for.
