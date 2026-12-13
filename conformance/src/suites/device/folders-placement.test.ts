@@ -3925,11 +3925,13 @@ describe("where a file sits", () => {
       expect(read(harness!, "Plan.md")).toContain("Plan, saved late\n");
     });
 
-    it("makes a copy of an old buffer of a note that left the folder, and keeps the other note's text and file", async () => {
-      const { edges, held } = await twoNotesPlaced(
-        "title-old-buffer-of-a-note-that-left",
-        { query: { types: ["core.note"], state: ["active"] } },
-      );
+    /** The first note leaves a folder of active notes, as another client archives it, after the second took the name it left. Returns the first note's buffer from before. */
+    async function noteThatLeft(
+      label: string,
+    ): Promise<{ held: Map<string, DoorItem>; buffer: string }> {
+      const { edges, held } = await twoNotesPlaced(label, {
+        query: { types: ["core.note"], state: ["active"] },
+      });
       const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
       edges.events.push(
         copyItemEvent(
@@ -3947,6 +3949,21 @@ describe("where a file sits", () => {
       held.set(NOTE, { ...held.get(NOTE)!, state: "archived", version: 99 });
       expect((await harness!.folder.push()).ok).toBe(true);
       expect(existsSync(join(harness!.dir, "Roadmap.md"))).toBe(false);
+      return { held, buffer };
+    }
+
+    function asked(mac: FolderHarness): number {
+      return mac.server.requests.filter(
+        (request) =>
+          request.method === "POST" && request.pathname === "/items/bulk-get",
+      ).length;
+    }
+
+    it("makes a copy of an old buffer of a note that left the folder, and keeps the other note's text and file", async () => {
+      const { held, buffer } = await noteThatLeft(
+        "title-old-buffer-of-a-note-that-left",
+      );
+      const before = asked(harness!);
       put(
         harness!,
         "Plan.md",
@@ -3955,12 +3972,47 @@ describe("where a file sits", () => {
       const pushed = await harness!.folder.push();
       expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
       expect(
+        asked(harness!),
+        "the copy, narrowed to active notes, did not ask the server about the note that left",
+      ).toBeGreaterThan(before);
+      expect(
         sentCreates(harness!),
         "an old buffer of a note that left the folder was not made a copy",
       ).toHaveLength(1);
       const file = await otherKept(harness!, held);
       expect(file).not.toBe("Plan.md");
       expect(read(harness!, "Plan.md")).toContain("Plan, saved late\n");
+      expect(
+        sentCreates(harness!),
+        "a later scan made another copy of the same old buffer",
+      ).toHaveLength(1);
+    });
+
+    it("sends nothing for the other note while the server cannot say whose an old buffer of a note that left is", async () => {
+      const { held, buffer } = await noteThatLeft(
+        "title-old-buffer-of-a-note-that-left-unread",
+      );
+      harness!.server.answer("POST", "/items/bulk-get", {
+        kind: "json",
+        status: 503,
+        body: {},
+      });
+      const before = asked(harness!);
+      const saved = buffer.replace(/\nPlan\n$/, "\nPlan, saved late\n");
+      put(harness!, "Plan.md", saved);
+      const pushed = await harness!.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      if (!pushed.ok) return;
+      expect(asked(harness!)).toBeGreaterThan(before);
+      expect(
+        pushed.value.scan.flagged.map((file) => [file.path, file.flag]),
+      ).toEqual([["Plan.md", "waiting"]]);
+      expect(sentCreates(harness!)).toEqual([]);
+      expect(
+        held.get(OTHER)?.properties.body,
+        "an old buffer of a note the server could not be asked about replaced the other note's text",
+      ).toBe("Notes\n");
+      expect(read(harness!, "Plan.md")).toBe(saved);
     });
 
     it("keeps the other note's file through a stop while a copy is made over it", async () => {
