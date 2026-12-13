@@ -3160,6 +3160,14 @@ Where a folder's copy has a query, when the server has answered that it shows no
 
 **Tests:** `device/folders-copy-shrink.test.ts › reads the ids a pass names together and asks again only once a file changes`.
 
+### `folder-files/narrowed-arrival-malformed-id`
+
+Where a folder's copy has a query, when a scan finds a file whose `marfa_id` is not an item ID, a device MUST judge the file as one whose `marfa_id` names no item (`folder-files/id-unknown-new`), without reading the server for that ID.
+
+**Reason:** the server refuses a whole bulk read by id when one ID in it is malformed, so asking for it would hold every other file in its page back on every pass.
+
+**Tests:** `device/folders-copy-shrink.test.ts › sends a file whose id line is malformed as a new item and still reads the other files' ids`.
+
 ### `folder-files/other-directory-file-kept`
 
 When a folder's query holds an item without a file and another registered directory on the machine holds a file of that item, a device MUST NOT move, copy or remove that directory's file.

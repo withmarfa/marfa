@@ -2849,7 +2849,8 @@ impl Folder {
         let mut wanted: Vec<String> = Vec::new();
         for &(at, id) in arriving {
             let file = &files[at];
-            if peers.carry(id) {
+            // folder-files/narrowed-arrival-malformed-id
+            if !marfa_rules::validation::is_id(id) || peers.carry(id) {
                 continue;
             }
             // Peers read this copy's store as they load, so its lock is let go before they are asked.
