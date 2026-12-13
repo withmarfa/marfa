@@ -135,10 +135,18 @@ fn bind_rows(path: &std::path::Path, paths: impl IntoIterator<Item = String>) {
 
 // Opens a store schema 24 left holding `held` at each path, which upgrades it.
 fn upgraded(held: &[(String, String)]) -> (tempfile::TempDir, Connection) {
+    upgraded_from(crate::store::testing::as_schema_24, held)
+}
+
+// Opens a store `as_schema` left holding `held` at each path, which upgrades it.
+fn upgraded_from(
+    as_schema: fn(&std::path::Path),
+    held: &[(String, String)],
+) -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     bind_rows(&path, held.iter().map(|(path, _)| path.clone()));
-    crate::store::testing::as_schema_24(&path);
+    as_schema(&path);
     {
         let conn = Connection::open(&path).unwrap();
         for (file, words) in held {
@@ -196,6 +204,36 @@ fn a_hold_in_the_words_schema_21_kept_is_judged_after_the_upgrade() {
         1,
         "the file is judged"
     );
+}
+
+#[test]
+fn a_hold_kept_by_the_oldest_upgraded_schema_or_the_one_before_the_edge_record_takes_its_kind() {
+    let words = "refused: validation (invalid_properties): a field is reserved";
+    for as_schema in [
+        crate::store::testing::as_schema_11 as fn(&std::path::Path),
+        crate::store::testing::as_schema_21,
+    ] {
+        let (_dir, conn) = upgraded_from(
+            as_schema,
+            &[
+                (file(0), "unproven: its base is unproven".into()),
+                (file(1), words.into()),
+            ],
+        );
+        assert_eq!(
+            crate::store::version(&conn).unwrap(),
+            crate::store::SCHEMA_VERSION
+        );
+        let held = |at| state::bound_at(&conn, &file(at)).unwrap().unwrap().held;
+        assert_eq!(held(0), Some(Hold::BaseUnproven));
+        assert_eq!(
+            held(1),
+            Some(Hold::Refused(
+                "validation (invalid_properties): a field is reserved".into()
+            ))
+        );
+        assert_eq!(state::bound_judging(&conn).unwrap().len(), 1);
+    }
 }
 
 #[test]
