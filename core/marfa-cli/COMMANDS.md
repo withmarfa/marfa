@@ -5504,7 +5504,7 @@ marfa folders pull [OPTIONS] <DIR>
 
 | Option | Description |
 | --- | --- |
-| `--no-catch-up` | Write the copy as the last catch-up left it, without asking the server what changed since. A server, where one is named, still supplies bytes the copy does not hold. |
+| `--no-catch-up` | Write the files this computer already holds, without asking the server what changed since: to lay files out quickly, or when the server is slow. Changes made elsewhere since the last catch-up are not in them. A server, where one is named, still supplies bytes the copy does not hold. |
 
 ### marfa folders push
 

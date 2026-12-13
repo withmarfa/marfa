@@ -2381,6 +2381,9 @@ pub(crate) fn stream_checked(conn: &Connection) -> Result<(), CoreError> {
     super::meta_delete(conn, META_STREAM_UNCHECKED)
 }
 
+/// `folder-setup/restored-checked-before-send`: the reason a pull gives for refusing a copy that took events from a stream whose restore checks have not passed.
+pub(crate) const CHECKS_PENDING: &str = "restore_checks_pending";
+
 /// Whether the copy holds events of a stream whose restore checks have not passed, which no pull writes into the directory.
 pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())

@@ -326,8 +326,7 @@ fn name_from_title(title: &str, extension: Option<&str>) -> String {
     }
 }
 
-/// `folder-setup/restored-checked-before-send`: the copy took events of a stream whose restore checks have not passed, so no file is written from it until a catch-up passes them.
-pub(super) const UNCHECKED: &str = "restore_checks_pending";
+pub(super) const UNCHECKED: &str = crate::store::restored::CHECKS_PENDING;
 
 impl Folder {
     fn title_path(

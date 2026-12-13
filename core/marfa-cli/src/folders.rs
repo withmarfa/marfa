@@ -158,9 +158,11 @@ pub enum FoldersCommand {
     Pull {
         /// The directory.
         dir: PathBuf,
-        /// Write the copy as the last catch-up left it, without asking the
-        /// server what changed since. A server, where one is named, still
-        /// supplies bytes the copy does not hold.
+        /// Write the files this computer already holds, without asking the
+        /// server what changed since: to lay files out quickly, or when the
+        /// server is slow. Changes made elsewhere since the last catch-up are
+        /// not in them. A server, where one is named, still supplies bytes the
+        /// copy does not hold.
         #[arg(long)]
         no_catch_up: bool,
     },
