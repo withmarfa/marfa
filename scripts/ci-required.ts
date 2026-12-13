@@ -977,6 +977,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } else if (process.env.GITHUB_EVENT_NAME === "schedule") {
       answer =
         process.env.NIGHTLY_COVERED === "true" ? forHeld() : forNightly();
+      advisories = false;
     } else if (
       process.env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
       nightlyDispatched()

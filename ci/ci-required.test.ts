@@ -3086,6 +3086,7 @@ process.stdout.write(fs.readFileSync(file("response")));
     expect(forNightly()).toEqual(
       Object.fromEntries(JOBS.map((job) => [job, NIGHTLY_JOBS.includes(job)])),
     );
+    expect(night["core-advisories"]).toBe("false");
   });
 
   it("runs on a nightly dispatch what the nightly runs, and every job on any other dispatch", () => {
@@ -3096,6 +3097,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       JOBS.filter((job) => NIGHTLY_JOBS.includes(job)),
     );
     expect(night).toEqual(outputs("schedule", base, docs));
+    expect(night["core-advisories"]).toBe("false");
     for (const inputs of [{ nightly: "false" }, { macos: "true" }, {}]) {
       expect(
         run("workflow_dispatch", { inputs }),
@@ -3111,6 +3113,9 @@ process.stdout.write(fs.readFileSync(file("response")));
     expect(run("schedule", {}, { NIGHTLY_COVERED: "true" })).toEqual(
       every("false"),
     );
+    expect(
+      run("schedule", {}, { NIGHTLY_COVERED: "true" })["core-advisories"],
+    ).toBe("false");
     for (const covered of ["false", "", undefined]) {
       expect(
         run("schedule", {}, { NIGHTLY_COVERED: covered }),
