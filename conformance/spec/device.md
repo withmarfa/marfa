@@ -2006,11 +2006,11 @@ When a device compares an item the copy held with the server's under `device/res
 
 ### `device/restored-edge-held`
 
-When a device compares with the server's an edge that a kept answer to a create or update of this device names, a device MUST take it as held only where the server holds the edge with the fingerprint that answer gave.
+When a device compares with the server's an edge that a kept answer to a create or update of this device names, a device MUST take it as held only where the server holds the edge with the fingerprint that answer gave or at a later version than that answer.
 
-**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content may be the server's state from before the write, and the write stays blocked for the person to release. A release names the version and fingerprint the server holds, so where that content is another writer's change made after the person's write, the release replaces it.
+**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content at the answer's version or earlier may be the server's state from before the write, and the write stays blocked for the person to release. A later version is another writer's change made after the write, and putting the write back would undo it. A restored server whose other writers renumber the edge past the answer's version is taken the same way: with no history, it cannot be told apart.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`, `› takes this device's edge update as %s where another client %s`.
 
 ### `device/restored-edge-observed`
 

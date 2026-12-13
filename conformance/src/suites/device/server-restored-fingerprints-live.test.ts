@@ -976,6 +976,54 @@ describe("an edge the copy held is compared with the restored server's by conten
   );
 });
 
+describe("an edge this device wrote is compared by version and content through a hydration of another slice before any catch-up", () => {
+  it.each([
+    ["held", "moved the edge past this device's answer", false],
+    [
+      "lost",
+      "was restored before the write and another client wrote the edge at its version",
+      true,
+    ],
+  ] as const)(
+    "takes this device's edge update as %s where another client %s",
+    async (outcome, _name, restored) => {
+      const w = await world(`fp-edge-other-slice-${outcome}`);
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      const made = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const edgeId = made.data.edge.id;
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.updateEdge(edgeId, {
+          properties: { weight: 2 },
+          version: made.data.edge.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      if (restored) await w.restore(image);
+      const theirs = await w.client().updateEdge(edgeId, {
+        properties: { weight: 3 },
+        version: made.data.edge.version + (restored ? 0 : 1),
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      if (outcome === "held") expect(await queue(w.device)).toEqual([]);
+      else
+        expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+    },
+    TIMEOUT,
+  );
+});
+
 /** An edge this device updated after a backup, and the restored server's edge another writer then moved. */
 async function edgeAfterRestoreBase(
   label: string,

@@ -424,8 +424,8 @@ fn edge_against(conn: &Connection, held: &Edge, server: Option<&Edge>) -> Result
         Against::Later
     };
     let written = store::restored::edge_answer(conn, &held.id)?;
-    if let Some((_, own)) = written.as_ref().and_then(Receipt::answered) {
-        return Ok(if print == own {
+    if let Some((version, own)) = written.as_ref().and_then(Receipt::answered) {
+        return Ok(if print == own || server.version > version {
             held_there
         } else {
             Against::Behind
@@ -1873,6 +1873,45 @@ mod tests {
         let edge = receipt(true, None, None);
         assert!(edge_lost(&edge, Some(&edge_at(1, TEN, "1:a"))));
         assert!(!edge_lost(&edge, None));
+    }
+
+    fn edge(version: i64, weight: i64) -> Edge {
+        Edge {
+            id: "e".into(),
+            from_id: "a".into(),
+            to_id: "b".into(),
+            edge_type: "references".into(),
+            properties: serde_json::json!({ "weight": weight })
+                .as_object()
+                .unwrap()
+                .clone(),
+            version,
+            created_at: TEN.into(),
+            updated_at: TEN.into(),
+        }
+    }
+
+    #[test]
+    fn an_edge_this_device_wrote_is_lost_at_or_below_its_answer_s_version_with_other_content() {
+        let conn = store::testing::conn();
+        let mine = edge(2, 2);
+        conn.execute(
+            "INSERT INTO answer_receipts
+               (write_id, subject, id, version, removal, answered_at, seen, fingerprint, kind, base)
+             VALUES ('w', 'edge', 'e', 2, 0, ?1, 0, ?2, 'update_edge', 'unproven')",
+            rusqlite::params![store::now_millis(), mine.fingerprint()],
+        )
+        .unwrap();
+        let against = |held: &Edge, server: Edge| edge_against(&conn, held, Some(&server)).unwrap();
+
+        assert_eq!(against(&mine, edge(2, 2)), Against::Same);
+        assert_eq!(against(&mine, edge(3, 2)), Against::Later);
+        assert_eq!(against(&mine, edge(2, 3)), Against::Behind);
+        assert_eq!(against(&mine, edge(1, 1)), Against::Behind);
+        // Another writer moved the edge past this device's answer.
+        assert_eq!(against(&mine, edge(3, 3)), Against::Later);
+        assert_eq!(against(&edge(3, 3), edge(3, 3)), Against::Same);
+        assert_eq!(edge_against(&conn, &mine, None).unwrap(), Against::Gone);
     }
 
     #[test]
