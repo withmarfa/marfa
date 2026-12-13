@@ -186,10 +186,7 @@ fn a_document_that_is_not_utf8_is_held_and_keeps_its_item_by_its_id_line() {
         bound.item_id, item_id,
         "the id line no longer names its item"
     );
-    assert_eq!(
-        bound.held.as_deref(),
-        Some(format!("{}{NOT_UTF8}", state::UNREADABLE).as_str())
-    );
+    assert_eq!(bound.held, Some(super::Hold::NotUtf8));
     assert!(state::bound_at(&conn, "note.md").unwrap().is_none());
     for path in ["dump.txt", "wide.txt"] {
         assert!(state::bound_at(&conn, path).unwrap().is_none(), "{path}");

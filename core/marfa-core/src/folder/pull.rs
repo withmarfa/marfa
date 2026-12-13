@@ -896,7 +896,7 @@ impl Folder {
                 .flat_map(|bound| {
                     let held = bound
                         .held
-                        .as_deref()
+                        .as_ref()
                         .map(|held| Flagged::of(&bound.path, held));
                     let refused = bound
                         .writes

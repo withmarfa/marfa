@@ -1508,7 +1508,7 @@ fn a_stop_after_judging_takes_an_old_buffer_as_its_notes_gives_the_other_note_it
             .unwrap()
             .unwrap();
         assert_eq!(
-            (bound.item_id.as_str(), bound.held.as_deref()),
+            (bound.item_id.as_str(), bound.held.as_ref()),
             (X, None),
             "{atomic}: the witness: judging took the file as X's before the stop"
         );

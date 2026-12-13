@@ -803,7 +803,7 @@ fn a_deleted_file_held_as_unreadable_goes_to_the_bin() {
     std::fs::write(dir.path().join("A.md"), b"caf\xe9\n").unwrap();
     folder.scan().unwrap();
     assert!(
-        held(&folder, "A.md").is_some_and(|held| held.starts_with(state::UNREADABLE)),
+        held(&folder, "A.md") == Some(super::Hold::NotUtf8.to_string()),
         "the witness: the file is held as unreadable, {:?}",
         held(&folder, "A.md")
     );

@@ -74,7 +74,7 @@ struct Binding {
     item: String,
     hash: String,
     identity: Option<String>,
-    held: Option<String>,
+    held: Option<super::Hold>,
 }
 
 struct Walked {
@@ -863,10 +863,7 @@ impl<'a> Peers<'a> {
                             return Some(Taken::Copy);
                         }
                         (bound.bases.copy_of.as_deref() == Some(binding.item.as_str())
-                            && binding
-                                .held
-                                .as_deref()
-                                .is_some_and(|held| held.ends_with(super::judge::COPY_WITHDRAWN)))
+                            && binding.held == Some(super::Hold::CopyWithdrawn))
                         .then_some(Taken::Withdrawn)
                     })
             })

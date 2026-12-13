@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 24;
+pub const SCHEMA_VERSION: i64 = 25;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -31,7 +31,45 @@ pub(super) const UPGRADES: &[&str] = &[
     FOLDER_SHOWN,
     ITEM_READ_ONLY_MARK,
     EVENTS_TAKEN,
+    FOLDER_HOLD_KINDS,
 ];
+
+const FOLDER_HOLD_KINDS: &str = "
+ALTER TABLE folder_files ADD COLUMN hold TEXT CHECK (hold IN ('refused', 'refused_locally', 'over_limit', 'base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'copy_refused', 'not_utf8', 'holds_nul', 'unreadable', 'edges', 'edges_waiting', 'edges_removing'));
+ALTER TABLE folder_files ADD COLUMN hold_detail TEXT CHECK ((hold_detail IS NULL) = (hold IS NULL OR hold IN ('base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'not_utf8', 'holds_nul')));
+UPDATE folder_files SET
+  hold = CASE
+    WHEN held IN ('unproven: Marfa can''t tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches', 'unproven: its base is unproven') THEN 'base_unproven'
+    WHEN held = 'unproven: the conflicted copy asked for it was withdrawn' THEN 'copy_withdrawn'
+    WHEN held = 'unproven: it holds the text of a conflicted copy another file here is bound to' THEN 'same_as_copy'
+    WHEN substr(held, 1, 10) = 'unproven: ' THEN 'copy_refused'
+    WHEN substr(held, 1, 9) = 'judging: ' THEN 'base_gone'
+    WHEN held = 'unreadable: it is not UTF-8 text; saved as UTF-8, it is sent' THEN 'not_utf8'
+    WHEN held = 'unreadable: it holds a NUL byte, as UTF-16 text does, so it is not read as text; saved as UTF-8 with no NUL, it is sent' THEN 'holds_nul'
+    WHEN substr(held, 1, 12) = 'unreadable: ' THEN 'unreadable'
+    WHEN substr(held, 1, 16) = 'edges, waiting: ' AND instr(substr(held, 17), 'item_being_removed') > 0
+      THEN 'edges_removing'
+    WHEN substr(held, 1, 16) = 'edges, waiting: ' THEN 'edges_waiting'
+    WHEN substr(held, 1, 7) = 'edges: ' THEN 'edges'
+    WHEN substr(held, 1, 79) = 'refused: local item validation: validation (over_request_limit): This write is ' THEN 'over_limit'
+    WHEN substr(held, 1, 32) = 'refused: local item validation: ' THEN 'refused_locally'
+    ELSE 'refused'
+  END,
+  hold_detail = CASE
+    WHEN held IN ('unproven: Marfa can''t tell which version of the item this file shows, so it compares the file with each version it holds and keeps the file as a conflicted copy if none matches', 'unproven: its base is unproven', 'unproven: the conflicted copy asked for it was withdrawn', 'unproven: it holds the text of a conflicted copy another file here is bound to', 'unreadable: it is not UTF-8 text; saved as UTF-8, it is sent', 'unreadable: it holds a NUL byte, as UTF-16 text does, so it is not read as text; saved as UTF-8 with no NUL, it is sent')
+      OR substr(held, 1, 9) = 'judging: ' THEN NULL
+    WHEN substr(held, 1, 10) = 'unproven: ' THEN substr(held, 11)
+    WHEN substr(held, 1, 12) = 'unreadable: ' THEN substr(held, 13)
+    WHEN substr(held, 1, 16) = 'edges, waiting: ' THEN substr(held, 17)
+    WHEN substr(held, 1, 7) = 'edges: ' THEN substr(held, 8)
+    WHEN substr(held, 1, 79) = 'refused: local item validation: validation (over_request_limit): This write is ' THEN substr(held, 80)
+    WHEN substr(held, 1, 32) = 'refused: local item validation: ' THEN substr(held, 33)
+    WHEN substr(held, 1, 9) = 'refused: ' THEN substr(held, 10)
+    ELSE held
+  END
+  WHERE held IS NOT NULL;
+ALTER TABLE folder_files DROP COLUMN held;
+";
 
 const EVENTS_TAKEN: &str = "
 CREATE TABLE events_taken (

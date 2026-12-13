@@ -67,6 +67,7 @@ pub(super) fn held(folder: &Folder, path: &str) -> Option<String> {
     state::bound_at(&folder.core.conn().unwrap(), path)
         .unwrap()
         .and_then(|bound| bound.held)
+        .map(|hold| hold.to_string())
 }
 
 fn lookups(server: &Scripted) -> usize {

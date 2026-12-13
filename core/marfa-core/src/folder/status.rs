@@ -113,7 +113,7 @@ impl Folder {
             .and_then(|row| row.reason))
     }
 
-    pub(super) fn create_over_limit(&self, item_id: &str) -> Result<Option<String>> {
+    pub(super) fn create_over_limit(&self, item_id: &str) -> Result<Option<super::Hold>> {
         Ok(self
             .refused_creates(item_id, 0)?
             .into_iter()
@@ -333,7 +333,7 @@ impl Folder {
             let held_for_size = entry
                 .reason
                 .as_deref()
-                .is_some_and(|reason| reason.starts_with(super::OVER_LIMIT_SAID));
+                .is_some_and(|reason| reason.starts_with(super::hold::OVER_LIMIT_SAID));
             entry.warning = (!file_item
                 && is_document(path)
                 && !short
@@ -641,11 +641,10 @@ impl Folder {
         bytes: Option<&[u8]>,
         (settings, catalog, edge_types): (&super::Settings, &Catalog, &EdgeTypes),
     ) -> Option<Flagged> {
-        let unreadable =
-            |reason: String| Flagged::of(key, &format!("{}{reason}", state::UNREADABLE));
+        let unreadable = |reason: &str| Flagged::of(key, &super::Hold::unreadable(reason));
         let text = match super::text_of(bytes?) {
             Ok(text) => text,
-            Err(reason) => return Some(unreadable(reason.to_string())),
+            Err(reason) => return Some(unreadable(reason)),
         };
         let document = super::document_of(path, text);
         if super::carries_frontmatter(path)
@@ -654,7 +653,7 @@ impl Folder {
                 .clone()
                 .or_else(|| super::fields::read(&document.front, edge_types).err())
         {
-            return Some(unreadable(reason));
+            return Some(unreadable(&reason));
         }
         if self.file_type_of(path, settings, catalog).is_some() {
             return None;

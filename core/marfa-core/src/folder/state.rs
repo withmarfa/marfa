@@ -25,7 +25,7 @@ pub struct Bound {
     pub embeds: Vec<String>,
     pub lines: Vec<Line>,
     pub edit_line: Option<i64>,
-    pub held: Option<String>,
+    pub held: Option<super::Hold>,
     pub writes: Writes,
     pub bases: super::bases::Bases,
 }
@@ -188,9 +188,7 @@ impl Bound {
 
     /// folder-files/unproven-held: never deleted, moved or renamed for its file.
     pub fn unproven(&self) -> bool {
-        self.held
-            .as_deref()
-            .is_some_and(|held| held.starts_with(UNPROVEN) || held.starts_with(JUDGING))
+        self.held.as_ref().is_some_and(super::Hold::unproven)
     }
 
     pub fn spent(&self) -> Option<i64> {
@@ -275,8 +273,8 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let before = bound_at(conn, &bound.path)?;
     crate::store::pin(conn, &bound.item_id)?;
     conn.execute_cached(
-        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, blob, seen_at, embeds, bases)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, seen_at, embeds, bases, hold, hold_detail)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (path) DO UPDATE SET
            item_id = excluded.item_id,
            identity = excluded.identity,
@@ -285,13 +283,14 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
            links = excluded.links,
            edge_lines = excluded.edge_lines,
            edit_line = excluded.edit_line,
-           held = excluded.held,
            writes = excluded.writes,
            presentation = excluded.presentation,
            blob = excluded.blob,
            seen_at = excluded.seen_at,
            embeds = excluded.embeds,
-           bases = excluded.bases",
+           bases = excluded.bases,
+           hold = excluded.hold,
+           hold_detail = excluded.hold_detail",
         params![
             bound.path,
             bound.item_id,
@@ -301,13 +300,14 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             serde_json::to_string(&bound.links).unwrap_or_else(|_| "[]".into()),
             serde_json::to_string(&bound.lines).unwrap_or_else(|_| "[]".into()),
             bound.edit_line,
-            bound.held,
             serde_json::to_string(&bound.writes).unwrap_or_else(|_| "{}".into()),
             bound.presentation.as_ref().map(serde_json::to_string).transpose().map_err(|error| CoreError::Store(error.to_string()))?,
             bound.blob,
             now_iso(),
             serde_json::to_string(&bound.embeds).unwrap_or_else(|_| "[]".into()),
-            bases_column(&bound.bases)
+            bases_column(&bound.bases),
+            bound.held.as_ref().map(super::Hold::kind),
+            bound.held.as_ref().and_then(super::Hold::detail)
         ],
     )?;
     super::shown::floor(conn, bound)?;
@@ -726,7 +726,7 @@ pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), C
 }
 
 /// In the order `read_bound` reads and `bindings` digests; `seen_at` is left out because every scan rewrites it.
-const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, writes, presentation, blob, embeds, bases";
+const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail";
 
 pub fn bound_at(conn: &Connection, path: &str) -> Result<Option<Bound>, CoreError> {
     Ok(conn
@@ -740,7 +740,7 @@ pub fn bound_at(conn: &Connection, path: &str) -> Result<Option<Bound>, CoreErro
 
 pub fn any_held_or_refused(conn: &Connection) -> Result<bool, CoreError> {
     Ok(conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM folder_files WHERE held IS NOT NULL
+        "SELECT EXISTS (SELECT 1 FROM folder_files WHERE hold IS NOT NULL
            OR (json_valid(writes) AND json_array_length(writes, '$.refused') > 0))",
         [],
         |row| row.get(0),
@@ -803,18 +803,21 @@ pub fn bound_landing(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
 pub fn bound_held_or_refused(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(
         conn,
-        "WHERE held IS NOT NULL OR NOT json_valid(writes) OR json_type(writes) <> 'object'
+        "WHERE hold IS NOT NULL OR NOT json_valid(writes) OR json_type(writes) <> 'object'
            OR json_array_length(writes, '$.refused') > 0",
         [],
     )
 }
 
 /// Bindings held until the folder judges their file: `folder-files/unproven-held`.
-pub fn bound_judging(conn: &Connection, unproven: &str) -> Result<Vec<Bound>, CoreError> {
+pub fn bound_judging(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(
         conn,
-        "WHERE substr(held, 1, length(?1)) = ?1 OR held = ?2",
-        params![JUDGING, unproven],
+        "WHERE hold IN (?1, ?2)",
+        params![
+            super::Hold::BaseUnproven.kind(),
+            super::Hold::BaseGone.kind()
+        ],
     )
 }
 
@@ -960,26 +963,45 @@ fn read_bound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bound> {
         content_hash: row.get(3)?,
         written_hash: row.get(4)?,
         presentation: row
-            .get::<_, Option<String>>(10)?
+            .get::<_, Option<String>>(9)?
             .and_then(|value| serde_json::from_str(&value).ok()),
-        blob: row.get(11)?,
+        blob: row.get(10)?,
         // Unreadable, it names no links, so no edge is removed for it.
         links: serde_json::from_str(&links).unwrap_or_default(),
         embeds: row
-            .get::<_, Option<String>>(12)?
+            .get::<_, Option<String>>(11)?
             .and_then(|embeds| serde_json::from_str(&embeds).ok())
             .unwrap_or_default(),
         lines: recorded(row, 6, &path)?,
         edit_line: row.get(7)?,
-        held: row.get(8)?,
-        writes: recorded(row, 9, &path)?,
+        held: hold_of(row, 13, &path)?,
+        writes: recorded(row, 8, &path)?,
         // Unreadable, the binding is seeded again from the copy.
         bases: row
-            .get::<_, Option<String>>(13)?
+            .get::<_, Option<String>>(12)?
             .and_then(|bases| serde_json::from_str(&bases).ok())
             .unwrap_or_default(),
         path,
     })
+}
+
+fn hold_of(
+    row: &rusqlite::Row<'_>,
+    at: usize,
+    path: &str,
+) -> rusqlite::Result<Option<super::Hold>> {
+    let Some(kind) = row.get::<_, Option<String>>(at)? else {
+        return Ok(None);
+    };
+    super::Hold::stored(&kind, row.get(at + 1)?)
+        .map(Some)
+        .ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                at,
+                rusqlite::types::Type::Text,
+                format!("why the folder holds {path} cannot be read: {kind}").into(),
+            )
+        })
 }
 
 /// An unseeded record stays NULL, so the upgrade's seeding finds it.
@@ -1017,15 +1039,6 @@ pub(crate) fn unreadable_record(conn: &Connection) -> Result<Option<String>, Cor
     }
     Ok(None)
 }
-
-pub const REFUSED: &str = "refused: ";
-/// folder-documents/version-buffer-identified
-pub const UNPROVEN: &str = "unproven: ";
-/// folder-documents/version-ancestor-unproven: kept from the pull until it is judged.
-pub const JUDGING: &str = "judging: ";
-pub const UNREADABLE: &str = "unreadable: ";
-pub const EDGES: &str = "edges: ";
-pub const EDGES_WAITING: &str = "edges, waiting: ";
 
 pub fn copy_moment(conn: &Connection) -> Result<String, CoreError> {
     let cursor = crate::store::meta_get(conn, crate::store::META_EVENT_CURSOR)?;
@@ -1302,7 +1315,7 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
         Ok(())
     };
     take(
-        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, held, writes, bases FROM folder_files ORDER BY path",
+        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, writes, bases, hold, hold_detail FROM folder_files ORDER BY path",
         &[],
     )?;
     take(

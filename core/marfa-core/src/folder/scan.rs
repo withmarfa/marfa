@@ -11,11 +11,11 @@ use super::scoped::{Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
 use super::settings::OutsideQuery;
 use super::{
     Among, BTreeMap, BoundFiles, Captured, Carriers, Catalog, ControlFlow, CoreError, Duration,
-    EdgeTypes, EdgeWork, Flagged, Folder, HashMap, HashSet, ID_FIELD, Item, ItemState, KEPT_LOOK,
-    LOCAL_ADMISSION_REFUSAL, Lists, Look, Lost, Names, OnceCell, Path, PathBuf, Peers,
-    RENAME_GRACE, Resolver, Result, ScanReport, Scanned, Settings, Unsure, Value, Waiting, Walked,
-    bytes_of, bytes_type, captured_identities, carries_frontmatter, copy_refused, document, embeds,
-    executable, fields, held_by_removal, id_named, identity, is_document, landing, line_of, lines,
+    EdgeTypes, EdgeWork, Flagged, Folder, HashMap, HashSet, Hold, ID_FIELD, Item, ItemState,
+    KEPT_LOOK, Lists, Look, Lost, Names, OnceCell, Path, PathBuf, Peers, RENAME_GRACE, Resolver,
+    Result, ScanReport, Scanned, Settings, Unsure, Value, Waiting, Walked, bytes_of, bytes_type,
+    captured_identities, carries_frontmatter, copy_refused, document, embeds, executable, fields,
+    held_by_removal, id_named, identity, is_document, landing, line_of, lines,
     local_admission_refusal, local_properties_refusal, named_by_its_file, near_limit, one_per_name,
     placement, removal_holds, stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
@@ -1253,10 +1253,9 @@ impl Folder {
                 if removal_waits.of(held, &file.key, report)?.is_none() {
                     continue;
                 }
-                report.flagged.push(Flagged::of(
-                    &file.key,
-                    &format!("{}{reason}", state::UNREADABLE),
-                ));
+                report
+                    .flagged
+                    .push(Flagged::of(&file.key, &Hold::unreadable(reason)));
                 continue;
             }
             let mut claim = match claim {
@@ -1269,10 +1268,9 @@ impl Folder {
                             &bound,
                             (&file.key, file.recorded_mark(), &file.hash),
                         )?;
-                        report.flagged.push(Flagged::of(
-                            &file.key,
-                            &format!("{}{}", state::UNPROVEN, super::judge::COPY_WITHDRAWN),
-                        ));
+                        report
+                            .flagged
+                            .push(Flagged::of(&file.key, &Hold::CopyWithdrawn));
                         continue;
                     }
                     if let Some(refused) = bound
@@ -1600,7 +1598,7 @@ impl Folder {
                             .chain([&retitle.title])
                             .find_map(|title| retitle.refusal(title, catalog))
                     }) {
-                        let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
+                        let held_for = Hold::refused_locally(&error);
                         report.flagged.push(Flagged::of(&file.key, &held_for));
                         self.bind_held(file, &item_id, Some(&bound), held_for, None)?;
                         let placed = self.place(&item_id, &file.key, &withheld);
@@ -1768,7 +1766,7 @@ impl Folder {
             embedded: pending.had_embeds.clone(),
             unattached: pending.had_unattached.clone(),
             lines: pending.had_lines.clone(),
-            held: Some(format!("{}{error}", state::EDGES_WAITING)),
+            held: Some(Hold::edges_failed(&error)),
             refused: Vec::new(),
             embeds: Vec::new(),
             refused_lookups: pending.refused_lookups.clone(),
@@ -3235,7 +3233,7 @@ impl Folder {
                 identity: file.recorded_mark(),
                 content_hash: file.hash.clone(),
                 written_hash: None,
-                held: Some(format!("{}{reason}", state::UNREADABLE)),
+                held: Some(Hold::unreadable(reason)),
                 ..bound.clone()
             },
         )?;
@@ -3902,15 +3900,15 @@ enum Again {
 }
 
 fn edges_again(bound: &state::Bound) -> Again {
-    let held = bound.held.as_deref().unwrap_or_default();
-    if held.starts_with(state::EDGES_WAITING)
-        || bound.writes.refused.iter().any(|refused| {
-            matches!(refused.change, state::Change::Edge { .. }) && copy_refused(refused)
-        })
-    {
+    if matches!(
+        bound.held,
+        Some(Hold::EdgesWaiting(_) | Hold::EdgesRemoving(_))
+    ) || bound.writes.refused.iter().any(|refused| {
+        matches!(refused.change, state::Change::Edge { .. }) && copy_refused(refused)
+    }) {
         return Again::Now;
     }
-    if !held.starts_with(state::EDGES) {
+    if !matches!(bound.held, Some(Hold::Edges(_))) {
         return Again::No;
     }
     match &bound.writes.rejudge {
