@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::judge::Judging;
 use super::registry::{self, Reached, Registered};
 use super::{
     BeneathReport, CaughtUp, Drained, Folder, PullReport, STATE_DIR, ScanReport,
@@ -293,6 +294,7 @@ impl Folder {
             gave_way: 0,
             withdrawn: HashSet::new(),
             flagged: Vec::new(),
+            judging: Judging::default(),
         })
     }
 
@@ -515,6 +517,7 @@ mod tests {
             gave_way: 0,
             withdrawn: withdrawn.iter().map(|id| id.to_string()).collect(),
             flagged: Vec::new(),
+            judging: Judging::default(),
         };
         let mut first = drained(vec![told("kept"), told("withdrawn"), told("cleared")], &[]);
         first.absorb(drained(vec![told("later")], &["withdrawn"]));

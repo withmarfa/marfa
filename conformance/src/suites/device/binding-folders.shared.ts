@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
 import {
@@ -12,6 +13,9 @@ import {
   KEY,
   type FolderHarness,
 } from "./harness.js";
+import { settingsFile } from "./folders.shared.js";
+
+const SECOND = 1_000;
 
 export interface BindingFolderHarness extends FolderHarness {
   device: BindingDevice;
@@ -84,4 +88,48 @@ export async function folderTick(
     { timeout: 10_000, interval: 10 },
   );
   await device.clock.advance(ms ?? left);
+}
+
+/** Moves the clock a second at a time, letting the watch take each step. */
+export async function seconds(
+  harness: BindingFolderHarness,
+  count: number,
+): Promise<void> {
+  for (let second = 0; second < count; second += 1) {
+    await harness.device.clock.advance(SECOND);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+export function passes(harness: BindingFolderHarness): Promise<number> {
+  return harness.device.hooks.reached("folder-pass-start");
+}
+
+/**
+ * Returns when a pass begun after the watch heard a rewrite of the settings file
+ * has ended. FSEvents can report the folder's own making after the watch starts,
+ * but in order, so by then the watch has heard it and run its first pass.
+ */
+export async function settled(harness: BindingFolderHarness): Promise<void> {
+  const { hooks } = harness.device;
+  const heard = await hooks.reached("folder-file-changed");
+  const settings = settingsFile(harness);
+  writeFileSync(settings, readFileSync(settings));
+  await vi.waitFor(
+    async () => {
+      expect(await hooks.reached("folder-file-changed")).toBeGreaterThan(heard);
+    },
+    { timeout: 10_000, interval: 10 },
+  );
+  const before = await passes(harness);
+  await vi.waitFor(
+    async () => {
+      if ((await passes(harness)) === before) await folderTick(harness.device);
+      expect(await passes(harness)).toBeGreaterThan(before);
+      expect(await hooks.reached("folder-pass-ended")).toBe(
+        await passes(harness),
+      );
+    },
+    { timeout: 10_000, interval: 10 },
+  );
 }

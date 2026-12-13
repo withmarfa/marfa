@@ -1,3 +1,4 @@
+use super::judge::Judging;
 use super::test_support::{SHELF, changed_elsewhere, folder_beside_shelves, read};
 use super::*;
 use crate::model::WriteKind;
@@ -145,7 +146,9 @@ fn judged_second_save(dir: &std::path::Path, folder: &Folder) -> (String, usize,
     forget_queue(folder);
     hold_for_judging(folder, "n.md");
     let mut flagged = Vec::new();
-    folder.judge_held(true, &mut flagged).unwrap();
+    folder
+        .judge_held(true, &mut flagged, &mut Judging::default())
+        .unwrap();
     (before_added, creates_to(folder, SHELF), flagged)
 }
 
@@ -252,7 +255,9 @@ fn a_readopted_file_makes_no_edge_a_pull_dropped() {
     );
     std::fs::write(dir.path().join("n.md"), &back).unwrap();
     folder.scan().unwrap();
-    folder.judge_held(true, &mut Vec::new()).unwrap();
+    folder
+        .judge_held(true, &mut Vec::new(), &mut Judging::default())
+        .unwrap();
     assert_eq!(
         state::bound_at(&folder.core.conn().unwrap(), "n.md")
             .unwrap()
@@ -289,7 +294,9 @@ fn judging_a_stale_save_adds_no_tag_a_pull_dropped() {
     forget_queue(&folder);
     hold_for_judging(&folder, "n.md");
     let mut flagged = Vec::new();
-    folder.judge_held(true, &mut flagged).unwrap();
+    folder
+        .judge_held(true, &mut flagged, &mut Judging::default())
+        .unwrap();
     assert_eq!(
         state::bound_at(&folder.core.conn().unwrap(), "n.md")
             .unwrap()
@@ -323,7 +330,9 @@ fn judging_a_save_adds_a_tag_the_file_shows_that_no_pull_dropped() {
     std::fs::write(dir.path().join("n.md"), typed).unwrap();
     forget_queue(&folder);
     hold_for_judging(&folder, "n.md");
-    folder.judge_held(true, &mut Vec::new()).unwrap();
+    folder
+        .judge_held(true, &mut Vec::new(), &mut Judging::default())
+        .unwrap();
     assert_eq!(tag_adds(&folder, "typed"), 1);
 }
 
@@ -463,7 +472,9 @@ fn judged_from_elsewhere(dir: &std::path::Path, folder: &Folder) {
     std::fs::remove_file(dir.join("n.md")).unwrap();
     std::fs::write(dir.join("n.md"), file).unwrap();
     folder.scan().unwrap();
-    folder.judge_held(true, &mut Vec::new()).unwrap();
+    folder
+        .judge_held(true, &mut Vec::new(), &mut Judging::default())
+        .unwrap();
     assert_eq!(
         state::bound_at(&folder.core.conn().unwrap(), "n.md")
             .unwrap()
@@ -1239,7 +1250,9 @@ fn adopted_from_elsewhere(moved_on: bool, let_go: bool) -> (usize, Vec<Flagged>)
     std::fs::write(dir.path().join("n.md"), &arrived).unwrap();
     folder.scan().unwrap();
     forget_queue(&folder);
-    folder.judge_held(true, &mut Vec::new()).unwrap();
+    folder
+        .judge_held(true, &mut Vec::new(), &mut Judging::default())
+        .unwrap();
     let bound = state::bound_at(&folder.core.conn().unwrap(), "n.md")
         .unwrap()
         .unwrap();

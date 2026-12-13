@@ -10,7 +10,7 @@ use super::selective::Selection;
 use super::watched::{Directories, Listening, Reach, settings_file};
 use super::{
     Barred, Drained, Flagged, Folder, PullReport, ScanReport, SettingsFileReport, StorageCause,
-    Uncarried, Unsure, landing,
+    Uncarried, Unsure, judge::Judging, landing,
 };
 use crate::error::CoreError;
 use crate::priority::{inheriting, lowered};
@@ -798,6 +798,7 @@ impl Folder {
                     gave_way: 0,
                     withdrawn: Default::default(),
                     flagged: Vec::new(),
+                    judging: Judging::default(),
                 };
                 drain.report.undelivered = self
                     .core
@@ -901,7 +902,8 @@ impl Folder {
                 .hydration_failing
                 .then(|| CoreError::Network("unavailable".into()))
         });
-        telling.failing = problem.is_some();
+        let judging_cut = drain.judging.cut;
+        telling.failing = problem.is_some() || judging_cut;
         let complete = full
             && pulls
             && progress.available()
@@ -955,6 +957,8 @@ impl Folder {
             && drain.report.unsent == 0
             && drain.report.held == 0
             && drain.report.unmade == 0
+            && !judging_cut
+            && !self.held_after_judging(&drain.judging)?
             && !self.has_unanswered_writes()
             && self
                 .unread_give_ways
@@ -2425,6 +2429,7 @@ mod tests {
             gave_way: 0,
             withdrawn: std::collections::HashSet::new(),
             flagged: Vec::new(),
+            judging: Judging::default(),
         }
     }
 

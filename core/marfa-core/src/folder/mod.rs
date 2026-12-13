@@ -1855,6 +1855,8 @@ mod held_tests;
 mod item_record_tests;
 #[cfg(test)]
 mod judge_tests;
+#[cfg(test)]
+mod judged_in_watch_tests;
 
 #[cfg(test)]
 mod kept_move_tests;

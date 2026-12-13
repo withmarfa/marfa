@@ -1,5 +1,5 @@
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::bases::{Bases, Generation, Since};
 use super::elsewhere::MovedCopy;
@@ -42,6 +42,22 @@ fn moved_bases(moved: &MovedCopy, write: &str) -> (Bases, String) {
         None,
     );
     (bases, bytes)
+}
+
+/// What a pass's judging left for a later pass to see to.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct Judging {
+    /// The files judging looked at, which stay held where it decided nothing.
+    pub(super) looked_at: HashSet<String>,
+    /// Judging stopped on a failure a later attempt may not meet, with files left to judge.
+    pub(super) cut: bool,
+}
+
+impl Judging {
+    pub(super) fn absorb(&mut self, later: Judging) {
+        self.looked_at.extend(later.looked_at);
+        self.cut |= later.cut;
+    }
 }
 
 pub(super) fn unproven_hold() -> String {
@@ -92,19 +108,33 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
 
 impl Folder {
     /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
-    pub(super) fn judge_held(&self, watched: bool, flagged: &mut Vec<Flagged>) -> Result<bool> {
+    pub(super) fn judge_held(
+        &self,
+        watched: bool,
+        flagged: &mut Vec<Flagged>,
+        judging: &mut Judging,
+    ) -> Result<bool> {
         let mut queued = self.place_copies()?;
         let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
         if held.is_empty() {
             return Ok(queued);
         }
+        judging
+            .looked_at
+            .extend(held.iter().map(|bound| bound.path.clone()));
         // Judged on what the server holds now, so a copy another directory or device made is found; a watch's stream keeps the copy current itself.
         if !watched {
             match self.core.catch_up() {
                 Ok(_) => {}
-                Err(error) if error.is_environmental() => return Ok(queued),
+                Err(error) if error.is_environmental() => {
+                    judging.cut = true;
+                    return Ok(queued);
+                }
                 // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
-                Err(CoreError::CopyExpired { .. }) => return Ok(queued),
+                Err(CoreError::CopyExpired { .. }) => {
+                    judging.cut = true;
+                    return Ok(queued);
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -124,12 +154,19 @@ impl Folder {
                 // Judged again on a later pass.
                 Err(error) if error.is_environmental() => {
                     crate::telemetry::degraded!(&error);
+                    judging.cut = true;
                     break;
                 }
                 Err(error) => crate::telemetry::degraded!(&error),
             }
         }
         Ok(queued)
+    }
+
+    /// Whether a file is held for judging that this pass's judging did not look at, as one held after it.
+    pub(super) fn held_after_judging(&self, judging: &Judging) -> Result<bool> {
+        let held = state::paths_judging(&*self.core.conn()?, &unproven_hold())?;
+        Ok(held.iter().any(|path| !judging.looked_at.contains(path)))
     }
 
     fn judge(

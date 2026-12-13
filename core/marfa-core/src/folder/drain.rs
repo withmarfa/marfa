@@ -1,4 +1,5 @@
 use super::bases::{self, Bases, Generation};
+use super::judge::Judging;
 use super::{
     Folder, HashSet, Result, Serialize, Value, WriteKind, default_edges, local_admission_refusal,
     local_refusal_reason, over_limit_held, over_limit_words, removal_holds, state, waited_on,
@@ -231,6 +232,8 @@ pub struct Drained {
     /// Files judging bound that keep a line their item's record shows a pull took out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<super::Flagged>,
+    #[serde(skip)]
+    pub(super) judging: Judging,
 }
 
 impl Drained {
@@ -239,6 +242,7 @@ impl Drained {
         self.gave_way += later.gave_way;
         self.withdrawn.extend(later.withdrawn);
         self.flagged.extend(later.flagged);
+        self.judging.absorb(later.judging);
         let withdrawn = &self.withdrawn;
         self.report
             .verdicts
@@ -271,14 +275,17 @@ impl Folder {
         let one = self.core.one_drain();
         let mut report = crate::DrainReport::empty();
         let mut flagged = Vec::new();
+        let mut judging = Judging::default();
         let ended = self
             .clear_answered_if_due()
             .and_then(|_| self.drain_remaking(&one, &mut report))
             // After the drain, so writes the judging waits on have their answers.
-            .and_then(|()| match self.judge_held(watched, &mut flagged)? {
-                true => self.drain_remaking(&one, &mut report),
-                false => Ok(()),
-            })
+            .and_then(
+                |()| match self.judge_held(watched, &mut flagged, &mut judging)? {
+                    true => self.drain_remaking(&one, &mut report),
+                    false => Ok(()),
+                },
+            )
             // Before the pull writes a copy that just landed over its file.
             .and_then(|()| {
                 match self.add_copy_edges(&mut flagged)? | self.place_landed_copies()? {
@@ -301,6 +308,7 @@ impl Folder {
                     gave_way: 0,
                     withdrawn: HashSet::new(),
                     flagged,
+                    judging,
                 }),
             });
         }
@@ -319,6 +327,7 @@ impl Folder {
             gave_way,
             withdrawn,
             flagged,
+            judging,
         };
         match settled {
             Ok(gave_way) => Ok(drained(report, gave_way, flagged)),
