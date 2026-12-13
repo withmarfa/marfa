@@ -299,6 +299,7 @@ describe("what a change runs", () => {
       [
         ...RUST,
         ...ENRICHMENT,
+        "swift-package",
         "image",
         "quick-checks",
         "version-fields",
@@ -313,6 +314,7 @@ describe("what a change runs", () => {
         ...RUST,
         ...ENRICHMENT,
         "core-deny",
+        "swift-package",
         "image",
         "quick-checks",
         "version-fields",
@@ -450,11 +452,12 @@ describe("what a change runs", () => {
       ["quick-checks", "core"],
     ],
     [
-      "the API document",
+      "the API document, which the Swift package's generated client is written from",
       ["openapi.json"],
       [
         "quick-checks",
         "workspace",
+        "swift-package",
         "core-checks-linux",
         ...CONTRACT,
         ...RELEASE,
@@ -1465,6 +1468,9 @@ const gate = (output: string) =>
 const coreGate =
   "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.core != 'false') }}";
 
+const swiftGate =
+  "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.swift-package != 'false') }}";
+
 describe("the contract's chapters", () => {
   it("read every chapter a server fixture reads while it runs", () => {
     const reads = ["compliance", "correctness", "sync", "device"]
@@ -1575,7 +1581,6 @@ describe("each job reads its own answer", () => {
         ...JOBS.filter(
           (job) =>
             job !== "workspace" &&
-            job !== "swift-package" &&
             job !== "core-macos" &&
             !CONTRACT_SHARDS.includes(job),
         ),
@@ -1608,7 +1613,9 @@ describe("each job reads its own answer", () => {
               ? macGate
               : name === "core"
                 ? coreGate
-                : gate(name),
+                : name === "swift-package"
+                  ? swiftGate
+                  : gate(name),
       );
     }
     expect(jobs.changes?.permissions).toEqual({
@@ -1698,14 +1705,48 @@ describe("each job reads its own answer", () => {
     }
   });
 
-  it("Core checks builds the Swift package with build.sh, as marfa-swift does, for a pull request when the classifier says so, and the live job for everything else", () => {
+  it("Swift package builds withmarfa/marfa-swift against the pull request through its local core mode, on the Xcode its tools version needs, and the live job builds the binding itself for everything else", () => {
     const { jobs } = workflow("ci.yml");
-    const steps = jobs["core-checks"]?.steps ?? [];
-    const build = steps.find((step) => step.run === "./build.sh");
-    expect(build?.name).toBe("Build the Swift package");
-    expect(build?.["working-directory"]).toBe("core/bindings/swift");
-    expect(build?.if).toBe(
-      "${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}",
+    const job = jobs["swift-package"];
+    expect(job?.["runs-on"]).toBe("xcode-27");
+    expect(job?.env?.DEVELOPER_DIR).toBe(
+      workflow("core-live.yml").jobs["live-macos"]?.env?.DEVELOPER_DIR,
+    );
+    expect(
+      (jobs["core-checks"]?.steps ?? []).filter((step) =>
+        /build\.sh|cargo swift/.test(step.run ?? ""),
+      ),
+    ).toEqual([]);
+    const steps = job?.steps ?? [];
+    const at = (name: string) => steps.findIndex((step) => step.name === name);
+    const core =
+      steps[
+        at("Build the core and the generated client from this pull request")
+      ];
+    expect(core?.["working-directory"]).toBe("marfa-swift");
+    expect(core?.env?.MARFA_CORE_LOCAL).toBe("${{ github.workspace }}");
+    expect(core?.run).toContain("scripts/core.sh");
+    expect(core?.run).toContain("Frameworks/.local-core");
+    const build = steps[at("Build the Swift package")];
+    expect(build?.["working-directory"]).toBe("marfa-swift");
+    expect(build?.run).toContain("swift build --build-tests");
+    expect(build?.run).not.toContain("swift test");
+    for (const step of [core, build]) {
+      expect(step?.run).toContain(
+        "::error title=marfa-swift no longer builds against this change::",
+      );
+      expect(step?.run).toContain(
+        "branch named ${HEAD_REF} to withmarfa/marfa-swift",
+      );
+    }
+    expect(at("Choose the marfa-swift branch")).toBeLessThan(
+      steps.findIndex(
+        (step) => step.with?.repository === "withmarfa/marfa-swift",
+      ),
+    );
+    expect(job?.env?.HEAD_REF).toBe("${{ github.head_ref }}");
+    expect(steps[at("Choose the marfa-swift branch")]?.run).toContain(
+      'git ls-remote --exit-code --heads https://github.com/withmarfa/marfa-swift.git "refs/heads/${HEAD_REF}"',
     );
     const live = workflow("core-live.yml").jobs["live-macos"]?.steps ?? [];
     const linux = workflow("core-live.yml").jobs["live-linux"]?.steps ?? [];
@@ -1726,16 +1767,23 @@ describe("each job reads its own answer", () => {
       list.find((step) => step.run?.includes("key=marfa-cargo-swift-"))?.run;
     expect(keyOf(live)).toBeDefined();
     expect(keyOf(steps)).toBe(keyOf(live));
-    const at = (list: typeof live, name: string) =>
-      list.findIndex((step) => step.name === name);
-    for (const list of [live, steps]) {
-      expect(at(list, "Restore cargo-swift")).toBeGreaterThan(-1);
-      expect(at(list, "Restore cargo-swift")).toBeLessThan(
-        at(list, "Build the Swift package"),
+    const liveAt = (name: string) =>
+      live.findIndex((step) => step.name === name);
+    for (const [list, build] of [
+      [live, liveAt("Build the Swift package")],
+      [
+        steps,
+        at("Build the core and the generated client from this pull request"),
+      ],
+    ] as const) {
+      const restore = list.findIndex(
+        (step) => step.name === "Restore cargo-swift",
       );
+      expect(restore).toBeGreaterThan(-1);
+      expect(restore).toBeLessThan(build);
     }
-    expect(at(live, "Save cargo-swift")).toBe(
-      at(live, "Build the Swift package") + 1,
+    expect(liveAt("Save cargo-swift")).toBe(
+      liveAt("Build the Swift package") + 1,
     );
     expect(
       steps.some((step) => step.uses === "./.github/actions/rust-toolchain"),
@@ -1751,9 +1799,6 @@ describe("each job reads its own answer", () => {
     ]) {
       expect(toolchainFile).toContain(`"${target}"`);
     }
-    expect(build?.env?.DEVELOPER_DIR).toBe(
-      workflow("core-live.yml").jobs["live-macos"]?.env?.DEVELOPER_DIR,
-    );
   });
 
   it("Core checks (Linux) repeats the core's tests and release checks on every event but a pull request, and reports each nextest run once", () => {

@@ -9,6 +9,7 @@ export const JOBS = [
   "workspace",
   "lint",
   "core-checks",
+  // A pull request only: builds withmarfa/marfa-swift against the binding and `openapi.json` of the change.
   "swift-package",
   "core-checks-linux",
   "core-deny",
@@ -106,13 +107,14 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     [
       ...RUST,
       ...ENRICHMENT,
+      "swift-package",
       "image",
       "version-fields",
       "types-freshness",
       "clients-freshness",
     ],
   ],
-  [/^\.github\/(ISSUE_TEMPLATE\/|dependabot\.yml$)/, []],
+  [/^\.github\/(ISSUE_TEMPLATE\/|dependabot\.yml$|actionlint\.yaml$)/, []],
   [/^\.gitattributes$/, ALL],
 
   // Fixtures and unit tests of the Rust server read these chapters while they run.
@@ -301,6 +303,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     [
       ...RUST,
       ...ENRICHMENT,
+      "swift-package",
       "image",
       "version-fields",
       "types-freshness",
@@ -472,10 +475,12 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^core\/marfa-telemetry\/src\/process\.rs$/, RUST],
   [/^core\//, RUST_LINUX],
 
+  // The package's generated client and wire types are written from it.
   [
     /^openapi\.json$/,
     [
       "workspace",
+      "swift-package",
       "core-checks-linux",
       ...CONTRACT,
       RELEASE,

@@ -84,7 +84,13 @@ describe("jobs use standard GitHub-hosted runners", () => {
         expect(config.concurrency, key).toBeUndefined();
         continue;
       }
-      const expected = MAC_JOBS.has(key) ? "macos-26" : "ubuntu-latest";
+      // GitHub's own image with Xcode 27, which the Swift package needs; `macos-26` stops at Xcode 26.
+      const expected =
+        key === "ci.yml:swift-package"
+          ? "xcode-27"
+          : MAC_JOBS.has(key)
+            ? "macos-26"
+            : "ubuntu-latest";
       expect(config["runs-on"], `${file}: ${job}`).toEqual(expected);
       expect(config.concurrency, `${file}: ${job}`).toBeUndefined();
     }

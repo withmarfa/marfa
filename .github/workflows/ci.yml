@@ -264,26 +264,76 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: core
         run: scripts/report-flaky.py target/nextest/ci/junit.xml bindings/swift/target/nextest/ci/junit.xml
+
+  # The package's tools version is 6.4, which needs Xcode 27, and the `macos-26` image stops at Xcode 26.
+  # `core.sh` builds the binding with `build.sh`, so this job is the one place a pull request builds it for
+  # the package; `swift-built` tells `core-live.yml` not to build it again.
+  swift-package:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.swift-package != 'false') }}
+    name: Swift package
+    timeout-minutes: 60
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      HEAD_REF: ${{ github.head_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust-toolchain
       # `build.sh` compiles cargo-swift when it is missing, which takes minutes.
       # The Rust cache of a job is saved only when a lockfile changes, so the
       # program has a cache of its own.
       - name: Key cargo-swift on the script that pins it
         id: cargo-swift-key
-        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
         run: echo "key=marfa-cargo-swift-$RUNNER_OS-${{ hashFiles('core/bindings/swift/build.sh', 'core/rust-toolchain.toml') }}" >> "$GITHUB_OUTPUT"
       - name: Restore cargo-swift
-        id: cargo-swift
-        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-swift
           key: ${{ steps.cargo-swift-key.outputs.key }}
-      - name: Build the Swift package
-        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
-        working-directory: core/bindings/swift
+      - name: Choose the marfa-swift branch
+        id: swift
+        run: |
+          if [[ -n "${HEAD_REF}" ]] && git ls-remote --exit-code --heads https://github.com/withmarfa/marfa-swift.git "refs/heads/${HEAD_REF}" >/dev/null; then
+            ref="${HEAD_REF}"
+          else
+            ref=main
+          fi
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=marfa-swift::Building withmarfa/marfa-swift ${ref} against this pull request."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: withmarfa/marfa-swift
+          ref: ${{ steps.swift.outputs.ref }}
+          path: marfa-swift
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Build the core and the generated client from this pull request
+        working-directory: marfa-swift
         env:
-          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
-        run: ./build.sh
+          MARFA_CORE_LOCAL: ${{ github.workspace }}
+          SWIFT_REF: ${{ steps.swift.outputs.ref }}
+        run: |
+          scripts/core.sh || {
+            echo "::error title=marfa-swift no longer builds against this change::The core or the generated client could not be built from this pull request for withmarfa/marfa-swift ${SWIFT_REF}. Fix the binding or openapi.json, or push a branch named ${HEAD_REF} to withmarfa/marfa-swift with the matching fix; this check builds that branch."
+            exit 1
+          }
+          # A `core.sh` without the local mode would build the pinned core and pass without testing this change.
+          [[ "$(head -n 1 Frameworks/.local-core 2>/dev/null)" == "${MARFA_CORE_LOCAL}" ]] || {
+            echo "::error::withmarfa/marfa-swift ${SWIFT_REF} built its core from somewhere other than this pull request."
+            exit 1
+          }
+      - name: Build the Swift package
+        working-directory: marfa-swift
+        env:
+          SWIFT_REF: ${{ steps.swift.outputs.ref }}
+        run: |
+          swift build --build-tests || {
+            echo "::error title=marfa-swift no longer builds against this change::withmarfa/marfa-swift ${SWIFT_REF} does not compile against this pull request's binding and API description. Change the binding, or push a branch named ${HEAD_REF} to withmarfa/marfa-swift with the matching fix; this check builds that branch."
+            exit 1
+          }
 
   core-checks-linux:
     needs: changes
@@ -1488,7 +1538,7 @@ jobs:
     name: Core
     uses: ./.github/workflows/core-live.yml
     with:
-      swift-built: ${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}
+      swift-built: ${{ needs.changes.outputs.swift-package != 'false' }}
       macos: ${{ needs.changes.outputs.core-macos != 'false' }}
 
   # A skipped job passes a required check, so a draft's gate is named `Draft CI` and the required
@@ -1507,6 +1557,7 @@ jobs:
         stop-after-lint,
         workspace-tests,
         core-checks,
+        swift-package,
         core-checks-linux,
         core-deny,
         core-native,
@@ -1562,6 +1613,7 @@ jobs:
         stop-after-lint,
         workspace-tests,
         core-checks,
+        swift-package,
         core-checks-linux,
         core-deny,
         core-native,
