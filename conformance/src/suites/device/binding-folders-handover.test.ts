@@ -165,7 +165,7 @@ describe("folder binding handover", () => {
     expect(watch.kinds.filter((kind) => kind === "paused")).toHaveLength(1);
 
     expect((await bound.resume()).ok).toBe(true);
-    await advanceUntil(harness, () => watch.kinds.includes("takenBack"));
+    await advanceUntil(harness, () => watch.kinds.includes("watchedAgain"));
     await advanceUntil(harness, () =>
       [...harness.served.values()].some((row) =>
         String(row.properties.body).includes("during pause"),
@@ -331,7 +331,7 @@ describe("folder binding handover", () => {
       1,
     );
     expect((await bound.testClose()).ok).toBe(true);
-    await advanceUntil(harness, () => watch.kinds.includes("takenBack"));
+    await advanceUntil(harness, () => watch.kinds.includes("watchedAgain"));
     expect(watch.kinds.filter((kind) => kind === "heldElsewhere")).toHaveLength(
       1,
     );

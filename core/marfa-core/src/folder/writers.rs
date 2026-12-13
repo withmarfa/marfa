@@ -271,6 +271,8 @@ mod darwin {
         let mut fds = vec![blank; 256];
         loop {
             let room = i32::try_from(fds.len() * size_of::<libc::proc_fdinfo>()).ok()?;
+            // SAFETY: `__error` answers this thread's `errno`.
+            unsafe { *libc::__error() = 0 };
             // SAFETY: the buffer holds `room` bytes.
             let filled = unsafe {
                 libc::proc_pidinfo(
@@ -281,9 +283,12 @@ mod darwin {
                     room,
                 )
             };
-            if filled < 0 {
-                if errno() != libc::ESRCH {
-                    *whole = false;
+            // libproc answers 0, not -1, when the call fails (xnu `libsyscall/wrappers/libproc/libproc.c`).
+            if filled <= 0 {
+                match errno() {
+                    0 => return Some(Vec::new()),
+                    libc::ESRCH => {}
+                    _ => *whole = false,
                 }
                 return None;
             }
@@ -317,7 +322,8 @@ mod darwin {
             return Some(info);
         }
         match errno() {
-            libc::EBADF | libc::ESRCH => {}
+            // ENOENT is a reclaimed vnode (xnu `vnode_getwithvid`) or a failed stat of one; this process's own descriptor to it fails alike, so its file stays unknown.
+            libc::EBADF | libc::ESRCH | libc::ENOENT => {}
             // The system withholds a few files, such as those under data
             // vault protection, even from their own user, while it shows the
             // rest of the process's files. This process could not have

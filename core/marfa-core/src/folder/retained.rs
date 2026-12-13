@@ -3,6 +3,7 @@ use super::{
     Directory, Folder, Rows, carries_frontmatter, device, document, identity, in_state, joined,
     landing, line_of, state, writers,
 };
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
@@ -158,7 +159,8 @@ pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> Strin
     }
 }
 
-const SETTLED_AT_ONCE: usize = 128;
+// Each kept file in a batch stays open until the census, under launchd's default limit of 256.
+const SETTLED_AT_ONCE: usize = 64;
 
 fn settle_retained_row(
     conn: &rusqlite::Connection,
@@ -572,10 +574,11 @@ impl Folder {
             let now = landing::seconds(crate::clock::system_time());
             for batch in rows.chunks(SETTLED_AT_ONCE) {
                 let mut opened = Vec::with_capacity(batch.len());
+                let mut places = HashMap::new();
                 for row in batch {
                     match row {
                         Ok(row) => {
-                            if let Some(open) = self.retained_open(&conn, row, now)? {
+                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)? {
                                 opened.push((row, open));
                             }
                         }
@@ -837,12 +840,20 @@ impl Folder {
         conn: &rusqlite::Connection,
         row: &state::Retained,
         now: u64,
+        places: &mut HashMap<(String, (u64, u64)), Directory>,
     ) -> Result<Option<(Directory, Directory, std::fs::File)>> {
         let retained = &row.retained;
-        let places = self
-            .displaced_dir(&row.dir, row.dir_at)
-            .and_then(|dir| Ok((dir, self.displaced_dir(&row.aside, row.aside_at)?)));
-        let (dir, aside) = match places {
+        let mut place = |name: &str, at: (u64, u64)| match places.get(&(name.to_owned(), at)) {
+            Some(directory) => Ok(directory.clone()),
+            None => {
+                let directory = self.displaced_dir(name, at)?;
+                places.insert((name.to_owned(), at), directory.clone());
+                Ok::<_, std::io::Error>(directory)
+            }
+        };
+        let found =
+            place(&row.dir, row.dir_at).and_then(|dir| Ok((dir, place(&row.aside, row.aside_at)?)));
+        let (dir, aside) = match found {
             Ok(places) => places,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if now >= retained.since.saturating_add(landing::RETAINED_FOR) {
@@ -1733,5 +1744,67 @@ mod tests {
         assert_eq!(refused[1].0, "Notes/missing.md");
         assert!(root.join(&path).is_file());
         assert_eq!(listed(&root, &folder.kept_files().unwrap()), [(path, true)]);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn kept_files_past_the_open_file_limit_are_each_looked_at() {
+        let (dir, folder) = scanned_folder();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("Notes")).unwrap();
+        let at = landing::identity(&std::fs::metadata(root.join("Notes")).unwrap());
+        let conn = folder.core.conn().unwrap();
+        for n in 0..200 {
+            let id = format!("{n:032}");
+            let kept = landing::reserved(&id);
+            std::fs::write(root.join("Notes").join(&kept), "as set aside\n").unwrap();
+            let metadata = std::fs::metadata(root.join("Notes").join(&kept)).unwrap();
+            let (device, inode) = landing::identity(&metadata);
+            super::super::state::set_retained(
+                &conn,
+                &super::super::state::Retained {
+                    dir: "Notes".into(),
+                    dir_at: at,
+                    aside: "Notes".into(),
+                    aside_at: at,
+                    retained: landing::Retained {
+                        id,
+                        kind: landing::Displaced::Exchange,
+                        target: format!("Plan {n}.md"),
+                        kept: kept.to_string_lossy().into_owned(),
+                        ours: None,
+                        read: landing::Object {
+                            device,
+                            inode,
+                            length: Some(metadata.len()),
+                            modified: None,
+                            hash: Some(super::super::state::hash(b"as set aside\n")),
+                            born: None,
+                        },
+                        changed: None,
+                        since: landing::seconds(crate::clock::system_time()),
+                        writers: None,
+                    },
+                    base: None,
+                },
+            )
+            .unwrap();
+        }
+        drop(conn);
+        // Under launchd's default of 256, with room for what the test process already holds.
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is plain data, written by `getrlimit` and read by `setrlimit`.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+            limit.rlim_cur = 128;
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+        }
+
+        folder.settle_retained().unwrap();
+
+        assert_eq!(reserved_in(&root.join("Notes")).len(), 0);
     }
 }

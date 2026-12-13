@@ -98,6 +98,8 @@ impl Reach {
             entered,
         } = self;
         matches!(event.kind, EventKind::Access(_))
+            || (matches!(event.kind, EventKind::Modify(ModifyKind::Metadata(_)))
+                && event.paths.iter().all(|path| path == root))
             || event.paths.iter().all(|path| {
                 !settings_file(root, path)
                     && (match lists {
@@ -561,6 +563,26 @@ mod tests {
             &lines(&["/Repos/", "/Sandbox/"]),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_metadata_change_to_the_folder_itself_is_not_a_change_to_its_files() {
+        use notify::event::{CreateKind, MetadataKind, RemoveKind};
+        let root = Path::new("/folder");
+        let on = |kind: EventKind, path: &str| {
+            let event = notify::Event::new(kind).add_path(Path::new(path).to_path_buf());
+            over(&event, root, Some(record_lists()))
+        };
+        let metadata = EventKind::Modify(ModifyKind::Metadata(MetadataKind::Extended));
+        assert!(on(metadata, "/folder"));
+        // The witness: the same kind on a file, and every other event on the root, still count.
+        assert!(!on(metadata, "/folder/Notes/a.md"));
+        assert!(!on(EventKind::Create(CreateKind::Folder), "/folder"));
+        assert!(!on(EventKind::Remove(RemoveKind::Folder), "/folder"));
+        assert!(!on(
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            "/folder"
+        ));
     }
 
     #[test]

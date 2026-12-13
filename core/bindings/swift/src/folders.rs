@@ -540,16 +540,20 @@ pub enum FolderEvent {
     Passed { pass: FolderPass },
     /// A command or another call asked for the folder, and the watch let it go at the end of the step of its pass under way.
     /// The watch waits, and takes the folder back once the folder is free: `TakenBack` says so.
+    /// Told once until the folder is watched again.
     HandedOver,
     /// The folder was let go, and another process keeps it past the time a caller waits, with no command or call asking for it.
     /// Told once; the watch takes the folder back once that process lets it go.
     HeldElsewhere,
     /// The directory's sync was paused with `Folders.pause`, and the watch let the folder go and waits, holding nothing, for `Folders.resume`.
-    /// Told once for each pause; the watch takes the folder back once it ends.
+    /// Told once for each pause; the watch keeps the folder in step again once it ends, and tells `WatchedAgain`.
     Paused,
-    /// The watch took the folder back and keeps it in step again.
-    /// It follows `HandedOver`, `HeldElsewhere` or `Paused`, and stands in for a second `Watching`.
+    /// The watch took the folder back after the command or call it was let go to ended, and keeps it in step again.
+    /// It follows `HandedOver`, and stands in for a second `Watching`.
     TakenBack,
+    /// The watch keeps the folder in step again after a pause ended, or after another process that held it let it go.
+    /// It follows `Paused` or `HeldElsewhere`, and stands in for a second `Watching`.
+    WatchedAgain,
     /// The call the folder was let go to removed the folder from this machine, so there is nothing to watch.
     Removed,
     /// The call the folder was let go to took the folder off the machine's registry and left its state, so the watch ends and the folder stays off the registry.
@@ -833,9 +837,9 @@ guarded! {
         /// refused at once with `ReadingHandle`.
         ///
         /// A call of `Folders`, or a command, that works the folder asks for it.
-        /// The watch lets it go at the end of the step of its pass under way and
-        /// tells `HandedOver`, then takes the folder back once the call ends and
-        /// tells `TakenBack`.
+        /// The watch lets it go after the step under way and tells `HandedOver`,
+        /// then takes it back once the call ends and tells `TakenBack`, or
+        /// `WatchedAgain` after a pause or another process's hold.
         ///
         /// A folder removed or taken off the registry meanwhile ends the watch,
         /// after `Removed` or `Unlisted`. A pass under way when it is stopped
@@ -917,86 +921,42 @@ fn held(dir: &str) -> impl FnOnce(marfa_core::CoreError) -> MarfaError + '_ {
 
 /// Watches `folder` until the stop, letting it go to a call that asks for it and taking it back once that call ends.
 fn keep_in_step(
-    mut folder: marfa_core::Folder,
+    folder: marfa_core::Folder,
     server: Option<marfa_core::Server>,
     renewal: Option<Arc<Renewal>>,
     stop: &AtomicBool,
     listener: &dyn FolderListener,
 ) -> Result<(), marfa_core::WatchError<MarfaError>> {
-    use marfa_core::folder::TakeBack;
-    // The watch has taken the folder back, and its first `Watching` says so.
-    let mut back = false;
-    // A directory paused before the watch began is refused; one paused under it is waited for.
-    let mut begun = false;
-    loop {
-        let paused = begun && folder.is_paused()?;
-        let end = (if paused {
-            Ok(marfa_core::WatchEnd::HandedOver)
-        } else {
-            folder.watch_handing_over(stop, |event| {
-                if matches!(
-                    event,
+    use marfa_core::folder::StepEvent;
+    folder.watch_in_step(
+        stop,
+        None,
+        |root| {
+            marfa_core::Folder::open(root, sending(server.as_ref(), renewal.as_ref()))
+                .map(|folder| renewing(folder, renewal.as_ref()))
+        },
+        |step| {
+            let told = match step {
+                StepEvent::Watch { event, .. } => match event {
                     marfa_core::WatchEvent::Busy { .. }
-                        | marfa_core::WatchEvent::Limited { .. }
-                        | marfa_core::WatchEvent::Missed { .. }
-                        | marfa_core::WatchEvent::Reclaimed { .. }
-                        | marfa_core::WatchEvent::ReclaimFailed(_)
-                ) {
-                    return Ok(());
-                }
-                if back && matches!(event, marfa_core::WatchEvent::Watching { .. }) {
-                    back = false;
-                    listener.told(FolderEvent::TakenBack);
-                    return Ok(());
-                }
-                listener.told(event_of(event)?);
-                Ok::<(), MarfaError>(())
-            })
-        })?;
-        if end == marfa_core::WatchEnd::Stopped {
-            return Ok(());
-        }
-        begun = true;
-        let root = folder.root().to_path_buf();
-        let listed = marfa_core::Folder::listed_at(&root);
-        drop(folder);
-        if paused {
-            listener.told(FolderEvent::Paused);
-            if !marfa_core::Folder::wait_resumed(&root, stop) {
-                return Ok(());
-            }
-        } else {
-            listener.told(FolderEvent::HandedOver);
-        }
-        let taken = marfa_core::Folder::take_back(
-            &root,
-            listed,
-            stop,
-            || {
-                marfa_core::Folder::open(&root, sending(server.as_ref(), renewal.as_ref()))
-                    .map(|folder| renewing(folder, renewal.as_ref()))
-            },
-            || {
-                listener.told(FolderEvent::HeldElsewhere);
-                Ok::<(), MarfaError>(())
-            },
-        )?;
-        folder = match taken {
-            TakeBack::Folder { folder, .. } => {
-                back = true;
-                *folder
-            }
-            TakeBack::Stopped => return Ok(()),
-            TakeBack::Removed => {
-                listener.told(FolderEvent::Removed);
-                return Ok(());
-            }
-            TakeBack::Unlisted => {
-                listener.told(FolderEvent::Unlisted);
-                return Ok(());
-            }
-        };
-    }
+                    | marfa_core::WatchEvent::Limited { .. }
+                    | marfa_core::WatchEvent::Missed { .. }
+                    | marfa_core::WatchEvent::Reclaimed { .. }
+                    | marfa_core::WatchEvent::ReclaimFailed(_) => return Ok(()),
+                    event => event_of(event)?,
+                },
+                StepEvent::HandedOver => FolderEvent::HandedOver,
+                StepEvent::Paused => FolderEvent::Paused,
+                StepEvent::HeldElsewhere => FolderEvent::HeldElsewhere,
+                StepEvent::TakenBack => FolderEvent::TakenBack,
+                StepEvent::WatchedAgain => FolderEvent::WatchedAgain,
+                StepEvent::Removed => FolderEvent::Removed,
+                StepEvent::Unlisted => FolderEvent::Unlisted,
+            };
+            listener.told(told);
+            Ok(())
+        },
+    )
 }
 
 fn said(fault: &(dyn std::any::Any + Send)) -> String {
@@ -2209,7 +2169,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(3));
         drop(keeper);
         let seen = watched.until(
-            |event| matches!(event, FolderEvent::TakenBack),
+            |event| matches!(event, FolderEvent::WatchedAgain),
             Duration::from_secs(30),
         );
         assert!(

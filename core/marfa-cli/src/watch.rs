@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use marfa_core::folder::{
-    AddAgain, Every, EveryFolder, RETRY_MOST, Registry, TakeBack, Unwatched, WatchRecord,
+    AddAgain, Every, EveryFolder, RETRY_MOST, Registry, StepEvent, Unwatched, WatchRecord,
 };
-use marfa_core::{CoreError, Folder, Server, WatchEnd, WatchError, WatchEvent, WatchPass};
+use marfa_core::{CoreError, Folder, Server, WatchError, WatchEvent, WatchPass};
 use serde_json::Value;
 
 use crate::error::CliError;
@@ -22,12 +22,39 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 const POLL: Duration = Duration::from_millis(100);
 
+// launchd starts a job with a soft limit of 256 open files, far below the hard limit.
+#[cfg(unix)]
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is plain data the call writes.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    // setrlimit(2) on macOS refuses a soft limit above OPEN_MAX, 10240 in `sys/syslimits.h`.
+    #[cfg(target_os = "macos")]
+    let most = limit.rlim_max.min(10240);
+    #[cfg(not(target_os = "macos"))]
+    let most = limit.rlim_max;
+    if limit.rlim_cur < most {
+        limit.rlim_cur = most;
+        // SAFETY: `limit` is plain data the call reads.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+    }
+}
+
+#[cfg(not(unix))]
+fn raise_open_file_limit() {}
+
 pub fn watch(
     dir: &Path,
     named: &Named,
     stop_after: Option<Duration>,
     json: bool,
 ) -> Result<(), CliError> {
+    raise_open_file_limit();
     let (server, renew) = folders::kept_session(named.session()?);
     let folder = folders::reopened(dir, &server, renew.as_ref())?;
     // Once the folder is open, so that an interrupt before then ends the
@@ -69,6 +96,7 @@ pub fn watch_every(named: &Named, stop_after: Option<u64>, json: bool) -> Result
             None,
         )
     })?;
+    raise_open_file_limit();
     interrupt::stop_on_interrupt();
     let stop = interrupt::stop_after(stop_after);
     crate::errln!(
@@ -517,7 +545,7 @@ fn await_end(
 }
 
 fn keep_in_step(
-    mut folder: Folder,
+    folder: Folder,
     server: &Server,
     renew: Option<&folders::Renewal>,
     stop_after: Option<Duration>,
@@ -527,108 +555,61 @@ fn keep_in_step(
     let stop = interrupt::stop();
     let say = Say { json, dir: None };
     let url = server.url.as_str();
+    let root = folder.root().to_path_buf();
     let mut conflicts = folders::Conflicts::default();
     let mut timed = false;
-    let mut let_go = false;
-    let mut back: Option<Back> = None;
-    // A directory paused before the watch began is refused; one paused under it is waited for.
-    let mut begun = false;
-    loop {
-        let paused = begun && folder.is_paused()?;
-        let opened_at = folder.root().to_path_buf();
-        let end = (if paused {
-            Ok(WatchEnd::HandedOver)
-        } else {
-            let tell_event = |event: WatchEvent| {
-                if let WatchEvent::Watching { .. } = &event {
-                    if let (false, Some(limit)) = (timed, stop_after) {
-                        timed = true;
-                        // Detached: the process ends with the watch.
-                        std::thread::spawn(move || {
-                            std::thread::sleep(limit);
-                            stop.store(true, Ordering::SeqCst);
-                        });
-                    }
-                    if let Some(back) = back.take() {
-                        let_go = false;
-                        return match back {
-                            Back::TakenBack => say.line(taken_back(), || TAKEN_BACK_LINE.into()),
-                            Back::Watching => say
-                                .line(serde_json::json!({ "watching": true }), || {
-                                    "watched again".into()
-                                }),
-                        };
-                    }
-                }
-                tell(url, say, &folder, &mut conflicts, event)
-            };
-            match record {
-                Some(record) => record.watch_folder(&folder, stop, tell_event),
-                None => folder.watch_handing_over(stop, tell_event),
-            }
-        })
-        .map_err(|error| ended(url, &opened_at, error))?;
-        if end == WatchEnd::Stopped {
-            return Ok(());
+    let mut start_timer = || {
+        if let (false, Some(limit)) = (timed, stop_after) {
+            timed = true;
+            // Detached: the process ends with the watch.
+            std::thread::spawn(move || {
+                std::thread::sleep(limit);
+                stop.store(true, Ordering::SeqCst);
+            });
         }
-        begun = true;
-        // The path it was opened by, which reaches it however it was named.
-        let root = folder.root().to_path_buf();
-        let listed = Folder::listed_at(&root);
-        drop(folder);
-        if paused {
-            let_go = true;
-            say.line(paused_line(), || PAUSED_LINE.into())?;
-            if let Some(record) = record {
-                record.unwatched(&root, Some(marfa_core::folder::PAUSED));
-            }
-            if !Folder::wait_resumed(&root, stop) {
-                return Ok(());
-            }
-            back = Some(Back::Watching);
-        } else if !let_go {
-            let_go = true;
-            say.line(handed_over(), || HANDED_OVER_LINE.into())?;
-        }
-        let taken = Folder::take_back(
-            &root,
-            listed,
+    };
+    folder
+        .watch_in_step(
             stop,
-            || folders::reopening(&root, server, renew),
-            || held_elsewhere(say, record, &root),
-        )
-        .map_err(|error| ended(url, &root, error))?;
-        folder = match taken {
-            TakeBack::Folder { folder, held } => {
-                if held || !paused {
-                    back = Some(if held {
-                        Back::Watching
-                    } else {
-                        Back::TakenBack
-                    });
+            record,
+            |root| folders::reopening(root, server, renew),
+            |step| match step {
+                StepEvent::Watch { folder, event } => {
+                    if let WatchEvent::Watching { .. } = &event {
+                        start_timer();
+                    }
+                    tell(url, say, folder, &mut conflicts, event)
                 }
-                *folder
-            }
-            TakeBack::Stopped => return Ok(()),
-            TakeBack::Removed => {
-                return say.line(
+                StepEvent::HandedOver => say.line(handed_over(), || HANDED_OVER_LINE.into()),
+                StepEvent::Paused => {
+                    say.line(paused_line(), || PAUSED_LINE.into())?;
+                    if let Some(record) = record {
+                        record.unwatched(&root, Some(marfa_core::folder::PAUSED));
+                    }
+                    Ok(())
+                }
+                StepEvent::HeldElsewhere => held_elsewhere(say, record, &root),
+                StepEvent::TakenBack => {
+                    start_timer();
+                    say.line(taken_back(), || TAKEN_BACK_LINE.into())
+                }
+                StepEvent::WatchedAgain => {
+                    start_timer();
+                    say.line(serde_json::json!({ "watching": true }), || {
+                        "watched again".into()
+                    })
+                }
+                StepEvent::Removed => say.line(
                     serde_json::json!({ "watching": false, "listed": false }),
                     || "no longer follows a folder, so no longer watched".into(),
-                );
-            }
-            TakeBack::Unlisted => {
-                return say.line(
+                ),
+                StepEvent::Unlisted => say.line(
                     serde_json::json!({ "watching": false, "listed": false }),
                     || "no longer listed, so no longer watched".into(),
-                );
-            }
-        };
-    }
-}
-
-enum Back {
-    TakenBack,
-    Watching,
+                ),
+            },
+        )
+        .map_err(|error| ended(url, &root, error))
 }
 
 const HELD_LINE: &str = "held by another process, not the command it was let go to; watched again once that process lets it go";
