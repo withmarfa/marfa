@@ -1019,6 +1019,113 @@ describe("a natural-key write after the job binned the item", () => {
     expect(held.data.data.map((item) => item.id)).toEqual([fresh]);
   });
 
+  it("brings back a binned item of a type that requires its link without one, and refuses an edit that names none", async ({
+    signal,
+  }) => {
+    sequence += 1;
+    const type = `user.feed-expiry-required-link-${String(Date.now())}-${String(sequence)}`;
+    const registered = await writer.registerType({
+      id: type,
+      fields: {
+        title: { type: "string" },
+        url: { type: "string", required: true },
+      },
+      link_field: "url",
+      retention_policy: { feed_days: 1 },
+    } as Registration);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const key = `nk/required-${String(Date.now())}-${String(sequence)}`;
+    const link = `https://example.test/${key}`;
+    const made = await writer.createItem({
+      type,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "required", url: link },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const id = made.data.item.id;
+    await clock.advance(3 * DAY_MS);
+    await expire(signal);
+    expect(await stateOf(type, id)).toBe("trashed");
+
+    const fresh = createdAs(
+      await writer.createItem({
+        type,
+        tier: "feed",
+        source_id: key,
+        properties: { title: "new", url: link },
+      } as Parameters<MarfaClient["createItem"]>[0]),
+      id,
+    );
+
+    const restored = await writer.restoreItem(id);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data.item.state).toBe("active");
+    expect(restored.data.item.properties.url).toBeUndefined();
+
+    const refused = await writer.updateItem(id, {
+      version: restored.data.item.version,
+      properties: { title: "edited after restore" },
+    } as Parameters<MarfaClient["updateItem"]>[1]);
+    expect(refused.status, JSON.stringify(refused.error)).toBe(400);
+    expect(JSON.stringify(refused.error)).toContain("url");
+    expect((await peek(id)).data.item.version).toBe(restored.data.item.version);
+
+    // The witness: an edit that gives the link it requires lands, and the new item keeps its own.
+    const given = await writer.updateItem(id, {
+      version: restored.data.item.version,
+      properties: { title: "edited after restore", url: `${link}/again` },
+    } as Parameters<MarfaClient["updateItem"]>[1]);
+    expect(given.status, JSON.stringify(given.error)).toBe(200);
+    const held = await writer.lookupItems({ type, links: [link] });
+    expect(held.data.data.map((item) => item.id)).toEqual([fresh]);
+  });
+
+  it("refuses a bulk entry on an expired key that names the id of another live item and a version, and writes nothing", async ({
+    signal,
+  }) => {
+    const { type, id, key } = await expiredKeyed(signal);
+    const other = await add(type);
+    const before = (await peek(other)).data.item;
+    const entry = {
+      type,
+      id: other,
+      version: 3,
+      tier: "feed",
+      source_id: key,
+      properties: { title: "bulk naming another item" },
+    };
+
+    const errored = await writer.bulkItems({
+      mode: "upsert",
+      atomic: false,
+      items: [entry],
+    } as Parameters<MarfaClient["bulkItems"]>[0]);
+    expect(errored.status, JSON.stringify(errored.error)).toBe(200);
+    expect(errored.data.results[0]).toMatchObject({
+      outcome: "errored",
+      error: {
+        code: "validation_error",
+        details: { field: "id", requested_id: other, existing_id: id },
+      },
+    });
+    const rolled = await writer.bulkItems({
+      mode: "upsert",
+      items: [entry],
+    } as Parameters<MarfaClient["bulkItems"]>[0]);
+    expect(rolled.status).toBe(400);
+    expect(rolled.error?.error.details?.code).toBe("validation_error");
+
+    const old = (await peek(id)).data.item;
+    expect(old.state).toBe("trashed");
+    expect(old.source_id).toBe(key);
+    const live = (await peek(other)).data.item;
+    expect(live.version).toBe(before.version);
+    expect(live.source_id ?? null).toBeNull();
+    const states = await statesOf(type);
+    expect(Object.keys(states).sort()).toEqual([id, other].sort());
+  });
+
   it("creates the item for a bulk entry under upsert that names an id no item holds and a version", async ({
     signal,
   }) => {

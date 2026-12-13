@@ -506,9 +506,9 @@ When the server removes the natural key from the item in the bin under `items/na
 
 When an item that `items/natural-key-expired-freed` took the natural key from is restored, the server MUST bring it back active with no natural key and no value in its type's `link_field`, and leave the key and the link with the new item.
 
-**Reason:** the restore does not give back what the new item holds, so it is not refused for a key or a link the new item holds.
+**Reason:** the restore does not give back what the new item holds, so it is not refused for a key or a link the new item holds. An item of a type that requires its link field comes back without it, and its next edit must give one.
 
-**Tests:** `compliance/housekeeping-feed-expiry.test.ts › brings the binned item back without the key, and the new item keeps it`, `› brings a binned item back without its link, and the new item keeps the link`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › brings the binned item back without the key, and the new item keeps it`, `› brings a binned item back without its link, and the new item keeps the link`, `› brings back a binned item of a type that requires its link without one, and refuses an edit that names none`.
 
 ### `items/natural-key-expired-once`
 
@@ -520,9 +520,9 @@ When two writes of `POST /items` name the natural key of an item in the bin that
 
 When a `POST /items/bulk` entry under `mode: upsert` names a natural key that resolves an item in the bin that records no mover (`items/natural-key-expired`), of the type the entry declares, and names no `id` an item holds, the server MUST create a new item from the entry, whatever `version` it names, report it `created`, and remove the natural key from the item in the bin as `items/natural-key-expired-freed` states.
 
-**Reason:** the bulk door is how a connector syncs a page, so it meets the expired item as the single door does, and ignores a `version` there as `versions/create-expired-version` does. An entry that names an item a person trashed is still `skipped` (`items/bulk-trashed`).
+**Reason:** the bulk door is how a connector syncs a page, so it meets the expired item as the single door does, and ignores a `version` there as `versions/create-expired-version` does. An entry that names an item a person trashed is still `skipped` (`items/bulk-trashed`). An entry that names the `id` of another item stays an `id` mismatch, whatever `version` it names, and writes nothing: the key stays on the item in the bin.
 
-**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item for a bulk entry under upsert, and skips one that a person trashed`, `› creates the item for a bulk entry under upsert that names an id no item holds and a version`.
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › creates the item for a bulk entry under upsert, and skips one that a person trashed`, `› creates the item for a bulk entry under upsert that names an id no item holds and a version`, `› refuses a bulk entry on an expired key that names the id of another live item and a version, and writes nothing`.
 
 ### `items/create-only-source`
 
