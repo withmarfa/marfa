@@ -92,8 +92,7 @@ describe("the core's live checks under Full CI", () => {
       if: "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.core != 'false') }}",
       uses: CALLED,
       with: {
-        "swift-built":
-          "${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}",
+        "swift-built": "${{ needs.changes.outputs.swift-package != 'false' }}",
         macos: "${{ needs.changes.outputs.core-macos != 'false' }}",
       },
     });
