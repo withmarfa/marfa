@@ -1025,7 +1025,7 @@ fn narrow(world: &World) {
     .unwrap();
 }
 
-/// A server that shows X as `state`, or answers every read of it with `answer`.
+/// A server that shows X as `state`, or shows no X when `state` is none.
 fn server_showing_x(state: Option<&str>) -> crate::scripted::Scripted {
     use crate::scripted::{certified, json};
     let answer = match state {
