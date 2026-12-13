@@ -44533,7 +44533,10 @@ export interface operations {
                 /** @description The `confirm` a dry run returned, sent with the same `revoke_keys` and `remove_data`. If what it showed has changed, nothing ends and the answer is `409 confirmation_stale`. Not with `dry_run`. */
                 confirm?: string;
             };
-            header?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
             path: {
                 /** @description The ID of the app's grant. */
                 id: string;
@@ -44626,9 +44629,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or column outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
-             *     - `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.
+             *     - `confirmation_stale`: `confirm` no longer matches what would end, `revoke_keys` or `remove_data`.
              *
              *     Nothing is revoked.
              */
@@ -44640,7 +44644,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeHasSubtypesOrTypeInUseRefusal"] | components["schemas"]["ConfirmationStaleRefusal"];
+                    "application/json": components["schemas"]["InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"] | components["schemas"]["ConfirmationStaleRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -44722,7 +44726,10 @@ export interface operations {
     narrowAppGrant: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
             path: {
                 /** @description The ID of the app's grant. */
                 id: string;
@@ -44822,7 +44829,10 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description - `conflict`: the grant's scopes changed; read them again before submitting. */
+            /**
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is changed.
+             *     - `conflict`: the grant's scopes changed; read them again before submitting.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -44831,7 +44841,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConflictRefusal"];
+                    "application/json": components["schemas"]["ConflictOrInstanceChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

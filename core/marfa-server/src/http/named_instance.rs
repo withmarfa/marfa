@@ -202,11 +202,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_private_socket_refuses_another_instance_at_every_write_door_but_the_grant_doors() {
+    async fn the_private_socket_refuses_another_instance_at_every_write_door() {
         let instance = start().await;
         let (covered, exempt) = split(&control_doors(&instance.app));
         assert!(covered.len() > 40, "the witness: {covered:?}");
-        assert_eq!(exempt, writes(&oauth::grant_doors()));
+        assert!(
+            covered.contains("PATCH /grants/{id}") && covered.contains("DELETE /grants/{id}"),
+            "the witness: the grant writes are judged, {covered:?}"
+        );
+        assert_eq!(exempt, BTreeSet::new());
         let mut missed = Vec::new();
         for route in &covered {
             let (status, code) = instance
@@ -220,12 +224,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_exempt_groups_are_the_sign_in_grant_oauth_and_sender_doors_and_judge_no_header() {
+    async fn the_exempt_groups_are_the_sign_in_oauth_and_sender_doors_and_judge_no_header() {
         let instance = start().await;
         let (_, exempt) = split(&public_doors(instance.app.clone()));
-        let groups = writes(&oauth::grant_doors())
+        let groups = writes(&crate::http::auth::doors())
             .into_iter()
-            .chain(writes(&crate::http::auth::doors()))
             .chain(writes(&oauth::doors()))
             .chain(writes(&crate::http::sender_doors()))
             // Served only to answer 405, so the method is refused before any header.
@@ -236,6 +239,21 @@ mod tests {
         for route in &exempt {
             let (_, code) = instance.send(route, true, &[OTHER]).await;
             assert_ne!(code, "instance_changed", "{route}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_grant_list_judges_no_header_while_a_grant_write_does() {
+        let instance = start().await;
+        let (_, code) = instance.send("GET /grants", true, &[OTHER]).await;
+        assert_ne!(code, "instance_changed");
+        for route in ["PATCH /grants/{id}", "DELETE /grants/{id}"] {
+            let (status, code) = instance.send(route, true, &[OTHER]).await;
+            assert_eq!(
+                (status, code.as_str()),
+                (StatusCode::CONFLICT, "instance_changed"),
+                "{route}"
+            );
         }
     }
 
