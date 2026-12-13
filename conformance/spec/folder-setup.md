@@ -1696,7 +1696,7 @@ When an app's watch through a binding takes back a folder it let go, a device MU
 
 **Reason:** The Swift binding tells it as `TakenBack`, or as `WatchedAgain` where a pause ended or another process held the folder, in place of a second `Watching`.
 
-**Tests:** `device/binding-folders-handover.test.ts › lets a watch go to %s and tells each handover once`.
+**Tests:** `device/binding-folders-handover.test.ts › lets a watch go to %s and tells each handover once`, `device/binding-folders-handover.test.ts › keeps a running watch of the directory going while it is paused, says so, and syncs a change once it is resumed`, `device/binding-folders-handover.test.ts › reports another holder once at ten seconds and takes the folder back after it leaves`.
 
 ### `folder-setup/handover-binding-gone-ends`
 
