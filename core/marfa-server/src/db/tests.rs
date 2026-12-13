@@ -117,8 +117,8 @@ fn open_with(file: &Path, faults: Arc<Faults>) -> Db {
         .unwrap()
 }
 
-/// For a test that holds the writer on purpose and expects the writes queued behind it to run
-/// once it lets go: their wait must outlast the commit after the release, however slow the disk.
+// For a test that holds the writer on purpose and expects the writes queued behind it to run
+// once it lets go: their wait must outlast the commit after the release, however slow the disk.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 fn open_patiently(file: &Path, faults: Arc<Faults>) -> Db {
