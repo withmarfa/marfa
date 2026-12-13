@@ -27,7 +27,7 @@ const LIMITS: Record<string, number> = {
   "ci.yml:stop-after-lint": 3,
   "ci.yml:workspace-tests": 5,
   // Room for a cold Rust cache.
-  "ci.yml:core-checks": 60,
+  "ci.yml:core-checks": 90,
   "ci.yml:core-checks-linux": 40,
   "ci.yml:core-deny": 10,
   // Room for a cold build of the one crate.
@@ -59,11 +59,15 @@ const LIMITS: Record<string, number> = {
   "ci.yml:clients-freshness": 15,
   "ci.yml:gate": 3,
   "ci.yml:report-failure": 5,
-  // Room for a slow Mac, with the Swift package built and the Node module tests still to run.
-  "core-live.yml:live": 75,
+  // No run on Linux is measured yet: room for a cold build of the server and of the tests, then the Node module.
+  "core-live.yml:live-linux": 60,
+  // Room for a slow Mac, with the Swift package built.
+  "core-live.yml:live-macos": 75,
+  "core.yml:nightly-check": 3,
   "core.yml:report-failure": 5,
   // The Rust analysis takes 11 to 17 minutes; the others a few.
   "codeql.yml:analyze": 30,
+  "benchmarks.yml:nightly-check": 3,
   "benchmarks.yml:server": 30,
   "benchmarks.yml:benchmarks": 105,
   // The seed alone takes 15 to 45 minutes; each step has a budget of its own, and the test below holds the job to their sum.

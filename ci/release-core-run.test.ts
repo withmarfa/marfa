@@ -24,6 +24,7 @@ interface Run {
   status: string;
   conclusion: string | null;
   created_at: string;
+  event?: string;
 }
 
 const run = (
@@ -120,6 +121,24 @@ describe("a release waits for the core's live checks", () => {
     });
     expect(result.status, result.said).toBe(0);
     expect(result.said).toContain("core.yml is green");
+  });
+
+  it("does not count a scheduled run, which does nothing when a nightly dispatch ran, but counts a dispatch", () => {
+    const scheduled = {
+      ...run(5, RELEASE, "completed", "success"),
+      event: "schedule",
+    };
+    const refused = require({
+      main: [scheduled],
+      compare: { [RELEASE]: identical },
+    });
+    expect(refused.status).toBe(1);
+    expect(refused.said).toContain("No core.yml run");
+    const dispatched = require({
+      main: [scheduled, { ...scheduled, id: 6, event: "workflow_dispatch" }],
+      compare: { [RELEASE]: identical },
+    });
+    expect(dispatched.status, dispatched.said).toBe(0);
   });
 
   it("refuses a commit whose own run failed or was cancelled", () => {

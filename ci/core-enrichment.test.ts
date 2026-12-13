@@ -135,8 +135,11 @@ describe("the fuzz job", () => {
     );
   });
 
-  it("runs only on the schedule: no push, pull request or dispatch, and no input", () => {
-    expect(fuzz?.if).toBe("${{ github.event_name == 'schedule' }}");
+  it("runs only in the nightly, from the schedule or a nightly dispatch, and not when a nightly dispatch already covered the schedule", () => {
+    expect(fuzz?.needs).toBe("changes");
+    expect(fuzz?.if).toBe(
+      "${{ !cancelled() && (github.event_name == 'schedule' || inputs.nightly) && needs.changes.outputs.nightly-covered != 'true' }}",
+    );
     expect(JOBS).not.toContain("core-fuzz");
     expect(NIGHTLY_JOBS).not.toContain("core-fuzz");
     const workflow = parse(
@@ -144,9 +147,10 @@ describe("the fuzz job", () => {
     ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
     expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual([
       "macos",
+      "nightly",
     ]);
     expect(jobs["rust-contract-macos"]?.if).toContain(
-      "github.event_name == 'schedule'",
+      "github.event_name == 'schedule' || inputs.nightly",
     );
     for (const [name, job] of Object.entries(jobs))
       if (name !== "core-fuzz")

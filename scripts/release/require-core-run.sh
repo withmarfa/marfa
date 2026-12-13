@@ -27,9 +27,10 @@ affects_core() {
 }
 
 # Each list is read on its own, so that a failed read stops the job.
+# A scheduled run is left out: when a nightly dispatch has run, it does nothing and ends green.
 on_main=$(gh api "$workflow?branch=main&per_page=100")
 on_commit=$(gh api "$workflow?head_sha=$sha&per_page=100")
-runs=$(jq -s '[.[].workflow_runs[]] | unique_by(.id) | sort_by(.created_at) | reverse' <<< "$on_main$on_commit")
+runs=$(jq -s '[.[].workflow_runs[] | select(.event != "schedule")] | unique_by(.id) | sort_by(.created_at) | reverse' <<< "$on_main$on_commit")
 
 errors=$(mktemp)
 trap 'rm -f "$errors"' EXIT

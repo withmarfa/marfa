@@ -26,6 +26,7 @@ import {
   forDraft,
   forNightly,
   NIGHTLY_JOBS,
+  NIGHTLY_RUN_NAME,
   JOBS,
   projectsOf,
   RULES,
@@ -56,9 +57,9 @@ const RUST_SERVER: Job[] = [
 ];
 const RUST_LINUX: Job[] = ["core-checks-linux", ...OFFLINE, ...RUST_SERVER];
 const DEVICE_LINUX: Job[] = ["core-checks-linux", ...OFFLINE, ...DEVICE_SHARDS];
-const MACOS: Job[] = ["core-checks", "core"];
-const RUST: Job[] = [...RUST_LINUX, ...MACOS];
-const DEVICE: Job[] = [...DEVICE_LINUX, ...MACOS];
+const MACOS: Job[] = ["core-checks", "core-macos"];
+const RUST: Job[] = [...RUST_LINUX, "core", ...MACOS];
+const DEVICE: Job[] = [...DEVICE_LINUX, "core", ...MACOS];
 const ENRICHMENT: Job[] = ["core-native", "core-fault-injection"];
 const READ_AT_RUN_TIME: Record<string, Job[]> = {
   "errors.md": SERVER_SHARDS,
@@ -361,6 +362,7 @@ describe("what a change runs", () => {
         "core-checks-linux",
         "core-fault-injection",
         "core",
+        "core-macos",
         "types-freshness",
         "clients-freshness",
       ],
@@ -368,12 +370,18 @@ describe("what a change runs", () => {
     [
       "a Rust test, which is not in the binary",
       ["core/marfa-cli/tests/folder.rs"],
-      ["quick-checks", "core-checks", "core-checks-linux", "core"],
+      [
+        "quick-checks",
+        "core-checks",
+        "core-checks-linux",
+        "core",
+        "core-macos",
+      ],
     ],
     [
       "a Swift-only change, which the Linux job does not check",
       ["core/bindings/swift/src/lib.rs"],
-      ["quick-checks", "core-checks", "core", "swift-package"],
+      ["quick-checks", "core-checks", "core", "core-macos", "swift-package"],
     ],
     [
       "the dependency policy, which only `cargo deny check` reads",
@@ -394,6 +402,7 @@ describe("what a change runs", () => {
         "workspace",
         "core-checks",
         "core",
+        "core-macos",
         "core-deny",
         "swift-package",
         "version-fields",
@@ -407,6 +416,7 @@ describe("what a change runs", () => {
         "workspace",
         "core-checks",
         "core",
+        "core-macos",
         "core-deny",
         "swift-package",
         "version-fields",
@@ -415,7 +425,7 @@ describe("what a change runs", () => {
     [
       "the script that builds the Swift package",
       ["core/bindings/swift/build.sh"],
-      ["quick-checks", "core-checks", "core", "swift-package"],
+      ["quick-checks", "core-checks", "core", "core-macos", "swift-package"],
     ],
     [
       "the Node module's Rust, a member of the core workspace, which the device fixtures drive a build of",
@@ -425,6 +435,7 @@ describe("what a change runs", () => {
         "core-checks",
         "core-checks-linux",
         "core",
+        "core-macos",
         ...DEVICE_SHARDS,
       ],
     ],
@@ -711,7 +722,7 @@ describe("what a change runs", () => {
     [
       "core-live.yml, which the ci/ tests read and ci.yml calls",
       [".github/workflows/core-live.yml"],
-      ["quick-checks", "workspace", "core"],
+      ["quick-checks", "workspace", "core", "core-macos"],
     ],
     [
       "advisories.yml, which runs scripts/cargo-deny.sh each day",
@@ -773,6 +784,7 @@ describe("what a change runs", () => {
         ...OFFLINE,
         "clients-freshness",
         "core",
+        "core-macos",
         ...DEVICE_SHARDS,
       ],
     ],
@@ -1081,7 +1093,7 @@ describe("the core's live test files, which only the live job runs", () => {
   const workflow = (name: string) =>
     readFileSync(join(ROOT, ".github", "workflows", name), "utf8");
 
-  it("go to the Linux checks and the live job, and not the macOS checks", () => {
+  it("go to the Linux checks and the live job, and not the macOS Core checks", () => {
     expect(live).toEqual([
       "core/marfa-core/tests/live.rs",
       "core/marfa-core/tests/live_folders.rs",
@@ -1171,6 +1183,87 @@ describe("the core's live test files, which only the live job runs", () => {
       "core/marfa-enrichment/tests/live.rs",
     ])
       expect([...affected(path)], path).toContain("core-checks");
+  });
+});
+
+describe("the core's live job, which runs on Linux and on a Mac only for an Apple side", () => {
+  it("names the Mac part only where the live job runs, and wherever the live job and Core checks both run", () => {
+    expect(RULES.length).toBeGreaterThan(50);
+    for (const [pattern, jobs] of RULES) {
+      if (jobs.includes("core-macos"))
+        expect(jobs, String(pattern)).toContain("core");
+      if (jobs.includes("core") && jobs.includes("core-checks"))
+        expect(jobs, String(pattern)).toContain("core-macos");
+    }
+    expect(JOBS.filter((job) => classify([])[job])).toContain("core-macos");
+  });
+
+  it("runs the Mac part for a change that can affect the Swift package or has an Apple side", () => {
+    for (const path of [
+      "core/bindings/swift/src/lib.rs",
+      "core/bindings/swift/build.sh",
+      "core/bindings/node/src/lib.rs",
+      "core/marfa-core/src/watch.rs",
+      "core/marfa-core/src/folder/pass.rs",
+      "core/marfa-cli/src/main.rs",
+      "core/marfa-core/tests/sync.rs",
+      "core/marfa-core/Cargo.toml",
+      "core/Cargo.lock",
+      "core/scripts/test-limits.sh",
+      "core/scripts/server-up.sh",
+      "core/scripts/server-down.sh",
+      "core/scripts/seed.sh",
+      ".github/workflows/core-live.yml",
+    ])
+      expect(runs([path]), path).toEqual(
+        expect.arrayContaining(["core", "core-macos"]),
+      );
+  });
+
+  it("runs the live folder-watch test on a Mac when it changes, and its neighbour on Linux only", () => {
+    expect(runs(["core/marfa-core/tests/live_folders.rs"])).toEqual([
+      "quick-checks",
+      "core-checks-linux",
+      "core",
+      "core-macos",
+    ]);
+    expect(runs(["core/marfa-core/tests/live.rs"])).toEqual([
+      "quick-checks",
+      "core-checks-linux",
+      "core",
+    ]);
+  });
+
+  it("leaves the Mac out of a change with no Apple side that still runs the live job", () => {
+    for (const path of [
+      "core/bindings/node/test/pin.test.mjs",
+      "core/bindings/node/scripts/proof.mjs",
+      "core/bindings/node/index.js",
+      "core/scripts/binding-proof.sh",
+      "conformance/fixtures/filter-expressions.json",
+      "core/marfa-rules/src/contract.rs",
+      "core/marfa-rules/types/note.json",
+      "core/marfa-core/src/hydrate.rs",
+    ]) {
+      const jobs = runs([path]);
+      expect(jobs, path).toContain("core");
+      expect(jobs, path).not.toContain("core-macos");
+      expect(jobs, path).not.toContain("core-checks");
+    }
+  });
+
+  it("runs both for a path no rule names, and neither for a draft or a held run", () => {
+    expect(RULES.some(([pattern]) => pattern.test("unnamed/path.xyz"))).toBe(
+      false,
+    );
+    expect(runs(["unnamed/path.xyz"])).toEqual(
+      expect.arrayContaining(["core", "core-macos"]),
+    );
+    expect(runs([])).toEqual(expect.arrayContaining(["core", "core-macos"]));
+    const draft = forDraft(classify(["core/bindings/swift/src/lib.rs"]));
+    expect([draft.core, draft["core-macos"]]).toEqual([false, false]);
+    const night = forNightly();
+    expect([night.core, night["core-macos"]]).toEqual([false, false]);
   });
 });
 
@@ -1414,6 +1507,7 @@ describe("what a draft runs", () => {
       "core-checks",
       "core-checks-linux",
       "core",
+      "core-macos",
     ]);
     expect(
       JOBS.filter(
@@ -1468,7 +1562,7 @@ const buildGate =
   "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false' || needs.changes.outputs.mcp-conformance != 'false' || needs.changes.outputs.restore-drill != 'false') }}";
 
 const macGate =
-  "${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}";
+  "${{ !cancelled() && (github.event_name == 'schedule' || inputs.nightly || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}";
 
 describe("each job reads its own answer", () => {
   it("ci.yml runs a job only when the classifier says so, and every one when it cannot tell", () => {
@@ -1482,13 +1576,14 @@ describe("each job reads its own answer", () => {
           (job) =>
             job !== "workspace" &&
             job !== "swift-package" &&
+            job !== "core-macos" &&
             !CONTRACT_SHARDS.includes(job),
         ),
         "rust-contract",
       ].sort(),
     );
-    expect(jobs.changes?.outputs).toEqual(
-      Object.fromEntries(
+    expect(jobs.changes?.outputs).toEqual({
+      ...Object.fromEntries(
         [
           ...JOBS,
           "core-advisories",
@@ -1497,7 +1592,8 @@ describe("each job reads its own answer", () => {
           "rust-projects",
         ].map((job) => [job, `\${{ steps.classify.outputs.${job} }}`]),
       ),
-    );
+      "nightly-covered": "${{ steps.covered.outputs.covered }}",
+    });
     const booted = ["mcp-conformance", "restore-drill"];
     for (const name of gated) {
       expect(jobs[name]?.needs, name).toEqual(
@@ -1521,7 +1617,10 @@ describe("each job reads its own answer", () => {
     });
     expect(
       jobs.changes?.steps?.find((step) => step.id === "classify")?.env,
-    ).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    ).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      NIGHTLY_COVERED: "${{ steps.covered.outputs.covered }}",
+    });
   });
 
   it("Quick checks checks formatting, these rules, the vendor check, the contract's references and the comment check for any change and the rest only for the workspace", () => {
@@ -1608,7 +1707,13 @@ describe("each job reads its own answer", () => {
     expect(build?.if).toBe(
       "${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}",
     );
-    const live = workflow("core-live.yml").jobs.live?.steps ?? [];
+    const live = workflow("core-live.yml").jobs["live-macos"]?.steps ?? [];
+    const linux = workflow("core-live.yml").jobs["live-linux"]?.steps ?? [];
+    expect(
+      linux.filter((step) =>
+        /cargo swift|build\.sh|xcodebuild/.test(step.run ?? ""),
+      ),
+    ).toEqual([]);
     const liveBuild = live.find((step) => step.run === "./build.sh");
     expect(liveBuild?.name).toBe("Build the Swift package");
     expect(liveBuild?.["working-directory"]).toBe("core/bindings/swift");
@@ -1647,7 +1752,7 @@ describe("each job reads its own answer", () => {
       expect(toolchainFile).toContain(`"${target}"`);
     }
     expect(build?.env?.DEVELOPER_DIR).toBe(
-      workflow("core-live.yml").jobs.live?.env?.DEVELOPER_DIR,
+      workflow("core-live.yml").jobs["live-macos"]?.env?.DEVELOPER_DIR,
     );
   });
 
@@ -2981,6 +3086,56 @@ process.stdout.write(fs.readFileSync(file("response")));
     expect(forNightly()).toEqual(
       Object.fromEntries(JOBS.map((job) => [job, NIGHTLY_JOBS.includes(job)])),
     );
+    expect(night["core-advisories"]).toBe("false");
+  });
+
+  it("runs on a nightly dispatch what the nightly runs, and every job on any other dispatch", () => {
+    const base = commits.base ?? "";
+    const docs = commits.docs ?? "";
+    const night = run("workflow_dispatch", { inputs: { nightly: "true" } });
+    expect(JOBS.filter((job) => night[job] === "true")).toEqual(
+      JOBS.filter((job) => NIGHTLY_JOBS.includes(job)),
+    );
+    expect(night).toEqual(outputs("schedule", base, docs));
+    expect(night["core-advisories"]).toBe("false");
+    for (const inputs of [{ nightly: "false" }, { macos: "true" }, {}]) {
+      expect(
+        run("workflow_dispatch", { inputs }),
+        JSON.stringify(inputs),
+      ).toEqual(every("true"));
+    }
+    expect(run("workflow_dispatch", { inputs: null })).toEqual(every("true"));
+  });
+
+  it("runs no job on a scheduled run a nightly dispatch covered, and the whole night otherwise", () => {
+    const base = commits.base ?? "";
+    const docs = commits.docs ?? "";
+    expect(run("schedule", {}, { NIGHTLY_COVERED: "true" })).toEqual(
+      every("false"),
+    );
+    expect(
+      run("schedule", {}, { NIGHTLY_COVERED: "true" })["core-advisories"],
+    ).toBe("false");
+    for (const covered of ["false", "", undefined]) {
+      expect(
+        run("schedule", {}, { NIGHTLY_COVERED: covered }),
+        String(covered),
+      ).toEqual(outputs("schedule", base, docs));
+    }
+    expect(
+      run(
+        "workflow_dispatch",
+        { inputs: { nightly: "true" } },
+        { NIGHTLY_COVERED: "true" },
+      ),
+    ).toEqual(outputs("schedule", base, docs));
+    expect(
+      run(
+        "push",
+        { before: "0".repeat(40), after: base },
+        { NIGHTLY_COVERED: "true" },
+      ),
+    ).toEqual(every("true"));
   });
 
   describe("on a push to main", () => {
@@ -2989,6 +3144,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       head_branch: string | null;
       head_sha: string;
       conclusion: string | null;
+      display_title?: string;
     }
     const green = (
       sha: string,
@@ -3074,6 +3230,15 @@ process.stdout.write(fs.readFileSync(file("response")));
       ],
       ["passed only on another commit", () => [green("f".repeat(40))]],
       ["passed only on a nightly run", (before) => [green(before, "schedule")]],
+      [
+        "passed only as a nightly dispatch, which runs what needs a Mac and nothing else",
+        (before) => [
+          {
+            ...green(before, "workflow_dispatch"),
+            display_title: NIGHTLY_RUN_NAME,
+          },
+        ],
+      ],
       ["cannot be asked about", () => undefined],
       ["answers something that is not JSON", () => "not json"],
       ["answers JSON without runs", () => "{}"],

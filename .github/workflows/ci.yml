@@ -7,13 +7,20 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
-    - cron: "7 4 * * *"
+    - cron: "17 20 * * *"
   workflow_dispatch:
     inputs:
       macos:
         description: Run the device and CLI fixtures on macOS
         type: boolean
         default: false
+      nightly:
+        description: Run the nightly, as the schedule does
+        type: boolean
+        default: false
+
+# The scripts and the release gate find a nightly dispatch by this name.
+run-name: ${{ inputs.nightly && 'Nightly run' || '' }}
 
 # A push to `main` is never cancelled; GitHub keeps only the newest waiting run.
 # Draft and ready runs have separate groups: a push to a draft and marking it ready start two runs
@@ -61,9 +68,11 @@ jobs:
       clients-freshness: ${{ steps.classify.outputs.clients-freshness }}
       core: ${{ steps.classify.outputs.core }}
       core-advisories: ${{ steps.classify.outputs.core-advisories }}
+      core-macos: ${{ steps.classify.outputs.core-macos }}
       full: ${{ steps.classify.outputs.full }}
       rust-shards: ${{ steps.classify.outputs.rust-shards }}
       rust-projects: ${{ steps.classify.outputs.rust-projects }}
+      nightly-covered: ${{ steps.covered.outputs.covered }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,9 +80,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - id: covered
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/nightly-covered.sh
       - id: classify
         env:
           GH_TOKEN: ${{ github.token }}
+          NIGHTLY_COVERED: ${{ steps.covered.outputs.covered }}
         run: node scripts/ci-required.ts
 
   quick-checks:
@@ -214,7 +228,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-checks != 'false') }}
     name: Core checks
-    timeout-minutes: 60
+    timeout-minutes: 90
     runs-on: macos-26
     env:
       NEXTEST_PROFILE: ci
@@ -470,7 +484,8 @@ jobs:
           if-no-files-found: ignore
 
   core-fuzz:
-    if: ${{ github.event_name == 'schedule' }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.nightly) && needs.changes.outputs.nightly-covered != 'true' }}
     name: Core native fuzz (x86_64 Linux)
     timeout-minutes: 50
     runs-on: ubuntu-latest
@@ -1121,7 +1136,7 @@ jobs:
 
   rust-contract-macos:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.nightly || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}
     name: Rust server on macOS (build)
     timeout-minutes: 40
     runs-on: macos-26
@@ -1269,7 +1284,7 @@ jobs:
 
   rust-contract-macos-score:
     needs: [changes, rust-contract-macos, rust-contract-macos-shards]
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.nightly || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}
     name: Rust contract score on macOS
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -1474,6 +1489,7 @@ jobs:
     uses: ./.github/workflows/core-live.yml
     with:
       swift-built: ${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}
+      macos: ${{ needs.changes.outputs.core-macos != 'false' }}
 
   # A skipped job passes a required check, so a draft's gate is named `Draft CI` and the required
   # `Full CI` stays expected. It also runs after a cancel when a job it waits for failed.
@@ -1569,7 +1585,7 @@ jobs:
         clients-freshness,
         core,
       ]
-    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ (github.event_name == 'schedule' || inputs.nightly) && (failure() || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

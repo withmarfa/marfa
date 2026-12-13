@@ -41,13 +41,23 @@ interface Workflow {
   jobs: Record<string, Job>;
 }
 
-const REPORT_CONDITION =
-  "${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}";
+const TAIL = "(failure() || contains(needs.*.result, 'cancelled')) }}";
+const SCHEDULE_ONLY = `\${{ github.event_name == 'schedule' && ${TAIL}`;
+const WITH_DISPATCH = `\${{ (github.event_name == 'schedule' || inputs.nightly) && ${TAIL}`;
 
-function fires(condition: string, event: string, results: string[]): boolean {
+// A maintainer's scheduler starts these three with `nightly=true`; the schedule is the fallback.
+const NIGHTLY_BY_DISPATCH = new Set(["benchmarks.yml", "ci.yml", "core.yml"]);
+
+function fires(
+  condition: string,
+  event: string,
+  results: string[],
+  nightly = false,
+): boolean {
   const body = condition.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
   const js = body
     .replace(/github\.event_name/g, JSON.stringify(event))
+    .replace(/inputs\.nightly/g, String(nightly))
     .replace(/failure\(\)/g, String(results.includes("failure")))
     .replace(
       /contains\(needs\.\*\.result,\s*'([a-z]+)'\)/g,
@@ -106,9 +116,10 @@ describe("the job that reports a failed scheduled run", () => {
     ).toHaveProperty("schedule");
   });
 
-  describe.each(scheduled)("$file", ({ workflow }) => {
+  describe.each(scheduled)("$file", ({ file, workflow }) => {
     const { jobs } = workflow;
     const report = jobs[REPORT];
+    const dispatched = NIGHTLY_BY_DISPATCH.has(file);
 
     it("has it, last, waiting for every other job but the Full CI gate", () => {
       expect(report).toBeDefined();
@@ -123,8 +134,8 @@ describe("the job that reports a failed scheduled run", () => {
       }
     });
 
-    it("runs after a failed or cancelled job, and only for a schedule, so no pull request run can open an issue", () => {
-      expect(report?.if).toBe(REPORT_CONDITION);
+    it("runs after a failed or cancelled job, and only for a schedule or a nightly dispatch, so no pull request run can open an issue", () => {
+      expect(report?.if).toBe(dispatched ? WITH_DISPATCH : SCHEDULE_ONLY);
     });
 
     it("reports a job that timed out, which GitHub ends as cancelled, and a failed one, and nothing else", () => {
@@ -132,6 +143,7 @@ describe("the job that reports a failed scheduled run", () => {
       const before = "${{ failure() && github.event_name == 'schedule' }}";
       expect(fires(before, "schedule", ["success", "cancelled"])).toBe(false);
       expect(fires(before, "schedule", ["success", "failure"])).toBe(true);
+      expect(fires(before, "workflow_dispatch", ["failure"], true)).toBe(false);
 
       expect(fires(condition, "schedule", ["success", "cancelled"])).toBe(true);
       expect(fires(condition, "schedule", ["skipped", "cancelled"])).toBe(true);
@@ -142,6 +154,17 @@ describe("the job that reports a failed scheduled run", () => {
         for (const results of [["failure"], ["cancelled"], ["success"]]) {
           expect(fires(condition, event, results), event).toBe(false);
         }
+      }
+      for (const [results, expected] of [
+        [["success", "failure"], true],
+        [["success", "cancelled"], true],
+        [["skipped", "cancelled"], true],
+        [["success", "skipped"], false],
+      ] as const) {
+        expect(
+          fires(condition, "workflow_dispatch", [...results], true),
+          results.join(),
+        ).toBe(dispatched && expected);
       }
     });
 
@@ -331,7 +354,10 @@ describe("scripts/report-nightly-failure.sh", () => {
     const result = run("timed-out", {
       FAKE_JOBS: JSON.stringify({
         jobs: [
-          { name: "Core / Rust, bindings, live", conclusion: "cancelled" },
+          {
+            name: "Core / Rust, bindings, live (macOS)",
+            conclusion: "cancelled",
+          },
           { name: "Core checks (Linux)", conclusion: "failure" },
           { name: "Restore drill", conclusion: "skipped" },
         ],
@@ -339,7 +365,7 @@ describe("scripts/report-nightly-failure.sh", () => {
     });
     expect(result.status).toBe(0);
     expect(result.body).toContain(
-      "- Core / Rust, bindings, live: cancelled or timed out",
+      "- Core / Rust, bindings, live (macOS): cancelled or timed out",
     );
     expect(result.body).toContain("- Core checks (Linux): failed");
     expect(result.body).not.toContain("Restore drill");
