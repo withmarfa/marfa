@@ -51,6 +51,7 @@ impl Probe {
             .any(|path| path.file_name() == Some(name))
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn changes(&self) -> usize {
         held(&self.changed).len()
     }
