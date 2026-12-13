@@ -316,7 +316,7 @@ fn settle_vanished(
         }
         bound.identity = found;
         bound.content_hash = state::UNTAKEN.into();
-        bound.held = Some(super::judge::unproven_hold());
+        bound.held = Some(super::Hold::BaseUnproven);
         state::bind(&tx, &bound)?;
     }
     state::forget_stat(&tx, &path)?;
@@ -396,7 +396,7 @@ fn put_back(mut bound: state::Bound, base: Option<&Generation>, put: PutBackRead
     match bound.bases.put_back_from(base) {
         PutBack::From(base) => bound.bases.add_put_back(*base),
         PutBack::Waiting => {}
-        PutBack::Unknown => bound.held = Some(super::judge::unproven_hold()),
+        PutBack::Unknown => bound.held = Some(super::Hold::BaseUnproven),
     }
     bound
 }

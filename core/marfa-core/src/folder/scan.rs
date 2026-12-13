@@ -2633,7 +2633,7 @@ impl Folder {
                             embeds: Vec::new(),
                             lines: Vec::new(),
                             edit_line: None,
-                            held: Some(super::judge::unproven_hold()),
+                            held: Some(Hold::BaseUnproven),
                             writes: state::Writes::default(),
                             bases: super::bases::Bases::fresh(),
                         }),

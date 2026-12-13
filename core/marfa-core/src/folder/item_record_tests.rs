@@ -50,7 +50,7 @@ fn forget_queue(folder: &Folder) {
 fn hold_for_judging(folder: &Folder, path: &str) {
     let conn = folder.core.conn().unwrap();
     let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
-    bound.held = Some(super::judge::unproven_hold());
+    bound.held = Some(super::Hold::BaseUnproven);
     state::bind(&conn, &bound).unwrap();
 }
 

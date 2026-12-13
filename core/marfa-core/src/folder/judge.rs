@@ -69,10 +69,6 @@ fn out_for_every_file(error: &CoreError) -> bool {
     }
 }
 
-pub(super) fn unproven_hold() -> Hold {
-    Hold::BaseUnproven
-}
-
 /// The history the server holds of each item read this pass; `None` where it holds none the key may read.
 type Histories = HashMap<String, Option<Vec<WireSnapshot>>>;
 
@@ -1061,7 +1057,6 @@ impl Folder {
         work: &mut Vec<super::EdgeWork>,
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
-        let reason = unproven_hold();
         let held = state::Bound {
             path: file.key.clone(),
             item_id: item_id.to_string(),
@@ -1074,7 +1069,7 @@ impl Folder {
             embeds: Vec::new(),
             lines: Vec::new(),
             edit_line: None,
-            held: Some(reason.clone()),
+            held: Some(Hold::BaseUnproven),
             writes: state::Writes {
                 beside: self.replaced_at(&file.key, item_id)?,
                 ..state::Writes::default()
@@ -1103,7 +1098,7 @@ impl Folder {
             return Ok(());
         }
         state::bind(&*self.core.conn()?, &held)?;
-        flagged.push(Flagged::of(&file.key, &reason));
+        flagged.push(Flagged::of(&file.key, &Hold::BaseUnproven));
         Ok(())
     }
 
