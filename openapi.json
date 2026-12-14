@@ -18825,38 +18825,33 @@
           },
           "created": {
             "type": "integer",
-            "description": "How many records have been saved as new so far.",
+            "description": "How many records have been saved as new so far. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read.",
             "minimum": 0
           },
           "updated": {
             "type": "integer",
-            "description": "How many records have changed an existing item or row so far.",
+            "description": "How many records have changed an existing item or row so far. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read.",
             "minimum": 0
           },
           "unchanged": {
             "type": "integer",
-            "description": "How many records already held what the file says.",
+            "description": "How many records already held what the file says. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read.",
             "minimum": 0
           },
           "refused": {
             "type": "integer",
-            "description": "How many records cannot be written, with the reasons in the preview or the report.",
+            "description": "How many records cannot be written, with the reasons in the preview or the report. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read.",
             "minimum": 0
           },
           "failed": {
             "type": "integer",
-            "description": "How many records Marfa refused when it sent them.",
+            "description": "How many records Marfa refused when it sent them. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read.",
             "minimum": 0
           }
         },
         "required": [
           "records",
-          "sent",
-          "created",
-          "updated",
-          "unchanged",
-          "refused",
-          "failed"
+          "sent"
         ],
         "additionalProperties": false,
         "description": "How far the transfer has got."

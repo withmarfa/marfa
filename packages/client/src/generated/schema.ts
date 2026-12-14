@@ -11856,16 +11856,16 @@ export interface components {
             records: number | null;
             /** @description How many writes Marfa has sent so far. Always `0` for an export. */
             sent: number;
-            /** @description How many records have been saved as new so far. */
-            created: number;
-            /** @description How many records have changed an existing item or row so far. */
-            updated: number;
-            /** @description How many records already held what the file says. */
-            unchanged: number;
-            /** @description How many records cannot be written, with the reasons in the preview or the report. */
-            refused: number;
-            /** @description How many records Marfa refused when it sent them. */
-            failed: number;
+            /** @description How many records have been saved as new so far. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read. */
+            created?: number;
+            /** @description How many records have changed an existing item or row so far. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read. */
+            updated?: number;
+            /** @description How many records already held what the file says. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read. */
+            unchanged?: number;
+            /** @description How many records cannot be written, with the reasons in the preview or the report. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read. */
+            refused?: number;
+            /** @description How many records Marfa refused when it sent them. Left out when the server cannot tell, which is when a write was stopped and what it had saved could not be read. */
+            failed?: number;
         };
         /** @description A record the import did not save, or saved only in part. */
         TransferMark: {
