@@ -77,9 +77,9 @@ fn return_to_in(app: &App, pairs: &[(String, String)]) -> String {
 pub async fn sign_in(State(app): State<Arc<App>>, request: Request) -> Answer {
     require_safe_transport(&app)?;
     let (parts, _) = request.into_parts();
-    let recovered = cookies::holds_recovered(&parts.headers);
+    let recovered = cookies::recovered_passkeys(&parts.headers);
     let page = sign_in_page(&app, &parts, recovered).await?;
-    if !recovered {
+    if recovered.is_none() {
         return Ok(page);
     }
     // A completed recovery is told once, whatever the page that answers.
@@ -89,7 +89,7 @@ pub async fn sign_in(State(app): State<Arc<App>>, request: Request) -> Answer {
     ))
 }
 
-async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: bool) -> Result<Response> {
+async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> Result<Response> {
     let pairs = query::pairs(&parts.uri)?;
     let field = |name: &str| first(&pairs, name);
     let return_to = return_to_in(app, &pairs);
@@ -131,7 +131,8 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: bool) -> Result<
         authorization: sent.map(|_| link),
         app: app_name,
         app_address,
-        recovered,
+        recovered: recovered.is_some(),
+        passkeys: recovered.unwrap_or(0),
         problem: SignInProblem::from_query(
             field("error"),
             field("retry_after_seconds"),
@@ -188,6 +189,8 @@ async fn recovery_page(app: &App, headers: &HeaderMap) -> Result<pages::Page> {
         return pages::recover_password(&RecoverPassword {
             error: None,
             notice: None,
+            passkeys: passkeys::any(app).await?,
+            remove: false,
         });
     }
     if claim::recovery_offered(app).await? {
@@ -363,7 +366,7 @@ pub fn claim_refused(refusal: &Refusal, typed: Typed, return_to: String) -> Resu
     })
 }
 
-fn recover_page(refusal: &Refusal) -> Result<Option<pages::Page>> {
+fn recover_page(refusal: &Refusal, passkeys: bool, remove: bool) -> Result<Option<pages::Page>> {
     let (error, notice) = match refusal.code {
         Code::SetupProofInvalid | Code::RateLimited => {
             let problem = match refusal.code {
@@ -382,12 +385,17 @@ fn recover_page(refusal: &Refusal) -> Result<Option<pages::Page>> {
         Code::OwnerNotFound | Code::Forbidden => return Ok(None),
         _ => (None, Some(pages::SOMETHING_WENT_WRONG.to_owned())),
     };
-    let view = RecoverPassword { error, notice };
+    let view = RecoverPassword {
+        error,
+        notice,
+        passkeys,
+        remove,
+    };
     Ok(Some(pages::recover_password(&view)?))
 }
 
-pub fn recover_refused(refusal: &Refusal) -> Result<Response> {
-    Ok(match recover_page(refusal)? {
+pub fn recover_refused(refusal: &Refusal, passkeys: bool, remove: bool) -> Result<Response> {
+    Ok(match recover_page(refusal, passkeys, remove)? {
         Some(page) => refused_with(refusal, page),
         None => refusal_answer(refusal),
     })

@@ -335,6 +335,7 @@ marfa owner recover [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--stdin` | Read a JSON object containing password from standard input instead of a hidden prompt. |
+| `--remove-passkeys` | Remove every passkey in the same recovery. Without this option, passkeys still sign in. |
 
 ## profile
 

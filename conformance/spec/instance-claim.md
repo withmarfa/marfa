@@ -658,6 +658,64 @@ When `POST /setup/recover` sets a new password, the server MUST preserve connect
 
 **Tests:** `compliance/remote-claim.test.ts › recovers the owner on the setup page: the code opens a new password form, which ends every browser session and keeps keys and apps`, `› leaves after a recovery by code the state the private socket's recovery leaves`.
 
+### `instance-claim/recovery-keeps-passkeys`
+
+When password recovery sets a new password and the request does not ask to remove passkeys, the server MUST leave every owner passkey able to sign in.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › keeps passkeys when recovery does not ask to remove them, and says how many still sign in`, `› reports passkeys from the private socket, removes them only when asked, and a removed passkey no longer signs in`.
+
+### `instance-claim/recovery-reports-passkeys`
+
+When `POST /_control/owner/recover` or a JSON `POST /setup/recover` sets a new password, the server MUST answer `200` with `passkeys` set to how many owner passkeys can still sign in.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › offers no passkey choice and reports none when the owner has no passkey, and removing them changes nothing`, `› reports passkeys from the private socket, removes them only when asked, and a removed passkey no longer signs in`, `compliance/remote-claim.test.ts › leaves after a recovery by code the state the private socket's recovery leaves`.
+
+### `instance-claim/recovery-removes-passkeys`
+
+When password recovery sets a new password and the request asks to remove passkeys, the server MUST leave no owner passkey that can sign in.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › removes every passkey from the recovery page when asked, and a removed passkey no longer signs in`, `› reports passkeys from the private socket, removes them only when asked, and a removed passkey no longer signs in`.
+
+### `instance-claim/recovery-refusal-keeps-passkeys`
+
+If password recovery is refused, then the server MUST leave every owner passkey able to sign in.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › refuses a wrong or spent recovery code and removes no passkey`.
+
+### `instance-claim/recovery-passkey-choice`
+
+While the owner has at least one passkey, when `GET /setup` serves the form for a new password, the server MUST include an unticked checkbox named `remove_passkeys`.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › keeps passkeys when recovery does not ask to remove them, and says how many still sign in`.
+
+### `instance-claim/recovery-passkey-choice-absent`
+
+While the owner has no passkey, when `GET /setup` serves the form for a new password, the server MUST NOT include a control named `remove_passkeys`.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › offers no passkey choice and reports none when the owner has no passkey, and removing them changes nothing`.
+
+### `instance-claim/recovery-cookie-passkeys`
+
+When a browser's recovery form sets a new password, the server MUST set the `marfa_recovered` cookie to the number of owner passkeys that can still sign in.
+
+**Reason:** The sign-in page tells what the recovery's own answer told, so a cookie made by hand shows no more than its sender wrote.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › offers no passkey choice and reports none when the owner has no passkey, and removing them changes nothing`, `› keeps passkeys when recovery does not ask to remove them, and says how many still sign in`, `› removes every passkey from the recovery page when asked, and a removed passkey no longer signs in`.
+
+### `instance-claim/recovery-sign-in-cookie-count`
+
+If the `marfa_recovered` cookie sent to `GET /auth/sign-in` holds anything but a whole number, then the server MUST NOT say on the page that the password has been changed.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › shows a hand-made recovery cookie only its own number, and reads no passkey count from the server for it`.
+
+### `instance-claim/recovery-sign-in-count-from-cookie`
+
+When `GET /auth/sign-in` carries the `marfa_recovered` cookie, the server MUST say on the page the number of passkeys the cookie holds, whatever number of owner passkeys can sign in.
+
+**Reason:** The page reads nothing live for a cookie that anyone can send.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › shows a hand-made recovery cookie only its own number, and reads no passkey count from the server for it`.
+
 ### `instance-claim/recovery-password-rules`
 
 If the new password sent to `POST /setup/recover` is shorter than 8 or longer than 128 characters, then the server MUST refuse it with `400 validation_error`.

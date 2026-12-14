@@ -379,7 +379,8 @@ pub async fn recover(
     new_password: String,
     confirmation: Option<&str>,
     visit: Visit,
-) -> Result<()> {
+    remove_passkeys: Option<serde_json::Value>,
+) -> Result<u64> {
     if !is_claimed(app).await? {
         return Err(owner::not_found());
     }
@@ -394,14 +395,25 @@ pub async fn recover(
         .await?;
     require_repeated(&new_password, confirmation)?;
     password::check_new(&new_password, "password")?;
+    let remove_passkeys = owner::removal_asked(remove_passkeys.as_ref())?;
+    let host = super::passkeys::signing_host(app)?;
     let hash = app.passwords.hash(new_password).await?;
     let clock = app.clock.clone();
-    app.db
+    let passkeys = app
+        .db
         .write(Write::caller(owner::RECOVERED), move |tx| {
             let at = clock.stamp();
             proof_stands(tx, Purpose::Recovery, sought.as_ref(), clock.instant())?;
             drop_recovery(tx)?;
-            let owner = owner::recover_in(tx, &at, &Caller::Server, &visit, &hash)?;
+            let recovered = owner::recover_in(
+                tx,
+                &at,
+                &Caller::Server,
+                &visit,
+                &hash,
+                remove_passkeys,
+                host.as_deref(),
+            )?;
             note(
                 tx,
                 &at,
@@ -410,14 +422,15 @@ pub async fn recover(
                 Note {
                     action: owner::RECOVERED,
                     resource_type: "owner",
-                    resource_id: &owner.id,
+                    resource_id: &recovered.owner.id,
                     details: None,
                 },
-            )
+            )?;
+            Ok(recovered.passkeys)
         })
         .await?;
     limits::clear_for_recovery(&app.limiter);
-    Ok(())
+    Ok(passkeys)
 }
 
 pub async fn issue_ticket(app: &App, caller: &Caller) -> Result<(String, Stamp)> {

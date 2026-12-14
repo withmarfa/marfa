@@ -66,10 +66,11 @@ pub fn setup_ended(address: &Address) -> Result<HeaderValue> {
     ))
 }
 
-pub fn recovered(address: &Address) -> Result<HeaderValue> {
+/// The notice's cookie carries how many passkeys the recovery reported, so the page tells nothing it was not given.
+pub fn recovered(address: &Address, passkeys: u64) -> Result<HeaderValue> {
     let secure = secure(address);
     value(format!(
-        "{RECOVERED}=1; Path={RECOVERED_PATH}; HttpOnly; SameSite=Strict; Max-Age={RECOVERED_MAX_AGE}{secure}"
+        "{RECOVERED}={passkeys}; Path={RECOVERED_PATH}; HttpOnly; SameSite=Strict; Max-Age={RECOVERED_MAX_AGE}{secure}"
     ))
 }
 
@@ -80,8 +81,13 @@ pub fn recovered_ended(address: &Address) -> Result<HeaderValue> {
     ))
 }
 
-pub fn holds_recovered(headers: &HeaderMap) -> bool {
-    read(headers, RECOVERED).is_some()
+/// The passkey count a recovery told, or `None` when the cookie is absent or is not a plain count.
+pub fn recovered_passkeys(headers: &HeaderMap) -> Option<u64> {
+    let told = read(headers, RECOVERED)?;
+    if told.is_empty() || !told.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    told.parse().ok()
 }
 
 fn passkey_name(address: &Address) -> &'static str {

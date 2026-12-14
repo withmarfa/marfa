@@ -18,7 +18,7 @@ pub enum OwnerCommand {
     /// keys and apps. Requires `sign_ins.manage`.
     Password(PasswordArgs),
     /// Recover the owner's password using private machine authority; revoke browser sessions.
-    Recover(SecretInput),
+    Recover(RecoverArgs),
 }
 
 #[derive(Debug, Args)]
@@ -30,10 +30,13 @@ pub struct PasswordArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct SecretInput {
+pub struct RecoverArgs {
     /// Read a JSON object containing password from standard input instead of a hidden prompt.
     #[arg(long)]
     pub stdin: bool,
+    /// Remove every passkey in the same recovery. Without this option, passkeys still sign in.
+    #[arg(long)]
+    pub remove_passkeys: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -122,6 +125,17 @@ fn passwords(stdin: bool) -> Result<Value, CliError> {
     Ok(json!({"current_password":current,"new_password":new}))
 }
 
+fn recovery_words(passkeys: u64) -> String {
+    let left = match passkeys {
+        0 => "No passkeys still sign in.".to_string(),
+        1 => "1 passkey still signs in. Run again with --remove-passkeys to remove it.".to_string(),
+        count => format!(
+            "{count} passkeys still sign in. Run again with --remove-passkeys to remove them."
+        ),
+    };
+    format!("Recovered the owner's password and ended every browser sign-in. {left}")
+}
+
 fn require_local(remote: &Remote) -> Result<(), CliError> {
     if remote.is_local() {
         Ok(())
@@ -168,8 +182,24 @@ pub fn run(command: OwnerCommand, remote: &Remote, out: &Printer) -> Result<(), 
         }
         OwnerCommand::Recover(args) => {
             require_local(remote)?;
-            let body = input(args.stdin)?;
-            out.value(&remote.json(&Request::post(&["_control", "owner", "recover"]).json(body))?)
+            let mut body = input(args.stdin)?;
+            if args.remove_passkeys {
+                let object = body
+                    .as_object_mut()
+                    .ok_or_else(|| CliError::Invalid("expected a JSON object on stdin".into()))?;
+                object.insert("remove_passkeys".to_string(), json!(true));
+            }
+            let answer =
+                remote.json(&Request::post(&["_control", "owner", "recover"]).json(body))?;
+            let passkeys = answer
+                .get("passkeys")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    CliError::Invalid(
+                        "the server did not say how many passkeys still sign in".into(),
+                    )
+                })?;
+            out.report(&answer, |_| recovery_words(passkeys))
         }
     }
 }
@@ -270,6 +300,9 @@ mod tests {
         for words in [
             &["owner", "password"][..],
             &["owner", "password", "--stdin"],
+            &["owner", "recover"],
+            &["owner", "recover", "--remove-passkeys"],
+            &["owner", "recover", "--stdin", "--remove-passkeys"],
         ] {
             let mut argv = vec!["marfa"];
             argv.extend(words);

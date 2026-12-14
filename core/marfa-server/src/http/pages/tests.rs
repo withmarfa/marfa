@@ -16,6 +16,7 @@ fn sign_in_view() -> SignIn {
         app_address: None,
         problem: None,
         recovered: false,
+        passkeys: 0,
         passkey: false,
     }
 }
@@ -132,6 +133,7 @@ fn a_hostile_value_is_text_in_text_and_in_an_attribute() {
         app_address: Some(HOSTILE.into()),
         problem: None,
         recovered: false,
+        passkeys: 0,
         passkey: false,
     })
     .unwrap();
@@ -711,6 +713,64 @@ fn a_form_that_may_be_sent_empty_is_never_stopped_by_the_browser() {
             "{field} keeps its attribute"
         );
     }
+}
+
+#[test]
+fn recovery_offers_to_remove_passkeys_only_when_one_exists_and_says_how_many_remain() {
+    let plain = recover_password(&RecoverPassword {
+        error: None,
+        notice: None,
+        passkeys: false,
+        remove: false,
+    })
+    .unwrap()
+    .html;
+    assert!(!plain.contains("remove_passkeys"));
+    let offered = recover_password(&RecoverPassword {
+        error: None,
+        notice: None,
+        passkeys: true,
+        remove: false,
+    })
+    .unwrap()
+    .html;
+    let box_ = input(&offered, "remove-passkeys");
+    assert!(box_.contains("type=\"checkbox\""));
+    assert!(box_.contains("value=\"true\""));
+    assert!(!box_.contains("checked"));
+    assert!(offered.contains("Remove Passkeys"));
+    let kept = recover_password(&RecoverPassword {
+        error: Some("The passwords don’t match.".into()),
+        notice: None,
+        passkeys: true,
+        remove: true,
+    })
+    .unwrap()
+    .html;
+    assert!(input(&kept, "remove-passkeys").contains("checked"));
+    let none = sign_in(&SignIn {
+        recovered: true,
+        ..sign_in_view()
+    })
+    .unwrap()
+    .html;
+    assert!(none.contains("Your password has been changed. No passkeys still sign in."));
+    let one = sign_in(&SignIn {
+        recovered: true,
+        passkeys: 1,
+        ..sign_in_view()
+    })
+    .unwrap()
+    .html;
+    assert!(one.contains("Your password has been changed. 1 passkey still signs in."));
+    let some = sign_in(&SignIn {
+        recovered: true,
+        passkeys: 2,
+        ..sign_in_view()
+    })
+    .unwrap()
+    .html;
+    assert!(some.contains("Your password has been changed. 2 passkeys still sign in."));
 }
 
 #[test]
