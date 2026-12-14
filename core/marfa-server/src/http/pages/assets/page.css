@@ -229,6 +229,30 @@ code {
   }
 }
 
+/* A ticked choice. The row is the target, and the control keeps the system checkbox. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: var(--control);
+  margin-top: 1.25rem;
+  color: var(--t1);
+}
+
+.check input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+@media (max-width: 600px) {
+  .check input {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+}
+
 /* Actions: at the trailing edge, the main action last. */
 .actions {
   display: flex;

@@ -160,6 +160,8 @@ pub fn setup_details(view: &SetupDetails) -> Result<Page> {
 pub struct RecoverPassword {
     pub error: Option<String>,
     pub notice: Option<String>,
+    pub passkeys: bool,
+    pub remove: bool,
 }
 
 #[derive(Template)]

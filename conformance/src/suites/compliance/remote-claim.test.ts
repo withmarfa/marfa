@@ -1213,7 +1213,7 @@ describe("owner recovery", () => {
         password: NEW_PASSWORD,
       });
       expect(recovered.status).toBe(200);
-      expect(await recovered.json()).toEqual({ recovered: true });
+      expect(await recovered.json()).toEqual({ recovered: true, passkeys: 0 });
       expect(setCookieNamed(recovered, "marfa_recovered")).toBeUndefined();
       const local = await controlRequest(
         bySocket.controlSocket,
@@ -1221,6 +1221,7 @@ describe("owner recovery", () => {
         { method: "POST", body: { password: NEW_PASSWORD } },
       );
       expect(local.status).toBe(200);
+      expect(local.body).toEqual({ recovered: true, passkeys: 0 });
 
       const expected = {
         sameOwner: true,

@@ -83,6 +83,7 @@ pub struct SignIn {
     pub app_address: Option<String>,
     pub problem: Option<SignInProblem>,
     pub recovered: bool,
+    pub passkeys: u64,
     pub passkey: bool,
 }
 
@@ -96,6 +97,16 @@ struct SignInBody<'a> {
     username_invalid: bool,
     password_invalid: bool,
     passkey_advice: &'static str,
+    recovered_line: String,
+}
+
+pub(super) fn recovered_words(passkeys: u64) -> String {
+    let left = match passkeys {
+        0 => "No passkeys still sign in.".to_string(),
+        1 => "1 passkey still signs in.".to_string(),
+        count => format!("{count} passkeys still sign in."),
+    };
+    format!("Your password has been changed. {left}")
 }
 
 pub fn sign_in(view: &SignIn) -> Result<Page> {
@@ -114,6 +125,7 @@ pub fn sign_in(view: &SignIn) -> Result<Page> {
         } else {
             ""
         },
+        recovered_line: recovered_words(view.passkeys),
     })?;
     document(
         "Sign in",

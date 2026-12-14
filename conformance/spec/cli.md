@@ -2436,6 +2436,30 @@ If the server answers `PUT /owner/password` with `401`, then the CLI MUST fail w
 
 **Tests:** `cli/owner-commands.test.ts › replaces the owner's password with a key and with the private socket, asking for no password as an argument`.
 
+### `cli/owner-recover-reports-passkeys`
+
+When `owner recover` recovers the owner's password, the CLI MUST print how many passkeys still sign in.
+
+**Tests:** `cli/owner-recover.test.ts › prints how many passkeys still sign in, and removes them only with --remove-passkeys`.
+
+### `cli/owner-recover-remove-hint`
+
+When `owner recover` recovers the owner's password and at least one passkey still signs in, the CLI MUST say to run it again with `--remove-passkeys`.
+
+**Tests:** `cli/owner-recover.test.ts › prints how many passkeys still sign in, and removes them only with --remove-passkeys`.
+
+### `cli/owner-recover-keeps-passkeys`
+
+When `owner recover` recovers the owner's password without `--remove-passkeys`, the CLI MUST leave every passkey able to sign in.
+
+**Tests:** `cli/owner-recover.test.ts › prints how many passkeys still sign in, and removes them only with --remove-passkeys`.
+
+### `cli/owner-recover-remove-flag`
+
+When `owner recover --remove-passkeys` recovers the owner's password, the CLI MUST leave no passkey able to sign in.
+
+**Tests:** `cli/owner-recover.test.ts › prints how many passkeys still sign in, and removes them only with --remove-passkeys`.
+
 ### `cli/config-set-request`
 
 When a person runs `config set <name> <value>`, the CLI MUST read `GET /config/settings` and send one `PATCH /config` that holds `<name>`, with the value as the kind the listed setting holds: a number, a boolean, a list of the comma-separated entries or text, and no other member without `--confirm-address-change` (`cli/command-address-change-flag`).

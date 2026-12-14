@@ -10,7 +10,8 @@ use super::sign_in::signed_in_cookies;
 use super::{cookies, redirect, require_safe_caller, with_cookie};
 use crate::app::App;
 use crate::app::auth::claim::{self, Presented, Proof};
-use crate::app::auth::owner::{Details, Owner, optional_email, optional_text};
+use crate::app::auth::owner::{Details, Owner, optional_email, optional_text, removal_ticked};
+use crate::app::auth::passkeys;
 use crate::app::auth::return_to::{HOME, encoded, kept, through_sign_in};
 use crate::app::auth::{Visit, own_origins, sign_in};
 use crate::app::refusal::{Code, Refusal};
@@ -20,10 +21,11 @@ use crate::http::body::{JsonBody, only_declared};
 const EXCHANGE_FIELDS: [&str; 2] = ["ticket", "code"];
 const EXCHANGE_FORM_FIELDS: [&str; 3] = ["code", RETURN_TO, PURPOSE];
 const CLAIM_FIELDS: [&str; 5] = ["username", "password", "name", "email", "code"];
-const RECOVER_FIELDS: [&str; 2] = ["password", "code"];
-const RECOVER_FORM_FIELDS: [&str; 3] = ["password", "code", CONFIRM];
+const RECOVER_FIELDS: [&str; 3] = ["password", "code", REMOVE_PASSKEYS];
+const RECOVER_FORM_FIELDS: [&str; 4] = ["password", "code", CONFIRM, REMOVE_PASSKEYS];
 /// A page's second password field. A script's body has none, so it is never asked for one.
 const CONFIRM: &str = "confirm_password";
+const REMOVE_PASSKEYS: &str = "remove_passkeys";
 const AFTER_CLAIM: &str = "/auth/sign-in";
 const AFTER_RECOVERY: &str = "/auth/sign-in";
 const RETURN_TO: &str = "return_to";
@@ -262,12 +264,16 @@ pub async fn recover(
     let text = |name: &str| fields.get(name).and_then(Value::as_str);
     let proof = presented(&headers, text("code"));
     let password = text("password").unwrap_or("").to_string();
-    match claim::recover(&app, proof, password, confirmation.as_deref(), visit).await {
-        Err(refusal) if browser && pages::wants_page(&headers) => {
-            return Ok(pages::recover_refused(&refusal)?);
-        }
-        recovered => recovered?,
-    }
+    let asked = fields.get(REMOVE_PASSKEYS).cloned();
+    let ticked = removal_ticked(asked.as_ref());
+    let passkeys =
+        match claim::recover(&app, proof, password, confirmation.as_deref(), visit, asked).await {
+            Err(refusal) if browser && pages::wants_page(&headers) => {
+                let offer = passkeys::any(&app).await?;
+                return Ok(pages::recover_refused(&refusal, offer, ticked)?);
+            }
+            recovered => recovered?,
+        };
     let address = app.addresses().sign_in();
     let answer = if browser {
         with_cookie(
@@ -275,7 +281,10 @@ pub async fn recover(
             cookies::recovered(&address)?,
         )
     } else {
-        json_answer(StatusCode::OK, &json!({ "recovered": true }))
+        json_answer(
+            StatusCode::OK,
+            &json!({ "recovered": true, "passkeys": passkeys }),
+        )
     };
     Ok(with_cookie(answer, cookies::setup_ended(&address)?))
 }

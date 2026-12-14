@@ -560,6 +560,59 @@ pub async fn remove(app: &App, caller: &Caller, id: String) -> Result<()> {
         .await
 }
 
+pub(crate) fn remove_all(
+    tx: &Transaction<'_>,
+    at: &str,
+    actor: Option<&Caller>,
+    visit: &Visit,
+) -> Result<()> {
+    let listed = store::all(tx)?;
+    for passkey in &listed {
+        if !store::remove(tx, &passkey.id)? {
+            return Err(Refusal::internal("a passkey was not removed"));
+        }
+        note(
+            tx,
+            at,
+            actor,
+            visit,
+            Note {
+                action: REMOVED,
+                resource_type: "passkey",
+                resource_id: &passkey.id,
+                details: None,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn signing_host(app: &App) -> Result<Option<String>> {
+    match Party::now(app) {
+        Ok(party) => Ok(Some(party.host)),
+        Err(refusal) if refusal.code == Code::Forbidden => Ok(None),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+pub(crate) fn count_signing(tx: &Transaction<'_>, host: Option<&str>) -> Result<u64> {
+    let Some(host) = host else {
+        return Ok(0);
+    };
+    Ok(store::credentials_of(tx, host)?.len() as u64)
+}
+
+pub(crate) async fn any(app: &App) -> Result<bool> {
+    app.db.read(|tx| Ok(!store::all(tx)?.is_empty())).await
+}
+
+pub(crate) async fn still_sign_in(app: &App) -> Result<u64> {
+    let host = signing_host(app)?;
+    app.db
+        .read(move |tx| count_signing(tx, host.as_deref()))
+        .await
+}
+
 pub const PAGE: &str = "/auth/owner/passkeys";
 
 /// Where the owner signs in at `origin` and then adds a passkey. It carries no credential.

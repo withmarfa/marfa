@@ -14,7 +14,7 @@ use crate::app::auth::owner::{self, Details};
 use crate::app::refusal::Refusal;
 
 const CLAIM_FIELDS: [&str; 4] = ["username", "password", "name", "email"];
-const RECOVER_FIELDS: [&str; 1] = ["password"];
+const RECOVER_FIELDS: [&str; 2] = ["password", "remove_passkeys"];
 
 pub async fn setup_status(State(app): State<Arc<App>>, _: Caller) -> Answer {
     let status = claim::status(&app).await?;
@@ -71,6 +71,10 @@ pub async fn recover_owner(State(app): State<Arc<App>>, caller: Caller, body: Js
         .get("password")
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::validation("Provide the new password."))?;
-    owner::recover(&app, password.to_string()).await?;
-    Ok(json_answer(StatusCode::OK, &json!({ "recovered": true })))
+    let remove_passkeys = owner::removal_asked(body.get("remove_passkeys"))?;
+    let passkeys = owner::recover(&app, password.to_string(), remove_passkeys).await?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &json!({ "recovered": true, "passkeys": passkeys }),
+    ))
 }

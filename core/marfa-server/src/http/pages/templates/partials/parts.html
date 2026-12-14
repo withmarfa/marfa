@@ -25,6 +25,9 @@
    same way, between `title` and `after`. #}
 {% macro head_with(title, name="", after="") %}<div class="head"><h1>{{ title }}{% if !name.is_empty() %}<bdi>{{ name }}</bdi>{{ after }}{% endif %}</h1><p class="lede">{{ caller() }}</p></div>{% endmacro %}
 
+{# A choice the person ticks. Unticked unless `checked`. The label is the target, so a phone can hit the row. #}
+{% macro check(id, name, label, checked=false) %}<label class="check" for="{{ id }}"><input id="{{ id }}" type="checkbox" name="{{ name }}" value="true"{% if checked %} checked{% endif %}>{{ label }}</label>{% endmacro %}
+
 {# Buttons, at the trailing edge, the main action last. #}
 {% macro actions() %}<div class="actions">{{ caller() }}</div>{% endmacro %}
 

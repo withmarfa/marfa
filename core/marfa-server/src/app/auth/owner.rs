@@ -374,34 +374,72 @@ pub async fn update_profile(
 
 pub const RECOVERED: &str = "owner.password.recovered";
 
-/// What recovery does, by the private socket or by a recovery code: a new
-/// password, and every browser session ended. Keys and apps keep working.
+pub(super) struct Recovered {
+    pub owner: Owner,
+    pub passkeys: u64,
+}
+
 pub(super) fn recover_in(
     tx: &Transaction<'_>,
     at: &str,
     actor: &Caller,
     visit: &Visit,
     hash: &str,
-) -> Result<Owner> {
+    remove_passkeys: bool,
+    host: Option<&str>,
+) -> Result<Recovered> {
     let owner = read(tx)?.ok_or_else(not_found)?;
     set_password(tx, &owner.id, hash, Stamp::read(at)?)?;
     session::end_all(tx, at, actor, visit, &owner.id, None)?;
-    Ok(owner)
+    if remove_passkeys {
+        super::passkeys::remove_all(tx, at, Some(actor), visit)?;
+    }
+    let passkeys = super::passkeys::count_signing(tx, host)?;
+    Ok(Recovered { owner, passkeys })
 }
 
-pub async fn recover(app: &App, new_password: String) -> Result<()> {
+pub(crate) fn removal_asked(value: Option<&Value>) -> Result<bool> {
+    match value {
+        None => Ok(false),
+        Some(Value::Bool(asked)) => Ok(*asked),
+        Some(Value::String(text)) if text == "true" => Ok(true),
+        Some(Value::String(text)) if text.is_empty() || text == "false" => Ok(false),
+        Some(_) => Err(Refusal::validation("remove_passkeys is true or false.")),
+    }
+}
+
+pub(crate) fn removal_ticked(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(true)) => true,
+        Some(Value::String(text)) if text == "true" => true,
+        _ => false,
+    }
+}
+
+pub async fn recover(app: &App, new_password: String, remove_passkeys: bool) -> Result<u64> {
     password::check_new(&new_password, "password")?;
     if find(app).await?.is_none() {
         return Err(not_found());
     }
+    let host = super::passkeys::signing_host(app)?;
     let hash = app.passwords.hash(new_password).await?;
-    app.write(&Caller::local(), RECOVERED, move |unit| {
-        let owner = recover_in(unit.tx(), &unit.at, &unit.caller, &Visit::default(), &hash)?;
-        unit.audit("owner", &owner.id, None)
-    })
-    .await?;
+    let passkeys = app
+        .write(&Caller::local(), RECOVERED, move |unit| {
+            let recovered = recover_in(
+                unit.tx(),
+                &unit.at,
+                &unit.caller,
+                &Visit::default(),
+                &hash,
+                remove_passkeys,
+                host.as_deref(),
+            )?;
+            unit.audit("owner", &recovered.owner.id, None)?;
+            Ok(recovered.passkeys)
+        })
+        .await?;
     limits::clear_for_recovery(&app.limiter);
-    Ok(())
+    Ok(passkeys)
 }
 
 #[cfg(test)]

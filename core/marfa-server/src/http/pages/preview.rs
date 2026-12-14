@@ -185,6 +185,7 @@ fn sign_in_view() -> SignIn {
         app_address: None,
         problem: None,
         recovered: false,
+        passkeys: 0,
         passkey: true,
     }
 }
@@ -724,6 +725,15 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
+            "sign-in-recovered-passkeys",
+            "Sign in, after recovering, with passkeys that still sign in",
+            sign_in(&SignIn {
+                recovered: true,
+                passkeys: 2,
+                ..sign_in_view()
+            }),
+        ),
+        State::new(
             "sign-in-no-passkey",
             "Sign in, an owner with no passkey that signs in here",
             sign_in(&SignIn {
@@ -908,6 +918,18 @@ fn states() -> Vec<State> {
             recover_password(&RecoverPassword {
                 error: None,
                 notice: None,
+                passkeys: false,
+                remove: false,
+            }),
+        ),
+        State::new(
+            "recover-new-password-passkeys",
+            "Recover: a new password, with passkeys that can be removed",
+            recover_password(&RecoverPassword {
+                error: None,
+                notice: None,
+                passkeys: true,
+                remove: false,
             }),
         ),
         State::new(
@@ -916,6 +938,8 @@ fn states() -> Vec<State> {
             recover_password(&RecoverPassword {
                 error: None,
                 notice: None,
+                passkeys: false,
+                remove: false,
             }),
         )
         .after(&[MISMATCH_BY_SCRIPT]),
@@ -925,6 +949,8 @@ fn states() -> Vec<State> {
             recover_password(&RecoverPassword {
                 error: Some("The passwords don’t match.".into()),
                 notice: None,
+                passkeys: false,
+                remove: false,
             }),
         )
         .without_javascript(),
@@ -934,6 +960,8 @@ fn states() -> Vec<State> {
             recover_password(&RecoverPassword {
                 error: None,
                 notice: Some("Something went wrong. Try again.".into()),
+                passkeys: false,
+                remove: false,
             }),
         ),
         State::new(
@@ -942,6 +970,8 @@ fn states() -> Vec<State> {
             recover_password(&RecoverPassword {
                 error: Some("Use at least 8 characters.".into()),
                 notice: None,
+                passkeys: false,
+                remove: false,
             }),
         ),
         State::new("claim", "Claim, the setup code", setup_code(&claim_view())),
