@@ -29,11 +29,11 @@ overrides:
   "source-map-js@<1.2.2": "1.2.2"
 
   # `minimatch` 10, which ESLint's file matching takes, carries a pattern
-  # amplification advisory that only 11.0.1 fixes. ESLint matches only its
+  # amplification advisory that only 11.0.1 fixes, and a shared-cache key advisory that only 11.0.10 fixes. ESLint matches only its
   # own configured patterns with it. The 5.x line `@redocly/openapi-core`
   # takes is left as it is: the override would hand it an API it was not
   # written for.
   #
   # Remove this once ESLint's matching admits a `minimatch` at or above
   # 11.0.1 without it.
-  "minimatch@>=10.0.0 <11.0.1": "11.0.3"
+  "minimatch@>=10.0.0 <11.0.10": "11.0.10"
