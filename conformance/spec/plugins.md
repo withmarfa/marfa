@@ -688,6 +688,14 @@ When `POST /connector-hosts/redeem` redeems a link for a host that holds a live 
 
 **Tests:** `compliance/connector-hosts.test.ts › revokes the host's old key when a fresh link is redeemed`.
 
+### `plugins/redeem-ends-connector-keys`
+
+When `POST /connector-hosts/redeem` redeems a link for a host that holds a live key, the server MUST revoke in the same write every live key that host minted for a connector.
+
+**Reason:** a fresh link replaces that machine's key (`plugins/redeem-replaces-key`), so the connector keys minted under it stop with it.
+
+**Tests:** `compliance/connector-hosts.test.ts › revokes the connector keys minted under a host's old key when a fresh link is redeemed`.
+
 ### `plugins/redeem-rate`
 
 Where the limiter is on, when the requests to `POST /connector-hosts/redeem` from one address pass 10 within 15 minutes, the server MUST answer each further request in that window `429 rate_limited`.
@@ -1361,6 +1369,14 @@ When a caller holding `connectors.manage` sends `DELETE /connector-hosts/{id}`, 
 When the server removes a connector host, the server MUST revoke in the same write the host's key and every live key the host minted for a connector.
 
 **Tests:** `compliance/connector-hosts.test.ts › removes a host: revokes its key and every connector key it minted, and unassigns its connectors`.
+
+### `plugins/host-key-revoke-ends-keys`
+
+When `DELETE /keys/{id}` revokes a connector host's key, the server MUST revoke in the same write every live key that host minted for a connector.
+
+**Reason:** revoking the host's key cuts off that machine, so the connector keys it minted stop with it.
+
+**Tests:** `compliance/connector-hosts.test.ts › revokes the connector keys a host minted when its key is revoked, and a second revoke answers as an unknown key`.
 
 ### `plugins/host-remove-unassigns`
 

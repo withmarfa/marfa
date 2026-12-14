@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
+  approvedAppToken,
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
@@ -24,6 +25,10 @@ let ownerKeyId: string;
 
 beforeAll(async () => {
   server = await bootFreshServer("connector-hosts");
+  // Schema checks read the served document. A file that boots its own server has no shared one.
+  if (!process.env.MARFA_API_URL) {
+    process.env.MARFA_API_URL = server.apiUrl;
+  }
   const made = await ownerKey(server, [
     "schema.write",
     "connectors.manage",
@@ -742,6 +747,194 @@ describe("the record of hosts", () => {
       expect(log).not.toContain(secret);
     }
     expect(ownerKeyId).toBeTruthy();
+  });
+});
+
+describe("ending a host's key", () => {
+  async function revokeCount(id: string): Promise<number> {
+    const entries = await owner.listAudit({
+      action: "key.revoke",
+      resource_id: id,
+      limit: 20,
+    });
+    expect(entries.status, JSON.stringify(entries.error)).toBe(200);
+    return entries.data.data.length;
+  }
+
+  it("revokes the connector keys a host minted when its key is revoked, and a second revoke answers as an unknown key", async () => {
+    const { name } = await plugin("ended");
+    const host = await linkedHost(server, owner, `ended ${fresh()}`);
+    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+    const replaced = await connectorKey(server, host, name);
+    const current = await connectorKey(server, host, name);
+    // The witness: a later mint already ended the key it replaced.
+    expect((await replaced.client.getCurrentKey()).status).toBe(401);
+    expect(await revokeCount(replaced.id)).toBe(1);
+    expect((await current.client.getCurrentKey()).status).toBe(200);
+
+    const part = fresh();
+    const parent = await owner.createKey({
+      label: `ordinary ${part}`,
+      source: `ordinary-${part}`,
+      permissions: ["keys.mint"],
+      type_permissions: { "core.note": "read" },
+    });
+    expect(parent.status, JSON.stringify(parent.error)).toBe(201);
+    const child = await client(parent.data.key).createKey({
+      label: `child ${part}`,
+      source: `ordinary-child-${part}`,
+      permissions: [],
+      type_permissions: { "core.note": "read" },
+    });
+    expect(child.status, JSON.stringify(child.error)).toBe(201);
+    const childClient = client(child.data.key);
+    expect((await childClient.getCurrentKey()).status).toBe(200);
+
+    const revoked = await owner.revokeKey(host.keyId);
+    expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
+    expect(revoked.data).toEqual({ ok: true });
+    expect((await host.client.connectorHostSelf()).status).toBe(401);
+    expect((await current.client.getCurrentKey()).status).toBe(401);
+    await expectMatchesSchema("DELETE", "/keys/{id}", 200, revoked.data);
+    expect(await revokeCount(current.id)).toBe(1);
+    expect(await revokeCount(replaced.id)).toBe(1);
+    expect(await revokeCount(host.keyId)).toBe(1);
+    // The witness: a key this host did not mint still answers.
+    expect((await childClient.getCurrentKey()).status).toBe(200);
+    const read = await owner.getConnectorHost(host.id);
+    expect(read.status).toBe(200);
+    expect(read.data).toMatchObject({
+      linked: false,
+      connectors: [{ plugin: name, key_minted: false }],
+    });
+    expect((await owner.getPlugin(name)).data.connector_host).toBe(host.id);
+
+    const again = await owner.revokeKey(host.keyId);
+    expect(again.status).toBe(404);
+    expect(again.error?.error.code).toBe("key_not_found");
+    expect(again.error?.error.message).toContain("already revoked");
+    expect(await revokeCount(host.keyId)).toBe(1);
+    expect(await revokeCount(current.id)).toBe(1);
+  });
+
+  it("revokes no further key for a host with no connector key, or whose connector key is already revoked or expired", async () => {
+    const bare = await linkedHost(server, owner, `bare ${fresh()}`);
+    const bareRevoke = await owner.revokeKey(bare.keyId);
+    expect(bareRevoke.status, JSON.stringify(bareRevoke.error)).toBe(200);
+    expect(bareRevoke.data).toEqual({ ok: true });
+    expect((await bare.client.connectorHostSelf()).status).toBe(401);
+    expect((await owner.getConnectorHost(bare.id)).data).toMatchObject({
+      linked: false,
+      connectors: [],
+    });
+    expect(await revokeCount(bare.keyId)).toBe(1);
+
+    const { name } = await plugin("spent");
+    const spent = await linkedHost(server, owner, `spent ${fresh()}`);
+    expect((await owner.assignConnector(name, spent.id)).status).toBe(200);
+    const revokedKey = await connectorKey(server, spent, name);
+    expect((await revokedKey.client.getCurrentKey()).status).toBe(200);
+    expect((await owner.revokeKey(revokedKey.id)).status).toBe(200);
+    expect(await revokeCount(revokedKey.id)).toBe(1);
+    const spentRevoke = await owner.revokeKey(spent.keyId);
+    expect(spentRevoke.status).toBe(200);
+    expect(spentRevoke.data).toEqual({ ok: true });
+    expect(await revokeCount(revokedKey.id)).toBe(1);
+    expect((await owner.getConnectorHost(spent.id)).data.connectors).toEqual([
+      expect.objectContaining({ plugin: name, key_minted: false }),
+    ]);
+
+    const { name: expiredName } = await plugin("expired");
+    const aging = await linkedHost(server, owner, `aging ${fresh()}`);
+    expect((await owner.assignConnector(expiredName, aging.id)).status).toBe(
+      200,
+    );
+    const expiring = await connectorKey(server, aging, expiredName);
+    expect((await expiring.client.getCurrentKey()).status).toBe(200);
+    const seen = await owner.getConnectorHost(aging.id);
+    const expiresAt = new Date(
+      Date.parse(seen.data.updated_at) + 60_000,
+    ).toISOString();
+    const timed = await owner.updateKey(expiring.id, { expires_at: expiresAt });
+    expect(timed.status, JSON.stringify(timed.error)).toBe(200);
+    await server.advanceClock(120_000);
+    expect((await expiring.client.getCurrentKey()).status).toBe(401);
+    expect(await revokeCount(expiring.id)).toBe(0);
+    const aged = await owner.revokeKey(aging.keyId);
+    expect(aged.status, JSON.stringify(aged.error)).toBe(200);
+    expect(aged.data).toEqual({ ok: true });
+    expect(await revokeCount(expiring.id)).toBe(0);
+    expect((await owner.getConnectorHost(aging.id)).data.connectors).toEqual([
+      expect.objectContaining({ plugin: expiredName, key_minted: false }),
+    ]);
+  });
+
+  it("revokes the connector keys minted under a host's old key when a fresh link is redeemed", async () => {
+    const { name } = await plugin("relinked");
+    const host = await linkedHost(server, owner, `relinked ${fresh()}`);
+    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+    const replaced = await connectorKey(server, host, name);
+    const current = await connectorKey(server, host, name);
+    expect((await replaced.client.getCurrentKey()).status).toBe(401);
+    expect(await revokeCount(replaced.id)).toBe(1);
+    expect((await current.client.getCurrentKey()).status).toBe(200);
+    const link = await owner.linkConnectorHost(host.id);
+    expect(link.status, JSON.stringify(link.error)).toBe(200);
+    const redeemed = await owner.redeemConnectorLink({ code: link.data.code });
+    expect(redeemed.status, JSON.stringify(redeemed.error)).toBe(201);
+    expect((await host.client.connectorHostSelf()).status).toBe(401);
+    expect((await current.client.getCurrentKey()).status).toBe(401);
+    expect((await client(redeemed.data.key).connectorHostSelf()).status).toBe(
+      200,
+    );
+    expect(await revokeCount(current.id)).toBe(1);
+    expect(await revokeCount(replaced.id)).toBe(1);
+    expect((await owner.getConnectorHost(host.id)).data).toMatchObject({
+      linked: true,
+      connectors: [{ plugin: name, key_minted: false }],
+    });
+    expect((await owner.getPlugin(name)).data.connector_host).toBe(host.id);
+  });
+
+  it("leaves a key an ordinary key or an app minted when a host's key is revoked", async () => {
+    const { name } = await plugin("untouched");
+    const host = await linkedHost(server, owner, `untouched ${fresh()}`);
+    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+    const minted = await connectorKey(server, host, name);
+    const part = fresh();
+    const parent = await owner.createKey({
+      label: `parent ${part}`,
+      source: `parent-${part}`,
+      permissions: ["keys.mint"],
+      type_permissions: { "core.note": "read" },
+    });
+    expect(parent.status, JSON.stringify(parent.error)).toBe(201);
+    const child = await client(parent.data.key).createKey({
+      label: `kept ${part}`,
+      source: `kept-${part}`,
+      permissions: [],
+      type_permissions: { "core.note": "read" },
+    });
+    expect(child.status, JSON.stringify(child.error)).toBe(201);
+    const childClient = client(child.data.key);
+    const token = await approvedAppToken(server, ["keys.mint", "content:read"]);
+    const appMade = await client(token).createKey({
+      label: `app ${part}`,
+      source: `app-made-${part}`,
+    });
+    expect(appMade.status, JSON.stringify(appMade.error)).toBe(201);
+    const appClient = client(appMade.data.key);
+
+    expect((await owner.revokeKey(parent.data.id)).status).toBe(200);
+    expect((await childClient.getCurrentKey()).status).toBe(200);
+    expect((await minted.client.getCurrentKey()).status).toBe(200);
+    expect((await appClient.getCurrentKey()).status).toBe(200);
+
+    const revoked = await owner.revokeKey(host.keyId);
+    expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
+    expect((await minted.client.getCurrentKey()).status).toBe(401);
+    expect((await childClient.getCurrentKey()).status).toBe(200);
+    expect((await appClient.getCurrentKey()).status).toBe(200);
   });
 });
 

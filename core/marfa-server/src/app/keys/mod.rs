@@ -720,11 +720,25 @@ pub async fn update(app: &App, caller: &Caller, id: String, request: Update) -> 
 }
 
 pub(crate) fn end(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
+    let open: bool = unit.tx().query_row(
+        "SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = ?1 AND revoked_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if !open {
+        return Ok(());
+    }
+    let host = super::connector_hosts::host_of_key(unit.tx(), id)?;
+    // Revoke before the host's other keys: this key is one of them until this row is revoked.
     unit.tx().execute(
         "UPDATE api_keys SET revoked_at = ?2 WHERE id = ?1",
         [id, &unit.at],
     )?;
-    unit.audit_also(REVOKED, "key", id, None)
+    unit.audit_also(REVOKED, "key", id, None)?;
+    if let Some(host_id) = host {
+        super::connector_hosts::end_minted_keys(unit, &host_id)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn end_for_owner(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
