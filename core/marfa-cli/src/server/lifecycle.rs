@@ -93,10 +93,27 @@ fn upgrade_native(
                 }
                 _ => PutBack::Absent,
             };
+            // A service that answers nothing may be a supervisor idle after `target` refused,
+            // which its service manager never replaces, so it is restarted onto the programs put back.
+            let again = match (&kept, from.as_deref()) {
+                (PutBack::Done { .. }, Some(from)) if running.is_none() && service.running() => {
+                    let again = start_again(&service, state.port, args.wait);
+                    if again.is_ok() {
+                        folder.keep_applied(
+                            dotenv,
+                            &folder.applied(state.port, from)?,
+                            files::kept_for(state.manager).dotenv,
+                        )?;
+                    }
+                    Some(again)
+                }
+                _ => None,
+            };
             return Err(CliError::Install(cannot_open(
                 &target,
                 from.as_deref(),
                 replaced.then_some(&kept),
+                again,
                 &said,
                 &program,
                 &folder.dir,
@@ -123,17 +140,7 @@ fn upgrade_native(
         let note = match from.as_deref() {
             Some(from) => match replaced::put_back(&programs, &folder.dir, from) {
                 PutBack::Done { left } => {
-                    let mark = service.mark();
-                    let again = service.restart().and_then(|()| {
-                        wait_until_healthy(
-                            &Watch::Process {
-                                service: &service,
-                                mark,
-                            },
-                            state.port,
-                            args.wait,
-                        )
-                    });
+                    let again = start_again(&service, state.port, args.wait);
                     if again.is_ok() {
                         folder.keep_applied(
                             dotenv,
@@ -193,6 +200,12 @@ fn upgrade_native(
     })
 }
 
+fn start_again(service: &Service, port: u16, wait: u64) -> Result<(), CliError> {
+    let mark = service.mark();
+    service.restart()?;
+    wait_until_healthy(&Watch::Process { service, mark }, port, wait)
+}
+
 fn running_release(port: u16) -> Option<String> {
     http_agent(port)
         .get(&format!("http://127.0.0.1:{port}/"))
@@ -226,6 +239,7 @@ fn cannot_open(
     target: &str,
     from: Option<&str>,
     replaced: Option<&PutBack>,
+    again: Option<Result<(), CliError>>,
     said: &str,
     program: &Path,
     dir: &Path,
@@ -242,8 +256,18 @@ fn cannot_open(
     match replaced {
         None => {}
         Some(PutBack::Done { left }) => {
+            let then = match again {
+                None => format!("so the service runs {which} again the next time it starts"),
+                Some(Ok(())) => format!(
+                    "and the service, which was up but serving nothing, was restarted and runs {which} again"
+                ),
+                Some(Err(error)) => format!(
+                    "but the service, which was up but serving nothing, did not start {which} again: {error}. `marfa server restart --dir {}` tries again",
+                    shell_word(dir)
+                ),
+            };
             text.push_str(&format!(
-                "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, and they are back in place, so the service runs {which} again the next time it starts."
+                "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, and they are back in place, {then}."
             ));
             for words in left {
                 text.push_str(&format!(" {words}."));
@@ -616,7 +640,7 @@ impl Refusal {
         let again = match again {
             Ok(()) => format!("and the service runs {from} again."),
             Err(error) => format!(
-                "but {from} did not start again: {error}. `marfa server start --dir {}` tries again.",
+                "but {from} did not start again: {error}. `marfa server restart --dir {}` tries again.",
                 shell_word(dir)
             ),
         };

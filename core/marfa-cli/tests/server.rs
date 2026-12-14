@@ -3640,6 +3640,69 @@ fn a_refused_native_upgrade_puts_back_the_programs_the_install_script_kept() {
 }
 
 #[test]
+fn a_refused_upgrade_restarts_an_idle_service_onto_the_programs_put_back() {
+    let rig = Rig::new("n-put-back-idle");
+    rig.isolate();
+    rig.native_installed(&["--access", "local"]);
+    rig.on_an_earlier_release();
+    rig.kept_programs("0.0.0-before");
+    // The service restarted onto 0.0.0, which refused, and its supervisor stays up serving nothing.
+    fs::write(rig.state.join("refuse-0.0.0"), "").unwrap();
+    fs::remove_file(rig.state.join(format!("go-{}", rig.port))).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while answers(rig.port) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!answers(rig.port));
+    fs::write(rig.state.join("cannot-open"), "The schema is unknown.").unwrap();
+    let pid = rig.service_pid("marfa");
+    let restarts = rig.restarts();
+
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(
+        stderr.contains("they are back in place, and the service, which was up but serving nothing, was restarted and runs 0.0.0-before again."),
+        "{stderr}"
+    );
+    assert_eq!(rig.restarts(), restarts + 1, "{}", rig.manager_log());
+    assert_ne!(rig.service_pid("marfa"), pid);
+    assert!(answers(rig.port));
+    assert_eq!(
+        fs::read_to_string(rig.state.join(format!("version-{}", rig.port)))
+            .unwrap()
+            .trim(),
+        "0.0.0-before"
+    );
+    assert_eq!(rig.kept_names(), Vec::<String>::new());
+}
+
+#[test]
+fn a_refused_upgrade_leaves_a_stopped_service_stopped_on_the_programs_put_back() {
+    let rig = Rig::new("n-put-back-stopped");
+    rig.isolate();
+    rig.native_installed(&["--access", "local"]);
+    rig.on_an_earlier_release();
+    let (code, _, stderr) = rig.marfa(&["stop"]);
+    assert_eq!(code, 0, "{stderr}");
+    rig.kept_programs("0.0.0-before");
+    fs::write(rig.state.join("cannot-open"), "The schema is unknown.").unwrap();
+    let calls = rig.manager_log().lines().count();
+
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(
+        stderr.contains("they are back in place, so the service runs 0.0.0-before again the next time it starts."),
+        "{stderr}"
+    );
+    assert_eq!(rig.service_moves_since(calls), Vec::<String>::new());
+    assert!(!answers(rig.port));
+    assert_eq!(
+        rig.program_release("marfa-server"),
+        "marfa-server 0.0.0-before"
+    );
+}
+
+#[test]
 fn programs_kept_from_another_release_stay_where_they_are() {
     let rig = Rig::new("n-put-back-other");
     rig.isolate();
