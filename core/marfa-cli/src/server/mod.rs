@@ -72,12 +72,14 @@ pub enum ServerCommand {
     /// a database a later release upgraded, so to go back, restore that copy. This command
     /// first asks the release it moves to, newer or older, whether it opens the install's
     /// database and settings, and changes nothing when it does not. When the programs the
-    /// service runs were already replaced, the error says how to put back the release the
-    /// install is on. When a release up to 0.0.85 last served the database, which names none,
-    /// the error says the release cannot be told and gives the general way back. A release
-    /// that could not be asked is started, and a Docker install whose new release then refuses
-    /// the database starts its earlier release again. A Docker image before 0.0.76 cannot be
-    /// asked, so it is refused. The way to move is then to export, make a new install of the
+    /// service runs were already replaced, it puts back the programs of the release the
+    /// install is on, if the install script kept them, and otherwise the error says how to put
+    /// that release back. Once it has moved the install or found it on its release, it removes
+    /// the programs the install script kept. When a release up to 0.0.85 last served the
+    /// database, which names none, the error says the release cannot be told and gives the
+    /// general way back. A release that could not be asked is started, and a Docker install
+    /// whose new release then refuses the database starts its earlier release again. A Docker
+    /// image before 0.0.76 cannot be asked, so it is refused. The way to move is then to export, make a new install of the
     /// other release and restore the archive there.
     ///
     /// To go back to an earlier release, install it the way you installed marfa and run this

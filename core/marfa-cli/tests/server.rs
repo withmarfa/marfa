@@ -3665,6 +3665,7 @@ fn programs_kept_from_another_release_stay_where_they_are() {
 
 #[test]
 fn a_put_back_that_cannot_move_a_program_says_what_each_program_is() {
+    // SAFETY: `geteuid` cannot fail and touches no memory.
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
