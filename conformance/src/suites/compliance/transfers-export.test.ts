@@ -5,6 +5,7 @@ import type { TransferExport } from "../../client/types.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
+  approvedApp,
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
@@ -299,6 +300,46 @@ describe("an export of a type's items", () => {
         direction === "asc" ? order : [...order].reverse(),
       );
     }
+  });
+
+  it("leaves an app item out of an export by filter alone and writes it when the export names its type", async ({
+    signal,
+  }) => {
+    const type = `app.acme.${label("hidden-export")}`;
+    const made = await client.registerType({
+      id: type,
+      fields: FIELDS,
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const asked = [`${type}:write`, `${type}:read`];
+    const approved = await approvedApp(server, asked, asked.join(" "));
+    const app = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: approved.token,
+    });
+    const word = label("quasar");
+    const created = await app.createItem({
+      type,
+      properties: { title: word, author: "An app", year: 2001 },
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    const filter = `properties.title eq "${word}"`;
+
+    const alone = await exported(client, { filter, format: "jsonl" }, signal);
+    expect(alone.transfer.phase).toBe("failed");
+    expect(alone.transfer.error?.code).toBe("invalid_export");
+    expect(alone.transfer.error?.message).toContain("app or system type");
+    expect((await client.getTransferFile(alone.transfer.id)).status).toBe(404);
+
+    const named = await exported(
+      client,
+      { type, filter, format: "jsonl" },
+      signal,
+    );
+    expect(named.transfer.phase, JSON.stringify(named.transfer.error)).toBe(
+      "completed",
+    );
+    expect(titles(named.text ?? "", "jsonl")).toEqual([word]);
   });
 
   it("writes the items a view lists, leaves out an item in the bin and reports none in the bin", async ({
