@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{ALLOW, ORIGIN, WWW_AUTHENTICATE};
+use axum::http::header::{ALLOW, CONNECTION, ORIGIN, WWW_AUTHENTICATE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::answer::{Unhandled, refusal_answer};
 use super::auth::visit_of;
-use super::body::JsonBody;
+use super::body::{Arrival, JsonBody};
 use super::caller::{forget, identify, refused};
 use super::query;
 use crate::app::App;
@@ -26,12 +26,13 @@ use crate::app::oauth::scope::{Registries, ScopeSet};
 use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal};
 use results::{Outcome, Stop, call_result};
-use rpc::{Call, Entry, Era, Reply};
+use rpc::{Call, Entry, Era, Glimpse, Reply};
 
 use tools::Group;
 
 const SERVER_NAME: &str = "marfa";
 const SERVER_TITLE: &str = "Marfa";
+const GLIMPSE_BYTES: usize = 64 * 1024;
 const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 
 fn resource_metadata(app: &App, group: Group) -> String {
@@ -299,8 +300,12 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
     if let Err(refusal) = query::only(&parts.uri, &[]) {
         return refusal_answer(&refusal);
     }
-    let read = match JsonBody::of(&app, &parts, body).read().await {
-        Ok(read) => read,
+    let read = match JsonBody::of(&app, &parts, body)
+        .read_or_prefix(GLIMPSE_BYTES)
+        .await
+    {
+        Ok(Arrival::Whole(read)) => read,
+        Ok(Arrival::Past { limit, prefix }) => return past_the_limit(&prefix, limit),
         Err(stopped) => return axum::response::IntoResponse::into_response(stopped),
     };
     forget(&mut parts);
@@ -328,6 +333,15 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
         }
         Entry::Call(call) => answer(&app, &caller, group, call, &visit).await,
     }
+}
+
+fn past_the_limit(prefix: &[u8], limit: usize) -> Response {
+    let mut response =
+        rpc::too_large(Glimpse::of(prefix), limit, tools::IMPORT_NAME).into_response();
+    response
+        .headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("close"));
+    response
 }
 
 fn unreadable(is_text: bool) -> Response {

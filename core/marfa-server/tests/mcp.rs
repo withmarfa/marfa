@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use futures_util::StreamExt;
 use marfa_server::app::App;
 use marfa_server::http::listening::Peer;
 use marfa_server::http::{control, public};
@@ -4257,4 +4258,144 @@ async fn an_edit_that_changes_nothing_through_the_tool_stores_nothing_and_names_
         .await;
     assert_eq!(changed.payload()["version"], 2);
     assert_eq!(versions(), held + 1);
+}
+
+const SMALL_LIMIT: usize = 4096;
+
+fn padded_call(name: &str, id_first: bool, padding: usize) -> String {
+    let id = if id_first { r#""id":7,"# } else { "" };
+    let tail = if id_first { "" } else { r#","id":7"# };
+    format!(
+        r#"{{"jsonrpc":"2.0",{id}"method":"tools/call","params":{{"name":"{name}","arguments":{{"content":"{}"}}}}{tail}}}"#,
+        "x".repeat(padding)
+    )
+}
+
+#[tokio::test]
+async fn a_request_past_the_limit_is_answered_in_json_rpc_naming_the_limit_and_blob() {
+    let limit = SMALL_LIMIT.to_string();
+    let instance = Instance::start(&[("MARFA_MAX_REQUEST_BYTES", &limit)]).await;
+    let token = instance.writer().await;
+    let named = |reply: &Reply| reply.body["error"]["message"].as_str().unwrap().to_string();
+
+    let import = instance
+        .raw_at(
+            "/mcp/schema",
+            &token,
+            &padded_call("marfa_import", true, SMALL_LIMIT),
+        )
+        .await;
+    assert_eq!(import.status, StatusCode::OK, "{}", import.body);
+    assert_eq!(import.body["id"], 7);
+    assert_eq!(import.body["error"]["code"], -32600);
+    assert_eq!(import.body["error"]["data"]["limit_bytes"], SMALL_LIMIT);
+    let text = named(&import);
+    assert!(text.contains("4096") && text.contains("blob") && text.contains("POST /blobs"));
+
+    let other = instance
+        .raw(&token, &padded_call("marfa_create", true, SMALL_LIMIT))
+        .await;
+    assert_eq!(other.body["id"], 7, "{}", other.body);
+    let text = named(&other);
+    assert!(text.contains("4096") && !text.contains("blob"), "{text}");
+
+    let late = instance
+        .raw_at(
+            "/mcp/schema",
+            &token,
+            &padded_call("marfa_import", false, SMALL_LIMIT),
+        )
+        .await;
+    assert_eq!(late.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", late.body);
+    assert!(late.body["id"].is_null());
+    assert!(named(&late).contains("blob"));
+
+    let batch = instance
+        .raw_at(
+            "/mcp/schema",
+            &token,
+            &format!("[{}]", padded_call("marfa_import", true, SMALL_LIMIT)),
+        )
+        .await;
+    assert_eq!(
+        batch.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        batch.body
+    );
+    assert!(named(&batch).contains("4096"));
+
+    // The witness: a body at the limit is read as a call, and the same body past it is the refusal above.
+    let fits = padded_call("marfa_import", true, 0);
+    let padding = SMALL_LIMIT - fits.len();
+    let at = padded_call("marfa_import", true, padding);
+    assert_eq!(at.len(), SMALL_LIMIT);
+    let read = instance.raw_at("/mcp/schema", &token, &at).await;
+    assert_eq!(read.body["id"], 7);
+    assert!(
+        read.body["error"]["data"]["code"].is_null(),
+        "{}",
+        read.body
+    );
+    let over = instance
+        .raw_at(
+            "/mcp/schema",
+            &token,
+            &padded_call("marfa_import", true, padding + 1),
+        )
+        .await;
+    assert_eq!(over.body["error"]["data"]["code"], "request_too_large");
+}
+
+#[tokio::test]
+async fn a_streamed_body_far_past_the_limit_is_cut_and_answered_with_its_id() {
+    let limit = SMALL_LIMIT.to_string();
+    let instance = Instance::start(&[("MARFA_MAX_REQUEST_BYTES", &limit)]).await;
+    let token = instance.writer().await;
+    let head = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"marfa_import","arguments":{"content":""#;
+    let chunk = Bytes::from(vec![b'x'; 64 * 1024]);
+    let sent = Arc::new(AtomicUsize::new(0));
+    let counted = sent.clone();
+    let stream = futures_util::stream::iter(0..4096).map(move |index| {
+        counted.fetch_add(1, Ordering::Relaxed);
+        Ok::<_, std::io::Error>(if index == 0 {
+            Bytes::from(head)
+        } else {
+            chunk.clone()
+        })
+    });
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let reply = send(&instance.public, from(CALLER, request)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["id"], 7);
+    assert!(
+        reply.body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("blob")
+    );
+    assert_eq!(reply.headers[header::CONNECTION], "close");
+    assert!(
+        sent.load(Ordering::Relaxed) < 4096,
+        "the body was read to its end"
+    );
+}
+
+#[tokio::test]
+async fn the_rest_of_the_api_keeps_its_413_past_the_limit() {
+    let limit = SMALL_LIMIT.to_string();
+    let instance = Instance::start(&[("MARFA_MAX_REQUEST_BYTES", &limit)]).await;
+    let token = instance.writer().await;
+    let body = json!({ "type": "core.note", "properties": { "body": "x".repeat(SMALL_LIMIT) } });
+    let refused = instance
+        .call(&token, Method::POST, "/items", Some(body))
+        .await;
+    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(refused.code(), "request_too_large");
 }

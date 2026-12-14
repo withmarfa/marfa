@@ -36,6 +36,8 @@ mod update_server;
 mod views;
 mod webhooks;
 
+pub use transfers::IMPORT_NAME;
+
 use std::sync::Arc;
 
 use marfa_rules::validation;

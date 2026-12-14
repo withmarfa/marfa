@@ -4,6 +4,8 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use marfa_rules::integers;
+use serde::Deserializer;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value, json};
 
 use crate::app::items::write::ruled;
@@ -195,14 +197,117 @@ fn valid_modern_claim(params: &Value) -> bool {
         && meta_of(params).is_some_and(|meta| envelope_issue(meta).is_none())
 }
 
-fn id_of(message: &Map<String, Value>) -> Option<Value> {
-    match message.get("id") {
+fn valid_id(id: Option<&Value>) -> Option<Value> {
+    match id {
         Some(id @ Value::String(_)) => Some(id.clone()),
-        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => {
-            message.get("id").cloned()
-        }
+        Some(id @ Value::Number(number)) if number.is_i64() || number.is_u64() => Some(id.clone()),
         _ => None,
     }
+}
+
+fn id_of(message: &Map<String, Value>) -> Option<Value> {
+    valid_id(message.get("id"))
+}
+
+#[derive(Default)]
+pub struct Glimpse {
+    pub id: Option<Value>,
+    pub tool: Option<String>,
+}
+
+impl Glimpse {
+    pub fn of(prefix: &[u8]) -> Glimpse {
+        let mut glimpse = Glimpse::default();
+        let mut reader = serde_json::Deserializer::from_slice(prefix);
+        // A cut-off message ends in an error, after the members that were read.
+        let _ = Message(&mut glimpse).deserialize(&mut reader);
+        glimpse
+    }
+}
+
+struct Message<'a>(&'a mut Glimpse);
+
+struct Params<'a>(&'a mut Glimpse);
+
+impl<'de> DeserializeSeed<'de> for Message<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Message<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a JSON-RPC message")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "id" => self.0.id = valid_id(Some(&map.next_value::<Value>()?)),
+                "params" => map.next_value_seed(Params(&mut *self.0))?,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Params<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Params<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a JSON-RPC message's params")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "name" {
+                self.0.tool = map.next_value::<String>().ok();
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// Protocol 2026-07-28 matches a JSON-RPC error on HTTP 200 to the call.
+pub fn too_large(glimpse: Glimpse, limit: usize, imports: &str) -> Reply {
+    let sent = format!(
+        "The request is larger than {limit} bytes, the most this server reads in one request."
+    );
+    let advice = match glimpse.tool.as_deref() {
+        Some(tool) if tool != imports => "Send less in one call.".to_string(),
+        _ => format!(
+            "To import a larger file, upload it with POST /blobs and send its hash as `blob` to {imports} in place of `content`."
+        ),
+    };
+    let data = json!({ "code": "request_too_large", "limit_bytes": limit });
+    let (status, id) = match glimpse.id {
+        Some(id) => (StatusCode::OK, id),
+        None => (StatusCode::PAYLOAD_TOO_LARGE, Value::Null),
+    };
+    Reply::error(
+        status,
+        id,
+        INVALID_REQUEST,
+        format!("{sent} {advice}"),
+        Some(data),
+    )
 }
 
 pub fn classify(headers: &HeaderMap, body: &[u8]) -> Entry {

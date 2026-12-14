@@ -43,6 +43,73 @@ function sendPast(bytes: number): Promise<Response> {
   });
 }
 
+function mcpCall(
+  tool: string,
+  bytes: number,
+  idFirst = true,
+): Record<string, unknown> {
+  const call = {
+    jsonrpc: "2.0",
+    method: "tools/call",
+    params: { name: tool, arguments: { content: "x".repeat(bytes) } },
+  };
+  return idFirst ? { id: 7, ...call } : { ...call, id: 7 };
+}
+
+async function postMcp(body: unknown): Promise<Response> {
+  return fetch(`${server!.apiUrl}/mcp/schema`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${server!.workingKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+interface RpcError {
+  id: unknown;
+  error: { code: number; message: string };
+}
+
+describe("the request cap at an MCP endpoint", () => {
+  it("answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap", async () => {
+    const importing = await postMcp(mcpCall("marfa_import", REQUEST_CAP_BYTES));
+    expect(importing.status).toBe(200);
+    const refused = (await importing.json()) as RpcError;
+    expect(refused.id).toBe(7);
+    expect(refused.error.code).toBe(-32600);
+    expect(refused.error.message).toContain(String(REQUEST_CAP_BYTES));
+    expect(refused.error.message).toContain("blob");
+    expect(refused.error.message).toContain("POST /blobs");
+
+    const other = await postMcp(mcpCall("marfa_create", REQUEST_CAP_BYTES));
+    const otherError = (await other.json()) as RpcError;
+    expect(otherError.id).toBe(7);
+    expect(otherError.error.message).toContain(String(REQUEST_CAP_BYTES));
+    expect(otherError.error.message).not.toContain("blob");
+
+    // The witness: a request that fits is read as a call, not refused for its size.
+    const fits = await postMcp(mcpCall("marfa_import", 1000));
+    expect(fits.status).toBe(200);
+    const read = (await fits.json()) as { error?: { message: string } };
+    expect(read.error?.message ?? "").not.toContain(String(REQUEST_CAP_BYTES));
+  });
+
+  it("answers an MCP request past the cap that names no id early with 413 and a JSON-RPC error, as it does a batch", async () => {
+    for (const body of [
+      mcpCall("marfa_import", REQUEST_CAP_BYTES, false),
+      [mcpCall("marfa_import", REQUEST_CAP_BYTES)],
+    ]) {
+      const response = await postMcp(body);
+      expect(response.status).toBe(413);
+      const refused = (await response.json()) as RpcError;
+      expect(refused.id).toBeNull();
+      expect(refused.error.message).toContain(String(REQUEST_CAP_BYTES));
+    }
+  });
+});
+
 describe("the request cap at the root", () => {
   it("names at the root a lowered request cap and refuses a body past it", async () => {
     expect(await named()).toBe(REQUEST_CAP_BYTES);

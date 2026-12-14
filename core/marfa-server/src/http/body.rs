@@ -288,22 +288,56 @@ fn too_large(limit: usize) -> Refusal {
     )
 }
 
+fn unread(error: &axum::Error) -> Stopped {
+    if arrived_late(error) {
+        Refusal::new(
+            Code::RequestTimeout,
+            "The body did not arrive in the time allowed.",
+        )
+        .into()
+    } else {
+        Stopped::ClientClosed
+    }
+}
+
 async fn buffered(body: Body, limit: usize) -> Result<Bytes, Stopped> {
     axum::body::to_bytes(body, limit).await.map_err(|error| {
         let over = std::error::Error::source(&error)
             .is_some_and(|source| source.is::<http_body_util::LengthLimitError>());
         if over {
             too_large(limit).into()
-        } else if arrived_late(&error) {
-            Refusal::new(
-                Code::RequestTimeout,
-                "The body did not arrive in the time allowed.",
-            )
-            .into()
         } else {
-            Stopped::ClientClosed
+            unread(&error)
         }
     })
+}
+
+pub enum Arrival {
+    Whole(ReadBody),
+    Past { limit: usize, prefix: Bytes },
+}
+
+// A frame is copied whole and then cut, so the buffer holds at most `limit` and one frame.
+async fn whole_or_prefix(
+    body: &mut Body,
+    limit: usize,
+    keep: usize,
+    declared_over: bool,
+) -> Result<Result<Bytes, Bytes>, Stopped> {
+    let keep = keep.min(limit);
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame.map_err(|error| unread(&error))?.into_data() else {
+            continue;
+        };
+        bytes.extend_from_slice(&data);
+        if bytes.len() > limit || (declared_over && bytes.len() >= keep) {
+            bytes.truncate(keep);
+            return Ok(Err(Bytes::from(bytes)));
+        }
+    }
+    let bytes = Bytes::from(bytes);
+    Ok(if declared_over { Err(bytes) } else { Ok(bytes) })
 }
 
 impl JsonBody {
@@ -371,6 +405,20 @@ impl JsonBody {
                 .or_insert_with(|| value.into_owned().into());
         }
         Ok(fields)
+    }
+
+    pub async fn read_or_prefix(self, keep: usize) -> Result<Arrival, Stopped> {
+        let declared = self.declares_json();
+        let limit = self.limit;
+        let over = declared_length(&self.headers) > Some(limit);
+        let mut body = self.body;
+        Ok(match whole_or_prefix(&mut body, limit, keep, over).await? {
+            Ok(bytes) => Arrival::Whole(ReadBody { declared, bytes }),
+            Err(prefix) => {
+                Shared::new(body).finish();
+                Arrival::Past { limit, prefix }
+            }
+        })
     }
 
     pub async fn read(self) -> Result<ReadBody, Stopped> {
