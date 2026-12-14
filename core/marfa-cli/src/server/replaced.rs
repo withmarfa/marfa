@@ -11,10 +11,34 @@ use marfa_rules::update_record::{
 
 use super::{native, registered, shell_word};
 
-const CLOUDFLARED: &str = "cloudflared";
-
 pub(super) fn kept(programs: &Path, name: &str) -> PathBuf {
     programs.join(format!(".{name}.replaced"))
+}
+
+/// The programs kept in `programs`, `marfa-server` and `marfa` first, of those that are there.
+fn kept_names(programs: &Path) -> Vec<String> {
+    let mut others: Vec<String> = fs::read_dir(programs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let live = name
+                .strip_prefix('.')?
+                .strip_suffix(".replaced")?
+                .to_string();
+            fs::symlink_metadata(programs.join(&live)).ok()?;
+            Some(live)
+        })
+        .filter(|live| live != SERVER && live != MARFA)
+        .collect();
+    others.sort();
+    [SERVER, MARFA]
+        .iter()
+        .map(|name| name.to_string())
+        .filter(|name| fs::symlink_metadata(kept(programs, name)).is_ok())
+        .chain(others)
+        .collect()
 }
 
 /// The folder whose programs a service running `program` runs.
@@ -28,8 +52,8 @@ pub(super) enum PutBack {
     Absent,
     /// It kept them, and they stay where they are, for the reason given.
     Left(String),
-    /// `marfa-server` and `marfa` are back; `cloudflared` names a `cloudflared` that could not be.
-    Done { cloudflared: Option<String> },
+    /// `marfa-server` and `marfa` are back; `left` says which other kept program could not be.
+    Done { left: Vec<String> },
     /// `marfa-server` or `marfa` could not be put back, so the server will not start as it stands.
     Partly(String),
 }
@@ -53,20 +77,20 @@ pub(super) fn put_back(programs: &Path, dir: &Path, from: &str) -> PutBack {
             return PutBack::Partly(stopped(programs, from, name, &error, at == 0));
         }
     }
-    let kept_cloudflared = kept(programs, CLOUDFLARED);
-    let cloudflared = match fs::symlink_metadata(&kept_cloudflared) {
-        Err(_) => None,
-        Ok(_) => fs::rename(&kept_cloudflared, programs.join(CLOUDFLARED))
-            .err()
-            .map(|error| {
+    let left = kept_names(programs)
+        .into_iter()
+        .filter_map(|name| {
+            let path = kept(programs, &name);
+            fs::rename(&path, programs.join(&name)).err().map(|error| {
                 format!(
-                    "cloudflared stays the one installed last, because {} could not be put back: {error}",
-                    kept_cloudflared.display()
+                    "{name} stays the one installed last, because {} could not be put back: {error}",
+                    path.display()
                 )
-            }),
-    };
+            })
+        })
+        .collect();
     let _ = sync_folder(programs);
-    PutBack::Done { cloudflared }
+    PutBack::Done { left }
 }
 
 fn unusable(programs: &Path, dir: &Path, from: &str) -> Option<String> {
@@ -141,10 +165,9 @@ fn moved_on(
 
 fn stopped(programs: &Path, from: &str, name: &str, error: &io::Error, first: bool) -> String {
     let release = |name: &str| release_of(&programs.join(name), ASK_LIMIT);
-    let left: Vec<PathBuf> = [SERVER, MARFA, CLOUDFLARED]
+    let left: Vec<PathBuf> = kept_names(programs)
         .iter()
         .map(|name| kept(programs, name))
-        .filter(|path| fs::symlink_metadata(path).is_ok())
         .collect();
     stopped_words(
         programs,
@@ -210,7 +233,7 @@ fn stopped_words(
 
 /// Called once an upgrade has moved the install, when the kept programs can no longer be used.
 pub(super) fn remove(programs: &Path) -> Vec<String> {
-    [SERVER, MARFA, CLOUDFLARED]
+    kept_names(programs)
         .iter()
         .map(|name| kept(programs, name))
         .filter_map(|path| match fs::remove_file(&path) {
@@ -265,7 +288,7 @@ mod tests {
     #[test]
     fn a_put_back_that_stopped_part_way_names_each_program_and_the_moves_left() {
         let programs = Path::new("/opt/it's");
-        let left = [kept(programs, MARFA), kept(programs, CLOUDFLARED)];
+        let left = [kept(programs, MARFA), kept(programs, "tunnel")];
         let text = stopped_words(
             programs,
             "0.0.1",
@@ -283,7 +306,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains(r"run `mv '/opt/it'\''s/.marfa.replaced' '/opt/it'\''s/marfa'`, then `mv '/opt/it'\''s/.cloudflared.replaced' '/opt/it'\''s/cloudflared'`."),
+            text.contains(r"run `mv '/opt/it'\''s/.marfa.replaced' '/opt/it'\''s/marfa'`, then `mv '/opt/it'\''s/.tunnel.replaced' '/opt/it'\''s/tunnel'`."),
             "{text}"
         );
 

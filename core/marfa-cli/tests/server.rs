@@ -3728,6 +3728,7 @@ fn a_native_upgrade_that_moves_the_install_removes_the_kept_programs() {
     rig.native_installed(&["--access", "local"]);
     rig.on_an_earlier_release();
     rig.kept_programs("0.0.0-before");
+    script(&rig.root.join("bin/cloudflared"), "#!/bin/sh\n");
     script(&rig.root.join("bin/.cloudflared.replaced"), "#!/bin/sh\n");
     let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_eq!(code, 0, "{stderr}");

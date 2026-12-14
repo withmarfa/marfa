@@ -122,7 +122,7 @@ fn upgrade_native(
         let programs = replaced::programs_of(&service.program().unwrap_or(binary.clone()));
         let note = match from.as_deref() {
             Some(from) => match replaced::put_back(&programs, &folder.dir, from) {
-                PutBack::Done { cloudflared } => {
+                PutBack::Done { left } => {
                     let mark = service.mark();
                     let again = service.restart().and_then(|()| {
                         wait_until_healthy(
@@ -141,7 +141,7 @@ fn upgrade_native(
                             files::kept_for(state.manager).dotenv,
                         )?;
                     }
-                    refusal.put_back(&target, from, again, cloudflared, &folder.dir)
+                    refusal.put_back(&target, from, again, &left, &folder.dir)
                 }
                 kept => refusal.note(&target, Some(from), &binary, &folder.dir, &kept),
             },
@@ -241,12 +241,12 @@ fn cannot_open(
     let programs = program.parent().unwrap_or(program).display();
     match replaced {
         None => {}
-        Some(PutBack::Done { cloudflared }) => {
+        Some(PutBack::Done { left }) => {
             text.push_str(&format!(
                 "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, and they are back in place, so the service runs {which} again the next time it starts."
             ));
-            if let Some(cloudflared) = cloudflared {
-                text.push_str(&format!(" {cloudflared}."));
+            for words in left {
+                text.push_str(&format!(" {words}."));
             }
         }
         Some(PutBack::Partly(words)) => text.push_str(&format!(
@@ -610,7 +610,7 @@ impl Refusal {
         target: &str,
         from: &str,
         again: Result<(), CliError>,
-        cloudflared: Option<String>,
+        left: &[String],
         dir: &Path,
     ) -> String {
         let again = match again {
@@ -620,11 +620,9 @@ impl Refusal {
                 shell_word(dir)
             ),
         };
-        let cloudflared = cloudflared
-            .map(|words| format!(" {words}."))
-            .unwrap_or_default();
+        let left: String = left.iter().map(|words| format!(" {words}.")).collect();
         format!(
-            "{target} {} A refused update leaves the database as it was, so {from} still reads it. The install script kept the programs {from} ran, and they were put back, {again}{cloudflared}",
+            "{target} {} A refused update leaves the database as it was, so {from} still reads it. The install script kept the programs {from} ran, and they were put back, {again}{left}",
             self.words(),
         )
     }
