@@ -179,7 +179,7 @@ fn attempt(
         return Ok(Attempt::NotInPlace(reason));
     }
     let mut ended = expire_if_built_elsewhere(core, &instance, &fence)?;
-    let mut under_reach = confirmed.for_reach(&fence);
+    let mut under_reach = confirmed.for_reach(&fence).naming(&instance);
     crate::catch_up::refuse_if_stopped(stop)?;
     let mut catalog_rows = under_reach.catalog()?;
     let declared = declare_on_instance(core, &under_reach, &catalog_rows, stop)?;
@@ -191,7 +191,7 @@ fn attempt(
         }
         ended = ended.or(expire_if_built_elsewhere(core, &instance, &fence)?);
         confirmed = confirmed_as(http, &instance)?;
-        under_reach = confirmed.for_reach(&fence);
+        under_reach = confirmed.for_reach(&fence).naming(&instance);
         catalog_rows = under_reach.catalog()?;
     }
     let plain = &confirmed;

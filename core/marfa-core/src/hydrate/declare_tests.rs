@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::test_support::{at_head, hydrate, page_of};
 use crate::scripted::{self, Scripted};
 use crate::stop_tests::copy;
-use crate::store;
+use crate::{CoreError, store};
 
 fn declared(id: &str, definition: Value) -> (String, String) {
     let mut definition = definition;
@@ -204,4 +204,99 @@ fn a_stored_declaration_naming_provenance_is_reported_refused_and_never_sent() {
     );
     assert!(third.unregistered_types.is_empty());
     assert_eq!(sent("app.recipe.stored"), 1);
+}
+
+fn posts(server: &Scripted) -> Vec<scripted::Seen> {
+    server
+        .seen("/types")
+        .into_iter()
+        .filter(|seen| seen.method == "POST")
+        .collect()
+}
+
+fn declare_one(core: &crate::Core, id: &str) {
+    core.declare_types(&[json!({ "id": id, "fields": {} })])
+        .unwrap();
+}
+
+#[test]
+fn an_ordinary_fill_registers_a_declared_type_and_names_the_confirmed_instance() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    declare_one(&core, "app.recipe.kept");
+    server.on(
+        "/types",
+        vec![
+            scripted::certified(scripted::types(&[("core.note", None)])),
+            scripted::certified(scripted::json(201, r#"{"type":{}}"#)),
+            scripted::certified(scripted::types(&[
+                ("core.note", None),
+                ("app.recipe.kept", None),
+            ])),
+        ],
+    );
+    server.on("/items", vec![page_of(&[])]);
+    at_head(&server);
+
+    let filled = hydrate(&core).unwrap();
+
+    assert_eq!(filled.registered_types, ["app.recipe.kept"]);
+    let sent = posts(&server);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].instance.as_deref(), Some(scripted::INSTANCE));
+    assert!(
+        server
+            .seen("/events")
+            .iter()
+            .chain(server.seen("/items").iter())
+            .chain(
+                server
+                    .seen("/types")
+                    .iter()
+                    .filter(|seen| seen.method == "GET"),
+            )
+            .all(|seen| seen.instance.is_none())
+    );
+}
+
+#[test]
+fn a_fill_registers_nothing_when_the_server_changes_instance_before_the_declaration() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    declare_one(&core, "app.recipe.moved");
+    // An unnamed registration is taken, so a fill that omits the header registers on the new instance.
+    server.on(
+        "/types",
+        vec![
+            scripted::certified(scripted::types(&[("core.note", None)])),
+            scripted::changed_instance(
+                scripted::INSTANCE,
+                scripted::certified(scripted::json(201, r#"{"type":{}}"#)),
+            ),
+            scripted::certified(scripted::types(&[
+                ("core.note", None),
+                ("app.recipe.moved", None),
+            ])),
+        ],
+    );
+    server.on("/items", vec![page_of(&[])]);
+    at_head(&server);
+
+    let refused = hydrate(&core).unwrap_err();
+
+    match refused {
+        CoreError::CopyExpired { reason, .. } => {
+            assert_eq!(reason, crate::http::INSTANCE_CHANGED);
+        }
+        other => panic!("the new instance took the registration: {other:?}"),
+    }
+    let sent = posts(&server);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].instance.as_deref(), Some(scripted::INSTANCE));
+    assert!(
+        core.declared_types()
+            .unwrap()
+            .iter()
+            .any(|row| { row.get("id").and_then(|id| id.as_str()) == Some("app.recipe.moved") })
+    );
 }
