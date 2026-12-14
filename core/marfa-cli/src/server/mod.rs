@@ -73,8 +73,9 @@ pub enum ServerCommand {
     /// first asks the release it moves to, newer or older, whether it opens the install's
     /// database and settings, and changes nothing when it does not. When the programs the
     /// service runs were already replaced, it puts back the programs of the release the
-    /// install is on, if the install script kept them, and otherwise the error says how to put
-    /// that release back. Once it has moved the install or found it on its release, it removes
+    /// install is on, if the install script kept them, and restarts a service that is up but
+    /// serves nothing onto them; otherwise the error says how to put that release back. Once it
+    /// has moved the install or found it on its release, it removes
     /// the programs the install script kept. When a release up to 0.0.85 last served the
     /// database, which names none, the error says the release cannot be told and gives the
     /// general way back. A release that could not be asked is started, and a Docker install
