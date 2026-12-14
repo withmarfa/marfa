@@ -221,46 +221,41 @@ fi
 for program in $programs; do
   cp "$work/unpack/$program" "$dir/.$program.$$" || fail "could not write to $dir. Choose another with MARFA_INSTALL_DIR."
 done
-# `marfa server upgrade` puts the replaced programs back when the new release refuses the database,
-# and removes them once it has moved the install. A set an earlier run kept stays, since the
-# install still runs that one until it is upgraded.
-served() {
-  for file in "$HOME"/Library/LaunchAgents/so.marfa.server.*.plist \
-    "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/marfa-*.service \
-    /etc/systemd/system/marfa-*.service; do
-    [ -f "$file" ] && grep -qF "$dir/marfa" "$file" &&
-      grep -Eq '<string>run</string>|"run"' "$file" && return 0
-  done
-  return 1
+# `marfa server upgrade` puts the replaced programs back when the new release refuses a server's
+# database, and removes them once it has moved the server. They are kept whether or not a service
+# is found, since a service can live where this script cannot look. A set an earlier run kept
+# stays, since a server still runs that release until it is upgraded, unless this run installs it.
+drop_kept() {
+  rm -f "$dir/.marfa.replaced" "$dir/.marfa-server.replaced" "$dir/.cloudflared.replaced"
 }
 kept=
-if served; then
-  if [ ! -f "$dir/.marfa-server.replaced" ] || [ ! -f "$dir/.marfa.replaced" ]; then
-    rm -f "$dir/.marfa.replaced" "$dir/.marfa-server.replaced" "$dir/.cloudflared.replaced"
-    if [ -f "$dir/marfa" ] && [ -f "$dir/marfa-server" ] &&
-      [ "$("$dir/marfa-server" --version 2>/dev/null)" != "marfa-server $version" ]; then
-      kept=1
-      for program in $programs; do
-        [ -f "$dir/$program" ] || continue
-        ln -P "$dir/$program" "$dir/.$program.replaced" 2>/dev/null ||
-          cp -p "$dir/$program" "$dir/.$program.replaced" 2>/dev/null ||
-          kept=
-      done
-      if [ -z "$kept" ]; then
-        rm -f "$dir/.marfa.replaced" "$dir/.marfa-server.replaced" "$dir/.cloudflared.replaced"
-        say "Warning: could not keep the programs being replaced in $dir, so if this release refuses your server's database, \`marfa server upgrade\` cannot put them back."
-      fi
-    fi
+if [ -f "$dir/.marfa-server.replaced" ] && [ -f "$dir/.marfa.replaced" ]; then
+  if [ "$("$dir/.marfa-server.replaced" --version 2>/dev/null)" = "marfa-server $version" ]; then
+    drop_kept
+  fi
+elif [ -f "$dir/marfa" ] && [ -f "$dir/marfa-server" ] &&
+  [ "$("$dir/marfa-server" --version 2>/dev/null)" != "marfa-server $version" ]; then
+  drop_kept
+  kept=1
+  for program in $programs; do
+    [ -f "$dir/$program" ] || continue
+    ln -P "$dir/$program" "$dir/.$program.replaced" 2>/dev/null ||
+      cp -p "$dir/$program" "$dir/.$program.replaced" 2>/dev/null ||
+      kept=
+  done
+  if [ -z "$kept" ]; then
+    drop_kept
+    say "Warning: could not keep the programs being replaced in $dir, so if this release refuses your server's database, \`marfa server upgrade\` cannot put them back."
   fi
 else
-  rm -f "$dir/.marfa.replaced" "$dir/.marfa-server.replaced" "$dir/.cloudflared.replaced"
+  drop_kept
 fi
 for program in $programs; do
   mv "$dir/.$program.$$" "$dir/$program"
 done
 say "Installed marfa $version and marfa-server $version to $dir."
 if [ -n "$kept" ]; then
-  say "Kept the programs it replaced beside them, as .marfa.replaced and the like: \`marfa server upgrade\` puts them back if $version refuses your server's database, and removes them once it has upgraded the server."
+  say "Kept the programs it replaced beside them, as .marfa.replaced and the like, in case $version refuses a server's database: \`marfa server upgrade\` then puts them back, and removes them once it has upgraded the server."
 fi
 case "$programs" in
   *cloudflared)
