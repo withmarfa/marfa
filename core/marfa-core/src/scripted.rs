@@ -33,6 +33,10 @@ pub enum Answer {
         ready: Arc<AtomicBool>,
         answer: Box<Answer>,
     },
+    ChangedInstance {
+        confirmed: String,
+        taken: Box<Answer>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -247,6 +251,7 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
         body
     };
     let sent = body.clone();
+    let named = instance.clone();
     let answer = {
         let mut script = script.lock().unwrap();
         let query = target.split_once('?').map_or("", |(_, query)| query);
@@ -320,6 +325,13 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
                     thread::sleep(Duration::from_millis(5));
                 }
                 *answer
+            }
+            Answer::ChangedInstance { confirmed, taken } => {
+                if named.as_deref() == Some(confirmed.as_str()) {
+                    refusal(409, crate::http::INSTANCE_CHANGED)
+                } else {
+                    *taken
+                }
             }
             _ => break,
         };
@@ -438,7 +450,10 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
                 thread::sleep(Duration::from_millis(5));
             }
         }
-        Answer::Slow { .. } | Answer::WaitFor { .. } | Answer::Titled { .. } => {
+        Answer::Slow { .. }
+        | Answer::WaitFor { .. }
+        | Answer::Titled { .. }
+        | Answer::ChangedInstance { .. } => {
             unreachable!("taken apart above")
         }
     }
@@ -627,6 +642,13 @@ pub fn unnamed(status: u16, code: &str) -> Answer {
         status,
         body: format!(r#"{{"error":{{"code":"{code}","message":"scripted"}}}}"#),
         headers: vec![(CONTRACT_HEADER.to_string(), String::new())],
+    }
+}
+
+pub fn changed_instance(confirmed: &str, taken: Answer) -> Answer {
+    Answer::ChangedInstance {
+        confirmed: confirmed.into(),
+        taken: Box::new(taken),
     }
 }
 
