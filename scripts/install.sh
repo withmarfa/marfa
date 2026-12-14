@@ -221,10 +221,8 @@ fi
 for program in $programs; do
   cp "$work/unpack/$program" "$dir/.$program.$$" || fail "could not write to $dir. Choose another with MARFA_INSTALL_DIR."
 done
-# `marfa server upgrade` puts the replaced programs back when the new release refuses a server's
-# database, and removes them once it has moved the server. They are kept whether or not a service
-# is found, since a service can live where this script cannot look. A set an earlier run kept
-# stays, since a server still runs that release until it is upgraded, unless this run installs it.
+# A service is not sought: one can live where this script cannot look. A set already kept stays,
+# unless this run installs that set's release.
 drop_kept() {
   rm -f "$dir/.marfa.replaced" "$dir/.marfa-server.replaced" "$dir/.cloudflared.replaced"
 }

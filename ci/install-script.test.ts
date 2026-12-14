@@ -237,8 +237,7 @@ describe("a release is installed after it is checked", () => {
     ]);
   });
 
-  // A service can live where the script cannot look, such as a macOS agent kept in the server's
-  // own folder, and can name the folder escaped, as `&amp;` in a plist or `%%` in a systemd unit.
+  // Kept with no service file, including in a directory whose name contains `&` or `%`.
   for (const name of ["bin", "a & b", "100% marfa"]) {
     it(`keeps the programs it replaces in "${name}" with no service in sight, and keeps the first set when run again`, () => {
       const dir = join(folder(), name);

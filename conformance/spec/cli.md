@@ -2642,7 +2642,7 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 ## Upgrading a native server
 
-The install script keeps the programs it replaces as `.marfa.replaced`, `.marfa-server.replaced` and `.cloudflared.replaced` beside the new ones, when they are of another release than the one it installs.
+The install script keeps the programs it replaces as `.marfa.replaced`, `.marfa-server.replaced` and `.cloudflared.replaced` beside the new ones, when no kept set is already there and they are of another release than the one it installs. A kept set stays until the script installs that set's release, or `marfa server upgrade` removes it after the server has moved.
 
 ### `cli/upgrade-refused-puts-back`
 
@@ -2664,7 +2664,7 @@ If `marfa server upgrade` finds that the release installed beside it will not op
 
 If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, and another native install whose service runs the same programs last ran another release than the one that last ran on that install, or a release that cannot be told, then the CLI MUST leave the programs the install script kept as they are.
 
-**Reason:** putting them back would move that other install onto programs older than its database.
+**Reason:** putting them back would move the other install onto a different release, which can refuse its database or move it on.
 
 **Tests:** `cli/upgrade-put-back.test.ts › leaves the kept programs where they are while another install on the same programs ran another release`.
 
