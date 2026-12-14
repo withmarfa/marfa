@@ -365,6 +365,12 @@ impl Fake {
                 let answer = state.answer(&request, &mut stream);
                 if let Some((status, body)) = answer {
                     let text = body.to_string();
+                    // The command can return and take the replies as soon as it receives the last byte.
+                    replies.lock().unwrap().push(Answered {
+                        request,
+                        status,
+                        body,
+                    });
                     send(
                         &mut stream,
                         status,
@@ -372,11 +378,6 @@ impl Fake {
                         text.as_bytes(),
                         text.len(),
                     );
-                    replies.lock().unwrap().push(Answered {
-                        request,
-                        status,
-                        body,
-                    });
                 }
             }
         });
