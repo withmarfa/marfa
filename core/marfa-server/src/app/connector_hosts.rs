@@ -197,6 +197,15 @@ fn live(tx: &Transaction<'_>, key_id: Option<&str>, at: &str) -> Result<bool> {
     }
 }
 
+fn forget_connector_key(unit: &Unit<'_, '_>, plugin: &str) -> Result<()> {
+    unit.tx().execute(
+        "UPDATE plugin_connectors SET key_id = NULL, sandbox_mode = NULL, sandbox_start_sequence = 0, \
+         updated_at = ?2 WHERE plugin = ?1",
+        params![plugin, unit.at],
+    )?;
+    Ok(())
+}
+
 fn end_connector_key(unit: &Unit<'_, '_>, record: &Record) -> Result<Option<String>> {
     let ended = match record.key_id.as_deref() {
         Some(id) if keys::unrevoked_by_id(unit.tx(), id)?.is_some() => {
@@ -205,12 +214,33 @@ fn end_connector_key(unit: &Unit<'_, '_>, record: &Record) -> Result<Option<Stri
         }
         _ => None,
     };
-    unit.tx().execute(
-        "UPDATE plugin_connectors SET key_id = NULL, sandbox_mode = NULL, sandbox_start_sequence = 0, \
-         updated_at = ?2 WHERE plugin = ?1",
-        params![record.plugin, unit.at],
-    )?;
+    forget_connector_key(unit, &record.plugin)?;
     Ok(ended)
+}
+
+pub(crate) fn host_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<String>> {
+    Ok(tx
+        .prepare_cached("SELECT id FROM connector_hosts WHERE key_id = ?1")?
+        .query_row([key_id], |row| row.get(0))
+        .optional()?)
+}
+
+pub(crate) fn end_minted_keys(unit: &Unit<'_, '_>, host_id: &str) -> Result<()> {
+    // The host key is in this set until it is revoked, and ending it calls this again.
+    let minted = keys::live_of_host(unit.tx(), host_id, &unit.at)?;
+    for id in &minted {
+        keys::end(unit, id)?;
+    }
+    for record in assigned(unit.tx(), host_id)? {
+        if record
+            .key_id
+            .as_deref()
+            .is_some_and(|id| minted.iter().any(|ended| ended == id))
+        {
+            forget_connector_key(unit, &record.plugin)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct Removed {
@@ -516,10 +546,12 @@ pub async fn redeem(app: &App, code: Option<Value>) -> Result<Value> {
             "DELETE FROM connector_host_links WHERE host_id = ?1",
             [&host_id],
         )?;
-        if let Some(old) = host.key_id.as_deref()
-            && keys::unrevoked_by_id(unit.tx(), old)?.is_some()
-        {
-            keys::end(unit, old)?;
+        if let Some(old) = host.key_id.as_deref() {
+            if keys::unrevoked_by_id(unit.tx(), old)?.is_some() {
+                keys::end(unit, old)?;
+            } else {
+                end_minted_keys(unit, &host_id)?;
+            }
         }
         unit.tx().execute(
             "UPDATE plugin_connectors SET sandbox_mode = NULL, sandbox_start_sequence = 0 \

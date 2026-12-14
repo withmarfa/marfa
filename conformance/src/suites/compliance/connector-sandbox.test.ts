@@ -361,15 +361,11 @@ describe("the sandbox the host used to start a connector", () => {
     const { name, host, key } = await assigned();
     const report = (
       client: MarfaClient,
+      key_id: string,
       start_sequence: number,
       mode: "on" | "off",
-    ) =>
-      client.reportConnectorSandbox(name, {
-        key_id: key.id,
-        start_sequence,
-        mode,
-      });
-    expect((await report(host.client, 7, "off")).data).toEqual(off);
+    ) => client.reportConnectorSandbox(name, { key_id, start_sequence, mode });
+    expect((await report(host.client, key.id, 7, "off")).data).toEqual(off);
     const link = await owner.linkConnectorHost(host.id);
     expect(link.status).toBe(200);
     const redeemed = await owner.redeemConnectorLink({ code: link.data.code });
@@ -378,16 +374,16 @@ describe("the sandbox the host used to start a connector", () => {
       baseUrl: server.apiUrl,
       apiKey: redeemed.data.key,
     });
-    expect((await report(host.client, 8, "off")).status).toBe(401);
+    expect((await report(host.client, key.id, 8, "off")).status).toBe(401);
+    expect((await key.client.getCurrentKey()).status).toBe(401);
     expect(
       (await owner.getConnectorControl(name)).data.host_sandbox,
     ).toBeNull();
     expect((await linked.connectorHostSelf()).data.connectors[0]).toMatchObject(
-      {
-        key_id: key.id,
-        sandbox_start_sequence: 0,
-      },
+      { key_minted: false, sandbox_start_sequence: 0 },
     );
-    expect((await report(linked, 1, "on")).data).toEqual(on);
+    expect((await report(linked, key.id, 1, "on")).status).toBe(404);
+    const again = await connectorKey(server, { ...host, client: linked }, name);
+    expect((await report(linked, again.id, 1, "on")).data).toEqual(on);
   });
 });
