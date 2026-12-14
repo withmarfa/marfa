@@ -59,7 +59,7 @@ pub fn read(path: &Path) -> Result<KeyFile, CliError> {
     // Mode bits omit an access control entry, which can let another account
     // read or change the key.
     #[cfg(target_os = "macos")]
-    match marfa_acl::reach(&file, meta.uid()) {
+    match marfa_acl::content_reach(&file, meta.uid()) {
         Ok(reach) if !reach.itself => {}
         Ok(_) => {
             return Err(refuse(
@@ -327,7 +327,13 @@ mod tests {
         let path = file(dir.path(), "acl", 0o600, text);
         let _unlock = marfa_acl::testing::unlocked_after(&path);
         assert!(read(&path).is_ok());
-        for entry in ["everyone allow read", "everyone allow write"] {
+        for entry in [
+            "everyone allow read",
+            "everyone allow write",
+            "everyone allow append",
+            "everyone allow delete",
+            "everyone allow writesecurity",
+        ] {
             chmod(&["+a", entry], &path);
             let said = said(read(&path).err().unwrap_or_else(|| panic!("{entry}")));
             assert!(said.contains("access control entry"), "{entry}: {said}");
@@ -340,7 +346,35 @@ mod tests {
             chmod(&["-N"], &path);
             assert!(read(&path).is_ok(), "{entry} cleared");
         }
+        for entry in [
+            "everyone allow execute",
+            "everyone allow readattr,readsecurity",
+        ] {
+            chmod(&["+a", entry], &path);
+            assert!(read(&path).is_ok(), "{entry}");
+            chmod(&["-N"], &path);
+        }
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(read(&path).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_inherited_execute_entry_from_the_folder_leaves_the_file_readable() {
+        let dir = scratch();
+        let status = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow execute,file_inherit,only_inherit"])
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let _unlock = marfa_acl::testing::unlocked_after(dir.path());
+        let path = file(
+            dir.path(),
+            "key",
+            0o600,
+            "MARFA_API_URL=https://m.example\nMARFA_API_KEY=k\n",
+        );
         assert!(read(&path).is_ok());
     }
 
