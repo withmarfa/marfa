@@ -423,6 +423,121 @@ describe("the rules that keep a blob's bytes", () => {
     expect(working.error?.error.code).toBe("forbidden");
   });
 
+  it("answers the totals of the whole report beside any page of it", async () => {
+    for (const words of ["total one", "total two", "total three"]) {
+      await uploadText(words);
+    }
+    await replicateToZero();
+    const swept = await runRecorded("blob-orphans");
+
+    const whole = (await operator.listBlobOrphans()).data;
+    expect(whole.data.length).toBeGreaterThanOrEqual(3);
+    const page = await operator.listBlobOrphans({ limit: 1 });
+    expect(page.status).toBe(200);
+    await expectMatchesSchema("GET", "/blobs/orphans", 200, page.data);
+    expect(page.data.data).toHaveLength(1);
+    expect(page.data.next_cursor).not.toBeNull();
+    expect(page.data.count).toBe(whole.data.length);
+    expect(page.data.size_bytes).toBe(
+      whole.data.reduce((sum, row) => sum + row.size_bytes, 0),
+    );
+    expect(page.data.found_at).not.toBeNull();
+    expect(page.data.found_at! >= swept.started_at).toBe(true);
+    const later = await operator.listBlobOrphans({
+      limit: 1,
+      cursor: page.data.next_cursor!,
+    });
+    expect(later.data.count).toBe(page.data.count);
+    expect(later.data.size_bytes).toBe(page.data.size_bytes);
+    expect(later.data.found_at).toBe(page.data.found_at);
+  });
+
+  it("pages the report oldest first until a page names no cursor", async () => {
+    for (const words of ["paged one", "paged two", "paged three"]) {
+      await uploadText(words);
+    }
+    await sweepOrphans();
+    const whole = (await operator.listBlobOrphans()).data.data;
+    expect(whole.length).toBeGreaterThanOrEqual(3);
+
+    const walked: typeof whole = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await operator.listBlobOrphans({ limit: 2, cursor });
+      expect(page.status).toBe(200);
+      expect(page.data.data.length).toBeLessThanOrEqual(2);
+      if (page.data.next_cursor !== null)
+        expect(page.data.data).toHaveLength(2);
+      walked.push(...page.data.data);
+      cursor = page.data.next_cursor ?? undefined;
+      pages += 1;
+    } while (cursor !== undefined);
+    expect(pages).toBeGreaterThan(1);
+    expect(walked).toEqual(whole);
+    const times = walked.map((row) => row.reported_at);
+    expect(times).toEqual([...times].sort());
+  });
+
+  it("continues after the last entry a page named when the report changes between pages", async () => {
+    const mine = new Map<string, string>();
+    for (const words of ["moving one", "moving two", "moving three"]) {
+      mine.set(await uploadText(words), words);
+    }
+    await sweepOrphans();
+    const whole = (await operator.listBlobOrphans()).data.data;
+    const at = whole.findIndex((row) => mine.has(row.hash));
+    expect(at).toBeGreaterThanOrEqual(0);
+
+    // Read up to one entry of this file's own, the last a cursor names.
+    let cursor: string | undefined;
+    let read = 0;
+    do {
+      const page = await operator.listBlobOrphans({ limit: 1, cursor });
+      cursor = page.data.next_cursor ?? undefined;
+      read += 1;
+    } while (read <= at && cursor !== undefined);
+    expect(cursor).toBeDefined();
+
+    // Putting the cursor's own entry up again lifts it off the report, so the cursor names a position that no longer holds an entry.
+    const words = mine.get(whole[at].hash)!;
+    expect(await uploadText(words)).toBe(whole[at].hash);
+    const now = (await operator.listBlobOrphans()).data.data;
+    expect(now.map((row) => row.hash)).not.toContain(whole[at].hash);
+
+    const rest: typeof whole = [];
+    while (cursor !== undefined) {
+      const page = await operator.listBlobOrphans({ limit: 1, cursor });
+      expect(page.status).toBe(200);
+      rest.push(...page.data.data);
+      cursor = page.data.next_cursor ?? undefined;
+    }
+    expect(rest).toEqual(whole.slice(at + 1));
+  });
+
+  it("refuses a limit outside 1 to 200 and a cursor from another listing", async () => {
+    for (const limit of [0, 201, -1]) {
+      const refused = await operator.listBlobOrphans({ limit });
+      expect(refused.status, `limit ${limit}`).toBe(400);
+      expect(refused.error?.error.code).toBe("validation_error");
+    }
+    const garbled = await operator.listBlobOrphans({ cursor: "not-a-cursor" });
+    expect(garbled.status).toBe(400);
+    expect(garbled.error?.error.code).toBe("validation_error");
+
+    const audit = await operator.listAudit({ limit: 1 });
+    expect(audit.data.next_cursor).not.toBeNull();
+    const other = await operator.listBlobOrphans({
+      cursor: audit.data.next_cursor!,
+    });
+    expect(other.status).toBe(400);
+    expect(other.error?.error.code).toBe("validation_error");
+
+    // The witness: a limit and a cursor in range are answered.
+    const ok = await operator.listBlobOrphans({ limit: 200 });
+    expect(ok.status).toBe(200);
+  });
+
   it("lifts the report on an upload of the same bytes, so the next run keeps them", async () => {
     const words = "uploaded, reported, uploaded again";
     const hash = await uploadText(words);

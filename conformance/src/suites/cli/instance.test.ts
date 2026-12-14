@@ -942,6 +942,7 @@ describe("the instance from the terminal", () => {
           await c.operator.json<{ data: { hash: string }[] }>([
             "blobs",
             "orphans",
+            "--all",
           ])
         ).data.map((row) => row.hash);
         // The witness: the door does report, and it reported the hash this
@@ -957,12 +958,25 @@ describe("the instance from the terminal", () => {
       reported,
       "a blob an item names was reported unreferenced",
     ).not.toContain(referenced);
+    const onePage = await c.operator.json<{
+      data: unknown[];
+      count: number;
+    }>(["blobs", "orphans", "--limit", "1"]);
+    expect(onePage.data, "--limit named one entry").toHaveLength(1);
+    expect(
+      onePage.count,
+      "the totals describe the whole report, not the page",
+    ).toBe(reported.length);
     const refusedOrphans = await c.cli.refused(["blobs", "orphans"]);
     expect(refusedOrphans.envelope.error.server?.status).toBe(403);
     // Those bytes are read back after the run rather than trusted to its report: it must never touch a blob an item names.
     await runHousekeepingJob("blob-orphans");
     const swept = (
-      await c.operator.json<{ data: { hash: string }[] }>(["blobs", "orphans"])
+      await c.operator.json<{ data: { hash: string }[] }>([
+        "blobs",
+        "orphans",
+        "--all",
+      ])
     ).data.map((row) => row.hash);
     expect(
       swept,

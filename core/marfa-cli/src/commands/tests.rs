@@ -1671,6 +1671,19 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     assert_eq!(query(&paged, "limit").as_deref(), Some("5"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
 
+    let orphans = blobs::orphans_request(&PageArgs {
+        all: false,
+        limit: Some(3),
+        cursor: Some("next".into()),
+    });
+    assert_eq!(orphans.path(), "/blobs/orphans");
+    assert_eq!(query(&orphans, "limit").as_deref(), Some("3"));
+    assert_eq!(query(&orphans, "cursor").as_deref(), Some("next"));
+    assert_eq!(
+        query(&blobs::orphans_request(&PageArgs::default()), "limit"),
+        None
+    );
+
     let twice = views::create_request(&views::CreateArgs {
         settings: views::SettingsArgs {
             body: Some(r#"{"title":"a"}"#.into()),

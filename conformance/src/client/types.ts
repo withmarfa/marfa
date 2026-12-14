@@ -312,6 +312,12 @@ export interface BlobOrphanRow {
   reported_at: string;
 }
 
+export interface BlobOrphanPage extends PaginatedResult<BlobOrphanRow> {
+  count: number;
+  size_bytes: number;
+  found_at: string | null;
+}
+
 export interface HousekeepingJobRow {
   name: string;
   interval_seconds: number;

@@ -172,9 +172,12 @@ async fn instance_reads(
     extra
 }
 
+/// The most unreferenced files one answer lists before it says how many it left out.
+const MOST_UNREFERENCED: i64 = 200;
+
 async fn storage(app: &Arc<App>, caller: &Caller) -> Result<Value, Refusal> {
     let (stores, min_copies) = app.blob_stores(caller).await?;
-    let orphans = app.blob_orphans(caller).await?;
+    let (listed, _) = app.blob_orphans(caller, MOST_UNREFERENCED, None).await?;
     let stores: Vec<Value> = stores
         .iter()
         .map(|store| {
@@ -188,7 +191,8 @@ async fn storage(app: &Arc<App>, caller: &Caller) -> Result<Value, Refusal> {
             })
         })
         .collect();
-    let orphans: Vec<Value> = orphans
+    let orphans: Vec<Value> = listed
+        .records
         .iter()
         .map(|orphan| {
             json!({
@@ -199,7 +203,10 @@ async fn storage(app: &Arc<App>, caller: &Caller) -> Result<Value, Refusal> {
             })
         })
         .collect();
-    let (orphans, left_out) = fit_list(orphans, ANSWER_BUDGET_CHARS / 4);
+    let (orphans, _) = fit_list(orphans, ANSWER_BUDGET_CHARS / 4);
+    let left_out = usize::try_from(listed.count)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(orphans.len());
     let mut found = Map::new();
     found.insert("stores".into(), Value::Array(stores));
     found.insert("min_copies".into(), min_copies.into());

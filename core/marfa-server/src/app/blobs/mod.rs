@@ -52,7 +52,7 @@ pub use restore::stored_size;
 pub use room::{Room, bytes_in_words, copy_shortfall, folder_shortfall, room, shortfall};
 use rows::Held;
 pub use rows::{
-    CopyRecord, Lender, OrphanRecord, StoreRecord, archived_count, find as blob_record, held_in,
+    CopyRecord, Lender, OrphanPage, StoreRecord, archived_count, find as blob_record, held_in,
     registered,
 };
 pub use s3::ObjectStoreSettings;
@@ -62,6 +62,7 @@ use store::{Answer, CHECK_DEADLINE, Failed, Gate, Store};
 
 pub const DEFAULT_TYPE: &str = "application/octet-stream";
 const REPLICATE: &str = "blob-replicate";
+const ORPHANS_CURSOR: &str = "blob-orphans";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blob {
@@ -1960,9 +1961,28 @@ impl App {
         Ok((stores, self.settings.live().get(BLOB_MIN_COPIES)))
     }
 
-    pub async fn blob_orphans(&self, caller: &Caller) -> Result<Vec<OrphanRecord>> {
+    /// A page of the orphans' list and the totals of the whole list, read together.
+    pub async fn blob_orphans(
+        &self,
+        caller: &Caller,
+        limit: i64,
+        cursor: Option<&str>,
+    ) -> Result<(OrphanPage, Option<String>)> {
         caller.require(Permission::InstanceRead)?;
-        self.db.read(rows::orphans).await
+        let secret = &self.cursor_secret;
+        let after = cursor
+            .map(|cursor| secret.open_at(ORPHANS_CURSOR, cursor))
+            .transpose()?;
+        let page = self
+            .db
+            .read(move |tx| rows::orphans(tx, after.as_ref(), limit))
+            .await?;
+        let next = page
+            .next
+            .as_ref()
+            .map(|(at, hash)| secret.issue_at(ORPHANS_CURSOR, at, hash))
+            .transpose()?;
+        Ok((page, next))
     }
 }
 

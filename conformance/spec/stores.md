@@ -898,6 +898,52 @@ When a caller authorized by `instance.read` or local authority sends `GET /blobs
 
 **Tests:** `compliance/blob-store-settings.test.ts › lists the orphan report oldest first`.
 
+### `stores/orphan-totals`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans`, the server MUST answer `count` as the number of entries in the whole report and `size_bytes` as the sum of their `size_bytes`, whatever `limit` and `cursor` the request names.
+
+**Reason:** a client that shows how many unused files there are and how large they are reads one small page and not the whole report.
+
+**Tests:** `compliance/blob-rules.test.ts › answers the totals of the whole report beside any page of it`.
+
+### `stores/orphan-totals-empty`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` and the report is empty, the server MUST answer `count` and `size_bytes` as `0`.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › leaves blob-orphans out of the listing and answers 404 for it when the sweep is switched off`.
+
+### `stores/orphan-found-at`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` after a run of `blob-orphans` has finished, the server MUST answer `found_at` as the time the last such run finished.
+
+**Tests:** `compliance/blob-rules.test.ts › answers the totals of the whole report beside any page of it`.
+
+### `stores/orphan-found-at-never`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` and no run of `blob-orphans` has finished, the server MUST answer `found_at` as `null`.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › leaves blob-orphans out of the listing and answers 404 for it when the sweep is switched off`.
+
+### `stores/orphan-page-limit`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` with `limit`, the server MUST answer at most `limit` entries, and `next_cursor` as `null` only after the last entry of the report.
+
+**Tests:** `compliance/blob-rules.test.ts › pages the report oldest first until a page names no cursor`.
+
+### `stores/orphan-page-continues`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` with a `cursor` an earlier answer named, the server MUST answer the entries that follow the last entry of that answer, oldest `reported_at` first, whether or not the report has changed since.
+
+**Reason:** an entry that leaves the report between two pages is never answered twice, and no entry that stays is skipped.
+
+**Tests:** `compliance/blob-rules.test.ts › continues after the last entry a page named when the report changes between pages`.
+
+### `stores/orphan-page-refused`
+
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` with a `limit` that is not a whole number from 1 to 200, or a `cursor` that no listing of this report named, the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/blob-rules.test.ts › refuses a limit outside 1 to 200 and a cursor from another listing`.
+
 ### `stores/orphans-need-instance-read`
 
 When a key or app token lacking `instance.read` sends `GET /blobs/orphans`, the server MUST answer `403 forbidden`.
