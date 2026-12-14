@@ -349,6 +349,7 @@ mod tests {
         for entry in [
             "everyone allow execute",
             "everyone allow readattr,readsecurity",
+            "everyone allow delete_child",
         ] {
             chmod(&["+a", entry], &path);
             assert!(read(&path).is_ok(), "{entry}");

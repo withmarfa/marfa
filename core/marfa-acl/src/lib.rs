@@ -209,7 +209,9 @@ mod darwin {
     /// Reading the data, listing a folder, or running or entering it, as well as any write.
     pub const REACH_RIGHTS: u64 = (1 << 1) | (1 << 3) | WRITE_RIGHTS;
     /// Reading a file's data, or any write: running a file is left out.
-    pub const CONTENT_RIGHTS: u64 = (1 << 1) | WRITE_RIGHTS;
+    pub const CONTENT_RIGHTS: u64 = (1 << 1) | (WRITE_RIGHTS & !ACL_DELETE_CHILD);
+    // Deleting a file is its own `delete` right or the folder's `delete_child`, never the file's.
+    const ACL_DELETE_CHILD: u64 = 1 << 6;
 
     /// Where an allow entry applies.
     #[derive(Clone, Copy)]
@@ -1214,7 +1216,7 @@ mod tests {
             chmod(&["+a", &format!("everyone allow {right}")], &path);
             assert!(content(&path).itself, "{right}");
         }
-        for right in ["readattr", "readextattr", "readsecurity"] {
+        for right in ["readattr", "readextattr", "readsecurity", "delete_child"] {
             chmod(&["-N"], &path);
             chmod(&["+a", &format!("everyone allow {right}")], &path);
             assert!(!content(&path).itself, "{right}");

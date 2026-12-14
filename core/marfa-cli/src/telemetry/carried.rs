@@ -323,6 +323,9 @@ mod tests {
         }
         chmod(&["+a", "everyone allow execute"], &path);
         assert!(read_private(&path, mine()).is_ok(), "execute alone");
+        chmod(&["-N"], &path);
+        chmod(&["+a", "everyone allow delete_child"], &path);
+        assert!(read_private(&path, mine()).is_ok(), "delete_child alone");
     }
 
     #[test]
