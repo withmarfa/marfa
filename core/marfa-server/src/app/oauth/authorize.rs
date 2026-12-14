@@ -569,6 +569,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
                 held: &held,
                 choosable: &choosable,
                 reach: &reach,
+                new_destination: store::approves_new_destination(tx, &client, &owner_id)?,
             };
             Ok(Screen::Offered(Box::new(
                 offer::build(&client, &request).named(tx, &catalog)?,
@@ -640,6 +641,7 @@ pub async fn decide(
             held: &held,
             choosable: &choosable,
             reach: &reach,
+            new_destination: store::approves_new_destination(unit.tx(), &client, &owner_id)?,
         };
         let approved = match offer::read_decision(&request, &post) {
             Decision::Approved(approved) => approved,

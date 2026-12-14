@@ -45,11 +45,12 @@ pub struct Request<'a> {
     pub held: &'a ScopeSet,
     pub choosable: &'a [&'a str],
     pub reach: &'a VendorReach,
+    pub new_destination: bool,
 }
 
 impl Request<'_> {
     pub fn needs_recent_sign_in(&self, approved: &ScopeSet) -> bool {
-        needs_recent_sign_in(approved, self.held) || self.reach.shares_new
+        needs_recent_sign_in(approved, self.held) || self.reach.shares_new || self.new_destination
     }
 }
 
@@ -861,6 +862,7 @@ mod tests {
                 held: &set(held),
                 choosable: &CHOOSABLE,
                 reach: &NO_REACH,
+                new_destination: false,
             },
         )
     }
@@ -897,6 +899,7 @@ mod tests {
                 held: &set(held),
                 choosable: &CHOOSABLE,
                 reach: &NO_REACH,
+                new_destination: false,
             },
             &Post {
                 held: fingerprint(&set(shown), &NO_REACH),
@@ -1321,6 +1324,7 @@ mod tests {
                     held: &set(held),
                     choosable: &CHOOSABLE,
                     reach: &NO_REACH,
+                    new_destination: false,
                 },
                 post,
             )
@@ -1437,6 +1441,7 @@ mod tests {
             held: &held,
             choosable: &CHOOSABLE,
             reach: &reach,
+            new_destination: false,
         };
         assert!(build(&native(), &request).confirm);
         assert!(request.needs_recent_sign_in(&held));
@@ -1507,6 +1512,7 @@ mod tests {
                     held: &ScopeSet::default(),
                     choosable: &CHOOSABLE,
                     reach: &NO_REACH,
+                    new_destination: false,
                 },
             )
         };
@@ -1530,6 +1536,7 @@ mod tests {
                 held: &set(held),
                 choosable: &CHOOSABLE,
                 reach: &NO_REACH,
+                new_destination: false,
             };
             assert_eq!(
                 read_decision(&request, &as_drawn(&build(&native(), &request))),
@@ -1749,6 +1756,7 @@ mod tests {
             held: &ScopeSet::default(),
             choosable: &choosable,
             reach: &NO_REACH,
+            new_destination: false,
         };
         for value in ["system.*:read", "system.key:read"] {
             assert_eq!(
@@ -1825,6 +1833,7 @@ mod tests {
                     held: &ScopeSet::default(),
                     choosable: &registries.choosable_types(),
                     reach: &NO_REACH,
+                    new_destination: false,
                 }
             )
         );

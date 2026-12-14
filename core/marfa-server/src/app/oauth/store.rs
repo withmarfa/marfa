@@ -415,14 +415,22 @@ pub fn narrow_consent(
     Ok(())
 }
 
+fn destinations_of(client: &Client) -> impl Iterator<Item = (&str, Option<String>)> {
+    let kind = client.registration.application_type;
+    client.registration.redirect_uris.iter().map(move |uri| {
+        (
+            uri.as_str(),
+            web_origins(kind, std::slice::from_ref(uri)).pop(),
+        )
+    })
+}
+
 pub fn approve_destinations(tx: &Connection, client: &Client, owner_id: &str) -> Result<()> {
     tx.execute(
         "DELETE FROM oauth_consent_destinations WHERE client_id = ?1 AND owner_id = ?2",
         [&client.id, owner_id],
     )?;
-    let kind = client.registration.application_type;
-    for uri in &client.registration.redirect_uris {
-        let page_origin = web_origins(kind, std::slice::from_ref(uri)).pop();
+    for (uri, page_origin) in destinations_of(client) {
         tx.execute(
             "INSERT INTO oauth_consent_destinations \
              (client_id, owner_id, redirect_uri, page_origin) VALUES (?1, ?2, ?3, ?4)",
@@ -430,6 +438,23 @@ pub fn approve_destinations(tx: &Connection, client: &Client, owner_id: &str) ->
         )?;
     }
     Ok(())
+}
+
+pub fn approves_new_destination(tx: &Connection, client: &Client, owner_id: &str) -> Result<bool> {
+    let mut approved = tx.prepare(
+        "SELECT EXISTS (SELECT 1 FROM oauth_consent_destinations \
+         WHERE client_id = ?1 AND owner_id = ?2 AND redirect_uri = ?3 AND page_origin IS ?4)",
+    )?;
+    for (uri, page_origin) in destinations_of(client) {
+        let found: bool = approved
+            .query_row(params![client.id, owner_id, uri, page_origin], |row| {
+                row.get(0)
+            })?;
+        if !found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn approved_destinations(

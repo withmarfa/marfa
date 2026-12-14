@@ -315,6 +315,7 @@ pub async fn screen(
                 held: &held,
                 choosable: &choosable,
                 reach: &reach,
+                new_destination: store::approves_new_destination(tx, &client, &owner_id)?,
             };
             Ok(Ok(Box::new(
                 offer::build(&client, &request).named(tx, &catalog)?,
@@ -390,6 +391,7 @@ pub async fn answer(
             held: &held,
             choosable: &choosable,
             reach: &reach,
+            new_destination: store::approves_new_destination(tx, &client, &owner_id)?,
         };
         let approved = match offer::read_decision(&request, &post) {
             Decision::Approved(approved) => approved,
