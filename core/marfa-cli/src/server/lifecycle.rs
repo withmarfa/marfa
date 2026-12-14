@@ -186,7 +186,6 @@ fn upgrade_native(
     })
 }
 
-/// Whether `release` answers on `port` within `seconds`.
 fn serves(port: u16, release: &str, seconds: u64) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     loop {
@@ -229,7 +228,6 @@ pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Resul
 }
 
 /// When the programs the service runs are already `target`'s, the next start of the service, such as at the next boot, would meet the same refusal, so `from` is put back first.
-/// `replaced` is what became of the programs that last ran on the install, when the programs the service runs are already `target`'s: the next start of the service would meet the same refusal unless they are put back.
 fn cannot_open(
     target: &str,
     from: Option<&str>,

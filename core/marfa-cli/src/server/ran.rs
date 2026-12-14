@@ -1,6 +1,3 @@
-//! The programs that last ran on an install, which its `marfa server run` keeps beside them as
-//! `.<program>.ran` once their release has named itself beside the database.
-
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -25,7 +22,6 @@ fn aside(programs: &Path, name: &str, pid: u32) -> PathBuf {
     programs.join(format!(".{name}.ran.{pid}"))
 }
 
-/// The programs kept in `programs`, `marfa-server` and `marfa` first, of those that are there.
 fn kept_names(programs: &Path) -> Vec<&'static str> {
     NAMES
         .into_iter()
@@ -33,7 +29,6 @@ fn kept_names(programs: &Path) -> Vec<&'static str> {
         .collect()
 }
 
-/// The folder whose programs a service running `program` runs.
 pub(super) fn programs_of(program: &Path) -> PathBuf {
     let real = fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
     real.parent().unwrap_or(&real).to_path_buf()
@@ -55,7 +50,6 @@ fn alive(pid: u32) -> bool {
     sent == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-/// Links a `marfa server run` that ended without its own clean-up left behind.
 fn sweep(programs: &Path) {
     let Ok(entries) = fs::read_dir(programs) else {
         return;
@@ -77,7 +71,6 @@ fn sweep(programs: &Path) {
     }
 }
 
-/// The programs of one start, linked aside until its release names itself beside the database.
 pub(super) struct Keeping {
     programs: PathBuf,
     pid: u32,
@@ -87,8 +80,6 @@ pub(super) struct Keeping {
     before: Option<Identity>,
 }
 
-/// Links the programs in `programs`, which are `release`'s, aside for the start about to run
-/// on `database`. `link` stands in for a hard link in tests.
 pub(super) fn keep(
     programs: &Path,
     release: &str,
@@ -121,7 +112,6 @@ impl Keeping {
         &self.release
     }
 
-    /// Whether the release record was written since the start and names this start's release.
     pub(super) fn ran(&self) -> bool {
         let now = identity(&release_record(&self.database));
         now.is_some()
@@ -129,7 +119,6 @@ impl Keeping {
             && served_release(&self.database).ok().flatten().as_deref() == Some(&self.release)
     }
 
-    /// Makes the programs of this start the ones that last ran.
     pub(super) fn promote(self) -> io::Result<()> {
         if !self.made.contains(&CONNECTOR) {
             match fs::remove_file(kept(&self.programs, CONNECTOR)) {
@@ -156,27 +145,16 @@ impl Drop for Keeping {
 }
 
 pub(super) enum PutBack {
-    /// No programs are kept here.
     Absent,
-    /// They are kept, and they stay where they are, for the reason given.
     Left(String),
-    /// `marfa-server` and `marfa` are back; `left` says which other kept program could not be.
     Done { left: Vec<String> },
-    /// `marfa-server` or `marfa` could not be put back, so the server will not start as it stands.
     Partly(String),
 }
 
-/// Puts back the programs `from` ran, kept in `programs`, for the install in `dir`. Nothing is
-/// moved unless both kept programs are `from`'s and no other install that runs the programs in
-/// `programs` has moved on from `from`.
 pub(super) fn put_back(programs: &Path, dir: &Path, from: &str) -> PutBack {
     put_back_if(programs, dir, from, || None)
 }
 
-/// Puts back the programs that last ran on the install in `dir` after a release refused its
-/// database, when the release the database names is not `own` and `opens` says its kept
-/// `marfa-server` opens the database. Gives that release and what of the rest stayed, or what
-/// became of the programs when they were not put back.
 pub(super) fn put_back_refused(
     programs: &Path,
     dir: &Path,
@@ -307,8 +285,6 @@ fn unusable(programs: &Path, dir: &Path, from: &str) -> Option<String> {
     moved_on(&real(programs), &real(dir), from, &installs, served)
 }
 
-/// Another install whose service runs the programs in `programs` and last served a release
-/// other than `from`, or one that cannot be told, would be moved back by putting `from` back.
 fn moved_on(
     programs: &Path,
     dir: &Path,

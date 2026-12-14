@@ -745,8 +745,6 @@ fn keep_ran(install: &Install, sink: &Sink, server: &Path, release: &str) -> Opt
     }
 }
 
-/// Waits for the server, making the programs kept for this start the ones that last ran once
-/// its release names itself beside the database.
 fn serve(
     child: &mut Child,
     sink: &Sink,
@@ -777,8 +775,6 @@ fn serve(
     child.wait()
 }
 
-/// Puts back the programs that last ran after the server refused the database, then exits so
-/// the service starts them; returns when they stay where they are.
 fn put_back_ran(install: &Install, sink: &Sink, server: &Path) {
     if native::from_homebrew(server) {
         return;
