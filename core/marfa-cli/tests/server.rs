@@ -9,7 +9,7 @@ mod quiet;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -182,6 +182,13 @@ refused() {
   done
   return 1
 }
+# As `marfa server run` does after a refusal, puts back the programs kept as `.<program>.ran`.
+put_back() {
+  b=$(dirname "$1")
+  { [ -e "$S/puts-back" ] && [ -e "$b/.marfa-server.ran" ]; } || return 1
+  mv "$b/.marfa-server.ran" "$b/marfa-server" && mv "$b/.marfa.ran" "$b/marfa"
+  echo "marfa-server will not start on the database (exit status 78); so the programs that last ran on this install were put back" >> "$2"
+}
 echo "$*" >> "$H/launchctl.log"
 label=$(printf '%s' "$*" | sed -n 's/.*so\.marfa\.server\.\([a-z0-9_-]*\).*/\1/p')
 spawn() {
@@ -200,7 +207,7 @@ begin() {
   if refused "$prog"; then
     mkdir -p "$H/Library/Logs/Marfa"
     echo "marfa-server will not start on the database (exit status 78)" >> "$H/Library/Logs/Marfa/$name.log"
-    return 0
+    put_back "$prog" "$H/Library/Logs/Marfa/$name.log" || return 0
   fi
   if [ -e "$S/logs-with" ]; then
     mkdir -p "$H/Library/Logs/Marfa"
@@ -250,6 +257,13 @@ refused() {
   done
   return 1
 }
+# As `marfa server run` does after a refusal, puts back the programs kept as `.<program>.ran`.
+put_back() {
+  b=$(dirname "$1")
+  { [ -e "$S/puts-back" ] && [ -e "$b/.marfa-server.ran" ]; } || return 1
+  mv "$b/.marfa-server.ran" "$b/marfa-server" && mv "$b/.marfa.ran" "$b/marfa"
+  echo "marfa-server will not start on the database (exit status 78); so the programs that last ran on this install were put back" >> "$2"
+}
 echo "systemctl $*" >> "$H/systemctl.log"
 [ "$1" = --user ] && shift
 cmd="$1"; shift
@@ -267,7 +281,7 @@ begin() {
   prog=$(sed -n 's/^ExecStart="\{0,1\}\([^" ]*\).*/\1/p' "$f")
   if refused "$prog"; then
     echo "marfa-server will not start on the database (exit status 78)" >> "$S/server-log"
-    return 0
+    put_back "$prog" "$S/server-log" || return 0
   fi
   [ -e "$S/logs-with" ] && cat "$S/logs-with" >> "$S/server-log"
   [ -e "$S/stops" ] && return 0
@@ -348,6 +362,15 @@ case "$1" in
 esac
 env > "$FAKE_DOCKER_STATE/server-env"
 echo $$ > "$FAKE_DOCKER_STATE/server-pid"
+if [ -n "$FAKE_SERVER_LISTS" ]; then ls -a "$(dirname "$0")" > "$FAKE_DOCKER_STATE/programs-at-start"; fi
+if [ "$FAKE_SERVER_REFUSES" = "${FAKE_SERVER_VERSION:-0.0.0}" ]; then
+  echo "the database is from a newer release" >&2; exit 78
+fi
+if [ -n "$FAKE_SERVER_RECORDS" ]; then
+  mkdir -p "$(dirname "$MARFA_DATABASE_PATH")"
+  echo "${FAKE_SERVER_VERSION:-0.0.0}" > "$MARFA_DATABASE_PATH.release.partial"
+  mv "$MARFA_DATABASE_PATH.release.partial" "$MARFA_DATABASE_PATH.release"
+fi
 if [ -n "$FAKE_SERVER_UPGRADE" ]; then
   echo '"began"' > "$MARFA_INSTALL_DIR/data/update/upgrade.json"
   i=0; while [ "$i" -lt "$FAKE_SERVER_UPGRADE" ]; do sleep 0.1; i=$((i + 1)); done
@@ -3558,16 +3581,19 @@ fn a_native_upgrade_to_a_release_that_will_not_open_the_database_changes_nothing
 }
 
 impl Rig {
-    /// What the install script leaves when it replaces `release`'s programs.
+    /// What `marfa server run` keeps once `release` has run on the install.
     fn kept_programs(&self, release: &str) {
         let bin = self.root.join("bin");
         script(
-            &bin.join(".marfa-server.replaced"),
+            &bin.join(".marfa-server.ran"),
             &FAKE_SERVER.replace("${FAKE_SERVER_VERSION:-0.0.0}", release),
         );
+        // Runs as the service's `marfa server run` would: it starts the server beside it.
         script(
-            &bin.join(".marfa.replaced"),
-            &format!("#!/bin/sh\necho \"marfa {release}\"\n"),
+            &bin.join(".marfa.ran"),
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo \"marfa {release}\"; exit 0; }}\nexec \"$(dirname \"$0\")/marfa-server\"\n"
+            ),
         );
     }
 
@@ -3576,7 +3602,7 @@ impl Rig {
             .unwrap()
             .flatten()
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.ends_with(".replaced"))
+            .filter(|name| name.contains(".ran"))
             .collect();
         names.sort();
         names
@@ -3592,7 +3618,7 @@ impl Rig {
 }
 
 #[test]
-fn a_refused_native_upgrade_puts_back_the_programs_the_install_script_kept() {
+fn a_refused_native_upgrade_puts_back_the_programs_that_last_ran_while_the_old_server_serves() {
     let rig = Rig::new("n-put-back");
     rig.isolate();
     rig.native_installed(&["--access", "local"]);
@@ -3600,13 +3626,11 @@ fn a_refused_native_upgrade_puts_back_the_programs_the_install_script_kept() {
     rig.kept_programs("0.0.0-before");
     let bin = rig.root.join("bin");
     script(&bin.join("cloudflared"), "#!/bin/sh\necho new\n");
-    script(
-        &bin.join(".cloudflared.replaced"),
-        "#!/bin/sh\necho before\n",
-    );
+    script(&bin.join(".cloudflared.ran"), "#!/bin/sh\necho before\n");
     fs::write(rig.state.join("cannot-open"), "The schema is unknown.").unwrap();
     let service = fs::read_to_string(rig.service_file("marfa")).unwrap();
     let calls = rig.manager_log().lines().count();
+    let pid = rig.service_pid("marfa");
 
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_eq!(code, 3, "{stderr}");
@@ -3617,7 +3641,7 @@ fn a_refused_native_upgrade_puts_back_the_programs_the_install_script_kept() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("The install script kept the programs 0.0.0-before ran, and they are back in place, so the service runs 0.0.0-before again the next time it starts."),
+        stderr.contains("The service kept the programs 0.0.0-before ran when it last ran on this install, and they are back in place, so 0.0.0-before goes on serving."),
         "{stderr}"
     );
     assert!(!stderr.contains("MARFA_VERSION="), "{stderr}");
@@ -3636,44 +3660,8 @@ fn a_refused_native_upgrade_puts_back_the_programs_the_install_script_kept() {
         service
     );
     assert_eq!(rig.service_moves_since(calls), Vec::<String>::new());
+    assert_eq!(rig.service_pid("marfa"), pid, "{}", rig.manager_log());
     assert!(answers(rig.port));
-}
-
-#[test]
-fn a_refused_upgrade_restarts_an_idle_service_onto_the_programs_put_back() {
-    let rig = Rig::new("n-put-back-idle");
-    rig.isolate();
-    rig.native_installed(&["--access", "local"]);
-    rig.on_an_earlier_release();
-    rig.kept_programs("0.0.0-before");
-    // The service restarted onto 0.0.0, which refused, and its supervisor stays up serving nothing.
-    fs::write(rig.state.join("refuse-0.0.0"), "").unwrap();
-    fs::remove_file(rig.state.join(format!("go-{}", rig.port))).unwrap();
-    let until = std::time::Instant::now() + Duration::from_secs(5);
-    while answers(rig.port) && std::time::Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(!answers(rig.port));
-    fs::write(rig.state.join("cannot-open"), "The schema is unknown.").unwrap();
-    let pid = rig.service_pid("marfa");
-    let restarts = rig.restarts();
-
-    let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
-    assert_eq!(code, 3, "{stderr}");
-    assert!(
-        stderr.contains("they are back in place, and the service, which was up but serving nothing, was restarted and runs 0.0.0-before again."),
-        "{stderr}"
-    );
-    assert_eq!(rig.restarts(), restarts + 1, "{}", rig.manager_log());
-    assert_ne!(rig.service_pid("marfa"), pid);
-    assert!(answers(rig.port));
-    assert_eq!(
-        fs::read_to_string(rig.state.join(format!("version-{}", rig.port)))
-            .unwrap()
-            .trim(),
-        "0.0.0-before"
-    );
-    assert_eq!(rig.kept_names(), Vec::<String>::new());
 }
 
 #[test]
@@ -3691,7 +3679,10 @@ fn a_refused_upgrade_leaves_a_stopped_service_stopped_on_the_programs_put_back()
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_eq!(code, 3, "{stderr}");
     assert!(
-        stderr.contains("they are back in place, so the service runs 0.0.0-before again the next time it starts."),
+        stderr.contains(&format!(
+            "they are back in place, so the service runs 0.0.0-before the next time it starts. `marfa server restart --dir '{}'` starts it now.",
+            rig.real_dir().display()
+        )),
         "{stderr}"
     );
     assert_eq!(rig.service_moves_since(calls), Vec::<String>::new());
@@ -3714,16 +3705,13 @@ fn programs_kept_from_another_release_stay_where_they_are() {
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_eq!(code, 3, "{stderr}");
     assert!(
-        stderr.contains("were left where they are, because")
+        stderr.contains("stay where they are, because")
             && stderr.contains("is 0.0.0-older, not 0.0.0-before"),
         "{stderr}"
     );
     assert!(stderr.contains("MARFA_VERSION=0.0.0-before"), "{stderr}");
     assert_eq!(rig.program_release("marfa-server"), "marfa-server 0.0.0");
-    assert_eq!(
-        rig.kept_names(),
-        [".marfa-server.replaced", ".marfa.replaced"]
-    );
+    assert_eq!(rig.kept_names(), [".marfa-server.ran", ".marfa.ran"]);
 }
 
 #[test]
@@ -3764,59 +3752,33 @@ fn a_cloudflared_that_cannot_be_put_back_leaves_the_server_back() {
     rig.kept_programs("0.0.0-before");
     let bin = rig.root.join("bin");
     fs::create_dir_all(bin.join("cloudflared/in-the-way")).unwrap();
-    script(
-        &bin.join(".cloudflared.replaced"),
-        "#!/bin/sh\necho before\n",
-    );
+    script(&bin.join(".cloudflared.ran"), "#!/bin/sh\necho before\n");
     fs::write(rig.state.join("cannot-open"), "The schema is unknown.").unwrap();
 
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_eq!(code, 3, "{stderr}");
     assert!(stderr.contains("they are back in place"), "{stderr}");
     assert!(
-        stderr.contains("cloudflared stays the one installed last, because"),
+        stderr.contains("cloudflared stays as it was, because"),
         "{stderr}"
     );
     assert_eq!(
         rig.program_release("marfa-server"),
         "marfa-server 0.0.0-before"
     );
-    assert_eq!(rig.kept_names(), [".cloudflared.replaced"]);
+    assert_eq!(rig.kept_names(), [".cloudflared.ran"]);
 }
 
 #[test]
-fn a_native_upgrade_that_moves_the_install_removes_the_kept_programs() {
-    let rig = Rig::new("n-kept-removed");
-    rig.isolate();
-    rig.native_installed(&["--access", "local"]);
-    rig.on_an_earlier_release();
-    rig.kept_programs("0.0.0-before");
-    script(&rig.root.join("bin/cloudflared"), "#!/bin/sh\n");
-    script(&rig.root.join("bin/.cloudflared.replaced"), "#!/bin/sh\n");
-    let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(
-        stdout.contains("Upgraded from 0.0.0-before to 0.0.0"),
-        "{stdout}"
-    );
-    assert_eq!(rig.kept_names(), Vec::<String>::new());
-
-    // An install already on the release has no use for them either.
-    rig.kept_programs("0.0.0-before");
-    let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("Already on 0.0.0"), "{stdout}");
-    assert_eq!(rig.kept_names(), Vec::<String>::new());
-}
-
-#[test]
-fn a_release_that_refuses_at_its_start_is_replaced_by_the_kept_programs() {
+fn an_upgrade_whose_release_refuses_at_its_start_reports_the_programs_the_service_put_back() {
     let rig = Rig::new("n-put-back-start");
     rig.isolate();
     rig.native_installed(&["--access", "local"]);
     rig.on_an_earlier_release();
     rig.kept_programs("0.0.0-before");
     fs::write(rig.state.join("refuse-0.0.0"), "").unwrap();
+    fs::write(rig.state.join("puts-back"), "").unwrap();
+    let restarts = rig.restarts();
 
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
     assert_ne!(code, 0, "{stderr}");
@@ -3825,10 +3787,11 @@ fn a_release_that_refuses_at_its_start_is_replaced_by_the_kept_programs() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("The install script kept the programs 0.0.0-before ran, and they were put back, and the service runs 0.0.0-before again."),
+        stderr.contains("The service put back the programs 0.0.0-before ran when it last ran on this install and started them, and 0.0.0-before serves again."),
         "{stderr}"
     );
     assert!(!stderr.contains("marfa server stop --dir"), "{stderr}");
+    assert_eq!(rig.restarts(), restarts + 1, "{}", rig.manager_log());
     assert!(answers(rig.port));
     assert_eq!(
         fs::read_to_string(rig.state.join(format!("version-{}", rig.port)))
@@ -3837,6 +3800,18 @@ fn a_release_that_refuses_at_its_start_is_replaced_by_the_kept_programs() {
         "0.0.0-before"
     );
     assert_eq!(rig.kept_names(), Vec::<String>::new());
+
+    // Witness: without the service's put-back, the owner is told to put the release back.
+    let rig = Rig::new("n-refused-start");
+    rig.isolate();
+    rig.native_installed(&["--access", "local"]);
+    rig.on_an_earlier_release();
+    rig.kept_programs("0.0.0-before");
+    fs::write(rig.state.join("refuse-0.0.0"), "").unwrap();
+    let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
+    assert_ne!(code, 0, "{stderr}");
+    assert!(stderr.contains("marfa server stop --dir"), "{stderr}");
+    assert!(!stderr.contains("The service put back"), "{stderr}");
 }
 
 fn stopped_and_replaced(name: &str) -> Rig {
@@ -4440,7 +4415,10 @@ fn a_user_service_asks_for_lingering_and_says_the_one_line_when_it_is_refused() 
 impl Rig {
     fn run_server(&self, env: &[(&str, &str)]) -> Run {
         self.isolate();
-        let mut command = self.command();
+        self.run_server_as(self.command(), env)
+    }
+
+    fn run_server_as(&self, mut command: Command, env: &[(&str, &str)]) -> Run {
         command
             .args(["server", "run", "--dir"])
             .arg(&self.dir)
@@ -4751,6 +4729,182 @@ fn a_server_that_refuses_its_database_is_not_started_again_and_run_waits_to_be_s
     signal(&child, "TERM");
     let status = ended(&mut child, 20).expect("run did not end after a stop");
     assert_eq!(status.code(), Some(0));
+}
+
+fn ran_files(bin: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(bin)
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.contains(".ran"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn run_keeps_the_programs_that_ran_once_the_server_names_its_release() {
+    let rig = Rig::new("r-keeps");
+    rig.native_installed(&["--access", "local"]);
+    let bin = rig.root.join("bin");
+    script(&bin.join("cloudflared"), "#!/bin/sh\n");
+    let mut child = rig.run_server(&[("FAKE_SERVER_RECORDS", "1"), ("FAKE_SERVER_HANG", "1")]);
+    // The connector is the last of the three to be kept.
+    wait_for(&bin.join(".cloudflared.ran"));
+    let same = |name: &str| {
+        let live = fs::metadata(bin.join(name)).unwrap();
+        let kept = fs::metadata(bin.join(format!(".{name}.ran"))).unwrap();
+        live.ino() == kept.ino()
+    };
+    assert!(same("marfa-server") && same("marfa") && same("cloudflared"));
+    assert_eq!(
+        ran_files(&bin),
+        [".cloudflared.ran", ".marfa-server.ran", ".marfa.ran"]
+    );
+    signal(&child, "TERM");
+    ended(&mut child, 20).expect("run did not end after a stop");
+}
+
+#[test]
+fn programs_of_a_start_that_ended_before_naming_its_release_are_not_kept() {
+    let rig = Rig::new("r-not-kept");
+    rig.native_installed(&["--access", "local"]);
+    let mut child = rig.run_server(&[("FAKE_SERVER_LISTS", "1"), ("FAKE_SERVER_EXIT", "7")]);
+    let status = ended(&mut child, 20).expect("run did not end");
+    assert_eq!(status.code(), Some(7));
+    // Witness: they were kept aside while the server ran.
+    let listed = fs::read_to_string(rig.state.join("programs-at-start")).unwrap();
+    assert!(
+        listed.contains(&format!(".marfa-server.ran.{}", child.id())),
+        "{listed}"
+    );
+    assert_eq!(ran_files(&rig.root.join("bin")), Vec::<String>::new());
+}
+
+#[test]
+fn programs_homebrew_installed_are_not_kept() {
+    let rig = Rig::new("r-homebrew");
+    rig.native_installed(&["--access", "local"]);
+    rig.isolate();
+    let cellar = rig.root.join("Cellar/marfa/1/bin");
+    fs::create_dir_all(&cellar).unwrap();
+    fs::copy(rig.root.join("bin/marfa"), cellar.join("marfa")).unwrap();
+    fs::copy(
+        rig.root.join("bin/marfa-server"),
+        cellar.join("marfa-server"),
+    )
+    .unwrap();
+    let marfa = quiet::quiet(Command::new(cellar.join("marfa")));
+    let mut child = rig.run_server_as(
+        marfa,
+        &[
+            ("FAKE_SERVER_LISTS", "1"),
+            ("FAKE_SERVER_RECORDS", "1"),
+            ("FAKE_SERVER_EXIT", "7"),
+        ],
+    );
+    let status = ended(&mut child, 20).expect("run did not end");
+    assert_eq!(status.code(), Some(7));
+    assert!(
+        rig.run_said().contains("Homebrew installed these programs"),
+        "{}",
+        rig.run_said()
+    );
+    let listed = fs::read_to_string(rig.state.join("programs-at-start")).unwrap();
+    assert!(
+        listed.contains("marfa-server") && !listed.contains(".ran"),
+        "{listed}"
+    );
+    assert_eq!(ran_files(&cellar), Vec::<String>::new());
+}
+
+#[test]
+fn a_refused_start_puts_back_the_programs_that_last_ran_once_and_exits_for_the_service() {
+    let rig = Rig::new("r-put-back");
+    rig.native_installed(&["--access", "local"]);
+    rig.isolate();
+    rig.kept_programs("0.0.0-before");
+    let database = rig.dir.join("data/marfa.db.release");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "0.0.0-before\n").unwrap();
+    let refuses = [("FAKE_SERVER_REFUSES", "0.0.0")];
+
+    let mut child = rig.run_server(&refuses);
+    let status = ended(&mut child, 30).expect("run did not end after the put-back");
+    let said = rig.run_said();
+    assert_eq!(status.code(), Some(75), "{said}");
+    assert!(
+        said.contains("marfa-server will not start on the database (exit status 78); the lines above say why. Release 0.0.0-before last ran on this install, so the programs that last ran on this install were put back, and the service starts 0.0.0-before again."),
+        "{said}"
+    );
+    assert_eq!(
+        rig.program_release("marfa-server"),
+        "marfa-server 0.0.0-before"
+    );
+    assert_eq!(rig.program_release("marfa"), "marfa 0.0.0-before");
+    assert_eq!(ran_files(&rig.root.join("bin")), Vec::<String>::new());
+
+    // The service starts what was put back, as a service manager does after status 75.
+    let _ = fs::remove_file(rig.state.join("server-pid"));
+    let mut child = rig.run_server(&refuses);
+    let status = ended(&mut child, 20).expect("the earlier release did not run");
+    assert_eq!(status.code(), Some(0));
+    assert!(rig.state.join("server-pid").exists());
+
+    // A release that refuses again finds nothing kept, and the service goes idle.
+    fs::copy(quiet::marfa().get_program(), rig.root.join("bin/marfa")).unwrap();
+    script(&rig.root.join("bin/marfa-server"), FAKE_SERVER);
+    let mut child = rig.run_server(&refuses);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !rig
+        .run_said()
+        .contains("This service stays up and does nothing")
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "no idle said: {}",
+            rig.run_said()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(child.try_wait().unwrap().is_none());
+    signal(&child, "TERM");
+    assert_eq!(ended(&mut child, 20).unwrap().code(), Some(0));
+}
+
+#[test]
+fn a_refused_start_leaves_programs_that_will_not_open_the_database() {
+    let rig = Rig::new("r-put-back-refused");
+    rig.native_installed(&["--access", "local"]);
+    rig.isolate();
+    rig.kept_programs("0.0.0-before");
+    let database = rig.dir.join("data/marfa.db.release");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "0.0.0-before\n").unwrap();
+    fs::write(rig.state.join("cannot-open"), "The schema is unknown.").unwrap();
+
+    let mut child = rig.run_server(&[("FAKE_SERVER_REFUSES", "0.0.0")]);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !rig
+        .run_said()
+        .contains("This service stays up and does nothing")
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "no idle said: {}",
+            rig.run_said()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        rig.run_said()
+            .contains("will not open the database: The schema is unknown."),
+        "{}",
+        rig.run_said()
+    );
+    assert_eq!(rig.program_release("marfa-server"), "marfa-server 0.0.0");
+    signal(&child, "TERM");
+    assert_eq!(ended(&mut child, 20).unwrap().code(), Some(0));
 }
 
 #[test]

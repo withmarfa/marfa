@@ -19,6 +19,8 @@ import {
 
 // The install starts on an earlier release, which the real programs stand in for by reporting
 // another one, and the install script then replaces them with a release that refuses the database.
+// The earlier release's `marfa server run` would have kept its programs as `.<program>.ran`, so the
+// tests keep them as it does: hard links beside the programs.
 const EARLIER = "8.8.8";
 const OTHER = "7.7.7";
 
@@ -72,18 +74,17 @@ async function onTheEarlierRelease(install: Supervised): Promise<Started> {
   return running;
 }
 
-/** What the install script does: keeps what it replaces, then puts the refusing release in place. */
+/** Keeps the programs that serve as the ones that last ran, then installs a refusing release. */
 function installRefusingRelease(install: Supervised, kept?: string): void {
   for (const name of ["marfa", "marfa-server"]) {
-    linkSync(
-      join(install.programs, name),
-      join(install.programs, `.${name}.replaced`),
-    );
+    const ran = join(install.programs, `.${name}.ran`);
+    rmSync(ran, { force: true });
+    linkSync(join(install.programs, name), ran);
   }
   if (kept !== undefined) {
     const other = reporting(install, kept);
-    program(join(install.programs, ".marfa-server.replaced"), other.server);
-    program(join(install.programs, ".marfa.replaced"), other.marfa);
+    program(join(install.programs, ".marfa-server.ran"), other.server);
+    program(join(install.programs, ".marfa.ran"), other.marfa);
   }
   install.replace(
     "marfa-server",
@@ -92,7 +93,8 @@ case "$1" in
 --version) echo 'marfa-server 0.0.0' ; exit 0 ;;
 --can-open) echo 'this release will not open the database' >&2 ; exit 78 ;;
 esac
-exit 64
+echo 'this release will not open the database' >&2
+exit 78
 `,
   );
   rmSync(join(install.programs, "marfa"));
@@ -125,10 +127,13 @@ async function served(install: Supervised): Promise<string> {
 }
 
 const kept = (install: Supervised) =>
-  readdirSync(install.programs).filter((name) => name.endsWith(".replaced"));
+  readdirSync(install.programs).filter((name) => name.includes(".ran"));
+
+const LEFT =
+  "The programs the service kept when it last ran on this install stay where they are";
 
 describe("an upgrade to a release that refuses the database", () => {
-  it("puts back the programs the install script kept, and the server starts on them again", async () => {
+  it("puts back the programs that last ran while the earlier release goes on serving, and the next start runs them", async () => {
     const install = await supervised();
     const earlier = await onTheEarlierRelease(install);
     const marfa = install.digest(join(install.programs, "marfa"));
@@ -141,11 +146,13 @@ describe("an upgrade to a release that refuses the database", () => {
     const refused = upgrade(install);
     expect(refused.status, refused.stderr).toBe(3);
     expect(refused.stderr).toContain(
-      `The install script kept the programs ${EARLIER} ran, and they are back in place`,
+      `The service kept the programs ${EARLIER} ran when it last ran on this install, and they are back in place, so ${EARLIER} goes on serving.`,
     );
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
     expect(install.digest(join(install.programs, "marfa-server"))).toBe(server);
     expect(kept(install)).toEqual([]);
+    expect(earlier.running()).toBe(true);
+    expect(await served(install)).toBe(EARLIER);
 
     earlier.signal("SIGTERM");
     await earlier.exited;
@@ -162,15 +169,10 @@ describe("an upgrade to a release that refuses the database", () => {
 
     const refused = upgrade(install);
     expect(refused.status, refused.stderr).toBe(3);
-    expect(refused.stderr).toContain(
-      "The programs the install script kept were left where they are",
-    );
+    expect(refused.stderr).toContain(LEFT);
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
-    expect(kept(install).sort()).toEqual([
-      ".marfa-server.replaced",
-      ".marfa.replaced",
-    ]);
+    expect(kept(install).sort()).toEqual([".marfa-server.ran", ".marfa.ran"]);
   });
 
   it("leaves the kept programs where they are while another install on the same programs ran another release", async () => {
@@ -192,14 +194,11 @@ describe("an upgrade to a release that refuses the database", () => {
     const refused = upgrade(install);
     expect(refused.status, refused.stderr).toBe(3);
     expect(refused.stderr).toContain(
-      `The programs the install script kept were left where they are, because the install in ${realpathSync(other)} runs the same programs and last ran ${OTHER}.`,
+      `${LEFT}, because the install in ${realpathSync(other)} runs the same programs and last ran ${OTHER}.`,
     );
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
-    expect(kept(install).sort()).toEqual([
-      ".marfa-server.replaced",
-      ".marfa.replaced",
-    ]);
+    expect(kept(install).sort()).toEqual([".marfa-server.ran", ".marfa.ran"]);
   });
 
   it("leaves the kept programs where they are while the server's own update is under way", async () => {
@@ -223,13 +222,50 @@ describe("an upgrade to a release that refuses the database", () => {
     const refused = upgrade(install);
     expect(refused.status, refused.stderr).toBe(3);
     expect(refused.stderr).toContain(
-      "The programs the install script kept were left where they are, because the server has an update of its own programs under way",
+      `${LEFT}, because the server has an update of its own programs under way`,
     );
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
-    expect(kept(install).sort()).toEqual([
-      ".marfa-server.replaced",
-      ".marfa.replaced",
-    ]);
+    expect(kept(install).sort()).toEqual([".marfa-server.ran", ".marfa.ran"]);
+  });
+});
+
+describe("a start of a release that refuses the database", () => {
+  it("puts back the programs that last ran and exits so that the service starts them", async () => {
+    const install = await supervised();
+    const earlier = await onTheEarlierRelease(install);
+    const marfa = install.digest(join(install.programs, "marfa"));
+    const server = install.digest(join(install.programs, "marfa-server"));
+    installRefusingRelease(install);
+    earlier.signal("SIGTERM");
+    await earlier.exited;
+    // The stand-in reports the earlier release, and the server it runs names its own build.
+    writeFileSync(`${install.database}.release`, `${EARLIER}\n`);
+
+    const refused = install.run();
+    expect(await refused.exited, install.log()).toBe(75);
+    expect(install.log()).toContain(
+      `Release ${EARLIER} last ran on this install, so the programs that last ran on this install were put back, and the service starts ${EARLIER} again.`,
+    );
+    expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
+    expect(install.digest(join(install.programs, "marfa-server"))).toBe(server);
+    expect(kept(install)).toEqual([]);
+
+    install.run();
+    await install.healthy();
+    expect(await served(install)).toBe(EARLIER);
+  });
+
+  it("keeps the programs that ran once the server has named its release", async () => {
+    const install = await supervised();
+    await install.healthy();
+    for (const name of ["marfa", "marfa-server"]) {
+      await expect
+        .poll(() => kept(install).includes(`.${name}.ran`), { timeout: 30_000 })
+        .toBe(true);
+      expect(install.digest(join(install.programs, `.${name}.ran`))).toBe(
+        install.digest(join(install.programs, name)),
+      );
+    }
   });
 });

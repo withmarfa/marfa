@@ -20,6 +20,7 @@ use std::os::unix::process::ExitStatusExt;
 
 use crate::error::CliError;
 use crate::server::logs::{self, RotatingLog};
+use crate::server::ran::{self, PutBack};
 use crate::server::{Folder, RunArgs, files, launchd, native, shell_word};
 use crate::test_hooks;
 
@@ -28,6 +29,9 @@ pub const REFUSED: i32 = 78;
 
 /// Said by the service when the server refused its database; `install` and `status` look for it in the log.
 pub const REFUSED_DATABASE: &str = "will not start on the database";
+
+/// Said by the service when it put back the programs that last ran after a refusal; `upgrade` looks for it in the log.
+pub const RAN_PUT_BACK: &str = "the programs that last ran on this install were put back";
 
 const SERVER: &str = record::SERVER;
 
@@ -174,11 +178,11 @@ pub fn trying_update(dir: &Path, serviced: &str) -> bool {
         })
 }
 
-pub fn will_not_open(
+fn can_open(
     server: &Path,
     database: &Path,
     environment: &[(String, String)],
-) -> Option<String> {
+) -> std::io::Result<record::Ran> {
     let mut command = Command::new(server);
     command.arg("--can-open").arg(database);
     // The server reads settings beyond its own, such as `OTEL_*`, and what this shell sets is
@@ -190,8 +194,25 @@ pub fn will_not_open(
         }
     }
     command.envs(environment.iter().map(|(name, value)| (name, value)));
-    let ran = record::run_within(command, ASK_LIMIT).ok()?;
+    record::run_within(command, ASK_LIMIT)
+}
+
+pub fn will_not_open(
+    server: &Path,
+    database: &Path,
+    environment: &[(String, String)],
+) -> Option<String> {
+    let ran = can_open(server, database, environment).ok()?;
     (ran.status.code() == Some(REFUSED)).then(|| ran.stderr.trim().to_string())
+}
+
+fn opens(server: &Path, database: &Path, environment: &[(String, String)]) -> Result<(), String> {
+    let ran = can_open(server, database, environment).map_err(|error| error.to_string())?;
+    match (ran.status.success(), ran.stderr.trim()) {
+        (true, _) => Ok(()),
+        (false, "") => Err(format!("it ended with {}", ran.status)),
+        (false, said) => Err(said.to_string()),
+    }
 }
 
 fn agree(server: &Path, theirs: &str, own: &str) -> Result<(), CliError> {
@@ -269,6 +290,7 @@ fn uncleared(sink: &Sink, error: &std::io::Error) {
 }
 
 struct Install {
+    dir: PathBuf,
     record: record::Folder,
     database: PathBuf,
     environment: Vec<(String, String)>,
@@ -589,6 +611,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
             command.env(INSTALL_DIR, &folder.dir);
         }
         install = Some(Install {
+            dir: folder.dir.clone(),
             record,
             database: native::Layout::new(&folder.dir).database(),
             environment,
@@ -635,10 +658,12 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         (Some(install), Some(pending)) => install.begin(&sink, &server, pending)?,
         _ => Start::Plain(release(&server)?),
     };
+    let mut keeping = None;
     let trial = match start {
         Start::Trial { pending, counted } => supervising.map(|install| (install, pending, counted)),
         Start::Plain(theirs) => {
             accept(install.as_ref(), &theirs)?;
+            keeping = supervising.and_then(|install| keep_ran(install, &sink, &server, &theirs));
             None
         }
     };
@@ -667,7 +692,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
     }
     let (status, limit_ended) = match &trial {
         Some((install, pending, _)) => on_trial(install, &sink, &mut child, pending)?,
-        None => (child.wait()?, None),
+        None => (serve(&mut child, &sink, keeping)?, None),
     };
     for pump in pumps {
         let _ = pump.join();
@@ -687,6 +712,9 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         );
     }
     if status.code() == Some(REFUSED) && !stopped {
+        if let (None, Some(install)) = (&trial, supervising) {
+            put_back_ran(install, &sink, &server);
+        }
         sink.say(&format!(
             "{SERVER} {REFUSED_DATABASE} (exit status {REFUSED}); the lines above say why. This service stays up and does nothing, so that it is not started again into the same refusal. Stop it with `marfa server stop{folder_arg}`, fix the database, then run `marfa server start{folder_arg}`."
         ));
@@ -696,6 +724,83 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         std::process::exit(0);
     }
     std::process::exit(exit_code(status, stopped));
+}
+
+fn keep_ran(install: &Install, sink: &Sink, server: &Path, release: &str) -> Option<ran::Keeping> {
+    if native::from_homebrew(server) {
+        sink.say("Homebrew installed these programs, so they are not kept to be put back after a refused start: Homebrew keeps only its newest release.");
+        return None;
+    }
+    let programs = ran::programs_of(server);
+    let link = |from: &Path, to: &Path| std::fs::hard_link(from, to);
+    match ran::keep(&programs, release, &install.database, link) {
+        Ok(keeping) => Some(keeping),
+        Err(error) => {
+            sink.say(&format!(
+                "The programs in {} cannot be kept to be put back after a refused start: {error}",
+                programs.display()
+            ));
+            None
+        }
+    }
+}
+
+/// Waits for the server, making the programs kept for this start the ones that last ran once
+/// its release names itself beside the database.
+fn serve(
+    child: &mut Child,
+    sink: &Sink,
+    mut keeping: Option<ran::Keeping>,
+) -> std::io::Result<ExitStatus> {
+    let began = Instant::now();
+    let mut wait = POLL;
+    while let Some(kept) = keeping.take() {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if kept.ran() {
+            let release = kept.release().to_string();
+            if let Err(error) = kept.promote() {
+                sink.say(&format!(
+                    "Release {release}'s programs could not be kept as the ones that last ran on this install: {error}"
+                ));
+            }
+            break;
+        }
+        // A database upgrade is the longest a start can take before the server names its release.
+        if began.elapsed() < UPGRADE_LIMIT {
+            keeping = Some(kept);
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(LOOK_EVERY);
+    }
+    child.wait()
+}
+
+/// Puts back the programs that last ran after the server refused the database, then exits so
+/// the service starts them; returns when they stay where they are.
+fn put_back_ran(install: &Install, sink: &Sink, server: &Path) {
+    if native::from_homebrew(server) {
+        return;
+    }
+    let programs = ran::programs_of(server);
+    let opens = |kept: &Path| opens(kept, &install.database, &install.environment);
+    match ran::put_back_refused(&programs, &install.dir, OWN, opens) {
+        Ok((release, left)) => {
+            for line in left {
+                sink.say(&line);
+            }
+            sink.say(&format!(
+                "{SERVER} {REFUSED_DATABASE} (exit status {REFUSED}); the lines above say why. Release {release} last ran on this install, so {RAN_PUT_BACK}, and the service starts {release} again."
+            ));
+            std::process::exit(RESTART);
+        }
+        Err(PutBack::Absent | PutBack::Done { .. }) => {}
+        Err(PutBack::Left(why)) => sink.say(&format!(
+            "The programs that last ran on this install stay where they are: {why}."
+        )),
+        Err(PutBack::Partly(why)) => sink.say(&why),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -897,6 +1002,7 @@ mod tests {
     fn programs_of_another_release_do_not_turn_a_success_into_a_failure() {
         let dir = tempfile::tempdir().unwrap();
         let install = Install {
+            dir: dir.path().to_path_buf(),
             record: record_of(dir.path()),
             database: dir.path().join("marfa.db"),
             environment: Vec::new(),
@@ -928,6 +1034,7 @@ mod tests {
 
     fn trial(dir: &Path) -> (Install, Pending) {
         let install = Install {
+            dir: dir.to_path_buf(),
             record: record_of(dir),
             database: dir.join("marfa.db"),
             environment: Vec::new(),

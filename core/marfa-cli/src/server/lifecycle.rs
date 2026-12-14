@@ -10,8 +10,8 @@ use super::backups;
 use super::docker::{self, Docker};
 use super::install::{Watch, wait_until_healthy, write_compose};
 use super::prompt::Prompter;
-use super::replaced::{self, PutBack};
-use super::run::{self, OWN, REFUSED_DATABASE};
+use super::ran::{self, PutBack};
+use super::run::{self, OWN, RAN_PUT_BACK, REFUSED_DATABASE};
 use super::service::{Control, Manager, Service};
 use super::{
     Access, DirArgs, Folder, IMAGE, Runtime, StartArgs, State, Steps, UninstallArgs, UpgradeArgs,
@@ -88,32 +88,14 @@ fn upgrade_native(
             let program = service.program().unwrap_or(binary);
             let replaced = serviced.as_deref().ok() == Some(target.as_str()) && !on_target;
             let kept = match (replaced, from.as_deref()) {
-                (true, Some(from)) => {
-                    replaced::put_back(&replaced::programs_of(&program), &folder.dir, from)
-                }
+                (true, Some(from)) => ran::put_back(&ran::programs_of(&program), &folder.dir, from),
                 _ => PutBack::Absent,
-            };
-            // A service that answers nothing may be a supervisor idle after `target` refused,
-            // which its service manager never replaces, so it is restarted onto the programs put back.
-            let again = match (&kept, from.as_deref()) {
-                (PutBack::Done { .. }, Some(from)) if running.is_none() && service.running() => {
-                    let again = start_again(&service, state.port, args.wait);
-                    if again.is_ok() {
-                        folder.keep_applied(
-                            dotenv,
-                            &folder.applied(state.port, from)?,
-                            files::kept_for(state.manager).dotenv,
-                        )?;
-                    }
-                    Some(again)
-                }
-                _ => None,
             };
             return Err(CliError::Install(cannot_open(
                 &target,
                 from.as_deref(),
                 replaced.then_some(&kept),
-                again,
+                running.is_some(),
                 &said,
                 &program,
                 &folder.dir,
@@ -131,28 +113,36 @@ fn upgrade_native(
         service: &service,
         mark,
     };
-    if let Err(error) = wait_until_healthy(&watch, state.port, args.wait) {
-        let refusal = match (moves, watch.log(40).as_deref().and_then(refused_update)) {
-            (true, Some(refusal)) if !on_target => refusal,
+    let healthy = wait_until_healthy(&watch, state.port, args.wait);
+    let log = watch.log(2000);
+    let restored =
+        moves && !on_target && log.as_deref().is_some_and(|log| log.contains(RAN_PUT_BACK));
+    if let (true, Some(from)) = (restored, from.as_deref()) {
+        let refusal = log
+            .as_deref()
+            .and_then(refused_update)
+            .unwrap_or(Refusal::Database);
+        let back = serves(state.port, from, args.wait);
+        if back {
+            folder.keep_applied(
+                dotenv,
+                &folder.applied(state.port, from)?,
+                files::kept_for(state.manager).dotenv,
+            )?;
+        }
+        let error = healthy
+            .err()
+            .map(|error| format!("{error}\n\n"))
+            .unwrap_or_default();
+        let note = refusal.put_back(&target, from, back, args.wait, &folder.dir);
+        return Err(CliError::Install(format!("{error}{note}")));
+    }
+    if let Err(error) = healthy {
+        let note = match (moves, watch.log(40).as_deref().and_then(refused_update)) {
+            (true, Some(refusal)) if !on_target => {
+                refusal.note(&target, from.as_deref(), &binary, &folder.dir)
+            }
             _ => return Err(error),
-        };
-        let programs = replaced::programs_of(&service.program().unwrap_or(binary.clone()));
-        let note = match from.as_deref() {
-            Some(from) => match replaced::put_back(&programs, &folder.dir, from) {
-                PutBack::Done { left } => {
-                    let again = start_again(&service, state.port, args.wait);
-                    if again.is_ok() {
-                        folder.keep_applied(
-                            dotenv,
-                            &folder.applied(state.port, from)?,
-                            files::kept_for(state.manager).dotenv,
-                        )?;
-                    }
-                    refusal.put_back(&target, from, again, &left, &folder.dir)
-                }
-                kept => refusal.note(&target, Some(from), &binary, &folder.dir, &kept),
-            },
-            None => refusal.note(&target, None, &binary, &folder.dir, &PutBack::Absent),
         };
         return Err(CliError::Install(format!("{error}\n\n{note}")));
     }
@@ -170,10 +160,6 @@ fn upgrade_native(
         } else {
             folder.forget_applied(dotenv, kept)?;
         }
-    }
-    let programs = replaced::programs_of(&service.program().unwrap_or(binary));
-    for error in replaced::remove(&programs) {
-        steps.say(&error);
     }
     let changed = !on_target;
     let update = native_update(&watch, &service, &target);
@@ -200,10 +186,18 @@ fn upgrade_native(
     })
 }
 
-fn start_again(service: &Service, port: u16, wait: u64) -> Result<(), CliError> {
-    let mark = service.mark();
-    service.restart()?;
-    wait_until_healthy(&Watch::Process { service, mark }, port, wait)
+/// Whether `release` answers on `port` within `seconds`.
+fn serves(port: u16, release: &str, seconds: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        if running_release(port).as_deref() == Some(release) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
 }
 
 fn running_release(port: u16) -> Option<String> {
@@ -234,12 +228,13 @@ pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Resul
     }
 }
 
-/// `replaced` is what became of the programs the install script kept, when the programs the service runs are already `target`'s: the next start of the service, such as at the next boot, would meet the same refusal unless `from` is put back.
+/// When the programs the service runs are already `target`'s, the next start of the service, such as at the next boot, would meet the same refusal, so `from` is put back first.
+/// `replaced` is what became of the programs that last ran on the install, when the programs the service runs are already `target`'s: the next start of the service would meet the same refusal unless they are put back.
 fn cannot_open(
     target: &str,
     from: Option<&str>,
     replaced: Option<&PutBack>,
-    again: Option<Result<(), CliError>>,
+    serving: bool,
     said: &str,
     program: &Path,
     dir: &Path,
@@ -256,32 +251,36 @@ fn cannot_open(
     match replaced {
         None => {}
         Some(PutBack::Done { left }) => {
-            let then = match again {
-                None => format!("so the service runs {which} again the next time it starts"),
-                Some(Ok(())) => format!(
-                    "and the service, which was up but serving nothing, was restarted and runs {which} again"
-                ),
-                Some(Err(error)) => format!(
-                    "but the service, which was up but serving nothing, did not start {which} again: {error}. `marfa server restart --dir {}` tries again",
+            let then = match serving {
+                true => format!("{which} goes on serving"),
+                false => format!(
+                    "the service runs {which} the next time it starts. `marfa server restart --dir {}` starts it now",
                     shell_word(dir)
                 ),
             };
             text.push_str(&format!(
-                "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, and they are back in place, {then}."
+                "\n\nThe programs the service runs, in {programs}, were already {target}. The service kept the programs {which} ran when it last ran on this install, and they are back in place, so {then}."
             ));
             for words in left {
                 text.push_str(&format!(" {words}."));
             }
         }
         Some(PutBack::Partly(words)) => text.push_str(&format!(
-            "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, but putting them back stopped: {words} {}",
+            "\n\nThe programs the service runs, in {programs}, were already {target}. The service kept the programs {which} ran when it last ran on this install, but putting them back stopped: {words} {}",
             put_back(from, program, dir)
         )),
-        Some(kept) => text.push_str(&format!(
-            "\n\nThe programs the service runs, in {programs}, are already {target}, so the server will refuse to start the next time it starts, such as when this machine restarts.{} {}",
-            left(kept),
-            put_back(from, program, dir)
-        )),
+        Some(kept) => {
+            let left = match kept {
+                PutBack::Left(why) => format!(
+                    " The programs the service kept when it last ran on this install stay where they are, because {why}."
+                ),
+                _ => String::new(),
+            };
+            text.push_str(&format!(
+                "\n\nThe programs the service runs, in {programs}, are already {target}, so the server will refuse to start the next time it starts, such as when this machine restarts.{left} {}",
+                put_back(from, program, dir)
+            ));
+        }
     }
     if from != Some(target) {
         text.push_str(&format!(
@@ -289,15 +288,6 @@ fn cannot_open(
         ));
     }
     text
-}
-
-fn left(kept: &PutBack) -> String {
-    match kept {
-        PutBack::Left(why) => format!(
-            " The programs the install script kept were left where they are, because {why}."
-        ),
-        _ => String::new(),
-    }
 }
 
 const INSTALL_SCRIPT: &str =
@@ -602,51 +592,30 @@ impl Refusal {
     }
 
     /// The idle supervisor must stop before the earlier release can start.
-    fn note(
-        &self,
-        target: &str,
-        from: Option<&str>,
-        program: &Path,
-        dir: &Path,
-        kept: &PutBack,
-    ) -> String {
+    fn note(&self, target: &str, from: Option<&str>, program: &Path, dir: &Path) -> String {
         let after = match self {
             Refusal::Database => "The service stays up and idle after a refusal".to_string(),
             Refusal::Upgrade(_) => format!("The service keeps trying to start {target}"),
         };
-        let which = from.unwrap_or("the release it ran before");
-        let kept = match kept {
-            PutBack::Partly(words) => format!(
-                " The install script kept the programs {which} ran, but putting them back stopped: {words}"
-            ),
-            kept => left(kept),
-        };
         format!(
-            "{target} {} A refused update leaves the database as it was, so {which} still reads it.{kept} {after}, so run `marfa server stop --dir {}` first. {}",
+            "{target} {} A refused update leaves the database as it was, so {} still reads it. {after}, so run `marfa server stop --dir {}` first. {}",
             self.words(),
+            from.unwrap_or("the release it ran before"),
             shell_word(dir),
             put_back(from, program, dir),
         )
     }
 
-    fn put_back(
-        &self,
-        target: &str,
-        from: &str,
-        again: Result<(), CliError>,
-        left: &[String],
-        dir: &Path,
-    ) -> String {
-        let again = match again {
-            Ok(()) => format!("and the service runs {from} again."),
-            Err(error) => format!(
-                "but {from} did not start again: {error}. `marfa server restart --dir {}` tries again.",
+    fn put_back(&self, target: &str, from: &str, back: bool, seconds: u64, dir: &Path) -> String {
+        let back = match back {
+            true => format!("and {from} serves again."),
+            false => format!(
+                "but {from} did not answer in {seconds} seconds. `marfa server status --dir {}` shows how the service stands.",
                 shell_word(dir)
             ),
         };
-        let left: String = left.iter().map(|words| format!(" {words}.")).collect();
         format!(
-            "{target} {} A refused update leaves the database as it was, so {from} still reads it. The install script kept the programs {from} ran, and they were put back, {again}{left}",
+            "{target} {} A refused update leaves the database as it was, so {from} still reads it. The service put back the programs {from} ran when it last ran on this install and started them, {back}",
             self.words(),
         )
     }
@@ -1316,7 +1285,6 @@ mod tests {
             Some("0.0.70"),
             Path::new("/opt/marfa/bin/marfa"),
             Path::new("/srv/marfa one"),
-            &PutBack::Absent,
         );
         let stop = note
             .find("`marfa server stop --dir '/srv/marfa one'`")

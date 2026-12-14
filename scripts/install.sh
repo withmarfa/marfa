@@ -221,40 +221,10 @@ fi
 for program in $programs; do
   cp "$work/unpack/$program" "$dir/.$program.$$" || fail "could not write to $dir. Choose another with MARFA_INSTALL_DIR."
 done
-# A service is not sought: one can live where this script cannot look. A set already kept stays,
-# unless this run installs that set's release.
-drop_kept() {
-  rm -f "$dir/.marfa.replaced" "$dir/.marfa-server.replaced" "$dir/.cloudflared.replaced"
-}
-kept=
-if [ -f "$dir/.marfa-server.replaced" ] && [ -f "$dir/.marfa.replaced" ]; then
-  if [ "$("$dir/.marfa-server.replaced" --version 2>/dev/null)" = "marfa-server $version" ]; then
-    drop_kept
-  fi
-elif [ -f "$dir/marfa" ] && [ -f "$dir/marfa-server" ] &&
-  [ "$("$dir/marfa-server" --version 2>/dev/null)" != "marfa-server $version" ]; then
-  drop_kept
-  kept=1
-  for program in $programs; do
-    [ -f "$dir/$program" ] || continue
-    ln -P "$dir/$program" "$dir/.$program.replaced" 2>/dev/null ||
-      cp -p "$dir/$program" "$dir/.$program.replaced" 2>/dev/null ||
-      kept=
-  done
-  if [ -z "$kept" ]; then
-    drop_kept
-    say "Warning: could not keep the programs being replaced in $dir, so if this release refuses your server's database, \`marfa server upgrade\` cannot put them back."
-  fi
-else
-  drop_kept
-fi
 for program in $programs; do
   mv "$dir/.$program.$$" "$dir/$program"
 done
 say "Installed marfa $version and marfa-server $version to $dir."
-if [ -n "$kept" ]; then
-  say "Kept the programs it replaced beside them, as .marfa.replaced and the like, in case $version refuses a server's database: \`marfa server upgrade\` then puts them back, and removes them once it has upgraded the server."
-fi
 case "$programs" in
   *cloudflared)
     if [ -n "$replaced" ]; then

@@ -4,7 +4,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -49,7 +48,6 @@ function systemTools(): string {
       "mkdir",
       "cp",
       "mv",
-      "ln",
       "chmod",
       "cut",
       "tr",
@@ -142,16 +140,6 @@ function release(
   return base;
 }
 
-function kept(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".replaced"))
-    .sort();
-}
-
-function reports(program: string): string {
-  return spawnSync(program, ["--version"], { encoding: "utf8" }).stdout.trim();
-}
-
 function install(
   base: string,
   options: {
@@ -227,76 +215,9 @@ describe("a release is installed after it is checked", () => {
         }).stdout.trim(),
       ).toBe(`${program} 0.0.23`);
     }
-    expect(readdirSync(dir).sort()).toEqual([
-      ".cloudflared.replaced",
-      ".marfa-server.replaced",
-      ".marfa.replaced",
-      "cloudflared",
-      "marfa",
-      "marfa-server",
-    ]);
-  });
-
-  // Kept with no service file, including in a directory whose name contains `&` or `%`.
-  for (const name of ["bin", "a & b", "100% marfa"]) {
-    it(`keeps the programs it replaces in "${name}" with no service in sight, and keeps the first set when run again`, () => {
-      const dir = join(folder(), name);
-      const first = install(release("0.0.22"), { version: "0.0.22", dir });
-      expect(first.status, first.err).toBe(0);
-      expect(kept(dir)).toEqual([]);
-
-      const second = install(release("0.0.23"), { version: "0.0.23", dir });
-      expect(second.status, second.err).toBe(0);
-      expect(second.out).toContain("Kept the programs it replaced beside them");
-      expect(kept(dir)).toEqual([
-        ".cloudflared.replaced",
-        ".marfa-server.replaced",
-        ".marfa.replaced",
-      ]);
-      for (const program of PROGRAMS) {
-        expect(reports(join(dir, `.${program}.replaced`))).toBe(
-          `${program} 0.0.22`,
-        );
-        expect(
-          statSync(join(dir, `.${program}.replaced`)).mode & 0o111,
-        ).not.toBe(0);
-      }
-
-      for (const version of ["0.0.24", "0.0.24"]) {
-        const again = install(release(version), { version, dir });
-        expect(again.status, again.err).toBe(0);
-        expect(again.out).not.toContain("Kept the programs");
-        expect(reports(join(dir, "marfa-server"))).toBe(
-          `marfa-server ${version}`,
-        );
-        expect(reports(join(dir, ".marfa-server.replaced"))).toBe(
-          "marfa-server 0.0.22",
-        );
-      }
-    });
-  }
-
-  it("keeps nothing when it installs the release already there, and drops a kept set when it installs that set's release", () => {
-    const dir = join(folder(), "bin");
-    for (let run = 0; run < 2; run += 1) {
-      const done = install(release("0.0.23"), { dir });
-      expect(done.status, done.err).toBe(0);
-      expect(done.out).not.toContain("Kept the programs");
-    }
-    expect(kept(dir)).toEqual([]);
-
-    // Witness: a release it replaces is kept.
-    const replaced = install(release("0.0.24"), { version: "0.0.24", dir });
-    expect(replaced.status, replaced.err).toBe(0);
-    expect(reports(join(dir, ".marfa-server.replaced"))).toBe(
-      "marfa-server 0.0.23",
-    );
-
-    const back = install(release("0.0.23"), { version: "0.0.23", dir });
-    expect(back.status, back.err).toBe(0);
-    expect(back.out).not.toContain("Kept the programs");
-    expect(reports(join(dir, "marfa-server"))).toBe("marfa-server 0.0.23");
-    expect(kept(dir)).toEqual([]);
+    expect(
+      spawnSync("ls", ["-A", dir], { encoding: "utf8" }).stdout.trim(),
+    ).toBe("cloudflared\nmarfa\nmarfa-server");
   });
 
   it("says it replaced a cloudflared the person already kept in the folder, and replaces it", () => {

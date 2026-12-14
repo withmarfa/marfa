@@ -648,17 +648,18 @@ name>` line) and on the names the server uses in the programs folder:
   shell scripts, and the one that stays up runs the build under test as that
   release ("The release"), writing `upgrade.json` itself where a case needs an
   upgrade that does not end.
-- `cli/upgrade-put-back.test.ts` runs `marfa server upgrade` over an install
-  `marfa server install` made behind stand-in service managers. It replaces the
-  install's programs as the install script does: shell scripts that run the
-  build under test as an earlier release, then a `marfa-server` that refuses the
-  database beside them, keeping what it replaced as `.marfa.replaced` and
-  `.marfa-server.replaced`, and it reads the programs' bytes afterwards. It
-  also writes a launchd agent for another install on the same programs, with the
-  release that install last ran, and the record of an update of the server's own
-  programs that is under way. No door or fault replaces the programs a service
-  runs, registers another install or leaves an update of the programs under way
-  without swapping them.
+- `cli/upgrade-put-back.test.ts` runs `marfa server upgrade` and `marfa server
+run` over an install `marfa server install` made behind stand-in service
+  managers. It replaces the install's programs as the install script does:
+  shell scripts that run the build under test as an earlier release, then a
+  `marfa-server` that refuses the database beside them. It keeps the earlier
+  programs as `.marfa.ran` and `.marfa-server.ran`, as that release's
+  `marfa server run` does, writes the earlier release beside the database, and
+  reads the programs' bytes afterwards. It also writes a launchd agent for
+  another install on the same programs, with the release that install last
+  ran, and the record of an update of the server's own programs that is under
+  way. No door or fault replaces the programs a service runs, registers another
+  install or leaves an update of the programs under way without swapping them.
 
 ## The env file
 
