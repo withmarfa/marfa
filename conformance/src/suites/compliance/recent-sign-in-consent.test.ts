@@ -4,6 +4,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -16,6 +17,7 @@ import {
   CALLBACK,
   chosenFields,
   codeFor,
+  connect,
   issuerOrigin,
   pkce,
   registerApp,
@@ -887,5 +889,192 @@ describe("the authorization screen", () => {
     expect(
       readControls(await page.text()).some((c) => c.type === "password"),
     ).toBe(true);
+  });
+});
+
+const VENDOR_SCOPE = "content:write metadata.types:write";
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+
+async function readsItem(accessToken: string, id: string): Promise<boolean> {
+  const response = await fetch(`${server.apiUrl}/items/${id}`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  await response.body?.cancel();
+  return response.status === 200;
+}
+
+async function vendorClaimedSince(
+  cookie: string,
+): Promise<{ early: App; earlyToken: string; item: string }> {
+  const tag = Array.from({ length: 8 }, () =>
+    String.fromCharCode(97 + Math.floor(Math.random() * 26)),
+  ).join("");
+  const vendor = `app.vendor${tag}`;
+  const registration = {
+    software_id: `dev.example.${randomUUID()}`,
+    grant_types: ["authorization_code", "refresh_token", DEVICE_GRANT],
+  };
+  const early = await registerApp(server, VENDOR_SCOPE, registration);
+  const earlyToken = (
+    await connect(server, origin, cookie, early, VENDOR_SCOPE)
+  ).access_token!;
+  const claimer = await registerApp(server, VENDOR_SCOPE, registration);
+  const claimed = (await connect(server, origin, cookie, claimer, VENDOR_SCOPE))
+    .access_token!;
+  const send = (path: string, body: unknown) =>
+    fetch(`${server.apiUrl}${path}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${claimed}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const type = await send("/types", {
+    id: `${vendor}.setting`,
+    version: 1,
+    fields: { title: { type: "string" } },
+  });
+  expect(type.status, await type.text()).toBe(201);
+  const made = await send("/items", {
+    type: `${vendor}.setting`,
+    properties: { title: "kept by the claiming sign-in" },
+  });
+  expect(made.status).toBe(201);
+  const item = ((await made.json()) as { item: { id: string } }).item.id;
+  expect(await readsItem(claimed, item)).toBe(true);
+  expect(await readsItem(earlyToken, item)).toBe(false);
+  return { early, earlyToken, item };
+}
+
+async function confirmedByPassword(cookie: string): Promise<string> {
+  const confirmed = await confirmItsYou(
+    { password: TEST_OWNER.password },
+    cookie,
+  );
+  expect(confirmed.status).toBe(200);
+  const next = sessionCookieOf(confirmed);
+  expect(next, "confirming set no session cookie").toBeTruthy();
+  return next!;
+}
+
+describe("approving access the app holds that would share a vendor", () => {
+  it("shows an app's held request that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed", async () => {
+    const stale = await signIn();
+    const { early, earlyToken, item } = await vendorClaimedSince(stale);
+    await pass(16 * MINUTE);
+    const { url, verifier } = await consentFor(early, VENDOR_SCOPE, stale);
+    const screen = await ownerGet(`${url.pathname}${url.search}`, stale);
+    expect(screen.status).toBe(200);
+    const html = await screen.text();
+    expect(visibleText(html)).toContain("Confirm it’s you");
+    const held = heldOn(html);
+    const scopes = VENDOR_SCOPE.split(" ");
+    await refused(await decision(url, stale, scopes, {}, held));
+    await refusedForScript(await decision(url, stale, scopes, SCRIPT, held));
+    expect(await readsItem(earlyToken, item)).toBe(false);
+    const cookie = await confirmedByPassword(stale);
+    const code = await codeOf(await decision(url, cookie, scopes, {}, held));
+    const exchanged = await token(server, {
+      grant_type: "authorization_code",
+      code: code!,
+      redirect_uri: CALLBACK,
+      code_verifier: verifier,
+      client_id: early.clientId,
+    });
+    expect(exchanged.status).toBe(200);
+    expect(await readsItem(exchanged.body.access_token!, item)).toBe(true);
+  });
+
+  it("approves an app's held request that would share a vendor from a fresh session, then answers it with a code and no question from an older one", async () => {
+    const stale = await signIn();
+    const { early, item } = await vendorClaimedSince(stale);
+    await pass(16 * MINUTE);
+    const fresh = await signIn();
+    const { url, verifier } = await consentFor(early, VENDOR_SCOPE, fresh);
+    const screen = await ownerGet(`${url.pathname}${url.search}`, fresh);
+    const drawn = await screen.text();
+    expect(visibleText(drawn)).toContain("Confirm it’s you");
+    const code = await codeOf(
+      await decision(url, fresh, VENDOR_SCOPE.split(" "), {}, heldOn(drawn)),
+    );
+    const exchanged = await token(server, {
+      grant_type: "authorization_code",
+      code: code!,
+      redirect_uri: CALLBACK,
+      code_verifier: verifier,
+      client_id: early.clientId,
+    });
+    expect(exchanged.status).toBe(200);
+    expect(await readsItem(exchanged.body.access_token!, item)).toBe(true);
+    const { silent } = await codeFor(
+      server,
+      origin,
+      stale,
+      early,
+      VENDOR_SCOPE,
+    );
+    expect(silent).toBe(true);
+    const again = await consentFor(early, VENDOR_SCOPE, stale, {
+      prompt: "consent",
+    });
+    const shown = await ownerGet(
+      `${again.url.pathname}${again.url.search}`,
+      stale,
+    );
+    expect(shown.status).toBe(200);
+    expect(visibleText(await shown.text())).not.toContain("Confirm it’s you");
+  });
+
+  it("shows a device code the app holds that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed", async () => {
+    const stale = await signIn();
+    const { early, earlyToken, item } = await vendorClaimedSince(stale);
+    await pass(16 * MINUTE);
+    const device = await deviceCode(VENDOR_SCOPE, early.clientId);
+    const screen = await deviceScreen(device, stale);
+    expect(screen.status).toBe(200);
+    const html = await screen.text();
+    expect(visibleText(html)).toContain("Confirm it’s you");
+    const held = heldOn(html);
+    const scopes = VENDOR_SCOPE.split(" ");
+    await refused(await deviceApproval(device, stale, scopes, {}, held));
+    await refusedForScript(
+      await deviceApproval(device, stale, scopes, SCRIPT, held),
+    );
+    expect(await readsItem(earlyToken, item)).toBe(false);
+    const cookie = await confirmedByPassword(stale);
+    const approved = await deviceApproval(device, cookie, scopes, {}, held);
+    expect(approved.status).toBe(200);
+    await approved.body?.cancel();
+    const polled = await devicePoll(device);
+    expect(polled.status).toBe(200);
+    expect(await readsItem(polled.accessToken!, item)).toBe(true);
+  });
+
+  it("approves a device code the app holds that would share a vendor from a fresh session, then one that shares nothing new from an older session with no question", async () => {
+    const stale = await signIn();
+    const { early, item } = await vendorClaimedSince(stale);
+    await pass(16 * MINUTE);
+    const fresh = await signIn();
+    const scopes = VENDOR_SCOPE.split(" ");
+    const device = await deviceCode(VENDOR_SCOPE, early.clientId);
+    const drawn = await (await deviceScreen(device, fresh)).text();
+    expect(visibleText(drawn)).toContain("Confirm it’s you");
+    const held = heldOn(drawn);
+    const approved = await deviceApproval(device, fresh, scopes, {}, held);
+    expect(approved.status).toBe(200);
+    await approved.body?.cancel();
+    const polled = await devicePoll(device);
+    expect(polled.status).toBe(200);
+    expect(await readsItem(polled.accessToken!, item)).toBe(true);
+    const again = await deviceCode(VENDOR_SCOPE, early.clientId);
+    const screen = await deviceScreen(again, stale);
+    expect(screen.status).toBe(200);
+    const html = await screen.text();
+    expect(visibleText(html)).not.toContain("Confirm it’s you");
+    const second = await deviceApproval(again, stale, scopes, {}, heldOn(html));
+    expect(second.status).toBe(200);
+    await second.body?.cancel();
+    expect((await devicePoll(again)).status).toBe(200);
   });
 });
