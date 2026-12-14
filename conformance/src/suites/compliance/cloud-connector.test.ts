@@ -797,7 +797,12 @@ describe("supervising the connector", () => {
       );
       expect(ended.ended).toMatchObject({ reason: "unlinked_by_service" });
       await gone(start!.pid, signal);
-      expect(existsSync(start!.tokenFile!.path)).toBe(false);
+      // The guard removes the token file after the connector process exits.
+      await pollUntil(
+        "the token file to be removed after the connector process exits",
+        async () => !existsSync(start!.tokenFile!.path) || undefined,
+        signal,
+      );
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
