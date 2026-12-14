@@ -1745,7 +1745,7 @@ export interface paths {
         };
         /**
          * List orphaned blobs
-         * @description Returns the blobs that nothing references, as the last run of the `blob-orphans` housekeeping job found them, oldest first, a page at a time. The answer also says how many there are, their size together and when that run finished, for the whole list and not only the page. Requires `instance.read`.
+         * @description Returns the blobs that nothing references, as the last `blob-orphans` run found them, oldest first, a page at a time. Also gives the count, total size and run time for the whole list. Requires `instance.read`.
          */
         get: operations["listBlobOrphans"];
         put?: never;
@@ -6367,7 +6367,7 @@ export interface components {
             /** @description The size in bytes of all the orphans together, not only this page. */
             size_bytes: number;
             /**
-             * @description When the last run of the `blob-orphans` housekeeping job finished, in UTC, or `null` if none has run.
+             * @description When the last run of the `blob-orphans` housekeeping job finished, in UTC. `null` unless that run succeeded.
              * @example 2026-10-05T14:12:08.000Z
              */
             found_at: string | null;

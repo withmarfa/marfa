@@ -1089,7 +1089,7 @@ pub fn orphans(
     let found_at: Option<String> = tx
         .query_row(
             "SELECT last_finished_at FROM housekeeping_jobs \
-             WHERE name = 'blob-orphans' AND last_outcome IN ('succeeded', 'failed')",
+             WHERE name = 'blob-orphans' AND last_outcome = 'succeeded'",
             [],
             |row| row.get(0),
         )
@@ -1268,6 +1268,9 @@ mod tests {
         let held = "INSERT INTO housekeeping_jobs (name, next_run_at, last_finished_at, last_outcome) \
                     VALUES ('blob-orphans', '2026-01-02T00:00:00.000Z', ?1, ?2)";
         tx.execute(held, params!["2026-01-01T00:00:00.000Z", "held"])
+            .unwrap();
+        assert_eq!(orphans(&tx, None, 1).unwrap().found_at, None);
+        tx.execute("UPDATE housekeeping_jobs SET last_outcome = 'failed'", [])
             .unwrap();
         assert_eq!(orphans(&tx, None, 1).unwrap().found_at, None);
         tx.execute(

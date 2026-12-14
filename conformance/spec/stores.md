@@ -914,13 +914,13 @@ When a caller authorized by `instance.read` or local authority sends `GET /blobs
 
 ### `stores/orphan-found-at`
 
-When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` after a run of `blob-orphans` has finished, the server MUST answer `found_at` as the time the last such run finished.
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` and the last run of `blob-orphans` succeeded, the server MUST answer `found_at` as the time that run finished.
 
 **Tests:** `compliance/blob-rules.test.ts › answers the totals of the whole report beside any page of it`.
 
 ### `stores/orphan-found-at-never`
 
-When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` and no run of `blob-orphans` has finished, the server MUST answer `found_at` as `null`.
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/orphans` and the last run of `blob-orphans` did not succeed (it has not run, was held, failed or is running), the server MUST answer `found_at` as `null`.
 
 **Tests:** `compliance/blob-store-bounds.test.ts › leaves blob-orphans out of the listing and answers 404 for it when the sweep is switched off`.
 
