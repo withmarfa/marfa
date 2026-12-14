@@ -472,6 +472,38 @@ If a tool call names an argument the tool does not take, then the server MUST an
 
 **Tests:** `compliance/mcp.test.ts › refuses a tool call naming an argument the tool does not take`.
 
+### `mcp/request-past-cap-answered`
+
+If a request to an MCP endpoint carries a body larger than the request cap and names its `id` within the body's first 65536 bytes, then the server MUST answer `200` with the JSON-RPC error `-32600` for that `id`, whose message names the cap in bytes.
+
+**Reason:** a client matches a JSON-RPC answer to its call and shows the agent its message, but drops the body of a `413`, so the agent that sent too much learns how much is allowed. The request cap is `max_request_bytes`.
+
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap`.
+
+### `mcp/request-past-cap-blob`
+
+If a request to an MCP endpoint carries a body larger than the request cap and calls `marfa_import` or names no tool, then the server MUST name `blob` and `POST /blobs` in its JSON-RPC error message.
+
+**Reason:** an import larger than the cap goes in as a blob: the agent uploads the file with `POST /blobs` and sends the hash as `blob` in place of `content`.
+
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap`.
+
+### `mcp/request-past-cap-other-tool`
+
+If a request to an MCP endpoint carries a body larger than the request cap and calls a tool other than `marfa_import`, then the server MUST NOT name `blob` in its JSON-RPC error message.
+
+**Reason:** no other tool takes a blob, so naming one would send the agent to a step that does not help.
+
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap`.
+
+### `mcp/request-past-cap-no-id`
+
+If a request to an MCP endpoint carries a body larger than the request cap and has no top-level `id` member within the body's first 65536 bytes, then the server MUST answer `413` with a JSON-RPC error body whose `id` is null and whose message names the cap in bytes.
+
+**Reason:** a request with no `id` to answer has nothing a client could match a `200` to, so the status stays `413`.
+
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap that names no id early with 413 and a JSON-RPC error, as it does a batch`.
+
 ### `mcp/write-audited`
 
 When a tool call writes, the server MUST record on the write's audit entry the credential as `key_id`, the address the MCP request came from as `client_ip`, and `via: "mcp"` in `details`.
