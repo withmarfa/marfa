@@ -2618,7 +2618,7 @@ export interface paths {
         get?: never;
         /**
          * Give a vendor to an app
-         * @description Gives an `app.<vendor>` namespace to the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the owner's browser session, signed in within fifteen minutes, or a `grants.manage` key the owner made.
+         * @description Gives an `app.<vendor>` namespace to the client you name, which then registers types under it and reaches its items. Requires a browser session signed in within fifteen minutes, or a `grants.manage` key the owner made.
          */
         put: operations["giveAppVendor"];
         post?: never;
@@ -2637,14 +2637,14 @@ export interface paths {
         };
         /**
          * List an app's data
-         * @description Returns each type under an `app.<vendor>` namespace, registered or held by an item, with its items counted by state, and a page of those items in every state. Requires the browser session, signed in within fifteen minutes, or `grants.manage`; a key also needs read on those types.
+         * @description Returns each type under an `app.<vendor>` namespace with its items counted by state, and a page of those items. Requires a browser session signed in within fifteen minutes, or `grants.manage`; a key also needs read on those types.
          */
         get: operations["listAppVendorData"];
         put?: never;
         post?: never;
         /**
          * Delete an app's data
-         * @description Deletes for good up to 1,000 items under an `app.<vendor>` namespace, in every state, and its registered types once none is left. Needs the browser session, signed in within fifteen minutes, or `grants.manage` and `items.purge`; a key also needs write on its types and `schema.write`.
+         * @description Deletes for good up to 1,000 items under an `app.<vendor>` namespace, then its types once none is left. Needs a browser session signed in within fifteen minutes, or `grants.manage` and `items.purge` with write on its types and `schema.write`.
          */
         delete: operations["deleteAppVendorData"];
         options?: never;
