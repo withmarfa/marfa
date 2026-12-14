@@ -1063,18 +1063,15 @@ pub struct OrphanRecord {
     pub reported_at: String,
 }
 
-/// One page of the orphans' list, with the totals of the whole list.
 #[derive(Clone, Debug)]
 pub struct OrphanPage {
     pub records: Vec<OrphanRecord>,
-    /// The `(reported_at, hash)` the next page continues after; none on the last page.
     pub next: Option<(String, String)>,
     pub count: u64,
     pub size_bytes: u64,
     pub found_at: Option<String>,
 }
 
-/// The orphans after `after`, oldest report first, in one read with the totals of the whole list.
 pub fn orphans(
     tx: &Transaction<'_>,
     after: Option<&(String, String)>,

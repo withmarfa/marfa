@@ -1409,10 +1409,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * One page of the orphan report when `page` is given. Without it, every
-   * page joined into one answer, with the totals the first page named.
-   */
   async listBlobOrphans(page?: {
     limit?: number;
     cursor?: string;

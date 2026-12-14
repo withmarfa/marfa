@@ -172,7 +172,6 @@ async fn instance_reads(
     extra
 }
 
-/// The most unreferenced files one answer lists before it says how many it left out.
 const MOST_UNREFERENCED: i64 = 200;
 
 async fn storage(app: &Arc<App>, caller: &Caller) -> Result<Value, Refusal> {

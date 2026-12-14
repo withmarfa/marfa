@@ -1961,7 +1961,6 @@ impl App {
         Ok((stores, self.settings.live().get(BLOB_MIN_COPIES)))
     }
 
-    /// A page of the orphans' list and the totals of the whole list, read together.
     pub async fn blob_orphans(
         &self,
         caller: &Caller,
