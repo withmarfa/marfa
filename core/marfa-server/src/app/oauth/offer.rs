@@ -1399,10 +1399,18 @@ mod tests {
     }
 
     #[test]
-    fn writes_ask_for_the_dialog_and_reads_do_not() {
+    fn a_request_beyond_what_is_held_asks_for_the_dialog() {
         assert!(offer("core.note:write", "").confirm);
-        assert!(!offer("core.note:read", "").confirm);
+        assert!(offer("core.note:read", "").confirm);
+        assert!(offer("core.note:read offline_access", "core.note:read").confirm);
         assert!(!offer("core.note:write", "core.note:write").confirm);
+        assert!(
+            !offer(
+                "core.note:read offline_access",
+                "core.note:read offline_access"
+            )
+            .confirm
+        );
     }
 
     #[test]

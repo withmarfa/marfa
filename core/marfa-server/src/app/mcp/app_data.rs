@@ -37,7 +37,7 @@ pub async fn remove_confirmed(
         caller,
         (TOOL, REMOVED, target(&vendor)),
         bound,
-        move |unit| match vendor_data::held(unit.tx(), &unit.caller, &reading) {
+        move |unit| match vendor_data::held(unit.tx(), &unit.caller, &reading, &unit.at) {
             Ok(previewed) => Ok(Some(previewed.held.digest)),
             Err(Refusal {
                 code: Code::NotFound,
@@ -52,7 +52,12 @@ pub async fn remove_confirmed(
         move |unit, items| {
             Ok(Repeat {
                 items,
-                remaining: vendor_data::remaining_for(unit.tx(), &unit.caller, &repeating)?,
+                remaining: vendor_data::remaining_for(
+                    unit.tx(),
+                    &unit.caller,
+                    &repeating,
+                    &unit.at,
+                )?,
             })
         },
     )

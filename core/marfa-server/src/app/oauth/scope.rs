@@ -228,18 +228,6 @@ impl Scope {
         matches!(self, Scope::Content(_))
             || matches!(self, Scope::Type { pattern, .. } if pattern == ALL)
     }
-
-    fn takes_an_older_sign_in(&self) -> bool {
-        match self {
-            Scope::Type { verb, .. }
-            | Scope::Edge { verb, .. }
-            | Scope::Metadata { verb, .. }
-            | Scope::Content(verb)
-            | Scope::Profile { verb, .. } => *verb == Verb::Read,
-            Scope::OfflineAccess => true,
-            Scope::Permission(_) => false,
-        }
-    }
 }
 
 fn edge_pattern(pattern: &str) -> bool {
@@ -693,11 +681,7 @@ pub fn combined(held: &ScopeSet, added: &ScopeSet) -> ScopeSet {
 }
 
 pub fn needs_recent_sign_in(approved: &ScopeSet, held: &ScopeSet) -> bool {
-    first_uncovered(held, &approved.without(OFFLINE_ACCESS)).is_some()
-        && approved.literals().iter().any(|literal| {
-            !Scope::parse(literal).is_some_and(|scope| scope.takes_an_older_sign_in())
-                && !covers(held, literal)
-        })
+    first_uncovered(held, approved).is_some()
 }
 
 pub fn chosen_within(named: &ScopeSet, chosen: &ScopeSet, offered: &[&str]) -> bool {
@@ -1378,10 +1362,6 @@ mod tests {
         let held = set("*:write core.*:read");
         assert_eq!(first_uncovered(&held, &held), None);
         assert!(!needs_recent_sign_in(&held, &held));
-        assert!(!needs_recent_sign_in(
-            &set("*:write core.*:read offline_access"),
-            &held
-        ));
         assert_eq!(
             first_uncovered(&held, &set("*:write")).as_deref(),
             Some("*:write")
@@ -1470,7 +1450,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_write_or_permission_needs_a_recent_sign_in() {
+    fn anything_the_standing_consent_does_not_cover_needs_a_recent_sign_in() {
         let none = ScopeSet::default();
         for literal in [
             "core.note:read",
@@ -1480,10 +1460,6 @@ mod tests {
             "content:read",
             "profile:read",
             "offline_access",
-        ] {
-            assert!(!needs_recent_sign_in(&set(literal), &none), "{literal}");
-        }
-        for literal in [
             "core.note:write",
             "edge.*:write",
             "metadata:write",
@@ -1494,6 +1470,23 @@ mod tests {
         ] {
             assert!(needs_recent_sign_in(&set(literal), &none), "{literal}");
         }
+        let held = set("core.*:read offline_access");
+        for (approved, needs) in [
+            ("core.note:read offline_access", false),
+            ("core.*:read", false),
+            ("core.note:read core.task:write", true),
+            ("core.note:read user.recipe:read", true),
+        ] {
+            assert_eq!(
+                needs_recent_sign_in(&set(approved), &held),
+                needs,
+                "{approved}"
+            );
+        }
+        assert!(needs_recent_sign_in(
+            &set("core.note:read offline_access"),
+            &set("core.*:read")
+        ));
         assert!(!needs_recent_sign_in(
             &set("core.note:write keys.mint"),
             &set("core.*:write keys.mint")
