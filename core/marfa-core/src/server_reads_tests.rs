@@ -918,7 +918,15 @@ fn a_stop_raised_while_the_instance_check_reads_the_root_sends_no_item_request()
             renewed_once(&server, &path, scripted::refusal(404, "not_found"));
         }
         let roots = if retried { 2 } else { 1 };
-        server.on("/", slowly(vec![scripted::root(scripted::INSTANCE); roots]));
+        let ready = Arc::new(AtomicBool::new(false));
+        let mut held = vec![scripted::root(scripted::INSTANCE); roots - 1];
+        held.push(scripted::Answer::WaitFor {
+            ready: Arc::clone(&ready),
+            answer: Box::new(scripted::root(scripted::INSTANCE)),
+        });
+        server.on("/", held);
+        #[cfg(debug_assertions)]
+        crate::fault::observe(true);
         let stop = AtomicBool::new(false);
         let error = std::thread::scope(|scope| {
             let looking =
@@ -928,10 +936,14 @@ fn a_stop_raised_while_the_instance_check_reads_the_root_sends_no_item_request()
             }
             server.wait_for("/", roots, std::time::Duration::from_secs(2));
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
-            let raised = std::time::Instant::now();
             let ended = looking.join().unwrap().unwrap_err();
-            assert!(raised.elapsed() < SLOW, "{retried}: waited on the root");
-            std::thread::sleep(SLOW + std::time::Duration::from_millis(200));
+            #[cfg(debug_assertions)]
+            let reads_ended = crate::fault::reached("request-ended");
+            ready.store(true, std::sync::atomic::Ordering::SeqCst);
+            #[cfg(debug_assertions)]
+            until("the held root read never ended", || {
+                crate::fault::reached("request-ended") > reads_ended
+            });
             ended
         });
         assert!(matches!(error, CoreError::Canceled), "{retried}: {error:?}");
@@ -1110,18 +1122,23 @@ fn a_core_dropped_after_a_stopped_root_read_leaves_the_copy_to_open_as_the_write
     );
     let (dir, writer, reader) = moved(&server, scripted::INSTANCE);
     drop(reader);
+    #[cfg(debug_assertions)]
+    crate::fault::observe(true);
     let stop = AtomicBool::new(false);
     let error = std::thread::scope(|scope| {
         let looking =
             scope.spawn(|| with_resolver(&writer, &stop, |resolver| resolver.resolve(ITEM)));
         server.wait_for("/", 2, std::time::Duration::from_secs(2));
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        let late = Arc::clone(&released);
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            late.store(true, std::sync::atomic::Ordering::SeqCst);
+        let ended = looking.join().unwrap().unwrap_err();
+        #[cfg(debug_assertions)]
+        let reads_ended = crate::fault::reached("request-ended");
+        released.store(true, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(debug_assertions)]
+        until("the held root read never ended", || {
+            crate::fault::reached("request-ended") > reads_ended
         });
-        looking.join().unwrap().unwrap_err()
+        ended
     });
     assert!(matches!(error, CoreError::Canceled), "{error:?}");
     assert!(server.seen(&format!("/items/{ITEM}")).is_empty());

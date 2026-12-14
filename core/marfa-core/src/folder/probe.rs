@@ -37,8 +37,11 @@ impl Probe {
     }
 
     pub(super) fn waits_on_the_clock(&self) -> bool {
-        let thread = *held(&self.thread);
-        thread.is_some_and(crate::clock::waiting_on)
+        self.watched_thread().is_some_and(crate::clock::waiting_on)
+    }
+
+    pub(super) fn watched_thread(&self) -> Option<ThreadId> {
+        *held(&self.thread)
     }
 
     pub(super) fn passes(&self) -> usize {

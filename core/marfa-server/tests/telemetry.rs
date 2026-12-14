@@ -112,6 +112,19 @@ fn exceptions(received: &Received) -> Vec<Value> {
         .collect()
 }
 
+/// The lane sends on its own window. Stopping first shuts the trace exporter
+/// down on the same budget, so a slow shutdown can return before this capture.
+fn wait_for_exceptions(received: &Received, budget: Duration) -> Vec<Value> {
+    let deadline = Instant::now() + budget;
+    loop {
+        let events = exceptions(received);
+        if !events.is_empty() || Instant::now() >= deadline {
+            return events;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn ids(events: &[Value], field: &str) -> Vec<String> {
     events
         .iter()
@@ -308,9 +321,8 @@ async fn a_fault_after_the_posthog_settings_are_written_is_one_exception_sent_as
         instance.write_note("the-fault").await,
         StatusCode::INTERNAL_SERVER_ERROR
     );
-    guard.stop(REPORT_BUDGET);
-
-    let events = exceptions(&received);
+    let events = wait_for_exceptions(&received, REPORT_BUDGET);
+    guard.stop(Duration::from_secs(1));
     assert_eq!(ids(&events, "request_id"), ["the-fault"], "{events:?}");
 
     let heads = heads(&received, EVENTS);
