@@ -47,10 +47,17 @@ pub struct Request<'a> {
     pub reach: &'a VendorReach,
 }
 
+impl Request<'_> {
+    pub fn needs_recent_sign_in(&self, approved: &ScopeSet) -> bool {
+        needs_recent_sign_in(approved, self.held) || self.reach.shares_new
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VendorReach {
     pub vendors: Vec<String>,
     pub holders: Vec<HolderShown>,
+    pub shares_new: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,7 +91,11 @@ pub fn vendor_reach(tx: &Connection, client_id: &str) -> Result<VendorReach> {
             client_id: other,
         });
     }
-    Ok(VendorReach { vendors, holders })
+    Ok(VendorReach {
+        vendors,
+        holders,
+        shares_new: vendors::awaits_approval(tx, client_id)?,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -595,7 +606,7 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
             .filter(|literal| literal.as_str() == OFFLINE_ACCESS)
             .cloned()
             .collect(),
-        confirm: needs_recent_sign_in(named, held),
+        confirm: request.needs_recent_sign_in(named),
         fingerprint: fingerprint(held, request.reach),
         offers_edit,
         reach: request.reach.clone(),
@@ -798,6 +809,7 @@ mod tests {
     const NO_REACH: VendorReach = VendorReach {
         vendors: Vec::new(),
         holders: Vec::new(),
+        shares_new: false,
     };
 
     use super::super::client::{GrantType, Registration, ResponseType};
@@ -1410,6 +1422,30 @@ mod tests {
                 "core.note:read offline_access"
             )
             .confirm
+        );
+    }
+
+    #[test]
+    fn a_held_request_that_shares_a_vendor_asks_for_the_dialog() {
+        let held = set("core.note:write");
+        let reach = VendorReach {
+            shares_new: true,
+            ..NO_REACH
+        };
+        let request = Request {
+            named: &held,
+            held: &held,
+            choosable: &CHOOSABLE,
+            reach: &reach,
+        };
+        assert!(build(&native(), &request).confirm);
+        assert!(request.needs_recent_sign_in(&held));
+        assert!(
+            !Request {
+                reach: &NO_REACH,
+                ..request
+            }
+            .needs_recent_sign_in(&held)
         );
     }
 

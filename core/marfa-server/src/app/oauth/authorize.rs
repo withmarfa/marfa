@@ -12,7 +12,7 @@ use super::pkce;
 use super::redirect::{Destination, is_registered};
 use super::reprompt::{self, Prompt};
 use super::resource::{self, at_authorize};
-use super::scope::{Registries, ScopeSet, first_uncovered, needs_recent_sign_in};
+use super::scope::{Registries, ScopeSet, first_uncovered};
 use super::signed_link::{self, Refused, Verified, has_repeat};
 use super::store::{self, Client, Code, Consent};
 use super::tokens::new_authorization_code;
@@ -659,7 +659,7 @@ pub async fn decide(
         if linked.destinations.as_deref() != Some(listed.as_str()) {
             return Ok(Decided::Expired);
         }
-        if needs_recent_sign_in(&approved, &held) {
+        if request.needs_recent_sign_in(&approved) {
             unit.caller.require_recent(&unit.at)?;
         }
         let lacking = ceiling_lacks(&client, &approved);

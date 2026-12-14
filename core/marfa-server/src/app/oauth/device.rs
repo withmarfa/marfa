@@ -9,7 +9,7 @@ use super::clients::{self, Asking, ceiling_lacks, destinations_digest, judge};
 use super::grant::{self, DEVICE_SOURCE, GRANT_CREATED, GRANT_WRITE};
 use super::offer::{self, Decision, Offer, Post, Request};
 use super::reprompt;
-use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet, needs_recent_sign_in};
+use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet};
 use super::store::{self, DeviceCode, DeviceStatus};
 use super::token::{Form, credential_refused, repeat_refused};
 use super::tokens::{new_device_code, new_user_code, normalize_user_code};
@@ -408,7 +408,7 @@ pub async fn answer(
         if destinations_digest(&shared, &client)? != code.destinations {
             return Ok(Answer::Closed(NotOpen::Code(Lookup::Expired)));
         }
-        if needs_recent_sign_in(&approved, &held) {
+        if request.needs_recent_sign_in(&approved) {
             unit.caller.require_recent(&unit.at)?;
         }
         let lacking = ceiling_lacks(&client, &approved);
