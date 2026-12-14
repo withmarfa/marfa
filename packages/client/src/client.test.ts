@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
   CONTRACT_HEADER,
@@ -7,7 +9,6 @@ import {
   createClient,
   pages,
   type Page,
-  type components,
 } from "./index.js";
 
 interface Answer {
@@ -728,55 +729,76 @@ it("sends the published app grant operations and reads the disconnect answer", a
 });
 
 describe("the types it gives", () => {
-  // openapi-typescript 7 types a property with a `default` as always present.
-  it("types a mapping kind's tags and favorite as optional, since a kind that declares neither answers neither", async () => {
-    const kind: components["schemas"]["ConnectorMappingKind"] = {
-      enabled: true,
-      target_type: "core.bookmark",
-      tier: "feed",
-      status_overrides: {},
-      fields: {},
-    };
-    expect(kind).not.toHaveProperty("tags");
+  // The rule, for a request and a response alike: a property is optional in the
+  // generated types exactly when its schema does not list it in `required`, so
+  // a `default` makes nothing required. A field the server always sends belongs
+  // in `required` in openapi.json, which is how a response keeps it present.
+  it("types every schema's property as optional exactly when openapi.json does not require it", async () => {
     const document = JSON.parse(
       await readFile(new URL("../../../openapi.json", import.meta.url), "utf8"),
     ) as {
       components: {
         schemas: Record<
           string,
-          {
-            required?: string[];
-            properties: Record<string, { default?: unknown }>;
-          }
+          { required?: string[]; properties?: Record<string, unknown> }
         >;
       };
     };
-    const schema = document.components.schemas.ConnectorMappingKind!;
-    for (const member of ["tags", "favorite"]) {
-      expect(schema.properties[member]).toBeDefined();
-      expect(schema.required ?? []).not.toContain(member);
-      expect(schema.properties[member]).not.toHaveProperty("default");
+    const path = fileURLToPath(
+      new URL("./generated/schema.ts", import.meta.url),
+    );
+    const file = ts.createSourceFile(
+      path,
+      await readFile(path, "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    const generated = new Map<string, Map<string, boolean>>();
+    const components = file.statements.find(
+      (node): node is ts.InterfaceDeclaration =>
+        ts.isInterfaceDeclaration(node) && node.name.text === "components",
+    )!;
+    const schemas = components.members.find(
+      (member) => member.name?.getText(file) === "schemas",
+    ) as ts.PropertySignature;
+    for (const member of (schemas.type as ts.TypeLiteralNode).members) {
+      if (!ts.isPropertySignature(member) || !member.type) continue;
+      if (!ts.isTypeLiteralNode(member.type)) continue;
+      generated.set(
+        member.name.getText(file).replace(/^"|"$/g, ""),
+        new Map(
+          member.type.members
+            .filter(ts.isPropertySignature)
+            .map((property) => [
+              property.name.getText(file).replace(/^"|"$/g, ""),
+              property.questionToken !== undefined,
+            ]),
+        ),
+      );
     }
+
+    const wrong: string[] = [];
+    let held = 0;
+    for (const [name, schema] of Object.entries(document.components.schemas)) {
+      const members = generated.get(name);
+      if (!members || !schema.properties) continue;
+      for (const property of Object.keys(schema.properties)) {
+        const optional = members.get(property);
+        if (optional === undefined) continue;
+        held += 1;
+        if (optional !== !(schema.required ?? []).includes(property)) {
+          wrong.push(`${name}.${property}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(held).toBeGreaterThan(1000);
   });
 
-  it("types a plugin's run interval as optional, since a plugin that declares none answers none", async () => {
-    const runs: components["schemas"]["PluginConnectorRuns"] = { on: "host" };
-    expect(runs).not.toHaveProperty("every_minutes");
-    const document = JSON.parse(
-      await readFile(new URL("../../../openapi.json", import.meta.url), "utf8"),
-    ) as {
-      components: {
-        schemas: Record<
-          string,
-          {
-            required?: string[];
-            properties: Record<string, { default?: unknown }>;
-          }
-        >;
-      };
-    };
-    const schema = document.components.schemas.PluginConnectorRuns!;
-    expect(schema.required ?? []).not.toContain("every_minutes");
-    expect(schema.properties.every_minutes).not.toHaveProperty("default");
+  it("takes the smallest import a caller can send, with no cast", async () => {
+    const server = stubServer();
+    await make(server).POST("/transfers", {
+      body: { import: { format: "csv", content: "a\n1\n" } },
+    });
+    expect(server.seen.map((r) => r.url)).toEqual(["/transfers"]);
   });
 });
