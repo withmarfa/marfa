@@ -648,6 +648,13 @@ name>` line) and on the names the server uses in the programs folder:
   shell scripts, and the one that stays up runs the build under test as that
   release ("The release"), writing `upgrade.json` itself where a case needs an
   upgrade that does not end.
+- `cli/upgrade-put-back.test.ts` runs `marfa server upgrade` over an install
+  `marfa server install` made behind stand-in service managers. It replaces the
+  install's programs as the install script does: shell scripts that run the
+  build under test as an earlier release, then a `marfa-server` that refuses the
+  database beside them, keeping what it replaced as `.marfa.replaced` and
+  `.marfa-server.replaced`, and it reads the programs' bytes afterwards. No door
+  or fault replaces the programs a service runs.
 
 ## The env file
 

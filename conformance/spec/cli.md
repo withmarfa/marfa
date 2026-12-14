@@ -2640,6 +2640,26 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 **Tests:** `cli/connector-control.test.ts › shows the host sandbox status and warning when inspecting the plugin and its registration`.
 
+## Upgrading a native server
+
+The install script keeps the programs it replaces under a server's service as `.marfa.replaced`, `.marfa-server.replaced` and `.cloudflared.replaced` beside the new ones.
+
+### `cli/upgrade-refused-puts-back`
+
+If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, and the programs the install script kept report the release that last ran on that install, then the CLI MUST put those programs back in place of the ones the install script installed.
+
+**Reason:** the service would otherwise start the refusing release at its next start, such as when the machine restarts, and the server would stay down.
+
+**Tests:** `cli/upgrade-put-back.test.ts › puts back the programs the install script kept, and the server starts on them again`.
+
+### `cli/upgrade-kept-other-release`
+
+If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, and the programs the install script kept report another release than the one that last ran on that install, then the CLI MUST leave the programs as they are.
+
+**Reason:** programs of another release could not open the database either, or could move it on to a schema the release that last ran cannot read.
+
+**Tests:** `cli/upgrade-put-back.test.ts › leaves kept programs of another release where they are, and says how to put the earlier release back`.
+
 ## Export and restore
 
 ### `cli/cli-restore-refused`
