@@ -1140,7 +1140,7 @@ When an export names a filter and no type, and the items the filter matches are 
 
 If an export names a filter and no type, then the server MUST leave out the items of a hidden type (`items/hidden-types`), as a listing with that filter does.
 
-**Reason:** an export by filter alone selects what a person sees in a filtered listing, and naming a hidden type is the request that asks for it (`transfers/export-type-hidden`). A selection that only hidden items match is then an export with no item (`transfers/export-no-type`).
+**Reason:** naming a hidden type is how this export asks for those items (`transfers/export-type-hidden`). When only hidden items match, no item matches the selection (`transfers/export-no-type`).
 
 **Tests:** `compliance/transfers-export.test.ts › leaves an app item out of an export by filter alone and writes it when the export names its type`.
 
