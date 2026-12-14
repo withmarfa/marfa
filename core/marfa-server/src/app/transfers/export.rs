@@ -539,7 +539,7 @@ async fn items(
         return Err(invalid(if view.is_some() {
             "The view lists no item, so there is no type to take the columns from. Name the type."
         } else {
-            "No item matched, so there is no type to take the columns from. Name the type: items of an app or system type are reached only by naming it."
+            "No item matched, so there is no type to take the columns from. Name the type. An export by filter alone leaves out items of an app or system type."
         })
         .into());
     };
