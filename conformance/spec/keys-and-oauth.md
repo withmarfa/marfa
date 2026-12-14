@@ -1792,15 +1792,23 @@ When a person approves on the consent screen with only some of the scopes the re
 
 ### `keys-and-oauth/consent-standing`
 
-When a signed-in person's authorization request names only scopes their standing consent to the app covers, and approving it would share no vendor (`keys-and-oauth/consent-vendor-unshared`), the server MUST send the browser to the redirect URI with a code and no consent screen.
+When a signed-in person's authorization request names only scopes their standing consent to the app covers and a redirect URI the owner has approved for the app, and approving it would share no vendor (`keys-and-oauth/consent-vendor-unshared`), the server MUST send the browser to the redirect URI with a code and no consent screen.
 
-**Tests:** `compliance/oauth-authorize.test.ts › answers a request a standing consent covers with a code and no consent screen`, `compliance/recent-sign-in-consent.test.ts › answers a request a standing consent covers with a code, whatever the age of the session`, `› approves an app's held request that would share a vendor from a fresh session, then answers it with a code and no question from an older one`.
+**Tests:** `compliance/oauth-authorize.test.ts › answers a request a standing consent covers with a code and no consent screen`, `compliance/recent-sign-in-consent.test.ts › answers a request a standing consent covers with a code, whatever the age of the session`, `› approves an app's held request that would share a vendor from a fresh session, then answers it with a code and no question from an older one`, `› answers a request to a redirect the app's approval covers with a code and no question, and shows a request to one its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
 
 ### `keys-and-oauth/consent-wider`
 
 When an authorization request names a scope the person's standing consent to the app does not cover, the server MUST show the consent screen again, with the dialog `keys-and-oauth/consent-page-confirm` names when the request needs a recent sign-in.
 
 **Tests:** `compliance/oauth-authorize.test.ts › asks again for a request reaching past the standing consent`.
+
+### `keys-and-oauth/consent-new-redirect`
+
+When a signed-in person's authorization request names a redirect URI the owner has not approved for the app, the server MUST show the consent screen, with the dialog `keys-and-oauth/consent-page-confirm` names.
+
+**Reason:** An approval covers the redirect URIs the app registered at that moment, so one it registered since, such as one its client ID metadata document now lists, receives a code only once the owner approves the app again.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › answers a request to a redirect the app's approval covers with a code and no question, and shows a request to one its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
 
 ### `keys-and-oauth/consent-wider-keeps-grant`
 
@@ -2034,7 +2042,7 @@ When an authorization request names `max_age` and the person's browser session b
 
 ### `keys-and-oauth/authorize-max-age-signed-in`
 
-When a person signs in again for an authorization request that named `max_age`, the app's standing consent covers the request and approving it would share no vendor (`keys-and-oauth/consent-vendor-unshared`), the server MUST send the browser to the redirect URI with a code, without the consent screen.
+When a person signs in again for an authorization request that named `max_age`, the app's standing consent covers the request, the owner has approved its redirect URI for the app and approving it would share no vendor (`keys-and-oauth/consent-vendor-unshared`), the server MUST send the browser to the redirect URI with a code, without the consent screen.
 
 **Tests:** `compliance/step-up.test.ts › sends a browser that signed in longer ago than max_age to sign in again, and the code it then issues carries the new sign-in`.
 
@@ -2086,11 +2094,11 @@ When a signed-in person's authorization request naming `prompt=none` names only 
 
 ### `keys-and-oauth/consent-recent-needed`
 
-If a browser session that signed in more than fifteen minutes ago accepts on the consent screen with a scope the app's standing consent does not cover, a scope that only reads and `offline_access` included, or accepts a request whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), then the server MUST answer `403` with `X-Error-Code` `forbidden` and issue no code.
+If a browser session that signed in more than fifteen minutes ago accepts on the consent screen with a scope the app's standing consent does not cover, a scope that only reads and `offline_access` included, accepts a request whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), or accepts a request whose approval would approve a redirect URI the owner has not approved for the app, then the server MUST answer `403` with `X-Error-Code` `forbidden` and issue no code.
 
 **Reason:** The owner's approval is what gives an app access, and access that only reads still reaches everything the owner keeps, so anything new an app is given needs the password or a passkey from the last fifteen minutes. An app the owner approved before signs in again with no question (`keys-and-oauth/consent-standing`).
 
-**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission or a write, and a fresh session approves the same request`, `› refuses a session that signed in more than fifteen minutes ago 403 for scopes that only read, and a fresh session approves the same request`, `› refuses a session that signed in more than fifteen minutes ago 403 for a request mixing access the app holds with access it does not, and approves the held part alone`, `› refuses a session that signed in more than fifteen minutes ago 403 for offline_access added to access the app holds, and answers offline_access the app holds with a code`, `› refuses a browser that approves a request on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code`, `› approves a request that only reads once a session that signed in more than fifteen minutes ago confirms it's the owner, by password or by passkey`, `› shows an app's held request that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
+**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission or a write, and a fresh session approves the same request`, `› refuses a session that signed in more than fifteen minutes ago 403 for scopes that only read, and a fresh session approves the same request`, `› refuses a session that signed in more than fifteen minutes ago 403 for a request mixing access the app holds with access it does not, and approves the held part alone`, `› refuses a session that signed in more than fifteen minutes ago 403 for offline_access added to access the app holds, and answers offline_access the app holds with a code`, `› refuses a browser that approves a request on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code`, `› approves a request that only reads once a session that signed in more than fifteen minutes ago confirms it's the owner, by password or by passkey`, `› shows an app's held request that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`, `› answers a request to a redirect the app's approval covers with a code and no question, and shows a request to one its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
 
 ### `keys-and-oauth/consent-recent-json`
 
@@ -2110,21 +2118,21 @@ If a request that `keys-and-oauth/consent-recent-needed` refuses asks for HTML a
 
 ### `keys-and-oauth/consent-recent-held`
 
-When a browser session that signed in more than fifteen minutes ago accepts on the consent screen with only scopes the app's standing consent covers, for a request whose approval would share no vendor, the server MUST send the browser to the redirect URI with a code.
+When a browser session that signed in more than fifteen minutes ago accepts on the consent screen with only scopes the app's standing consent covers, for a request whose approval would share no vendor and approve no redirect URI the owner has not approved for the app, the server MUST send the browser to the redirect URI with a code.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › approves from a session that signed in more than fifteen minutes ago a permission the app was approved for before, and refuses a second one`, `› refuses a session that signed in more than fifteen minutes ago 403 for a request mixing access the app holds with access it does not, and approves the held part alone`.
 
 ### `keys-and-oauth/consent-page-confirm`
 
-When a signed-in owner opens `/auth/consent` for a request that names a scope the app's standing consent does not cover, or for a request whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), the server MUST answer `200` with the consent screen holding the "Confirm it's you" dialog, whatever the age of the session.
+When a signed-in owner opens `/auth/consent` for a request that names a scope the app's standing consent does not cover, for a request whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), or for a request whose approval would approve a redirect URI the owner has not approved for the app, the server MUST answer `200` with the consent screen holding the "Confirm it's you" dialog, whatever the age of the session.
 
 **Reason:** The screen is shown to a session older than fifteen minutes, which confirms it's the owner when Allow is pressed, and to a fresh one, because a screen left open can pass its fifteen minutes before the person decides.
 
-**Tests:** `compliance/recent-sign-in-consent.test.ts › shows a session that signed in more than fifteen minutes ago a request for access the app does not hold, reads included, with the way to confirm it's them`, `› shows an app's held request that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
+**Tests:** `compliance/recent-sign-in-consent.test.ts › shows a session that signed in more than fifteen minutes ago a request for access the app does not hold, reads included, with the way to confirm it's them`, `› shows an app's held request that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`, `› answers a request to a redirect the app's approval covers with a code and no question, and shows a request to one its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
 
 ### `keys-and-oauth/consent-page-held`
 
-When a browser session that signed in more than fifteen minutes ago opens `/auth/consent` for a request whose scopes the app's standing consent covers and whose approval would share no vendor, the server MUST answer `200` with the consent screen holding no "Confirm it's you" dialog.
+When a browser session that signed in more than fifteen minutes ago opens `/auth/consent` for a request whose scopes the app's standing consent covers and whose approval would share no vendor and approve no redirect URI the owner has not approved for the app, the server MUST answer `200` with the consent screen holding no "Confirm it's you" dialog.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › shows a session that signed in more than fifteen minutes ago a request the app's standing consent covers, with no question`, `› approves an app's held request that would share a vendor from a fresh session, then answers it with a code and no question from an older one`.
 
@@ -3726,11 +3734,11 @@ When a signed-in person approves a device code, the server MUST add to the clien
 
 ### `keys-and-oauth/device-recent-needed`
 
-If a browser session that signed in more than fifteen minutes ago approves a device code with a scope the app's standing consent does not cover, a scope that only reads and `offline_access` included, or approves a code whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), then the server MUST answer `403` with `X-Error-Code` `forbidden` and leave the code pending.
+If a browser session that signed in more than fifteen minutes ago approves a device code with a scope the app's standing consent does not cover, a scope that only reads and `offline_access` included, approves a code whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), or approves a code whose approval would approve a redirect URI the owner has not approved for the app, then the server MUST answer `403` with `X-Error-Code` `forbidden` and leave the code pending.
 
 **Reason:** As `keys-and-oauth/consent-recent-needed`, for the device approval page.
 
-**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission, and a fresh session approves the same code`, `› refuses a session that signed in more than fifteen minutes ago 403 for a write, and a fresh session approves the same code`, `› refuses a session that signed in more than fifteen minutes ago 403 for scopes that only read, and a fresh session approves the same code`, `› refuses a browser that approves a device code on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending`, `› shows a device code the app holds that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
+**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission, and a fresh session approves the same code`, `› refuses a session that signed in more than fifteen minutes ago 403 for a write, and a fresh session approves the same code`, `› refuses a session that signed in more than fifteen minutes ago 403 for scopes that only read, and a fresh session approves the same code`, `› refuses a browser that approves a device code on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending`, `› shows a device code the app holds that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`, `› shows a device code the app holds whose approval would approve a redirect its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, leaving the code pending, and approves it once confirmed`.
 
 ### `keys-and-oauth/device-recent-json`
 
@@ -3750,19 +3758,19 @@ If a request that `keys-and-oauth/device-recent-needed` refuses asks for HTML as
 
 ### `keys-and-oauth/device-recent-held`
 
-When a browser session that signed in more than fifteen minutes ago approves a device code requested without `max_age` with only scopes the app's standing consent covers, whose approval would share no vendor, the server MUST approve the code.
+When a browser session that signed in more than fifteen minutes ago approves a device code requested without `max_age` with only scopes the app's standing consent covers, whose approval would share no vendor and approve no redirect URI the owner has not approved for the app, the server MUST approve the code.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › approves from a session that signed in more than fifteen minutes ago a permission the app was approved for before`, `› approves a device code the app holds that would share a vendor from a fresh session, then one that shares nothing new from an older session with no question`, `compliance/step-up.test.ts › sends a browser that signed in longer ago than max_age to sign in again before it approves the code, and the token the code then issues passes the step-up check`.
 
 ### `keys-and-oauth/device-page-confirm`
 
-When a signed-in owner opens `/auth/device/consent` for a code the same browser session confirmed on the check page, requested without `max_age`, whose request names a scope the app's standing consent does not cover or whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`), the server MUST answer `200` with the approval screen holding the "Confirm it's you" dialog, whatever the age of the session.
+When a signed-in owner opens `/auth/device/consent` for a code the same browser session confirmed on the check page, requested without `max_age`, whose request names a scope the app's standing consent does not cover, whose approval would share a vendor the client does not hold (`keys-and-oauth/app-vendor-same-app`) or whose approval would approve a redirect URI the owner has not approved for the app, the server MUST answer `200` with the approval screen holding the "Confirm it's you" dialog, whatever the age of the session.
 
-**Tests:** `compliance/recent-sign-in-consent.test.ts › shows a session that signed in more than fifteen minutes ago a request for access the app does not hold, reads included, with the way to confirm it's them`, `› shows a device code the app holds that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`.
+**Tests:** `compliance/recent-sign-in-consent.test.ts › shows a session that signed in more than fifteen minutes ago a request for access the app does not hold, reads included, with the way to confirm it's them`, `› shows a device code the app holds that would share a vendor with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed`, `› shows a device code the app holds whose approval would approve a redirect its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, leaving the code pending, and approves it once confirmed`.
 
 ### `keys-and-oauth/device-page-held`
 
-When a browser session that signed in more than fifteen minutes ago opens `/auth/device/consent` for a code it confirmed on the check page, requested without `max_age`, whose scopes the app's standing consent covers and whose approval would share no vendor, the server MUST answer `200` with the approval screen holding no "Confirm it's you" dialog.
+When a browser session that signed in more than fifteen minutes ago opens `/auth/device/consent` for a code it confirmed on the check page, requested without `max_age`, whose scopes the app's standing consent covers and whose approval would share no vendor and approve no redirect URI the owner has not approved for the app, the server MUST answer `200` with the approval screen holding no "Confirm it's you" dialog.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › shows a session that signed in more than fifteen minutes ago a request the app's standing consent covers, with no question`, `› approves a device code the app holds that would share a vendor from a fresh session, then one that shares nothing new from an older session with no question`.
 

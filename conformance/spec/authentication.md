@@ -590,6 +590,6 @@ The owner's browser session is the caller of the sign-in pages and of what they 
 
 When a request to an operation other than those of the sign-in pages carries the owner's live browser session and no other credential, the server MUST answer it as a request that carries no credential.
 
-**Reason:** Marfa has no owner console, so a session is good only for signing in, approving and the few owner doors named above. A browser left signed in, a copied cookie or a page that rides on the owner's cookie reaches no data and no management operation without a sign-in from the last fifteen minutes (`authentication/recent-refusal`).
+**Reason:** Marfa has no owner console, so a session is good only for signing in, approving and the few owner doors named above, and on its own a browser left signed in or a copied cookie reads no items. It can still sign an app in again where that app's standing consent covers the request (`keys-and-oauth/consent-standing`), and anything else, including a vendor the approval would share, a redirect URI it would approve, moving a vendor and listing or removing a vendor's data, needs a sign-in from the last fifteen minutes (`authentication/recent-refusal`).
 
 **Tests:** `compliance/browser-sessions.test.ts › answers the owner's live session on every door but the sign-in pages' own as a request with no credential`, `compliance/folder-status.test.ts › ignores an owner's browser session on every folder door`.

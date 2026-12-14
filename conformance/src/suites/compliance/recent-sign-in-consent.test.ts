@@ -27,6 +27,10 @@ import {
 } from "../../utils/signed-in.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
 import {
+  serveClientDocuments,
+  type ClientDocuments,
+} from "../../utils/client-documents.js";
+import {
   asDrawn,
   decodeEntities,
   heldOn,
@@ -1076,5 +1080,130 @@ describe("approving access the app holds that would share a vendor", () => {
     expect(second.status).toBe(200);
     await second.body?.cancel();
     expect((await devicePoll(again)).status).toBe(200);
+  });
+});
+
+const ANOTHER_CALLBACK = "http://127.0.0.1:9/another";
+const DOCUMENT_SCOPE = "core.note:read";
+
+describe("approving access the app holds that would approve a redirect not approved before", () => {
+  let documents: ClientDocuments;
+
+  beforeAll(async () => {
+    documents = await serveClientDocuments(
+      server,
+      "published.recent-sign-in.example",
+    );
+  });
+
+  afterAll(async () => {
+    await documents.close();
+  });
+
+  const document = {
+    client_name: "A published app",
+    grant_types: ["authorization_code", "refresh_token", DEVICE_GRANT],
+    scope: DOCUMENT_SCOPE,
+  };
+
+  // The server reads a client's metadata document again once an hour has passed, so the redirect added here reaches its registration.
+  async function approvedThenWidened(cookie: string): Promise<App> {
+    const clientId = documents.publish({
+      ...document,
+      redirect_uris: [CALLBACK],
+    });
+    const app = { clientId };
+    const { silent } = await codeFor(
+      server,
+      origin,
+      cookie,
+      app,
+      DOCUMENT_SCOPE,
+    );
+    expect(silent).toBe(false);
+    documents.replace(clientId, {
+      ...document,
+      redirect_uris: [CALLBACK, ANOTHER_CALLBACK],
+    });
+    await pass(61 * MINUTE);
+    return app;
+  }
+
+  async function landing(
+    app: App,
+    cookie: string,
+    redirect: string,
+  ): Promise<URL | undefined> {
+    return sentTo(
+      server,
+      await authorize(
+        server,
+        authorizeQuery(app.clientId, DOCUMENT_SCOPE, pkce(), {
+          redirect_uri: redirect,
+        }),
+        cookie,
+      ),
+    );
+  }
+
+  it("answers a request to a redirect the app's approval covers with a code and no question, and shows a request to one its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, and approves it once confirmed", async () => {
+    const stale = await signIn();
+    const app = await approvedThenWidened(stale);
+    const approved = await landing(app, stale, CALLBACK);
+    expect(approved?.href.startsWith(CALLBACK)).toBe(true);
+    expect(approved?.searchParams.get("code")).toBeTruthy();
+    const { url } = await consentFor(app, DOCUMENT_SCOPE, stale, {
+      redirect_uri: ANOTHER_CALLBACK,
+    });
+    const screen = await ownerGet(`${url.pathname}${url.search}`, stale);
+    expect(screen.status).toBe(200);
+    const html = await screen.text();
+    expect(visibleText(html)).toContain("Confirm it’s you");
+    const held = heldOn(html);
+    const scopes = [DOCUMENT_SCOPE];
+    await refused(await decision(url, stale, scopes, {}, held));
+    await refusedForScript(await decision(url, stale, scopes, SCRIPT, held));
+    expect((await landing(app, stale, ANOTHER_CALLBACK))?.pathname).toBe(
+      "/auth/consent",
+    );
+    const cookie = await confirmedByPassword(stale);
+    const answered = await sentTo(
+      server,
+      await decision(url, cookie, scopes, {}, held),
+    );
+    expect(answered?.href.startsWith(ANOTHER_CALLBACK)).toBe(true);
+    expect(answered?.searchParams.get("code")).toBeTruthy();
+    await pass(16 * MINUTE);
+    const again = await landing(app, cookie, ANOTHER_CALLBACK);
+    expect(again?.href.startsWith(ANOTHER_CALLBACK)).toBe(true);
+    expect(again?.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("shows a device code the app holds whose approval would approve a redirect its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, leaving the code pending, and approves it once confirmed", async () => {
+    const stale = await signIn();
+    const app = await approvedThenWidened(stale);
+    const device = await deviceCode(DOCUMENT_SCOPE, app.clientId);
+    const screen = await deviceScreen(device, stale);
+    expect(screen.status).toBe(200);
+    const html = await screen.text();
+    expect(visibleText(html)).toContain("Confirm it’s you");
+    const held = heldOn(html);
+    const scopes = [DOCUMENT_SCOPE];
+    await refused(await deviceApproval(device, stale, scopes, {}, held));
+    await refusedForScript(
+      await deviceApproval(device, stale, scopes, SCRIPT, held),
+    );
+    expect((await devicePoll(device)).status).toBe(400);
+    expect((await landing(app, stale, ANOTHER_CALLBACK))?.pathname).toBe(
+      "/auth/consent",
+    );
+    const cookie = await confirmedByPassword(stale);
+    const approved = await deviceApproval(device, cookie, scopes, {}, held);
+    expect(approved.status).toBe(200);
+    await approved.body?.cancel();
+    expect((await devicePoll(device)).status).toBe(200);
+    const again = await landing(app, cookie, ANOTHER_CALLBACK);
+    expect(again?.href.startsWith(ANOTHER_CALLBACK)).toBe(true);
+    expect(again?.searchParams.get("code")).toBeTruthy();
   });
 });

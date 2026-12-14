@@ -1,8 +1,3 @@
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:https";
-import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   bootFreshServer,
@@ -16,7 +11,10 @@ import {
   pkce,
   signIn as ownerCookie,
 } from "../../utils/signed-in.js";
-import { tempFolder } from "../../utils/temp-folder.js";
+import {
+  serveClientDocuments,
+  type ClientDocuments,
+} from "../../utils/client-documents.js";
 import { faultFired, untilFired } from "../../utils/armed-faults.js";
 
 let server: FreshServer;
@@ -29,11 +27,7 @@ const STALLED = "stalled.client-documents.example";
 const MINUTE = 60_000;
 let clients = 0;
 
-const DOCUMENT_HOST = "published.client-documents.example";
-const PUBLIC_ADDRESS = "93.184.216.34";
-let published: Server;
-let publishedPort: number;
-const documents = new Map<string, string>();
+let documents: ClientDocuments;
 
 beforeAll(async () => {
   server = await bootFreshServer("client-document-limits", {
@@ -44,55 +38,14 @@ beforeAll(async () => {
   origin = await issuerOrigin(server);
   cookie = await ownerCookie(server, origin);
   await server.setFault(`resolve:${HOST}=10.0.0.1`);
-  const folder = tempFolder("marfa-client-documents-");
-  const files = {
-    key: join(folder, "key.pem"),
-    cert: join(folder, "cert.pem"),
-  };
-  execFileSync(
-    "openssl",
-    [
-      ...[
-        "req",
-        "-x509",
-        "-newkey",
-        "ec",
-        "-pkeyopt",
-        "ec_paramgen_curve:prime256v1",
-      ],
-      ...["-nodes", "-days", "1", "-subj", `/CN=${DOCUMENT_HOST}`],
-      ...["-addext", `subjectAltName=DNS:${DOCUMENT_HOST}`],
-      ...["-addext", "basicConstraints=critical,CA:FALSE"],
-      ...["-keyout", files.key, "-out", files.cert],
-    ],
-    { stdio: "ignore" },
+  documents = await serveClientDocuments(
+    server,
+    "published.client-documents.example",
   );
-  const certificate = readFileSync(files.cert, "utf8");
-  published = createServer(
-    { key: readFileSync(files.key), cert: certificate },
-    (request, response) => {
-      const body = documents.get(request.url ?? "");
-      response.writeHead(body === undefined ? 404 : 200, {
-        "content-type": "application/json",
-      });
-      response.end(body ?? "{}");
-    },
-  );
-  await new Promise<void>((resolve) => {
-    published.listen(0, "127.0.0.1", resolve);
-  });
-  publishedPort = (published.address() as { port: number }).port;
-  await server.setFault(`resolve:${DOCUMENT_HOST}=${PUBLIC_ADDRESS}>127.0.0.1`);
-  await server.setFault(`trust:${DOCUMENT_HOST}=${certificate}`);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
-  await new Promise<void>((resolve) => {
-    published.close(() => {
-      resolve();
-    });
-    published.closeAllConnections();
-  });
+  await documents.close();
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -305,10 +258,7 @@ const OPTIONAL_MEMBERS: [string, string, unknown, unknown][] = [
 ];
 
 function publish(members: Record<string, unknown>): string {
-  const path = `/clients/${randomUUID()}.json`;
-  const id = `https://${DOCUMENT_HOST}:${String(publishedPort)}${path}`;
-  documents.set(path, JSON.stringify({ client_id: id, ...BASE, ...members }));
-  return id;
+  return documents.publish({ ...BASE, ...members });
 }
 
 async function auditedFor(action: string, id: string): Promise<unknown[]> {
