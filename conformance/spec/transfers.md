@@ -1364,6 +1364,14 @@ When the server is killed while a transfer writes, the server MUST on its next s
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › is failed with its in-flight records unsettled when the server is killed while it writes, and a previewed one is expired`.
 
+### `transfers/killed-unread`
+
+When the server stops while a transfer writes and the progress it saved does not read on the next start, the server MUST end the transfer with a report that sets `saved` to `true`, sets `complete` to `false`, sets `stopped`, and holds no count or list of records.
+
+**Reason:** a report that listed or counted records the server could not read would claim records were not saved, or saved, that it does not know about.
+
+**Tests:** waiting on #4130.
+
 ### `transfers/killed-queued`
 
 When the server stops while a confirmed import is queued, the server MUST on its next start end the import as `failed` with the error code `server_stopped` and a report that says nothing was saved and counts every record of the import as not attempted.

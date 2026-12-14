@@ -307,16 +307,24 @@ fn options_again(flags: &ImportArgs, maps: &[String], links: &[String]) -> Vec<S
 }
 
 fn finishing(report: &Report, place: &Place, given: &Given, rerun: &Rerun) -> Option<Finishing> {
+    if !report.accounted() {
+        // Some records may be saved and none is known, so no command is safe to offer.
+        return report.stopped.as_ref().map(|_| Finishing {
+            command: None,
+            note: "Check what was imported before you import again, because running the import again could save some records twice.".into(),
+        });
+    }
     let unfinished = report.stopped.is_some()
         || report.links_not_written_total() > 0
         || report.failed_total() > 0
         || report.unsettled_total() > 0
-        || report.not_attempted > 0;
+        || report.not_attempted.unwrap_or_default() > 0;
     if !unfinished {
         return None;
     }
     let word = crate::hint::shell_word;
-    let holds_rows = report.created + report.updated > 0 || report.unsettled_total() > 0;
+    let holds_rows = report.created.unwrap_or_default() + report.updated.unwrap_or_default() > 0
+        || report.unsettled_total() > 0;
     let keyed = rerun.keyed;
     // Run again from the start, a new table's columns are made the same way
     // and need no mapping beyond the person's own. Run against the table that

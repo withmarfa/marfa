@@ -19351,11 +19351,11 @@
         "properties": {
           "saved": {
             "type": "boolean",
-            "description": "`true` if the transfer wrote what it was asked to, `false` if it ended before it wrote."
+            "description": "`true` if the transfer wrote what it was asked to, or may have written some of it. `false` if it ended before it wrote."
           },
           "complete": {
             "type": "boolean",
-            "description": "`true` if every record was written or already held what the file says."
+            "description": "`true` if every record was written or already held what the file says. `false` if any was not, or the account is absent."
           },
           "created": {
             "type": "integer",
@@ -19489,23 +19489,10 @@
         "required": [
           "saved",
           "complete",
-          "created",
-          "updated",
-          "unchanged",
-          "refused",
-          "changed_since_preview",
-          "failed",
-          "unsettled",
-          "links_not_written",
-          "not_attempted",
-          "stopped",
-          "table",
-          "table_maybe",
-          "undo",
-          "totals"
+          "stopped"
         ],
         "additionalProperties": false,
-        "description": "What the import did, true at any point it ended: every record is in exactly one place."
+        "description": "What the import did, true at any point it ended. When the account is present, every record is in exactly one place. A transfer whose saved progress could not be read ends with `saved` `true`, `complete` `false`, `stopped` and no account: `created`, `updated`, `unchanged`, `refused`, `changed_since_preview`, `failed`, `unsettled`, `links_not_written`, `not_attempted`, `table`, `table_maybe`, `undo` and `totals` are then absent, and some records may be saved."
       },
       "TransferError": {
         "type": "object",

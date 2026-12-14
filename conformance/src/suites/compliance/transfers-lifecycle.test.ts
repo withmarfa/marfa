@@ -84,14 +84,14 @@ describe("a transfer the server stops on", () => {
     expect(failed.data.report?.complete).toBe(false);
     const saved = await countItems(client, book, sourceOf(book, as));
     const report = failed.data.report!;
-    expect(report.created + report.totals.unsettled).toBeGreaterThanOrEqual(
+    expect(report.created! + report.totals!.unsettled).toBeGreaterThanOrEqual(
       saved,
     );
     expect(report.not_attempted).toBeLessThanOrEqual(
       MORE_THAN_TWO_PAGES - saved,
     );
     expect(report.created).toBeGreaterThan(0);
-    expect(report.unsettled.length).toBeGreaterThan(0);
+    expect(report.unsettled!.length).toBeGreaterThan(0);
 
     const expired = await client.getTransfer(previewed.id);
     expect(expired.data.phase).toBe("expired");
@@ -187,9 +187,9 @@ describe("a transfer the server stops on", () => {
     expect(report.complete).toBe(false);
     expect(report.stopped).toEqual(expect.any(String));
     expect(report.created).toBeGreaterThan(0);
-    expect(report.unsettled.length).toBeGreaterThan(0);
+    expect(report.unsettled!.length).toBeGreaterThan(0);
     const saved = await countItems(client, book, sourceOf(book, as));
-    expect(report.created + report.totals.unsettled).toBeGreaterThanOrEqual(
+    expect(report.created! + report.totals!.unsettled).toBeGreaterThanOrEqual(
       saved,
     );
     expect(report.not_attempted).toBeLessThanOrEqual(MORE_THAN_A_PAGE - saved);

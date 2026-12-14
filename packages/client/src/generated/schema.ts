@@ -12106,30 +12106,30 @@ export interface components {
                 to_id: string;
             }[];
         };
-        /** @description What the import did, true at any point it ended: every record is in exactly one place. */
+        /** @description What the import did, true at any point it ended. When the account is present, every record is in exactly one place. A transfer whose saved progress could not be read ends with `saved` `true`, `complete` `false`, `stopped` and no account: `created`, `updated`, `unchanged`, `refused`, `changed_since_preview`, `failed`, `unsettled`, `links_not_written`, `not_attempted`, `table`, `table_maybe`, `undo` and `totals` are then absent, and some records may be saved. */
         TransferReport: {
-            /** @description `true` if the transfer wrote what it was asked to, `false` if it ended before it wrote. */
+            /** @description `true` if the transfer wrote what it was asked to, or may have written some of it. `false` if it ended before it wrote. */
             saved: boolean;
-            /** @description `true` if every record was written or already held what the file says. */
+            /** @description `true` if every record was written or already held what the file says. `false` if any was not, or the account is absent. */
             complete: boolean;
             /** @description How many records were saved as new. */
-            created: number;
+            created?: number;
             /** @description How many records changed an existing item or row. */
-            updated: number;
+            updated?: number;
             /** @description How many records already held what the file says. */
-            unchanged: number;
+            unchanged?: number;
             /** @description Records the file holds that cannot be written, up to the first 1,000. */
-            refused: components["schemas"]["TransferRefused"][];
+            refused?: components["schemas"]["TransferRefused"][];
             /** @description Records whose item or row changed after the preview, so Marfa left them as they were, up to the first 1,000. */
-            changed_since_preview: components["schemas"]["TransferMark"][];
+            changed_since_preview?: components["schemas"]["TransferMark"][];
             /** @description Records Marfa refused when it sent them, up to the first 1,000. */
-            failed: components["schemas"]["TransferMark"][];
+            failed?: components["schemas"]["TransferMark"][];
             /** @description Records sent whose outcome is not known, because no answer came and Marfa could not read to find out, up to the first 1,000. */
-            unsettled: components["schemas"]["TransferMark"][];
+            unsettled?: components["schemas"]["TransferMark"][];
             /** @description Links not written, or not known to be, for records counted as saved, up to the first 1,000. */
-            links_not_written: components["schemas"]["TransferMark"][];
+            links_not_written?: components["schemas"]["TransferMark"][];
             /** @description How many records Marfa never sent, because the transfer stopped. */
-            not_attempted: number;
+            not_attempted?: number;
             /**
              * @description Why the transfer ended before the end of the file, or `null`.
              * @example Canceled. What was saved before then stands, and the rest was not sent.
@@ -12139,15 +12139,15 @@ export interface components {
              * @description The ID of the table item Marfa made for the file, or `null`.
              * @example 01a10123-8ec2-756e-a756-a708a7aea702
              */
-            table: string | null;
+            table?: string | null;
             /**
              * @description The ID of a table item Marfa tried to make, where no answer says whether it exists, or `null`.
              * @example 01a10123-8ec2-756e-a756-a708a7aea702
              */
-            table_maybe: string | null;
-            undo: components["schemas"]["TransferUndo"] & unknown;
+            table_maybe?: string | null;
+            undo?: components["schemas"]["TransferUndo"] & unknown;
             /** @description How many records each list holds in all, which a list may show only in part. */
-            totals: {
+            totals?: {
                 /** @description How many records are in `refused`. */
                 refused: number;
                 /** @description How many records are in `changed_since_preview`. */

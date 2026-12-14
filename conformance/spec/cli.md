@@ -3282,6 +3282,22 @@ If Ctrl-C ends an import or an export, then the CLI MUST exit 130.
 
 **Tests:** `cli/transfer-stops.test.ts › cancels the transfer at Ctrl-C while the file is read, says nothing was saved and exits 130`, `› cancels the transfer at Ctrl-C after the first write, reports what was saved, and a rerun completes it with no duplicates`, `› cancels the export at Ctrl-C, leaves the file it was asked to write as it was and exits 130`.
 
+### `cli/transfer-unread-report`
+
+If an import ends with a report that holds no count or list of records, then the CLI MUST print the report's `stopped` and say to check what was imported before importing again.
+
+**Reason:** the server could not read what the import saved, so some records may be saved and a second run could save them twice.
+
+**Tests:** waiting on #4130.
+
+### `cli/transfer-unread-no-claim`
+
+If an import ends with a report that holds no count or list of records, then the CLI MUST NOT print a count, say nothing was saved or print a command that runs the import again.
+
+**Reason:** a count of zero or a command to run again would claim what the server does not know.
+
+**Tests:** waiting on #4130.
+
 ### `cli/transfer-finish-command`
 
 If an import into an existing table or of items ends with a record not sent, refused by Marfa or unsettled, or with a link not written, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.

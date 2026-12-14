@@ -573,7 +573,7 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                     stopped
                 };
                 let report = match report.as_deref().map(serde_json::from_str::<Value>) {
-                    Some(Err(_)) => super::run::unread_report(reason),
+                    Some(Err(_)) => super::run::unread_report(canceled),
                     Some(Ok(saved)) => stopped_report(Some(saved), records, reason),
                     None => stopped_report(None, records, reason),
                 };
@@ -1071,15 +1071,29 @@ mod tests {
         ended.sort();
         assert_eq!(ended, ["canceled", "damaged"]);
 
-        for (id, phase) in [("damaged", FAILED), ("canceled", CANCELED)] {
+        for (id, phase, said) in [
+            ("damaged", FAILED, "The server stopped while"),
+            ("canceled", CANCELED, "Canceled while"),
+        ] {
             let (found, report, _) = phase_of(&tx, id);
             assert_eq!(found, phase);
             let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
-            assert_ne!(report["saved"], false);
+            let mut fields: Vec<&str> = report
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            fields.sort_unstable();
+            assert_eq!(fields, ["complete", "saved", "stopped"]);
+            assert_eq!(report["saved"], true);
             assert_eq!(report["complete"], false);
-            assert_eq!(report["not_attempted"], 0);
             let text = report["stopped"].as_str().unwrap();
-            assert!(text.contains("could not be read"), "{text}");
+            assert!(text.starts_with(said), "{text}");
+            assert!(
+                text.ends_with("could not be read, so some records may be saved."),
+                "{text}"
+            );
         }
         let (_, _, error) = phase_of(&tx, "damaged");
         assert!(error.unwrap().contains("server_stopped"));

@@ -518,7 +518,7 @@ describe("a transfer of items with links", () => {
       signal,
     );
     expect(ended.report).toMatchObject({ created: 1, complete: true });
-    expect(ended.report?.undo.added_links).toHaveLength(1);
+    expect(ended.report?.undo!.added_links).toHaveLength(1);
     const edges = await client.listEdges({ edge_type: "about" });
     expect(edges.data.data.map((edge) => edge.to_id)).toContain(
       target.data.item.id,
