@@ -147,7 +147,7 @@ export interface paths {
         put?: never;
         /**
          * Purge an item
-         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type and `items.purge`; a connector's key needs no `items.purge` for an item only its connector wrote. `POST /items/lookup` reads its tombstone.
+         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type and `items.purge`. A plugin's connector key needs no `items.purge` for an item its connector alone wrote (`plugins/purge-own-source`).
          */
         post: operations["purgeItem"];
         delete?: never;
