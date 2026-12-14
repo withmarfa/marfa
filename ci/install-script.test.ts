@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -48,6 +49,7 @@ function systemTools(): string {
       "mkdir",
       "cp",
       "mv",
+      "ln",
       "chmod",
       "cut",
       "tr",
@@ -140,6 +142,32 @@ function release(
   return base;
 }
 
+/** A home whose launchd agent and systemd unit run a server from the programs in `dir`. */
+function servedFrom(dir: string): string {
+  const home = folder();
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(
+    join(home, "Library", "LaunchAgents", "so.marfa.server.marfa.plist"),
+    `<array>\n<string>${dir}/marfa</string>\n<string>server</string>\n<string>run</string>\n<string>--dir</string>\n</array>\n`,
+  );
+  mkdirSync(join(home, ".config", "systemd", "user"), { recursive: true });
+  writeFileSync(
+    join(home, ".config", "systemd", "user", "marfa-marfa.service"),
+    `ExecStart="${dir}/marfa" "server" "run" "--dir" "/srv/marfa"\n`,
+  );
+  return home;
+}
+
+function kept(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".replaced"))
+    .sort();
+}
+
+function reports(program: string): string {
+  return spawnSync(program, ["--version"], { encoding: "utf8" }).stdout.trim();
+}
+
 function install(
   base: string,
   options: {
@@ -218,6 +246,79 @@ describe("a release is installed after it is checked", () => {
     expect(
       spawnSync("ls", ["-A", dir], { encoding: "utf8" }).stdout.trim(),
     ).toBe("cloudflared\nmarfa\nmarfa-server");
+  });
+
+  it("keeps the programs it replaces for a server's service, and keeps the first set when run again", () => {
+    const dir = join(folder(), "bin");
+    const home = servedFrom(dir);
+    const first = install(release("0.0.22"), {
+      version: "0.0.22",
+      dir,
+      env: { HOME: home },
+    });
+    expect(first.status, first.err).toBe(0);
+    expect(kept(dir)).toEqual([]);
+
+    const second = install(release("0.0.23"), {
+      version: "0.0.23",
+      dir,
+      env: { HOME: home },
+    });
+    expect(second.status, second.err).toBe(0);
+    expect(second.out).toContain("Kept the programs it replaced beside them");
+    expect(kept(dir)).toEqual([
+      ".cloudflared.replaced",
+      ".marfa-server.replaced",
+      ".marfa.replaced",
+    ]);
+    for (const program of PROGRAMS) {
+      expect(reports(join(dir, `.${program}.replaced`))).toBe(
+        `${program} 0.0.22`,
+      );
+      expect(statSync(join(dir, `.${program}.replaced`)).mode & 0o111).not.toBe(
+        0,
+      );
+    }
+
+    for (const version of ["0.0.24", "0.0.24"]) {
+      const again = install(release(version), {
+        version,
+        dir,
+        env: { HOME: home },
+      });
+      expect(again.status, again.err).toBe(0);
+      expect(again.out).not.toContain("Kept the programs");
+      expect(reports(join(dir, "marfa-server"))).toBe(
+        `marfa-server ${version}`,
+      );
+      expect(reports(join(dir, ".marfa-server.replaced"))).toBe(
+        "marfa-server 0.0.22",
+      );
+    }
+  });
+
+  it("keeps nothing when it installs the release already there, or when no service runs the folder's programs", () => {
+    const dir = join(folder(), "bin");
+    const home = servedFrom(dir);
+    for (let run = 0; run < 2; run += 1) {
+      const done = install(release("0.0.23"), { dir, env: { HOME: home } });
+      expect(done.status, done.err).toBe(0);
+    }
+    expect(kept(dir)).toEqual([]);
+
+    // Witness: a service that runs these programs keeps a release it replaces.
+    const replaced = install(release("0.0.24"), {
+      version: "0.0.24",
+      dir,
+      env: { HOME: home },
+    });
+    expect(replaced.status, replaced.err).toBe(0);
+    expect(kept(dir)).toContain(".marfa.replaced");
+
+    // With no service, a set kept before is no use to anything, so it goes.
+    const plain = install(release("0.0.25"), { version: "0.0.25", dir });
+    expect(plain.status, plain.err).toBe(0);
+    expect(kept(dir)).toEqual([]);
   });
 
   it("says it replaced a cloudflared the person already kept in the folder, and replaces it", () => {
