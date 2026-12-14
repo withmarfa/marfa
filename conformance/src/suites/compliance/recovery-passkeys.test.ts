@@ -192,7 +192,7 @@ async function submitRecovery(
   cookie: string,
   password: string,
   remove: boolean,
-): Promise<void> {
+): Promise<string> {
   const fields: Record<string, string> = {
     password,
     confirm_password: password,
@@ -211,12 +211,15 @@ async function submitRecovery(
   await sent.body?.cancel();
   expect(sent.status).toBe(303);
   expect(sent.headers.get("location")).toBe("/auth/sign-in");
+  const told = cookieHeader(sent)
+    .split("; ")
+    .find((pair) => pair.startsWith("marfa_recovered="));
+  expect(told).toBeDefined();
+  return told!;
 }
 
-async function recoveredWords(base: string): Promise<string> {
-  const page = await fetch(`${base}/auth/sign-in`, {
-    headers: { cookie: "marfa_recovered=1" },
-  });
+async function recoveredWords(base: string, cookie: string): Promise<string> {
+  const page = await fetch(`${base}/auth/sign-in`, { headers: { cookie } });
   expect(page.status).toBe(200);
   return visibleText(await page.text());
 }
@@ -258,8 +261,8 @@ it(
       const formBase = server.apiUrl;
       const opened = await openPasswordForm(formBase, code);
       expect(checkbox(opened.html)).toBeUndefined();
-      await submitRecovery(formBase, opened.cookie, LATER, true);
-      expect(await recoveredWords(formBase)).toContain(
+      const told = await submitRecovery(formBase, opened.cookie, LATER, true);
+      expect(await recoveredWords(formBase, told)).toContain(
         "Your password has been changed. No passkeys still sign in.",
       );
       const socket = await controlRequest(
@@ -304,8 +307,8 @@ it(
       const choice = checkbox(opened.html);
       expect(choice).toBeDefined();
       expect(choice).not.toContain("checked");
-      await submitRecovery(base, opened.cookie, NEXT, false);
-      expect(await recoveredWords(base)).toContain(
+      const told = await submitRecovery(base, opened.cookie, NEXT, false);
+      expect(await recoveredWords(base, told)).toContain(
         "Your password has been changed. 2 passkeys still sign in.",
       );
       expect(await passkeySignsIn(base, first, 1)).toBe(true);
@@ -338,8 +341,8 @@ it(
       );
       expect(await passkeySignsIn(base, first, 1)).toBe(true);
       const opened = await openPasswordForm(base, code);
-      await submitRecovery(base, opened.cookie, NEXT, true);
-      expect(await recoveredWords(base)).toContain(
+      const told = await submitRecovery(base, opened.cookie, NEXT, true);
+      expect(await recoveredWords(base, told)).toContain(
         "Your password has been changed. No passkeys still sign in.",
       );
       expect(await passkeyIds(server)).toEqual([]);
@@ -347,6 +350,35 @@ it(
       expect(await passkeySignsIn(base, second, 1)).toBe(false);
       expect(await removedIds(server)).toEqual(expect.arrayContaining(ids));
       await keyStillWorks(base, server.managementKey);
+    });
+  },
+  TIMEOUT,
+);
+
+it(
+  "shows a hand-made recovery cookie only its own number, and reads no passkey count from the server for it",
+  async () => {
+    await withServer("recovery-passkeys-forged", async (server) => {
+      const { base, ids } = await twoPasskeys(server, TEST_OWNER.password);
+      expect(await recoveredWords(base, "marfa_recovered=0")).toContain(
+        "Your password has been changed. No passkeys still sign in.",
+      );
+      expect(await recoveredWords(base, "marfa_recovered=7")).toContain(
+        "Your password has been changed. 7 passkeys still sign in.",
+      );
+      for (const forged of [
+        "-1",
+        "2x",
+        "two",
+        "",
+        "1.5",
+        "99999999999999999999",
+      ]) {
+        const text = await recoveredWords(base, `marfa_recovered=${forged}`);
+        expect(text).not.toContain("Your password has been changed.");
+        expect(text).not.toContain("still sign");
+      }
+      expect((await passkeyIds(server)).sort()).toEqual([...ids].sort());
     });
   },
   TIMEOUT,

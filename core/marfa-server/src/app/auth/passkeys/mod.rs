@@ -606,13 +606,6 @@ pub(crate) async fn any(app: &App) -> Result<bool> {
     app.db.read(|tx| Ok(!store::all(tx)?.is_empty())).await
 }
 
-pub(crate) async fn still_sign_in(app: &App) -> Result<u64> {
-    let host = signing_host(app)?;
-    app.db
-        .read(move |tx| count_signing(tx, host.as_deref()))
-        .await
-}
-
 pub const PAGE: &str = "/auth/owner/passkeys";
 
 /// Where the owner signs in at `origin` and then adds a passkey. It carries no credential.

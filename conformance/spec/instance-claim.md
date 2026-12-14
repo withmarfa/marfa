@@ -694,11 +694,27 @@ While the owner has no passkey, when `GET /setup` serves the form for a new pass
 
 **Tests:** `compliance/recovery-passkeys.test.ts › offers no passkey choice and reports none when the owner has no passkey, and removing them changes nothing`.
 
-### `instance-claim/recovery-sign-in-passkeys`
+### `instance-claim/recovery-cookie-passkeys`
 
-When the sign-in page is shown after password recovery, the server MUST say how many owner passkeys can still sign in.
+When a browser's recovery form sets a new password, the server MUST set the `marfa_recovered` cookie to the number of owner passkeys that can still sign in.
+
+**Reason:** The sign-in page tells what the recovery's own answer told, so a cookie made by hand shows no more than its sender wrote.
 
 **Tests:** `compliance/recovery-passkeys.test.ts › offers no passkey choice and reports none when the owner has no passkey, and removing them changes nothing`, `› keeps passkeys when recovery does not ask to remove them, and says how many still sign in`, `› removes every passkey from the recovery page when asked, and a removed passkey no longer signs in`.
+
+### `instance-claim/recovery-sign-in-cookie-count`
+
+If the `marfa_recovered` cookie sent to `GET /auth/sign-in` holds anything but a whole number, then the server MUST NOT say on the page that the password has been changed.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › shows a hand-made recovery cookie only its own number, and reads no passkey count from the server for it`.
+
+### `instance-claim/recovery-sign-in-count-from-cookie`
+
+When `GET /auth/sign-in` carries the `marfa_recovered` cookie, the server MUST say on the page the number of passkeys the cookie holds, whatever number of owner passkeys can sign in.
+
+**Reason:** The page reads nothing live for a cookie that anyone can send.
+
+**Tests:** `compliance/recovery-passkeys.test.ts › shows a hand-made recovery cookie only its own number, and reads no passkey count from the server for it`.
 
 ### `instance-claim/recovery-password-rules`
 

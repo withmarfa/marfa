@@ -278,7 +278,7 @@ pub async fn recover(
     let answer = if browser {
         with_cookie(
             redirect(StatusCode::SEE_OTHER, AFTER_RECOVERY)?,
-            cookies::recovered(&address)?,
+            cookies::recovered(&address, passkeys)?,
         )
     } else {
         json_answer(
