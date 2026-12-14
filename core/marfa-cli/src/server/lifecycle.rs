@@ -10,6 +10,7 @@ use super::backups;
 use super::docker::{self, Docker};
 use super::install::{Watch, wait_until_healthy, write_compose};
 use super::prompt::Prompter;
+use super::replaced::{self, PutBack};
 use super::run::{self, OWN, REFUSED_DATABASE};
 use super::service::{Control, Manager, Service};
 use super::{
@@ -84,12 +85,20 @@ fn upgrade_native(
         let environment = native::environment(&folder.dir, state.port, &settings);
         let database = native::Layout::new(&folder.dir).database();
         if let Some(said) = run::will_not_open(&server, &database, &environment) {
+            let program = service.program().unwrap_or(binary);
+            let replaced = serviced.as_deref().ok() == Some(target.as_str()) && !on_target;
+            let kept = match (replaced, from.as_deref()) {
+                (true, Some(from)) => {
+                    replaced::put_back(&replaced::programs_of(&program), &folder.dir, from)
+                }
+                _ => PutBack::Absent,
+            };
             return Err(CliError::Install(cannot_open(
                 &target,
                 from.as_deref(),
-                serviced.as_deref().ok() == Some(target.as_str()) && !on_target,
+                replaced.then_some(&kept),
                 &said,
-                &service.program().unwrap_or(binary),
+                &program,
                 &folder.dir,
             )));
         }
@@ -106,11 +115,37 @@ fn upgrade_native(
         mark,
     };
     if let Err(error) = wait_until_healthy(&watch, state.port, args.wait) {
-        let note = match (moves, watch.log(40).as_deref().and_then(refused_update)) {
-            (true, Some(refusal)) if !on_target => {
-                refusal.note(&target, from.as_deref(), &binary, &folder.dir)
-            }
+        let refusal = match (moves, watch.log(40).as_deref().and_then(refused_update)) {
+            (true, Some(refusal)) if !on_target => refusal,
             _ => return Err(error),
+        };
+        let programs = replaced::programs_of(&service.program().unwrap_or(binary.clone()));
+        let note = match from.as_deref() {
+            Some(from) => match replaced::put_back(&programs, &folder.dir, from) {
+                PutBack::Done { cloudflared } => {
+                    let mark = service.mark();
+                    let again = service.restart().and_then(|()| {
+                        wait_until_healthy(
+                            &Watch::Process {
+                                service: &service,
+                                mark,
+                            },
+                            state.port,
+                            args.wait,
+                        )
+                    });
+                    if again.is_ok() {
+                        folder.keep_applied(
+                            dotenv,
+                            &folder.applied(state.port, from)?,
+                            files::kept_for(state.manager).dotenv,
+                        )?;
+                    }
+                    refusal.put_back(&target, from, again, cloudflared, &folder.dir)
+                }
+                kept => refusal.note(&target, Some(from), &binary, &folder.dir, &kept),
+            },
+            None => refusal.note(&target, None, &binary, &folder.dir, &PutBack::Absent),
         };
         return Err(CliError::Install(format!("{error}\n\n{note}")));
     }
@@ -128,6 +163,10 @@ fn upgrade_native(
         } else {
             folder.forget_applied(dotenv, kept)?;
         }
+    }
+    let programs = replaced::programs_of(&service.program().unwrap_or(binary));
+    for error in replaced::remove(&programs) {
+        steps.say(&error);
     }
     let changed = !on_target;
     let update = native_update(&watch, &service, &target);
@@ -182,11 +221,11 @@ pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Resul
     }
 }
 
-/// When the programs the service runs are already `target`'s, the next start of the service, such as at the next boot, would meet the same refusal, so `from` is put back first.
+/// `replaced` is what became of the programs the install script kept, when the programs the service runs are already `target`'s: the next start of the service, such as at the next boot, would meet the same refusal unless `from` is put back.
 fn cannot_open(
     target: &str,
     from: Option<&str>,
-    replaced: bool,
+    replaced: Option<&PutBack>,
     said: &str,
     program: &Path,
     dir: &Path,
@@ -199,12 +238,26 @@ fn cannot_open(
     let mut text = format!(
         "{target} will not run on this install's settings and database, so nothing was changed: the service and the database stay as they were.{said}"
     );
-    if replaced {
-        text.push_str(&format!(
-            "\n\nThe programs the service runs, in {}, are already {target}, so the server will refuse to start the next time it starts, such as when this machine restarts. {}",
-            program.parent().unwrap_or(program).display(),
+    let programs = program.parent().unwrap_or(program).display();
+    match replaced {
+        None => {}
+        Some(PutBack::Done { cloudflared }) => {
+            text.push_str(&format!(
+                "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, and they are back in place, so the service runs {which} again the next time it starts."
+            ));
+            if let Some(cloudflared) = cloudflared {
+                text.push_str(&format!(" {cloudflared}."));
+            }
+        }
+        Some(PutBack::Partly(words)) => text.push_str(&format!(
+            "\n\nThe programs the service runs, in {programs}, were already {target}. The install script kept the programs {which} ran, but putting them back stopped: {words} {}",
             put_back(from, program, dir)
-        ));
+        )),
+        Some(kept) => text.push_str(&format!(
+            "\n\nThe programs the service runs, in {programs}, are already {target}, so the server will refuse to start the next time it starts, such as when this machine restarts.{} {}",
+            left(kept),
+            put_back(from, program, dir)
+        )),
     }
     if from != Some(target) {
         text.push_str(&format!(
@@ -212,6 +265,15 @@ fn cannot_open(
         ));
     }
     text
+}
+
+fn left(kept: &PutBack) -> String {
+    match kept {
+        PutBack::Left(why) => format!(
+            " The programs the install script kept were left where they are, because {why}."
+        ),
+        _ => String::new(),
+    }
 }
 
 const INSTALL_SCRIPT: &str =
@@ -516,17 +578,54 @@ impl Refusal {
     }
 
     /// The idle supervisor must stop before the earlier release can start.
-    fn note(&self, target: &str, from: Option<&str>, program: &Path, dir: &Path) -> String {
+    fn note(
+        &self,
+        target: &str,
+        from: Option<&str>,
+        program: &Path,
+        dir: &Path,
+        kept: &PutBack,
+    ) -> String {
         let after = match self {
             Refusal::Database => "The service stays up and idle after a refusal".to_string(),
             Refusal::Upgrade(_) => format!("The service keeps trying to start {target}"),
         };
+        let which = from.unwrap_or("the release it ran before");
+        let kept = match kept {
+            PutBack::Partly(words) => format!(
+                " The install script kept the programs {which} ran, but putting them back stopped: {words}"
+            ),
+            kept => left(kept),
+        };
         format!(
-            "{target} {} A refused update leaves the database as it was, so {} still reads it. {after}, so run `marfa server stop --dir {}` first. {}",
+            "{target} {} A refused update leaves the database as it was, so {which} still reads it.{kept} {after}, so run `marfa server stop --dir {}` first. {}",
             self.words(),
-            from.unwrap_or("the release it ran before"),
             shell_word(dir),
             put_back(from, program, dir),
+        )
+    }
+
+    fn put_back(
+        &self,
+        target: &str,
+        from: &str,
+        again: Result<(), CliError>,
+        cloudflared: Option<String>,
+        dir: &Path,
+    ) -> String {
+        let again = match again {
+            Ok(()) => format!("and the service runs {from} again."),
+            Err(error) => format!(
+                "but {from} did not start again: {error}. `marfa server start --dir {}` tries again.",
+                shell_word(dir)
+            ),
+        };
+        let cloudflared = cloudflared
+            .map(|words| format!(" {words}."))
+            .unwrap_or_default();
+        format!(
+            "{target} {} A refused update leaves the database as it was, so {from} still reads it. The install script kept the programs {from} ran, and they were put back, {again}{cloudflared}",
+            self.words(),
         )
     }
 }
@@ -1195,6 +1294,7 @@ mod tests {
             Some("0.0.70"),
             Path::new("/opt/marfa/bin/marfa"),
             Path::new("/srv/marfa one"),
+            &PutBack::Absent,
         );
         let stop = note
             .find("`marfa server stop --dir '/srv/marfa one'`")

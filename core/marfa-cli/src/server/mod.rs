@@ -12,6 +12,7 @@ mod names;
 mod native;
 mod prompt;
 mod registered;
+mod replaced;
 mod run;
 mod service;
 mod systemd;
