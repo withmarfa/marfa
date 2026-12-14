@@ -653,8 +653,12 @@ name>` line) and on the names the server uses in the programs folder:
   install's programs as the install script does: shell scripts that run the
   build under test as an earlier release, then a `marfa-server` that refuses the
   database beside them, keeping what it replaced as `.marfa.replaced` and
-  `.marfa-server.replaced`, and it reads the programs' bytes afterwards. No door
-  or fault replaces the programs a service runs.
+  `.marfa-server.replaced`, and it reads the programs' bytes afterwards. It
+  also writes a launchd agent for another install on the same programs, with the
+  release that install last ran, and the record of an update of the server's own
+  programs that is under way. No door or fault replaces the programs a service
+  runs, registers another install or leaves an update of the programs under way
+  without swapping them.
 
 ## The env file
 

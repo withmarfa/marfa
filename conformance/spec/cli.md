@@ -2642,11 +2642,11 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 ## Upgrading a native server
 
-The install script keeps the programs it replaces under a server's service as `.marfa.replaced`, `.marfa-server.replaced` and `.cloudflared.replaced` beside the new ones.
+The install script keeps the programs it replaces as `.marfa.replaced`, `.marfa-server.replaced` and `.cloudflared.replaced` beside the new ones, when they are of another release than the one it installs.
 
 ### `cli/upgrade-refused-puts-back`
 
-If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, and the programs the install script kept report the release that last ran on that install, then the CLI MUST put those programs back in place of the ones the install script installed.
+If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, the programs the install script kept report the release that last ran on that install, the server has no update of its own programs under way, and no other native install whose service runs the same programs last ran another release or a release that cannot be told, then the CLI MUST put those programs back in place of the ones the install script installed.
 
 **Reason:** the service would otherwise start the refusing release at its next start, such as when the machine restarts, and the server would stay down.
 
@@ -2659,6 +2659,28 @@ If `marfa server upgrade` finds that the release installed beside it will not op
 **Reason:** programs of another release could not open the database either, or could move it on to a schema the release that last ran cannot read.
 
 **Tests:** `cli/upgrade-put-back.test.ts › leaves kept programs of another release where they are, and says how to put the earlier release back`.
+
+### `cli/upgrade-kept-shared`
+
+If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, and another native install whose service runs the same programs last ran another release than the one that last ran on that install, or a release that cannot be told, then the CLI MUST leave the programs the install script kept as they are.
+
+**Reason:** putting them back would move that other install onto programs older than its database.
+
+**Tests:** `cli/upgrade-put-back.test.ts › leaves the kept programs where they are while another install on the same programs ran another release`.
+
+### `cli/upgrade-kept-own-update`
+
+If `marfa server upgrade` finds that the release installed beside it will not open a native install's database, and the server has an update of its own programs under way, then the CLI MUST leave the programs the install script kept as they are.
+
+**Reason:** the server finishes or puts back its own update itself, and a put-back from the command line would cross it.
+
+**Tests:** `cli/upgrade-put-back.test.ts › leaves the kept programs where they are while the server's own update is under way`.
+
+### `cli/upgrade-kept-left-says-why`
+
+If `marfa server upgrade` leaves the programs the install script kept as they are after the release installed beside it would not open a native install's database, then the CLI MUST say why it left them and give the command that installs the release that last ran on that install.
+
+**Tests:** `cli/upgrade-put-back.test.ts › leaves kept programs of another release where they are, and says how to put the earlier release back`, `› leaves the kept programs where they are while another install on the same programs ran another release`, `› leaves the kept programs where they are while the server's own update is under way`.
 
 ## Export and restore
 

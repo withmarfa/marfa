@@ -5,6 +5,7 @@ import {
   linkSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -163,6 +164,66 @@ describe("an upgrade to a release that refuses the database", () => {
     expect(refused.status, refused.stderr).toBe(3);
     expect(refused.stderr).toContain(
       "The programs the install script kept were left where they are",
+    );
+    expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
+    expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
+    expect(kept(install).sort()).toEqual([
+      ".marfa-server.replaced",
+      ".marfa.replaced",
+    ]);
+  });
+
+  it("leaves the kept programs where they are while another install on the same programs ran another release", async () => {
+    const install = await supervised();
+    await onTheEarlierRelease(install);
+    installRefusingRelease(install);
+    // Another install whose launchd agent runs the same programs, and last ran another release.
+    const other = join(install.root, "other");
+    mkdirSync(join(other, "data"), { recursive: true });
+    writeFileSync(join(other, "data", "marfa.db.release"), `${OTHER}\n`);
+    const agents = join(install.home, "Library", "LaunchAgents");
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(
+      join(agents, "so.marfa.server.other.plist"),
+      `<plist><dict><key>ProgramArguments</key><array><string>${join(install.programs, "marfa")}</string><string>server</string><string>run</string><string>--dir</string><string>${other}</string></array></dict></plist>\n`,
+    );
+    const marfa = install.digest(join(install.programs, "marfa"));
+
+    const refused = upgrade(install);
+    expect(refused.status, refused.stderr).toBe(3);
+    expect(refused.stderr).toContain(
+      `The programs the install script kept were left where they are, because the install in ${realpathSync(other)} runs the same programs and last ran ${OTHER}.`,
+    );
+    expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
+    expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
+    expect(kept(install).sort()).toEqual([
+      ".marfa-server.replaced",
+      ".marfa.replaced",
+    ]);
+  });
+
+  it("leaves the kept programs where they are while the server's own update is under way", async () => {
+    const install = await supervised();
+    await onTheEarlierRelease(install);
+    installRefusingRelease(install);
+    const update = join(install.dir, "data", "update");
+    mkdirSync(update, { recursive: true });
+    writeFileSync(
+      join(update, "pending.json"),
+      JSON.stringify({
+        from: EARLIER,
+        to: "9.9.9",
+        schema: null,
+        starts: 0,
+        programs: install.programs,
+      }),
+    );
+    const marfa = install.digest(join(install.programs, "marfa"));
+
+    const refused = upgrade(install);
+    expect(refused.status, refused.stderr).toBe(3);
+    expect(refused.stderr).toContain(
+      "The programs the install script kept were left where they are, because the server has an update of its own programs under way",
     );
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
