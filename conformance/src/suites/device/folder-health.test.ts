@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   folderHarness,
   folderItem,
@@ -951,13 +951,23 @@ it("does not advance last full success after an offline push with an empty queue
   await new Promise((resolve) => setTimeout(resolve, 1100));
   // A retry from a restarted watch sends the durable offline report before
   // its first pass can produce a newer observation.
-  const watched = harness.folder.watch();
+  const folder = harness;
+  const watched = folder.folder.watch();
   try {
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await vi.waitFor(
+      () => {
+        expect(
+          reports(folder).some((report) =>
+            report.problems.some((problem) => problem.code === "unavailable"),
+          ),
+        ).toBe(true);
+      },
+      { timeout: 20_000, interval: 50 },
+    );
   } finally {
     await watched.stop();
   }
-  const failed = reports(harness).find((report) =>
+  const failed = reports(folder).find((report) =>
     report.problems.some((problem) => problem.code === "unavailable"),
   );
   expect(failed?.problems).toEqual([{ code: "unavailable", count: 1 }]);

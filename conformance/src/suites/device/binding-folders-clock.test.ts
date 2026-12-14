@@ -100,9 +100,22 @@ async function startFirstPass(harness: BindingFolderHarness) {
   await folderTold(watch, "watching");
   // A settled settings-file notification starts this pass independently of
   // the ceiling under test and introduces no additional scanned file.
+  // Watching is told before that notification is delivered, and the manual
+  // clock stays put until the watch takes one, so the same bytes are written
+  // again until it does.
   const settings = settingsFile(harness);
-  writeFileSync(settings, readFileSync(settings));
-  await untilHeld(device, "folder-file-changed");
+  await vi.waitFor(
+    async () => {
+      if ((await device.hooks.waiting("folder-file-changed")) < 1) {
+        writeFileSync(settings, readFileSync(settings));
+      }
+      expect(
+        await device.hooks.waiting("folder-file-changed"),
+        "no call was held at folder-file-changed",
+      ).toBeGreaterThanOrEqual(1);
+    },
+    { timeout: 20_000, interval: 50 },
+  );
   await device.clock.advance(250);
   await device.hooks.release("folder-file-changed");
   await untilPassStart(device);

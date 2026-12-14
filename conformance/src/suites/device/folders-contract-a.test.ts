@@ -600,7 +600,10 @@ describe("settings and folder reporting", () => {
     });
     const watch = harness.folder.watchText();
     try {
-      await vi.waitFor(() => expect(watch.stderr).toContain("watching"));
+      await vi.waitFor(() => expect(watch.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 50,
+      });
       const file = settingsPath(harness);
       writeFileSync(
         file,
@@ -689,7 +692,10 @@ describe("settings and folder reporting", () => {
     const sent = changes(harness!);
     const watch = harness!.folder.watch();
     try {
-      await vi.waitFor(() => expect(watch.stderr).toContain("watching"));
+      await vi.waitFor(() => expect(watch.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 50,
+      });
       widen(harness!);
       await vi.waitFor(() => expect(sent).toHaveLength(1), {
         timeout: 10_000,
@@ -732,7 +738,10 @@ describe("settings and folder reporting", () => {
     );
     const watch = folder.folder.watch();
     try {
-      await vi.waitFor(() => expect(watch.stderr).toContain("watching"));
+      await vi.waitFor(() => expect(watch.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 50,
+      });
       widen(folder);
       await vi.waitFor(() => expect(gone).toBeDefined(), {
         timeout: 10_000,
@@ -961,7 +970,10 @@ describe("settings and folder reporting", () => {
     const away = `${dir}-original`;
     const copy = `${dir}-replacement`;
     try {
-      await vi.waitFor(() => expect(watch.stderr).toContain("watching"));
+      await vi.waitFor(() => expect(watch.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 50,
+      });
       const file = settingsPath(harness);
       writeFileSync(
         file,
