@@ -1136,6 +1136,20 @@ When an export names a filter and no type, and the items the filter matches are 
 
 **Tests:** `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
+### `transfers/export-filter-hidden`
+
+If an export names a filter and no type, then the server MUST leave out the items of a hidden type (`items/hidden-types`), as a listing with that filter does.
+
+**Reason:** naming a hidden type is how this export asks for those items (`transfers/export-type-hidden`). When only hidden items match, no item matches the selection (`transfers/export-no-type`).
+
+**Tests:** `compliance/transfers-export.test.ts › leaves an app item out of an export by filter alone and writes it when the export names its type`.
+
+### `transfers/export-type-hidden`
+
+When an export names a hidden type exactly, the server MUST write the items of that type.
+
+**Tests:** `compliance/transfers-export.test.ts › leaves an app item out of an export by filter alone and writes it when the export names its type`.
+
 ### `transfers/export-filter-types`
 
 If an export names a filter and no type, and the items the filter matches are of more than one type, then the server MUST end the export as `failed` with the error code `invalid_export` naming the types, and keep no file.
