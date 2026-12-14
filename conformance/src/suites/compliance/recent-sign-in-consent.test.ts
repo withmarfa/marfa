@@ -1133,6 +1133,7 @@ describe("approving access the app holds that would approve a redirect not appro
     app: App,
     cookie: string,
     redirect: string,
+    extra: Record<string, string> = {},
   ): Promise<URL | undefined> {
     return sentTo(
       server,
@@ -1140,6 +1141,7 @@ describe("approving access the app holds that would approve a redirect not appro
         server,
         authorizeQuery(app.clientId, DOCUMENT_SCOPE, pkce(), {
           redirect_uri: redirect,
+          ...extra,
         }),
         cookie,
       ),
@@ -1177,6 +1179,20 @@ describe("approving access the app holds that would approve a redirect not appro
     const again = await landing(app, cookie, ANOTHER_CALLBACK);
     expect(again?.href.startsWith(ANOTHER_CALLBACK)).toBe(true);
     expect(again?.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("sends a request to a redirect its metadata document added since to that redirect as consent_required under prompt=none, and answers one to a redirect the app's approval covers with a code", async () => {
+    const cookie = await signIn();
+    const app = await approvedThenWidened(cookie);
+    const approved = await landing(app, cookie, CALLBACK, { prompt: "none" });
+    expect(approved?.href.startsWith(CALLBACK)).toBe(true);
+    expect(approved?.searchParams.get("code")).toBeTruthy();
+    const added = await landing(app, cookie, ANOTHER_CALLBACK, {
+      prompt: "none",
+    });
+    expect(added?.href.startsWith(ANOTHER_CALLBACK)).toBe(true);
+    expect(added?.searchParams.get("error")).toBe("consent_required");
+    expect(added?.searchParams.get("code")).toBeNull();
   });
 
   it("shows a device code the app holds whose approval would approve a redirect its metadata document added since with the way to confirm it's them, refuses it 403 from a session that signed in more than fifteen minutes ago, leaving the code pending, and approves it once confirmed", async () => {

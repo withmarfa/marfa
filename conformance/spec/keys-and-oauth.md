@@ -1804,7 +1804,7 @@ When an authorization request names a scope the person's standing consent to the
 
 ### `keys-and-oauth/consent-new-redirect`
 
-When a signed-in person's authorization request names a redirect URI the owner has not approved for the app, the server MUST show the consent screen, with the dialog `keys-and-oauth/consent-page-confirm` names.
+When a signed-in person's authorization request without `prompt=none` names a redirect URI the owner has not approved for the app, the server MUST show the consent screen, with the dialog `keys-and-oauth/consent-page-confirm` names.
 
 **Reason:** An approval covers the redirect URIs the app registered at that moment, so one it registered since, such as one its client ID metadata document now lists, receives a code only once the owner approves the app again.
 
@@ -2082,15 +2082,15 @@ Where the redirect URI is on the loopback or in a private-use scheme, or a signe
 
 ### `keys-and-oauth/prompt-none-consent`
 
-Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if a signed-in person's authorization request naming `prompt=none` names a scope no standing consent covers, then the server MUST send the browser to the redirect URI with `error=consent_required` and the request's `state`.
+Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if a signed-in person's authorization request naming `prompt=none` names a scope no standing consent covers, or a redirect URI the owner has not approved for the app, then the server MUST send the browser to the redirect URI with `error=consent_required` and the request's `state`.
 
-**Tests:** `compliance/oauth-authorize.test.ts › sends a request no consent covers to the redirect URI as consent_required`, `compliance/recent-sign-in-consent.test.ts › sends a request that only reads and no standing consent covers to the redirect URI as consent_required under prompt=none, whatever the age of the session`.
+**Tests:** `compliance/oauth-authorize.test.ts › sends a request no consent covers to the redirect URI as consent_required`, `compliance/recent-sign-in-consent.test.ts › sends a request that only reads and no standing consent covers to the redirect URI as consent_required under prompt=none, whatever the age of the session`, `compliance/recent-sign-in-consent.test.ts › sends a request to a redirect its metadata document added since to that redirect as consent_required under prompt=none, and answers one to a redirect the app's approval covers with a code`.
 
 ### `keys-and-oauth/prompt-none-code`
 
-When a signed-in person's authorization request naming `prompt=none` names only scopes a standing consent covers, the server MUST send the browser to the redirect URI with a code.
+When a signed-in person's authorization request naming `prompt=none` names only scopes a standing consent covers and a redirect URI the owner has approved for the app, the server MUST send the browser to the redirect URI with a code.
 
-**Tests:** `compliance/oauth-authorize.test.ts › answers a request a standing consent covers with a code`.
+**Tests:** `compliance/oauth-authorize.test.ts › answers a request a standing consent covers with a code`, `compliance/recent-sign-in-consent.test.ts › sends a request to a redirect its metadata document added since to that redirect as consent_required under prompt=none, and answers one to a redirect the app's approval covers with a code`.
 
 ### `keys-and-oauth/consent-recent-needed`
 
