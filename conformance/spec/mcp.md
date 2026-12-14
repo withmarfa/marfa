@@ -474,7 +474,7 @@ If a tool call names an argument the tool does not take, then the server MUST an
 
 ### `mcp/request-past-cap-answered`
 
-If a request to an MCP endpoint carries a body larger than the request cap and names its `id` within the body's first 65536 bytes, then the server MUST answer `200` with the JSON-RPC error `-32600` for that `id`, whose message names the cap in bytes.
+If a request to an MCP endpoint carries a body larger than the request cap and names its `id` within the bytes the server reads of it, the first 65536 bytes or the cap if that is smaller, then the server MUST answer `200` with the JSON-RPC error `-32600` for that `id`, whose message names the cap in bytes.
 
 **Reason:** the 2026-07-28 Streamable HTTP client matches a JSON-RPC error on HTTP 200 to the call, and does not match an HTTP 413 body to the call. The request cap is `max_request_bytes`.
 
@@ -482,7 +482,7 @@ If a request to an MCP endpoint carries a body larger than the request cap and n
 
 ### `mcp/request-past-cap-blob`
 
-If a request to an MCP endpoint carries a body larger than the request cap and calls `marfa_import` or names no tool, then the server MUST name `blob` and `POST /blobs` in its JSON-RPC error message.
+If a request to an MCP endpoint carries a body larger than the request cap and either calls `marfa_import` or names no tool within the bytes the server reads of it, then the server MUST name `blob` and `POST /blobs` in its JSON-RPC error message.
 
 **Reason:** an import larger than the cap goes in as a blob: the agent uploads the file with `POST /blobs` and sends the hash as `blob` in place of `content`.
 
@@ -490,7 +490,7 @@ If a request to an MCP endpoint carries a body larger than the request cap and c
 
 ### `mcp/request-past-cap-other-tool`
 
-If a request to an MCP endpoint carries a body larger than the request cap and calls a tool other than `marfa_import`, then the server MUST NOT name `blob` in its JSON-RPC error message.
+If a request to an MCP endpoint carries a body larger than the request cap and names a tool other than `marfa_import` within the bytes the server reads of it, then the server MUST NOT name `blob` in its JSON-RPC error message.
 
 **Reason:** no other tool takes a blob, so naming one would send the agent to a step that does not help.
 
@@ -498,7 +498,7 @@ If a request to an MCP endpoint carries a body larger than the request cap and c
 
 ### `mcp/request-past-cap-no-id`
 
-If a request to an MCP endpoint carries a body larger than the request cap and has no top-level `id` member within the body's first 65536 bytes, then the server MUST answer `413` with a JSON-RPC error body whose `id` is null and whose message names the cap in bytes.
+If a request to an MCP endpoint carries a body larger than the request cap and has no top-level `id` member within the bytes the server reads of it, then the server MUST answer `413` with a JSON-RPC error body whose `id` is null and whose message names the cap in bytes.
 
 **Reason:** a request with no `id` to answer has nothing a client could match a `200` to, so the status stays `413`.
 
