@@ -997,10 +997,15 @@ mod tests {
         );
         let unknown = Caller::Key(Box::new(unknown));
         let owners = Caller::Key(Box::new(owners));
-        owners.require_vendor_move().unwrap();
+        owners
+            .require_vendor_move("2026-01-01T00:00:00.000Z")
+            .unwrap();
         owners.require_guidance(None, Some("Use it."), "").unwrap();
         assert_eq!(
-            unknown.require_vendor_move().unwrap_err().code,
+            unknown
+                .require_vendor_move("2026-01-01T00:00:00.000Z")
+                .unwrap_err()
+                .code,
             Code::Forbidden
         );
         assert_eq!(

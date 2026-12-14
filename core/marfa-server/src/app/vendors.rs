@@ -373,7 +373,7 @@ pub async fn listed(app: &App, caller: &Caller) -> Result<Vec<Value>> {
 
 pub async fn give(app: &App, caller: &Caller, vendor: String, client_id: String) -> Result<Value> {
     app.write(caller, "app_vendor.move", move |unit| {
-        unit.caller.require_vendor_move()?;
+        unit.caller.require_vendor_move(&unit.at)?;
         let tx = unit.tx();
         if store::client(tx, &client_id)?.is_none() {
             return Err(Refusal::new(

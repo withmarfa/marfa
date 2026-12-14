@@ -41,7 +41,7 @@ pub async fn give(
     body: JsonBody,
 ) -> Answer {
     named_instance::judge(&app, &headers)?;
-    caller.require_vendor_move()?;
+    caller.require_vendor_move(&app.clock.stamp())?;
     query::only(&uri, &[])?;
     let sent = body.object(&FIELDS).await?;
     vendors::check_vendor(&vendor)?;

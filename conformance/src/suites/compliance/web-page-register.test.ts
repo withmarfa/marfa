@@ -315,6 +315,8 @@ describe("registrations nobody approves", () => {
     expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
+    // The approvals below need a sign-in from the last fifteen minutes.
+    cookie = await signIn(server, issuer);
     const idleId = await registeredClient(idle);
     const approvedId = await registeredClient(approved);
     const revokedId = await registeredClient(revoked);

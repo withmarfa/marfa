@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { MarfaClient } from "../../client/api.js";
+import { sessionCookieOf } from "../../client/owner-session.js";
+import { TEST_OWNER } from "../../utils/target.js";
 import {
   archiveLines,
   emptyManifest,
@@ -1480,6 +1482,61 @@ describe("vendors from the owner's browser", () => {
     });
     expect(moved.status, await moved.clone().text()).toBe(200);
     expect(await holder(vZ)).toBe(second.app.clientId);
+  });
+
+  // Moves the clock past fifteen minutes, so it signs the shared session in again for the cases after it.
+  it("moves a vendor for a browser session only once it signed in within fifteen minutes, and for a key holding grants.manage whatever the time", async () => {
+    const vY = freshVendor();
+    const first = await signedIn(REGISTERS);
+    const second = await signedIn(REGISTERS);
+    expect(await registerType(first.token, `${vY}.setting`)).toBe(201);
+    const older = await signIn(server, origin);
+    await server.advanceClock(16 * 60 * 1000);
+    cookie = await signIn(server, origin);
+    const move = (session: string, clientId: string): Promise<Response> =>
+      fetch(`${server.apiUrl}/app-vendors/${vY}`, {
+        method: "PUT",
+        headers: {
+          cookie: session,
+          origin,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ client_id: clientId }),
+      });
+
+    const refused = await move(older, second.app.clientId);
+    const body = (await refused.json()) as {
+      error: { code: string; details?: { needs?: string } };
+    };
+    expect(refused.status, JSON.stringify(body)).toBe(403);
+    expect(body.error.code).toBe("forbidden");
+    expect(body.error.details?.needs).toBe("recent_sign_in");
+    expect(await holder(vY)).toBe(first.app.clientId);
+    // The witness: the same session still lists the vendors by name.
+    const listed = await fetch(`${server.apiUrl}/app-vendors`, {
+      headers: { cookie: older },
+    });
+    expect(listed.status).toBe(200);
+    await listed.body?.cancel();
+
+    const confirmed = await fetch(`${server.apiUrl}/auth/confirm`, {
+      method: "POST",
+      headers: { cookie: older, origin, "content-type": "application/json" },
+      body: JSON.stringify({ password: TEST_OWNER.password }),
+    });
+    expect(confirmed.status, await confirmed.clone().text()).toBe(200);
+    const renewed = sessionCookieOf(confirmed);
+    expect(renewed).toBeTruthy();
+    const moved = await move(renewed!, second.app.clientId);
+    expect(moved.status, await moved.clone().text()).toBe(200);
+    expect(await holder(vY)).toBe(second.app.clientId);
+
+    const back = await answer(server.managementKey, `/app-vendors/${vY}`, {
+      method: "PUT",
+      body: { client_id: first.app.clientId },
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(await holder(vY)).toBe(first.app.clientId);
   });
 });
 

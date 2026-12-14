@@ -45,12 +45,20 @@ pub struct Request<'a> {
     pub held: &'a ScopeSet,
     pub choosable: &'a [&'a str],
     pub reach: &'a VendorReach,
+    pub new_destination: bool,
+}
+
+impl Request<'_> {
+    pub fn needs_recent_sign_in(&self, approved: &ScopeSet) -> bool {
+        needs_recent_sign_in(approved, self.held) || self.reach.shares_new || self.new_destination
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VendorReach {
     pub vendors: Vec<String>,
     pub holders: Vec<HolderShown>,
+    pub shares_new: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,7 +92,11 @@ pub fn vendor_reach(tx: &Connection, client_id: &str) -> Result<VendorReach> {
             client_id: other,
         });
     }
-    Ok(VendorReach { vendors, holders })
+    Ok(VendorReach {
+        vendors,
+        holders,
+        shares_new: vendors::awaits_approval(tx, client_id)?,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -595,7 +607,7 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
             .filter(|literal| literal.as_str() == OFFLINE_ACCESS)
             .cloned()
             .collect(),
-        confirm: needs_recent_sign_in(named, held),
+        confirm: request.needs_recent_sign_in(named),
         fingerprint: fingerprint(held, request.reach),
         offers_edit,
         reach: request.reach.clone(),
@@ -798,6 +810,7 @@ mod tests {
     const NO_REACH: VendorReach = VendorReach {
         vendors: Vec::new(),
         holders: Vec::new(),
+        shares_new: false,
     };
 
     use super::super::client::{GrantType, Registration, ResponseType};
@@ -849,6 +862,7 @@ mod tests {
                 held: &set(held),
                 choosable: &CHOOSABLE,
                 reach: &NO_REACH,
+                new_destination: false,
             },
         )
     }
@@ -885,6 +899,7 @@ mod tests {
                 held: &set(held),
                 choosable: &CHOOSABLE,
                 reach: &NO_REACH,
+                new_destination: false,
             },
             &Post {
                 held: fingerprint(&set(shown), &NO_REACH),
@@ -1309,6 +1324,7 @@ mod tests {
                     held: &set(held),
                     choosable: &CHOOSABLE,
                     reach: &NO_REACH,
+                    new_destination: false,
                 },
                 post,
             )
@@ -1399,10 +1415,43 @@ mod tests {
     }
 
     #[test]
-    fn writes_ask_for_the_dialog_and_reads_do_not() {
+    fn a_request_beyond_what_is_held_asks_for_the_dialog() {
         assert!(offer("core.note:write", "").confirm);
-        assert!(!offer("core.note:read", "").confirm);
+        assert!(offer("core.note:read", "").confirm);
+        assert!(offer("core.note:read offline_access", "core.note:read").confirm);
         assert!(!offer("core.note:write", "core.note:write").confirm);
+        assert!(
+            !offer(
+                "core.note:read offline_access",
+                "core.note:read offline_access"
+            )
+            .confirm
+        );
+    }
+
+    #[test]
+    fn a_held_request_that_shares_a_vendor_asks_for_the_dialog() {
+        let held = set("core.note:write");
+        let reach = VendorReach {
+            shares_new: true,
+            ..NO_REACH
+        };
+        let request = Request {
+            named: &held,
+            held: &held,
+            choosable: &CHOOSABLE,
+            reach: &reach,
+            new_destination: false,
+        };
+        assert!(build(&native(), &request).confirm);
+        assert!(request.needs_recent_sign_in(&held));
+        assert!(
+            !Request {
+                reach: &NO_REACH,
+                ..request
+            }
+            .needs_recent_sign_in(&held)
+        );
     }
 
     #[test]
@@ -1463,6 +1512,7 @@ mod tests {
                     held: &ScopeSet::default(),
                     choosable: &CHOOSABLE,
                     reach: &NO_REACH,
+                    new_destination: false,
                 },
             )
         };
@@ -1486,6 +1536,7 @@ mod tests {
                 held: &set(held),
                 choosable: &CHOOSABLE,
                 reach: &NO_REACH,
+                new_destination: false,
             };
             assert_eq!(
                 read_decision(&request, &as_drawn(&build(&native(), &request))),
@@ -1705,6 +1756,7 @@ mod tests {
             held: &ScopeSet::default(),
             choosable: &choosable,
             reach: &NO_REACH,
+            new_destination: false,
         };
         for value in ["system.*:read", "system.key:read"] {
             assert_eq!(
@@ -1781,6 +1833,7 @@ mod tests {
                     held: &ScopeSet::default(),
                     choosable: &registries.choosable_types(),
                     reach: &NO_REACH,
+                    new_destination: false,
                 }
             )
         );

@@ -11,7 +11,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "__Host-marfa_session",
-        "description": "The owner's browser sign-in, which only the sign-in pages read: here, the passkey doors. On plain HTTP on this machine, the cookie is `marfa_session`. Writes require this instance's Origin, and changes require authentication within fifteen minutes. Apps cannot use this authority."
+        "description": "The owner's browser sign-in, which only the sign-in pages read: here, the passkey doors and the vendor doors. On plain HTTP on this machine, the cookie is `marfa_session`. Writes require this instance's Origin. Changes, and listing an app's data, require authentication within fifteen minutes. Apps cannot use this authority."
       },
       "bearerAuth": {
         "type": "http",
@@ -76628,7 +76628,7 @@
           }
         ],
         "summary": "Give a vendor to an app",
-        "description": "Gives an `app.<vendor>` namespace to the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the owner's browser session or a `grants.manage` key the owner made.",
+        "description": "Gives an `app.<vendor>` namespace to the client you name, which then registers types under it and reaches its items. Requires a browser session signed in within fifteen minutes, or a `grants.manage` key the owner made.",
         "x-marfa-local-command": true,
         "parameters": [
           {
@@ -76977,7 +76977,7 @@
           }
         ],
         "summary": "List an app's data",
-        "description": "Returns each type under an `app.<vendor>` namespace, registered or held by an item, with its items counted by state, and a page of those items in every state. Requires the browser session or `grants.manage`; a key also needs read on those types.",
+        "description": "Returns each type under an `app.<vendor>` namespace with its items counted by state, and a page of those items. Requires a browser session signed in within fifteen minutes, or `grants.manage`; a key also needs read on those types.",
         "x-marfa-local-command": true,
         "parameters": [
           {
@@ -77271,7 +77271,7 @@
           }
         ],
         "summary": "Delete an app's data",
-        "description": "Deletes for good up to 1,000 items under an `app.<vendor>` namespace, in every state, and its registered types once none is left. Needs `items.purge` and the browser session or `grants.manage`; a key also needs write on its types and `schema.write`.",
+        "description": "Deletes for good up to 1,000 items under an `app.<vendor>` namespace, then its types once none is left. Needs a browser session signed in within fifteen minutes, or `grants.manage` and `items.purge` with write on its types and `schema.write`.",
         "x-marfa-local-command": true,
         "parameters": [
           {

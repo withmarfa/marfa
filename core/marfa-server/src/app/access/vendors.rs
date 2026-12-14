@@ -227,8 +227,10 @@ impl Caller {
         tx: &Connection,
         vendor: &str,
         removing: bool,
+        at: &str,
     ) -> Result<Holder> {
         self.require_vendor_door()?;
+        self.require_recent(at)?;
         if removing && !matches!(self, Caller::Owner(_)) {
             self.require(Permission::ItemsPurge)?;
         }
@@ -296,7 +298,7 @@ impl Caller {
         Ok(())
     }
 
-    pub fn require_vendor_move(&self) -> Result<()> {
+    pub fn require_vendor_move(&self, at: &str) -> Result<()> {
         self.require_vendor_door()?;
         if self.app_client().is_some() {
             return Err(Refusal::new(
@@ -307,6 +309,6 @@ impl Caller {
         if self.maker_unknown() {
             return Err(unknown_maker("give a vendor to an app"));
         }
-        Ok(())
+        self.require_recent(at)
     }
 }

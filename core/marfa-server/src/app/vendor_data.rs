@@ -183,7 +183,8 @@ pub(crate) fn remove_in(
     cache: &ArcSwap<Catalog>,
     vendor: &str,
 ) -> Result<Removal> {
-    unit.caller.require_vendor_data(unit.tx(), vendor, true)?;
+    unit.caller
+        .require_vendor_data(unit.tx(), vendor, true, &unit.at)?;
     let set = reached_set(unit.tx(), &unit.caller, vendor, true)?;
     let sets = [(vendor.to_string(), set)];
     let catalog = catalog::current(cache, unit.tx(), Snapshot::Pending)?;
@@ -443,8 +444,13 @@ pub struct Previewed {
 }
 
 /// One vendor as its removal would take it. The digest also covers the webhooks the removal drops.
-pub(crate) fn held(tx: &Transaction<'_>, caller: &Caller, vendor: &str) -> Result<Previewed> {
-    let holder = caller.require_vendor_data(tx, vendor, false)?;
+pub(crate) fn held(
+    tx: &Transaction<'_>,
+    caller: &Caller,
+    vendor: &str,
+    at: &str,
+) -> Result<Previewed> {
+    let holder = caller.require_vendor_data(tx, vendor, false, at)?;
     let set = reached_set(tx, caller, vendor, false)?;
     let sets = [(vendor.to_string(), set)];
     let mut held = held_of_sets(tx, &holder, &sets)?
@@ -463,9 +469,10 @@ pub(crate) fn remaining_for(
     tx: &Transaction<'_>,
     caller: &Caller,
     vendor: &str,
+    at: &str,
 ) -> Result<Option<usize>> {
     let reached = caller
-        .require_vendor_data(tx, vendor, false)
+        .require_vendor_data(tx, vendor, false, at)
         .and_then(|_| reached_set(tx, caller, vendor, false));
     match reached {
         Ok(set) => item_total(tx, &set.all).map(Some),
@@ -519,9 +526,9 @@ pub async fn preview(
     app.db
         .read(move |tx| {
             let caller = caller.current(tx, &at)?;
-            let previewed = held(tx, &caller, &vendor)?;
+            let previewed = held(tx, &caller, &vendor, &at)?;
             let removable = caller
-                .require_vendor_data(tx, &vendor, true)
+                .require_vendor_data(tx, &vendor, true, &at)
                 .and_then(|_| reached_set(tx, &caller, &vendor, true).map(|_| ()));
             Ok((previewed, removable))
         })
@@ -542,8 +549,11 @@ pub async fn listed(
     cursor: Option<String>,
     limit: i64,
 ) -> Result<Value> {
+    let at = app.clock.stamp();
     items::reading(app, caller, move |read| {
-        let holder = read.caller.require_vendor_data(read.tx, &vendor, false)?;
+        let holder = read
+            .caller
+            .require_vendor_data(read.tx, &vendor, false, &at)?;
         let set = reached_set(read.tx, &read.caller, &vendor, false)?;
         let counts = items::counts_of_types(read.tx, &set.all)?;
         let (data, next) = read.of_types_page(&set.all, cursor.as_deref(), limit)?;

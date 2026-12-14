@@ -494,6 +494,7 @@ mod tests {
         let two = "https://two.example/callback";
         let three = "https://three.example/callback";
         let client = refreshed(&app, &id, &[one, two]).await;
+        let approving = client.clone();
         app.db
             .write(Write::own(), move |tx| {
                 tx.execute(
@@ -505,9 +506,9 @@ mod tests {
                     "INSERT INTO oauth_consents \
                      (client_id, owner_id, grant_id, scopes, created_at, updated_at) \
                      VALUES (?1, 'u', 'g', '[]', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')",
-                    [&client.id],
+                    [&approving.id],
                 )?;
-                store::approve_destinations(tx, &client, "u")
+                store::approve_destinations(tx, &approving, "u")
             })
             .await
             .unwrap();
@@ -521,9 +522,17 @@ mod tests {
             uris.sort();
             uris
         };
+        let adds = async |client: Client| {
+            app.db
+                .read(move |tx| store::approves_new_destination(tx, &client, "u"))
+                .await
+                .unwrap()
+        };
+        assert!(!adds(client).await);
 
-        refreshed(&app, &id, &[one, two, three]).await;
+        let widened = refreshed(&app, &id, &[one, two, three]).await;
         assert_eq!(held().await, [one, two]);
+        assert!(adds(widened).await);
         assert!(!page_approved(&app, "https://three.example").await.unwrap());
 
         refreshed(&app, &id, &[two, three]).await;
