@@ -23,6 +23,7 @@ import {
 } from "../../utils/registered-connector.js";
 import { createNote } from "../../generators/items.js";
 import { pageDoors, servedDocument } from "../../utils/openapi.js";
+import { seedOrphans } from "../../utils/orphans.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // Every door holds exactly `LIMIT` items and is read at `LIMIT`; read one short first, it is the witness that the seed is what the door reads.
@@ -183,6 +184,16 @@ const seeds: Record<string, (signal: AbortSignal) => Promise<Read>> = {
       expect(body.data.every((row) => ids.includes(row.id!))).toBe(true);
       return body;
     };
+  },
+  "GET /blobs/orphans": async (signal) => {
+    const server = await bootFreshServer("full-last-page-orphans");
+    await seedOrphans(server, LIMIT, signal);
+    const operator = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: server.managementKey,
+    });
+    return async (page) =>
+      answered(await operator.listBlobOrphans(page)) as unknown as Page;
   },
   "GET /items/summaries": async () => {
     const name = `fullsummary${ctx.runId.replace(/[^a-z0-9]/gi, "")}`;
@@ -493,7 +504,7 @@ describe("a full last page answers a null cursor", () => {
         (parameter) => parameter.in === "query" && parameter.name === "cursor",
       );
     });
-    expect(cursorDoors).toHaveLength(18);
+    expect(cursorDoors).toHaveLength(19);
     expect(Object.keys(seeds).sort()).toEqual(cursorDoors.sort());
   });
 

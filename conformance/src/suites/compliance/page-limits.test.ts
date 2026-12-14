@@ -8,9 +8,10 @@ import {
 } from "../../utils/fresh-server.js";
 import { localFetch } from "../../utils/control-request.js";
 import { servedDocument } from "../../utils/openapi.js";
+import { seedOrphans } from "../../utils/orphans.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-// A server of its own: the bin and the audit log are the instance's whole history, and other files empty the bin of the shared server.
+// A server of its own: the bin, the audit log and the unused-files report are the instance's whole history, and other files empty the bin of the shared server.
 
 interface Door {
   door: string;
@@ -159,6 +160,13 @@ const doors: Door[] = [
     path: () => `/connectors/${connector}/deliveries`,
   },
   { door: "GET /folders", who: "owner", max: 200, path: () => "/folders" },
+  {
+    door: "GET /blobs/orphans",
+    who: "management",
+    max: 200,
+    size: 50,
+    path: () => "/blobs/orphans",
+  },
   {
     door: "GET /app-vendors/{vendor}/data",
     who: "owner",
@@ -311,6 +319,8 @@ beforeAll(async () => {
     body: JSON.stringify({ id: `${vendor}.note`, fields: {} }),
   });
   expect(own.status, await own.clone().text()).toBe(201);
+
+  await seedOrphans(server, DEFAULT_ROWS, AbortSignal.timeout(90_000));
 
   const held = await connectorOn(server, "page limits");
   connector = held.id;

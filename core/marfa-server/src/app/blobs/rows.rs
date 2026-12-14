@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::Blob;
 use super::hash::Hash;
 use super::references::Row;
-use crate::app::clock::{Unread, readable};
+use crate::app::clock::{Stamp, Unread, readable};
 use crate::app::refusal::{Refusal, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1063,23 +1063,68 @@ pub struct OrphanRecord {
     pub reported_at: String,
 }
 
-pub fn orphans(tx: &Transaction<'_>) -> Result<Vec<OrphanRecord>> {
+#[derive(Clone, Debug)]
+pub struct OrphanPage {
+    pub records: Vec<OrphanRecord>,
+    pub next: Option<(String, String)>,
+    pub count: u64,
+    pub size_bytes: u64,
+    pub found_at: Option<String>,
+}
+
+pub fn orphans(
+    tx: &Transaction<'_>,
+    after: Option<&(String, String)>,
+    limit: i64,
+) -> Result<OrphanPage> {
+    let (count, size, smallest): (i64, i64, i64) = tx.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(b.size_bytes), 0), COALESCE(MIN(b.size_bytes), 0) \
+         FROM blob_orphans o JOIN blobs b ON b.hash = o.hash",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if smallest < 0 {
+        return Err(unread("blob size"));
+    }
+    let found_at: Option<String> = tx
+        .query_row(
+            "SELECT last_finished_at FROM housekeeping_jobs \
+             WHERE name = 'blob-orphans' AND last_outcome = 'succeeded'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(found_at) = &found_at {
+        Stamp::read(found_at)?;
+    }
+    let (reported_after, hash_after) = after.map_or(("", ""), |(at, hash)| (at, hash));
     let mut statement = tx.prepare_cached(
         "SELECT o.hash, b.mime_type, b.size_bytes, o.reported_at FROM blob_orphans o \
-         JOIN blobs b ON b.hash = o.hash ORDER BY o.reported_at, o.hash",
+         JOIN blobs b ON b.hash = o.hash \
+         WHERE (?1 = 0 OR (o.reported_at, o.hash) > (?2, ?3)) \
+         ORDER BY o.reported_at, o.hash LIMIT ?4",
     )?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
-    let mut found = Vec::new();
+    let rows = statement.query_map(
+        params![
+            i64::from(after.is_some()),
+            reported_after,
+            hash_after,
+            limit + 1
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )?;
+    let mut records = Vec::new();
     for row in rows {
         let (hash, mime_type, size, reported_at) = row?;
-        found.push(OrphanRecord {
+        records.push(OrphanRecord {
             blob: Blob {
                 hash: hash_of(&hash)?,
                 mime_type,
@@ -1088,7 +1133,23 @@ pub fn orphans(tx: &Transaction<'_>) -> Result<Vec<OrphanRecord>> {
             reported_at,
         });
     }
-    Ok(found)
+    let more = records.len() > usize::try_from(limit).unwrap_or(usize::MAX);
+    if more {
+        records.pop();
+    }
+    let next = records.last().filter(|_| more).map(|last| {
+        (
+            last.reported_at.clone(),
+            last.blob.hash.as_str().to_string(),
+        )
+    });
+    Ok(OrphanPage {
+        records,
+        next,
+        count: size_of(count)?,
+        size_bytes: size_of(size)?,
+        found_at,
+    })
 }
 
 #[cfg(test)]
@@ -1148,6 +1209,89 @@ mod tests {
             "a report younger than the grace is kept"
         );
         assert_eq!(purge_candidates(&tx, later).unwrap(), vec![hash]);
+    }
+
+    fn orphaned(tx: &Transaction<'_>, letter: &str, size: i64, reported_at: &str) -> String {
+        let hash = format!("sha256:{}", letter.repeat(64));
+        tx.execute(
+            "INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) \
+             VALUES (?1, 'text/plain', ?2, ?3)",
+            params![hash, size, reported_at],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO blob_orphans (hash, reported_at) VALUES (?1, ?2)",
+            params![hash, reported_at],
+        )
+        .unwrap();
+        hash
+    }
+
+    #[test]
+    fn the_orphans_page_oldest_first_with_the_totals_of_the_whole_list() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let empty = orphans(&tx, None, 2).unwrap();
+        assert_eq!((empty.count, empty.size_bytes, empty.next), (0, 0, None));
+        assert_eq!(empty.found_at, None);
+
+        let (b, a, c) = (
+            orphaned(&tx, "b", 20, "2026-01-01T00:00:00.000Z"),
+            orphaned(&tx, "a", 10, "2026-01-01T00:00:00.000Z"),
+            orphaned(&tx, "c", 5, "2026-01-02T00:00:00.000Z"),
+        );
+        let first = orphans(&tx, None, 2).unwrap();
+        let hashes = |page: &OrphanPage| -> Vec<String> {
+            page.records
+                .iter()
+                .map(|record| record.blob.hash.as_str().to_string())
+                .collect()
+        };
+        assert_eq!(hashes(&first), vec![a, b.clone()]);
+        assert_eq!((first.count, first.size_bytes), (3, 35));
+        let next = first.next.clone().unwrap();
+        assert_eq!(next, ("2026-01-01T00:00:00.000Z".to_string(), b));
+
+        tx.execute("DELETE FROM blob_orphans WHERE hash = ?1", [&next.1])
+            .unwrap();
+        let last = orphans(&tx, Some(&next), 2).unwrap();
+        assert_eq!(hashes(&last), vec![c]);
+        assert_eq!((last.count, last.size_bytes, last.next), (2, 15, None));
+    }
+
+    #[test]
+    fn the_orphans_say_when_the_last_run_finished_and_refuse_a_damaged_time_or_size() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let held = "INSERT INTO housekeeping_jobs (name, next_run_at, last_finished_at, last_outcome) \
+                    VALUES ('blob-orphans', '2026-01-02T00:00:00.000Z', ?1, ?2)";
+        tx.execute(held, params!["2026-01-01T00:00:00.000Z", "held"])
+            .unwrap();
+        assert_eq!(orphans(&tx, None, 1).unwrap().found_at, None);
+        tx.execute("UPDATE housekeeping_jobs SET last_outcome = 'failed'", [])
+            .unwrap();
+        assert_eq!(orphans(&tx, None, 1).unwrap().found_at, None);
+        tx.execute(
+            "UPDATE housekeeping_jobs SET last_outcome = 'succeeded'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            orphans(&tx, None, 1).unwrap().found_at.as_deref(),
+            Some("2026-01-01T00:00:00.000Z")
+        );
+        tx.execute("UPDATE housekeeping_jobs SET last_finished_at = 'soon'", [])
+            .unwrap();
+        assert!(orphans(&tx, None, 1).is_err());
+        tx.execute("UPDATE housekeeping_jobs SET last_finished_at = NULL", [])
+            .unwrap();
+        orphaned(&tx, "d", 1, "2026-01-01T00:00:00.000Z");
+        tx.execute("PRAGMA ignore_check_constraints = ON", [])
+            .unwrap();
+        tx.execute("UPDATE blobs SET size_bytes = -4", []).unwrap();
+        assert!(orphans(&tx, None, 1).is_err(), "a negative size is refused");
     }
 
     #[test]

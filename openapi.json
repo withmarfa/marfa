@@ -6928,21 +6928,40 @@
             "items": {
               "$ref": "#/components/schemas/BlobOrphan"
             },
-            "description": "Every orphan."
+            "description": "The orphans on this page, oldest report first."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Always `null`: Marfa returns every orphan in one page."
+            "description": "Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page."
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many orphans the whole list holds, not only this page."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "description": "The size in bytes of all the orphans together, not only this page."
+          },
+          "found_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the last run of the `blob-orphans` housekeeping job finished, in UTC. `null` unless that run succeeded.",
+            "example": "2026-10-05T14:12:08.000Z"
           }
         },
         "required": [
           "data",
-          "next_cursor"
+          "next_cursor",
+          "count",
+          "size_bytes",
+          "found_at"
         ],
-        "description": "A page holding every orphan."
+        "description": "One page of orphans, with the totals of the whole list."
       },
       "BlobOrphan": {
         "type": "object",
@@ -57971,15 +57990,40 @@
           "Blobs"
         ],
         "summary": "List orphaned blobs",
-        "description": "Returns the blobs that nothing references, as the last run of the `blob-orphans` housekeeping job found them, oldest first. Requires `instance.read`.",
+        "description": "Returns the blobs that nothing references, as the last `blob-orphans` run found them, oldest first, a page at a time. Also gives the count, total size and run time for the whole list. Requires `instance.read`.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "The maximum number of results to return."
+            },
+            "required": false,
+            "description": "The maximum number of results to return.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The `next_cursor` from the previous page. Leave it out to get the first page."
+            },
+            "required": false,
+            "description": "The `next_cursor` from the previous page. Leave it out to get the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Returns every orphan, in one page. A later run purges a blob once it has been listed longer than the grace period. It leaves the list if something references it again or you upload its bytes again.",
+            "description": "Returns a page of orphans and the totals of the whole list. A later run purges a blob once it has been listed longer than the grace period. It leaves the list if something references it again or you upload its bytes again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -57994,7 +58038,10 @@
                       "reported_at": "2026-10-05T14:12:08.000Z"
                     }
                   ],
-                  "next_cursor": null
+                  "next_cursor": null,
+                  "count": 1,
+                  "size_bytes": 48213,
+                  "found_at": "2026-10-05T14:12:08.000Z"
                 }
               }
             },
@@ -58008,7 +58055,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, `limit` is not a whole number from 1 to 200, or `cursor` is malformed or came from another listing.",
             "content": {
               "application/json": {
                 "schema": {

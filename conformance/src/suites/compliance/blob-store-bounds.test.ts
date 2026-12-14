@@ -194,7 +194,13 @@ describe("a replication run that is bounded by count", () => {
     expect(run.error?.error.code).toBe("housekeeping_job_not_found");
     const report = await operator.listBlobOrphans();
     expect(report.status).toBe(200);
-    expect(report.data).toEqual({ data: [], next_cursor: null });
+    expect(report.data).toEqual({
+      data: [],
+      next_cursor: null,
+      count: 0,
+      size_bytes: 0,
+      found_at: null,
+    });
   });
 });
 

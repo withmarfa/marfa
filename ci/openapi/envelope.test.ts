@@ -32,6 +32,10 @@ const SIBLINGS: Record<string, { required: string[]; optional: string[] }> = {
     optional: [],
   },
   BlobStorePage: { required: ["min_copies"], optional: [] },
+  BlobOrphanPage: {
+    required: ["count", "size_bytes", "found_at"],
+    optional: [],
+  },
   OccurrencePage: {
     required: ["scan", "window"],
     optional: [

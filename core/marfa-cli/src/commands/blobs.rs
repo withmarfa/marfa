@@ -6,6 +6,7 @@ use marfa_core::mime_type_for;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use super::PageArgs;
 use super::items::upload_request;
 use super::owner_file::Partial;
 use crate::error::CliError;
@@ -57,9 +58,13 @@ pub enum BlobsCommand {
         #[arg(long, value_name = "STORE")]
         store: String,
     },
-    /// The blobs the last orphan sweep found nothing referencing. Requires
-    /// `instance.read`.
-    Orphans,
+    /// The blobs the last orphan sweep found nothing referencing, with how
+    /// many there are, their size in bytes and when the sweep last ran, for
+    /// the whole list. Requires `instance.read`.
+    Orphans {
+        #[command(flatten)]
+        page: PageArgs,
+    },
 }
 
 pub fn download_request(hash: &str) -> Request {
@@ -82,8 +87,10 @@ pub fn delete_copy_request(hash: &str, store: &str) -> Request {
     Request::delete(&["blobs", hash, "copies", store])
 }
 
-pub fn orphans_request() -> Request {
+pub fn orphans_request(page: &PageArgs) -> Request {
     Request::get(&["blobs", "orphans"])
+        .query_opt("limit", page.limit.map(|n| n.to_string()))
+        .query_opt("cursor", page.cursor.as_deref())
 }
 
 pub(super) fn save(
@@ -215,6 +222,8 @@ pub fn run(command: BlobsCommand, remote: &Remote, out: &Printer) -> Result<(), 
                 format!("deleted the copy of {hash} in the store {store}")
             })
         }
-        BlobsCommand::Orphans => out.value(&remote.json(&orphans_request())?),
+        BlobsCommand::Orphans { page } => {
+            out.value(&remote.pages(&orphans_request(&page), page.all)?)
+        }
     }
 }

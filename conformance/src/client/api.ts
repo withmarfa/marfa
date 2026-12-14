@@ -24,7 +24,7 @@ import type {
   ApiKeyResponse,
   Owner,
   BlobUploadResponse,
-  BlobOrphanRow,
+  BlobOrphanPage,
   BlobStoreRow,
   BlobCopyRow,
   HousekeepingJobRow,
@@ -1409,10 +1409,29 @@ export class MarfaClient {
     });
   }
 
-  async listBlobOrphans(): Promise<
-    ApiResponse<PaginatedResult<BlobOrphanRow>>
-  > {
-    return this.request<PaginatedResult<BlobOrphanRow>>("/blobs/orphans");
+  async listBlobOrphans(page?: {
+    limit?: number;
+    cursor?: string;
+  }): Promise<ApiResponse<BlobOrphanPage>> {
+    const read = (query: { limit?: number; cursor?: string }) => {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined) params.set(key, String(value));
+      }
+      const encoded = params.toString();
+      return this.request<BlobOrphanPage>(
+        `/blobs/orphans${encoded ? `?${encoded}` : ""}`,
+      );
+    };
+    if (page) return read(page);
+    const joined = await read({ limit: 200 });
+    while (joined.ok && joined.data.next_cursor !== null) {
+      const next = await read({ limit: 200, cursor: joined.data.next_cursor });
+      if (!next.ok) return next;
+      joined.data.data.push(...next.data.data);
+      joined.data.next_cursor = next.data.next_cursor;
+    }
+    return joined;
   }
 
   async listBlobCopies(

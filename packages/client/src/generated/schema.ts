@@ -1745,7 +1745,7 @@ export interface paths {
         };
         /**
          * List orphaned blobs
-         * @description Returns the blobs that nothing references, as the last run of the `blob-orphans` housekeeping job found them, oldest first. Requires `instance.read`.
+         * @description Returns the blobs that nothing references, as the last `blob-orphans` run found them, oldest first, a page at a time. Also gives the count, total size and run time for the whole list. Requires `instance.read`.
          */
         get: operations["listBlobOrphans"];
         put?: never;
@@ -6356,12 +6356,21 @@ export interface components {
                 };
             };
         };
-        /** @description A page holding every orphan. */
+        /** @description One page of orphans, with the totals of the whole list. */
         BlobOrphanPage: {
-            /** @description Every orphan. */
+            /** @description The orphans on this page, oldest report first. */
             data: components["schemas"]["BlobOrphan"][];
-            /** @description Always `null`: Marfa returns every orphan in one page. */
+            /** @description Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page. */
             next_cursor: string | null;
+            /** @description How many orphans the whole list holds, not only this page. */
+            count: number;
+            /** @description The size in bytes of all the orphans together, not only this page. */
+            size_bytes: number;
+            /**
+             * @description When the last run of the `blob-orphans` housekeeping job finished, in UTC. `null` unless that run succeeded.
+             * @example 2026-10-05T14:12:08.000Z
+             */
+            found_at: string | null;
         };
         /** @description An orphan is a blob that nothing references, waiting to be purged. */
         BlobOrphan: {
@@ -34399,14 +34408,19 @@ export interface operations {
     };
     listBlobOrphans: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The maximum number of results to return. */
+                limit?: number;
+                /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Returns every orphan, in one page. A later run purges a blob once it has been listed longer than the grace period. It leaves the list if something references it again or you upload its bytes again. */
+            /** @description Returns a page of orphans and the totals of the whole list. A later run purges a blob once it has been listed longer than the grace period. It leaves the list if something references it again or you upload its bytes again. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -34424,13 +34438,16 @@ export interface operations {
                      *           "reported_at": "2026-10-05T14:12:08.000Z"
                      *         }
                      *       ],
-                     *       "next_cursor": null
+                     *       "next_cursor": null,
+                     *       "count": 1,
+                     *       "size_bytes": 48213,
+                     *       "found_at": "2026-10-05T14:12:08.000Z"
                      *     }
                      */
                     "application/json": components["schemas"]["BlobOrphanPage"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take, `limit` is not a whole number from 1 to 200, or `cursor` is malformed or came from another listing. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

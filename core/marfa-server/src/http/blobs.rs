@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use super::answer::{Answer, Stopped, json_answer, refusal_answer};
 use super::body::linger;
 use super::query;
+use super::trash::{limit_of, named_in};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::blobs::range::{self, Slice};
@@ -25,6 +26,7 @@ use crate::app::refusal::{Code, Refusal};
 use crate::app::types::missing_field;
 
 const QUEUED: usize = 2;
+const ORPHANS_PAGE: i64 = 50;
 pub(super) const SANDBOX: &str = "sandbox; default-src 'none'";
 
 pub fn is_upload(request: &Request) -> bool {
@@ -356,9 +358,13 @@ pub async fn stores(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> An
 }
 
 pub async fn orphans(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
-    let orphans = app.blob_orphans(&caller).await?;
-    query::only(&uri, &[])?;
-    let data: Vec<_> = orphans
+    caller.require(Permission::InstanceRead)?;
+    query::only(&uri, &["limit", "cursor"])?;
+    let limit = limit_of(&uri, ORPHANS_PAGE)?;
+    let cursor = named_in(&uri, "cursor")?;
+    let (page, next_cursor) = app.blob_orphans(&caller, limit, cursor.as_deref()).await?;
+    let data: Vec<_> = page
+        .records
         .iter()
         .map(|orphan| {
             json!({
@@ -371,7 +377,13 @@ pub async fn orphans(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> A
         .collect();
     Ok(json_answer(
         StatusCode::OK,
-        &json!({ "data": data, "next_cursor": null }),
+        &json!({
+            "data": data,
+            "next_cursor": next_cursor,
+            "count": page.count,
+            "size_bytes": page.size_bytes,
+            "found_at": page.found_at,
+        }),
     ))
 }
 

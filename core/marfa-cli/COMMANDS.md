@@ -2692,11 +2692,17 @@ marfa blobs delete-copy [OPTIONS] --store <STORE> <HASH>
 
 ### marfa blobs orphans
 
-The blobs the last orphan sweep found nothing referencing. Requires `instance.read`.
+The blobs the last orphan sweep found nothing referencing, with how many there are, their size in bytes and when the sweep last ran, for the whole list. Requires `instance.read`.
 
 ```text
 marfa blobs orphans [OPTIONS]
 ```
+
+| Option | Description |
+| --- | --- |
+| `--limit <LIMIT>` | How many at most. |
+| `--cursor <CURSOR>` | The cursor the previous page answered with. |
+| `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
 
 ## keys
 

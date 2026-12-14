@@ -233,6 +233,7 @@ describe("one envelope for every list and search", () => {
     {
       template: "/blobs/orphans",
       path: () => "/blobs/orphans",
+      siblings: ["count", "size_bytes", "found_at"],
       operator: true,
     },
     {
@@ -300,7 +301,7 @@ describe("one envelope for every list and search", () => {
             parameter.in === "query" && parameter.name === "cursor",
         ),
     );
-    expect(whole).toHaveLength(22);
+    expect(whole).toHaveLength(21);
     for (const door of whole) {
       const body = (await read(door.path(), credentialOf(door))) as Record<
         string,
