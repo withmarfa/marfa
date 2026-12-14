@@ -24307,7 +24307,7 @@
           "Items"
         ],
         "summary": "Purge an item",
-        "description": "Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type, and `items.purge` unless you're a connector's key and only your connector wrote the item. `POST /items/lookup` reads its tombstone.",
+        "description": "Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type and `items.purge`. A plugin's connector key needs no `items.purge` for an item its connector alone wrote (`plugins/purge-own-source`).",
         "security": [
           {
             "bearerAuth": []

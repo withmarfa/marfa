@@ -147,7 +147,7 @@ export interface paths {
         put?: never;
         /**
          * Purge an item
-         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type, and `items.purge` unless you're a connector's key and only your connector wrote the item. `POST /items/lookup` reads its tombstone.
+         * @description Permanently deletes a trashed item with its edges, metadata and extensions. Needs write on its type and `items.purge`. A plugin's connector key needs no `items.purge` for an item its connector alone wrote (`plugins/purge-own-source`).
          */
         post: operations["purgeItem"];
         delete?: never;
@@ -7479,52 +7479,52 @@ export interface components {
              * @description Days within which every version is kept. Zero makes this window empty. Absent: the environment default applies.
              * @default 30
              */
-            version_recent_days: number;
+            version_recent_days?: number;
             /**
              * @description Days within which a daily version is kept. Must be at least `version_recent_days`. Absent: the environment default applies.
              * @default 90
              */
-            version_daily_snapshot_days: number;
+            version_daily_snapshot_days?: number;
             /**
              * @description Days within which a weekly version is kept. Must be at least `version_daily_snapshot_days`. Absent: the environment default applies.
              * @default 365
              */
-            version_weekly_snapshot_days: number;
+            version_weekly_snapshot_days?: number;
             /**
              * @description Maximum versions per item, after applying the time windows. Per-type policy overrides these instance defaults.
              * @default 500
              */
-            version_max_versions: number;
+            version_max_versions?: number;
             /**
              * @description Disconnect apps unused for this many days. Zero disables retirement.
              * @default 365
              */
-            grant_inactivity_days: number;
+            grant_inactivity_days?: number;
             /**
              * @description `true` if Marfa reads text and dimensions from files. An active extraction can finish after disabling. Absent: the environment default applies.
              * @default true
              */
-            enrichment_enabled: boolean;
+            enrichment_enabled?: boolean;
             /**
              * @description `true` if file reading includes image text. Enabling reconsiders previously skipped images. Absent: the environment default applies.
              * @default true
              */
-            enrichment_ocr_enabled: boolean;
+            enrichment_ocr_enabled?: boolean;
             /**
              * @description `true` if exception reports are sent. Enabling requires both `posthog_host` and `posthog_project_token`. Absent: the environment default applies.
              * @default true
              */
-            error_reporting_enabled: boolean;
+            error_reporting_enabled?: boolean;
             /**
              * @description `true` if Marfa sends telemetry about itself: traces, log records and metrics to the OTLP endpoints, and exception reports to `posthog_host`. `false` sends none of them and keeps every telemetry setting. Absent: `true`.
              * @default true
              */
-            telemetry_enabled: boolean;
+            telemetry_enabled?: boolean;
             /**
              * @description The share of traces Marfa exports, from 0 to 1. A trace that holds an error is exported whatever this says. Absent: `0.05`.
              * @default 0.05
              */
-            otel_sample_ratio: number;
+            otel_sample_ratio?: number;
             /** @description The service name on everything Marfa exports, in place of a `service.name` in `otel_resource_attributes`. Absent: `marfa-server`. An archive doesn't carry it. */
             otel_service_name?: string;
             /**
@@ -7536,7 +7536,7 @@ export interface components {
              * @description `true` if scheduled heartbeat requests are sent. Enabling requires `heartbeat_url`. Absent: the environment default applies.
              * @default true
              */
-            heartbeat_enabled: boolean;
+            heartbeat_enabled?: boolean;
             /** @description The instance's display name, without control or bidirectional formatting characters. Spaces at each end are trimmed. Absent: `Marfa`. */
             name?: string;
             /** @description The instance's enforcement levers. Each applies to every credential that doesn't set the same lever itself. Absent: no lever is on. */
@@ -7549,37 +7549,37 @@ export interface components {
              * @description Days Marfa keeps audit log entries and outbound webhook delivery history. `0` keeps them with no age limit. Absent: the server's default applies.
              * @default 90
              */
-            audit_retention_days: number;
+            audit_retention_days?: number;
             /**
              * @description Days Marfa keeps events, which a stream can replay from a cursor, and the answers it replays for an `Idempotency-Key`. `0` keeps them with no age limit. Absent: the server's default applies.
              * @default 30
              */
-            event_log_retention_days: number;
+            event_log_retention_days?: number;
             /**
              * @description Days an item stays in the trash before Marfa purges it. `0` keeps them with no age limit. Absent: the server's default applies.
              * @default 60
              */
-            trash_retention_days: number;
+            trash_retention_days?: number;
             /**
              * @description Days a table keeps a batch in its change log, so you can undo it. `0` keeps them with no age limit. Absent: the server's default applies.
              * @default 30
              */
-            row_log_retention_days: number;
+            row_log_retention_days?: number;
             /**
              * @description Days Marfa keeps inbound webhook deliveries a connector has marked handled. `0` keeps them with no age limit. Absent: the server's default applies.
              * @default 7
              */
-            inbound_handled_retention_days: number;
+            inbound_handled_retention_days?: number;
             /**
              * @description Days Marfa keeps inbound webhook deliveries no connector has marked handled. `0` keeps them with no age limit. Absent: the server's default applies.
              * @default 30
              */
-            inbound_pending_retention_days: number;
+            inbound_pending_retention_days?: number;
             /**
              * @description The addresses people reach this instance at, each an origin with no path. The sign-in address is always one of them.
              * @default []
              */
-            addresses: string[];
+            addresses?: string[];
             /** @description The address people sign in at, an origin with no path. Absent: this computer's own address. */
             sign_in_address?: string;
             /** @description The absolute path of the folder Marfa backs itself up to and keeps a second copy of each file in, outside the data directory and the blob folder. Changing it needs a sign-in from the last fifteen minutes. Absent: no backup folder. */
@@ -7590,7 +7590,7 @@ export interface components {
              * @description The region of the object store: a name of 1 to 63 ASCII letters, digits, hyphens and underscores that can be part of a host name, such as `us-east-1` or `auto`. Changing it needs a sign-in from the last fifteen minutes. Absent: `us-east-1`.
              * @default us-east-1
              */
-            object_store_region: string;
+            object_store_region?: string;
             /**
              * Format: uri
              * @description The endpoint of the object store, an `http` or `https` URL with no user name or password. Changing it needs a sign-in from the last fifteen minutes. Absent: the store's provider chooses it.
@@ -7600,12 +7600,12 @@ export interface components {
              * @description `true` if the store at `object_store_endpoint` is addressed by path. `false` puts the bucket, as lowercase host labels, before the endpoint's host, a name without the bucket. Changing it needs a sign-in from the last fifteen minutes. Absent: `true`.
              * @default true
              */
-            object_store_path_style: boolean;
+            object_store_path_style?: boolean;
             /**
              * @description The folder in the bucket Marfa keeps files and backups under, as `/`-joined segments. Changing it needs a sign-in from the last fifteen minutes. Absent: `marfa`.
              * @default marfa
              */
-            object_store_prefix: string;
+            object_store_prefix?: string;
             /**
              * @description The access key ID for the object store.
              * @example 01a1d0c4-3b2e-7f10-9a4c-6e2d8b1f0a37
@@ -7615,7 +7615,7 @@ export interface components {
              * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
              * @default false
              */
-            allow_private_addresses: boolean;
+            allow_private_addresses?: boolean;
             /**
              * @description Identifies the stored `enforcement`, or that none is stored: equal enforcement has an equal value. Send it with a change to `enforcement` so a change made since you read isn't undone.
              * @example 9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20
@@ -7640,167 +7640,167 @@ export interface components {
              * @description The largest request body Marfa accepts, in bytes. Marfa waits 180 seconds for a body, so a body over about 21 MiB can't arrive in time over a 1 Mbit/s link.
              * @default 1048576
              */
-            max_request_bytes: number;
+            max_request_bytes?: number;
             /**
              * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
              * @default 16777216
              */
-            max_bulk_request_bytes: number;
+            max_bulk_request_bytes?: number;
             /**
              * @description Free disk space an upload must leave on the blob volume, in bytes. `0` refuses no write for room, and health still reports the disk as degraded below 64 MiB.
              * @default 134217728
              */
-            disk_reserve_bytes: number;
+            disk_reserve_bytes?: number;
             /**
              * @description The fewest live copies Marfa keeps of each blob.
              * @default 1
              */
-            blob_min_copies: number;
+            blob_min_copies?: number;
             /**
              * @description `true` if the `blob-orphans` job purges blobs nothing references once they have stood in the orphan report for `blob_cleanup_grace_seconds`.
              * @default true
              */
-            blob_cleanup_enabled: boolean;
+            blob_cleanup_enabled?: boolean;
             /**
              * @description How long a blob nothing references stands in the orphan report before a later run purges it, in seconds.
              * @default 86400
              */
-            blob_cleanup_grace_seconds: number;
+            blob_cleanup_grace_seconds?: number;
             /**
              * @description How often Marfa makes a backup when anything it holds has changed, in seconds. `0` turns scheduled backups off.
              * @default 3600
              */
-            backup_interval_seconds: number;
+            backup_interval_seconds?: number;
             /**
              * @description `true` if the rate limiter is on for requests a key or app makes, app registrations, device code requests, passkey sign-in challenges and deliveries to inbound addresses.
              * @default true
              */
-            rate_limit_enabled: boolean;
+            rate_limit_enabled?: boolean;
             /**
              * @description How many requests one key or app may make in each rate-limit window, across every operation.
              * @default 4000
              */
-            rate_limit_requests: number;
+            rate_limit_requests?: number;
             /**
              * @description How many requests one key may make in each rate-limit window to the operations under `/keys`.
              * @default 200
              */
-            rate_limit_keys_requests: number;
+            rate_limit_keys_requests?: number;
             /**
              * @description How long one rate-limit window lasts, in seconds.
              * @default 60
              */
-            rate_limit_window_seconds: number;
+            rate_limit_window_seconds?: number;
             /**
              * @description Hours Marfa keeps an app that registered itself and holds no grant. `0` keeps it with no age limit.
              * @default 1
              */
-            unapproved_app_retention_hours: number;
+            unapproved_app_retention_hours?: number;
             /**
              * @description Days Marfa keeps a revoked app grant. `0` keeps it with no age limit.
              * @default 90
              */
-            revoked_grant_retention_days: number;
+            revoked_grant_retention_days?: number;
             /**
              * @description The largest file Marfa reads whole to extract its text, in bytes. Marfa skips a larger file unread, and reads a sound or video from its headers whatever its size.
              * @default 20971520
              */
-            enrichment_max_blob_bytes: number;
+            enrichment_max_blob_bytes?: number;
             /**
              * @description The most Unicode characters of extracted text Marfa keeps, counted as characters and not UTF-16 code units. Marfa cuts longer text short.
              * @default 100000
              */
-            enrichment_max_text_chars: number;
+            enrichment_max_text_chars?: number;
             /**
              * @description The most a document may inflate to when Marfa extracts its text, all its parts together, in bytes. Marfa skips a document that inflates past it.
              * @default 67108864
              */
-            enrichment_max_inflated_bytes: number;
+            enrichment_max_inflated_bytes?: number;
             /**
              * @description The most memory the process that reads one file may take, in bytes. Marfa skips a file that needs more.
              * @default 1073741824
              */
-            enrichment_max_memory_bytes: number;
+            enrichment_max_memory_bytes?: number;
             /**
              * @description How many times Marfa tries to read a file that fails, or that stops the server, before it stops trying.
              * @default 3
              */
-            enrichment_max_attempts: number;
+            enrichment_max_attempts?: number;
             /**
              * @description `true` if Marfa checks GitHub for new releases every few hours. When `false`, it makes no request for them and reports no release as newer.
              * @default true
              */
-            update_check_enabled: boolean;
+            update_check_enabled?: boolean;
             /**
              * @description The most event-stream viewers one server serves at once. `0` sets no limit.
              * @default 0
              */
-            event_stream_max_viewers: number;
+            event_stream_max_viewers?: number;
             /**
              * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused.
              * @default true
              */
-            mcp_fetch_enabled: boolean;
+            mcp_fetch_enabled?: boolean;
             /**
              * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing.
              * @default 52428800
              */
-            mcp_fetch_max_bytes: number;
+            mcp_fetch_max_bytes?: number;
             /**
              * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds.
              * @default 60
              */
-            mcp_fetch_timeout_seconds: number;
+            mcp_fetch_timeout_seconds?: number;
             /**
              * @description The largest inbound webhook delivery Marfa stores, in bytes.
              * @default 26214400
              */
-            inbound_max_bytes: number;
+            inbound_max_bytes?: number;
             /**
              * @description How many requests one inbound endpoint's address takes in each rate-limit window, whatever each is answered.
              * @default 600
              */
-            rate_limit_inbound_requests: number;
+            rate_limit_inbound_requests?: number;
             /**
              * @description The most bytes of inbound webhook deliveries Marfa holds in memory at once. One source holds at most half.
              * @default 104857600
              */
-            inbound_in_flight_bytes: number;
+            inbound_in_flight_bytes?: number;
             /**
              * @description The unhandled deliveries one registration may hold before Marfa refuses more for it.
              * @default 10000
              */
-            inbound_backlog_deliveries: number;
+            inbound_backlog_deliveries?: number;
             /**
              * @description The bytes of unhandled deliveries one registration may hold before Marfa refuses more for it.
              * @default 1073741824
              */
-            inbound_backlog_bytes: number;
+            inbound_backlog_bytes?: number;
             /**
              * @description Maximum number of pending deliveries per webhook. Marfa records a new delivery as `canceled` if adding it would exceed this limit.
              * @default 10000
              */
-            webhook_backlog_deliveries: number;
+            webhook_backlog_deliveries?: number;
             /**
              * @description Maximum total payload size in bytes for a webhook's pending deliveries. Marfa records a new delivery as `canceled` if adding its payload would exceed this total.
              * @default 67108864
              */
-            webhook_backlog_bytes: number;
+            webhook_backlog_bytes?: number;
             /**
              * @description The most deliveries one registration retains across its live and retired endpoints.
              * @default 10000
              */
-            inbound_retained_deliveries: number;
+            inbound_retained_deliveries?: number;
             /**
              * @description The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints.
              * @default 1073741824
              */
-            inbound_retained_bytes: number;
+            inbound_retained_bytes?: number;
             /**
              * @description The browser origins allowed to call the API across origins with a token, beside the web pages the owner approves. Each is an origin with no path.
              * @default []
              */
-            cors_origins: string[];
+            cors_origins?: string[];
         };
         /** @description An error response. */
         InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal: {
@@ -8259,7 +8259,7 @@ export interface components {
              * @default none
              * @enum {string}
              */
-            token_endpoint_auth_method: "none";
+            token_endpoint_auth_method?: "none";
             /** @description The grants the client uses: `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:device_code`. Defaults to `authorization_code`. Without `authorization_code`, add `refresh_token` to get a refresh token with `offline_access`. */
             grant_types?: string[];
             /** @description The response types the client uses. Defaults to `code` when `grant_types` includes `authorization_code`. */
@@ -9857,12 +9857,12 @@ export interface components {
              * @default move
              * @enum {string}
              */
-            sign_in_address: "move" | "keep";
+            sign_in_address?: "move" | "keep";
             /**
              * @description `true` to confirm the move of the sign-in address. Without it, a move by a recent sign-in on an instance with an owner is refused.
              * @default false
              */
-            confirm_sign_in_address_change: boolean;
+            confirm_sign_in_address_change?: boolean;
         };
         /** @description This instance's link to Marfa Cloud, which gives it a public name and address. */
         CloudLink: {
@@ -10429,12 +10429,12 @@ export interface components {
              * @description `true` if the setting holds a secret, which is `text` and has no `default`.
              * @default false
              */
-            secret: boolean;
+            secret?: boolean;
             /**
              * @description `true` if the value spans several lines, so an app draws a multi-line field. Only a `text` setting takes it.
              * @default false
              */
-            multiline: boolean;
+            multiline?: boolean;
             /** @description The value the setting starts with, of its `kind`. A secret setting has none. */
             default?: unknown;
             /** @description `true` if the connector needs the setting set to run. */
@@ -12388,7 +12388,7 @@ export interface components {
              * @default keep
              * @enum {string}
              */
-            blanks: "keep" | "clear";
+            blanks?: "keep" | "clear";
             /**
              * @description The date layout of a header, as header and layout, such as `DD/MM/YYYY`. Settles a header the preview lists in `column_hints`.
              * @example {
@@ -12414,7 +12414,7 @@ export interface components {
              * @description `true` to write as soon as the file is read. Otherwise the transfer stops at `previewed`, saves nothing, and waits for `POST /transfers/{id}/confirm`.
              * @default false
              */
-            confirm: boolean;
+            confirm?: boolean;
         };
         /** @description What to transfer: an import or an export. */
         TransferRequest: {

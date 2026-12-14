@@ -71,8 +71,7 @@ export class TransferEndedError extends Error {
 }
 
 /** What an import takes: the format, and any option left out keeps its default. */
-export type ImportOptions = Partial<TransferImport> &
-  Pick<TransferImport, "format">;
+export type ImportOptions = TransferImport;
 
 export interface RequestOptions {
   /** Aborting stops the request and throws {@link TransferInterruptedError} with the signal's reason as its `cause`. */
@@ -266,7 +265,7 @@ export async function startImport(
   options: ImportOptions,
   start: StartOptions = {},
 ): Promise<Transfer> {
-  return startTransfer(client, { import: options as TransferImport }, start);
+  return startTransfer(client, { import: options }, start);
 }
 
 /**

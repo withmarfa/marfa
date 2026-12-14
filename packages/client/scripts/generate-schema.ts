@@ -20,7 +20,10 @@ mkdirSync(fileURLToPath(new URL("../src/generated/", import.meta.url)), {
   recursive: true,
 });
 
+// A property with a `default` that the schema does not require stays optional,
+// on a request and on a response alike: the document says it may be absent.
 const ast = await openapiTS(source, {
+  defaultNonNullable: false,
   transform(schema, { path }) {
     if (schema.format === "binary" && path?.includes("/requestBody/")) {
       return BYTES;
