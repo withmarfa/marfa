@@ -476,9 +476,9 @@ If a tool call names an argument the tool does not take, then the server MUST an
 
 If a request to an MCP endpoint carries a body larger than the request cap and names its `id` within the body's first 65536 bytes, then the server MUST answer `200` with the JSON-RPC error `-32600` for that `id`, whose message names the cap in bytes.
 
-**Reason:** a client matches a JSON-RPC answer to its call and shows the agent its message, but drops the body of a `413`, so the agent that sent too much learns how much is allowed. The request cap is `max_request_bytes`.
+**Reason:** the 2026-07-28 Streamable HTTP client matches a JSON-RPC error on HTTP 200 to the call, and does not match an HTTP 413 body to the call. The request cap is `max_request_bytes`.
 
-**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap`.
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap`.
 
 ### `mcp/request-past-cap-blob`
 
@@ -486,7 +486,7 @@ If a request to an MCP endpoint carries a body larger than the request cap and c
 
 **Reason:** an import larger than the cap goes in as a blob: the agent uploads the file with `POST /blobs` and sends the hash as `blob` in place of `content`.
 
-**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap`.
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap`.
 
 ### `mcp/request-past-cap-other-tool`
 
@@ -494,7 +494,7 @@ If a request to an MCP endpoint carries a body larger than the request cap and c
 
 **Reason:** no other tool takes a blob, so naming one would send the agent to a step that does not help.
 
-**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap`.
+**Tests:** `compliance/request-limit.test.ts › answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap`.
 
 ### `mcp/request-past-cap-no-id`
 

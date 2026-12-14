@@ -32,7 +32,6 @@ use tools::Group;
 
 const SERVER_NAME: &str = "marfa";
 const SERVER_TITLE: &str = "Marfa";
-/// How much of an oversized request is read to find its id and the tool it calls.
 const GLIMPSE_BYTES: usize = 64 * 1024;
 const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 

@@ -312,17 +312,12 @@ async fn buffered(body: Body, limit: usize) -> Result<Bytes, Stopped> {
     })
 }
 
-/// What a door that answers an oversized body in its own way keeps of it.
 pub enum Arrival {
     Whole(ReadBody),
-    /// The body's first bytes, at most the `keep` asked for; the rest is read and dropped in the background.
-    Past {
-        limit: usize,
-        prefix: Bytes,
-    },
+    Past { limit: usize, prefix: Bytes },
 }
 
-/// The whole body when it fits `limit`, else its first `keep` bytes, never holding more than `limit` and one frame.
+// A frame is copied whole and then cut, so the buffer holds at most `limit` and one frame.
 async fn whole_or_prefix(
     body: &mut Body,
     limit: usize,

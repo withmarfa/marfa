@@ -209,7 +209,6 @@ fn id_of(message: &Map<String, Value>) -> Option<Value> {
     valid_id(message.get("id"))
 }
 
-/// What the start of a message that was cut off says of it.
 #[derive(Default)]
 pub struct Glimpse {
     pub id: Option<Value>,
@@ -286,8 +285,7 @@ impl<'de> Visitor<'de> for Params<'_> {
     }
 }
 
-/// The error for a request larger than the server reads. The request's own `id` lets a client
-/// match it to the call; without one the answer is `413`, which a client matches to nothing.
+// Protocol 2026-07-28 matches a JSON-RPC error on HTTP 200 to the call.
 pub fn too_large(glimpse: Glimpse, limit: usize, imports: &str) -> Reply {
     let sent = format!(
         "The request is larger than {limit} bytes, the most this server reads in one request."

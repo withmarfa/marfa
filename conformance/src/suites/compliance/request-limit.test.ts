@@ -73,7 +73,7 @@ interface RpcError {
 }
 
 describe("the request cap at an MCP endpoint", () => {
-  it("answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request at the cap", async () => {
+  it("answers an MCP request past the cap with a JSON-RPC error for its id naming the cap, and reads a request under the cap", async () => {
     const importing = await postMcp(mcpCall("marfa_import", REQUEST_CAP_BYTES));
     expect(importing.status).toBe(200);
     const refused = (await importing.json()) as RpcError;
