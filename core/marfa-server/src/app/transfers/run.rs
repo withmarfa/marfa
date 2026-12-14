@@ -1136,6 +1136,14 @@ async fn stopped_by(
     }
 }
 
+// What a restart can say of a write whose saved progress does not read: some records may be saved, and how many is not known.
+pub(super) fn unread_report(reason: &str) -> Value {
+    let stopped = format!(
+        "{reason} What was saved before then could not be read, so some records may be saved."
+    );
+    report_json(&marfa_transfer::Report::unsent(&stopped, 0), true, LISTED)
+}
+
 pub(super) fn unsent_report(machine: Option<&mut Machine>, records: usize, message: &str) -> Value {
     let report = match machine {
         Some(machine) => machine.interrupt(message.into()),

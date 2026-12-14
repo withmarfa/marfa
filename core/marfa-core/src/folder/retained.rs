@@ -140,6 +140,12 @@ fn left_reason(left: &str) -> String {
     )
 }
 
+fn left_without_record(left: &str) -> String {
+    format!(
+        "{left}, so it stays under this name; Marfa will not put it back, so keep it or delete it"
+    )
+}
+
 pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> String {
     let set_aside =
         format!("Marfa replaced or removed {path} and set the file it held aside under this name");
@@ -494,11 +500,13 @@ impl Folder {
                 }
             }
         }
+        let mut recorded = std::collections::HashSet::new();
         for row in state::retained(&conn)? {
             let (id, mut file) = match &row {
                 Ok(row) => (&row.retained.id, kept_file(row)),
                 Err(row) => (&row.id, unread_file(row)),
             };
+            recorded.insert(id.clone());
             let first = moved
                 .get_mut(id)
                 .and_then(|marks| (!marks.is_empty()).then(|| marks.remove(0)));
@@ -511,25 +519,27 @@ impl Folder {
             }
             files.push(file);
         }
-        files.extend(
-            moved
-                .into_values()
-                .flatten()
-                .map(|(path, mark, unread)| KeptFile {
-                    path,
-                    reason: unread.unwrap_or_else(|| {
-                        left_reason(
-                            mark.left
-                                .as_deref()
-                                .unwrap_or("Marfa stopped as it discarded it"),
-                        )
-                    }),
-                    from: mark.from,
-                    writers: "unknown",
-                    until: None,
-                    stopped_discard: true,
+        for (id, marks) in moved {
+            let has_record = recorded.contains(&id);
+            files.extend(marks.into_iter().map(|(path, mark, unread)| KeptFile {
+                path,
+                reason: unread.unwrap_or_else(|| {
+                    let left = mark
+                        .left
+                        .as_deref()
+                        .unwrap_or("Marfa stopped as it discarded it");
+                    if has_record {
+                        left_reason(left)
+                    } else {
+                        left_without_record(left)
+                    }
                 }),
-        );
+                from: mark.from,
+                writers: "unknown",
+                until: None,
+                stopped_discard: true,
+            }));
+        }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
@@ -1428,6 +1438,38 @@ mod tests {
         assert_eq!(marks.len(), 1, "{marks:?}");
         let private = marks[0].1.clone().unwrap().private;
         (dir, root, private)
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_stopped_discard_says_marfa_will_put_the_file_back_only_when_a_record_can() {
+        let (_dir, root, private) = stopped_discard(false);
+        let path = format!("Notes/{private}");
+        let folder = Folder::open(&root, None).unwrap();
+        let (_, mark) = marks(&folder).remove(0);
+        let mark = state::Discarding {
+            left: Some("Marfa stopped as it discarded it, and another file took the name".into()),
+            ..mark.unwrap()
+        };
+        state::set_discarding(&folder.core.conn().unwrap(), &mark).unwrap();
+        assert!(listed_saying(&folder, &path, "until Marfa can put it back"));
+
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute("DELETE FROM meta WHERE key LIKE 'folder_retained:%'", [])
+            .unwrap();
+        assert!(listed_saying(
+            &folder,
+            &path,
+            "Marfa will not put it back, so keep it or delete it"
+        ));
+        assert!(!listed_saying(
+            &folder,
+            &path,
+            "until Marfa can put it back"
+        ));
     }
 
     #[cfg(debug_assertions)]

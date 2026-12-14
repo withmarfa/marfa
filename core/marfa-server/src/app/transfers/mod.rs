@@ -138,6 +138,14 @@ fn holds(held: &HeldMachines, id: &str) -> bool {
     held.lock().is_ok_and(|held| held.contains_key(id))
 }
 
+fn cancel_message(phase: &str, confirmed: bool, machine_held: bool) -> &'static str {
+    match (phase, confirmed) {
+        (store::QUEUED, true) => "Canceled before it started writing. Nothing was saved.",
+        (store::QUEUED, false) if !machine_held => "Canceled before it started. Nothing was saved.",
+        _ => "Canceled before it was confirmed. Nothing was saved.",
+    }
+}
+
 fn unsent_report(held: &HeldMachines, id: &str, records: usize, message: &str) -> Value {
     let mut held = held.lock().ok();
     let machine = held
@@ -931,14 +939,8 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
-                    let message = if held.phase == store::QUEUED
-                        && !held.confirmed
-                        && !holds(&machines, &asked)
-                    {
-                        "Canceled before it started. Nothing was saved."
-                    } else {
-                        "Canceled before it was confirmed. Nothing was saved."
-                    };
+                    let message =
+                        cancel_message(&held.phase, held.confirmed, holds(&machines, &asked));
                     marked.store(true, Ordering::Release);
                     let report = match held.job {
                         Job::Export(_) => export::unwritten_report(message),
@@ -1038,6 +1040,15 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancel_says_where_the_transfer_was_when_it_ended() {
+        let said = |phase, confirmed, held| cancel_message(phase, confirmed, held);
+        assert!(said(store::QUEUED, true, false).contains("before it started writing"));
+        assert!(said(store::QUEUED, true, true).contains("before it started writing"));
+        assert!(said(store::QUEUED, false, false).contains("before it started."));
+        assert!(said(store::PREVIEWED, false, true).contains("before it was confirmed"));
+    }
 
     async fn woken(changes: &mut watch::Receiver<u64>) -> bool {
         matches!(
