@@ -31,6 +31,7 @@ import {
   readControls,
 } from "../../utils/approval-form.js";
 import { visibleText } from "../../utils/page-html.js";
+import { testAuthenticator } from "../../utils/passkey-authenticator.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
 // The clock only goes forward, so each case signs the stale session in first, lets six minutes pass, then signs the fresh one in; each sign-in uses its own address.
@@ -169,6 +170,42 @@ async function signInThrough(
   return {
     cookie: next!,
     location: new URL(signedIn.headers.get("location")!, server.apiUrl),
+  };
+}
+
+function confirmItsYou(body: unknown, cookie: string): Promise<Response> {
+  return fetch(`${server.apiUrl}/auth/confirm`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin,
+      cookie,
+      [CLIENT_HEADER]: nextAddress(),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function passkeyOptions(
+  ceremony: "registration" | "sign-in",
+  cookie: string,
+): Promise<{ challenge: string; cookie: string }> {
+  const response = await fetch(
+    `${server.apiUrl}/auth/passkeys/${ceremony}/options`,
+    {
+      method: "POST",
+      headers: { cookie, origin, [CLIENT_HEADER]: nextAddress() },
+    },
+  );
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { challenge: string };
+  const set = response.headers
+    .getSetCookie()
+    .map((line) => line.split(";")[0])
+    .join("; ");
+  return {
+    challenge: body.challenge,
+    cookie: [cookie, set].filter(Boolean).join("; "),
   };
 }
 
@@ -318,29 +355,27 @@ describe("approving a device", () => {
     }
   });
 
-  it("approves from a session that signed in more than fifteen minutes ago the scopes that only read, and not the ones left off", async () => {
-    const { stale } = await staleAndFresh();
-    const device = await deviceCode(
-      "core.note:read edge.parent-of:read metadata:read profile.name:read keys.manage core.note:write",
-    );
-    const approved = await deviceApproval(device, stale, [
+  it("refuses a session that signed in more than fifteen minutes ago 403 for scopes that only read, and a fresh session approves the same code", async () => {
+    const { stale, fresh } = await staleAndFresh();
+    const reads = [
       "core.note:read",
       "edge.parent-of:read",
       "metadata:read",
       "profile.name:read",
-    ]);
+      "offline_access",
+    ];
+    const device = await deviceCode(
+      [...reads, "keys.manage", "core.note:write"].join(" "),
+    );
+    await refused(await deviceApproval(device, stale, reads));
+    // The witness: the refusals left the code pending, so a fresh session
+    // approves the very request.
+    const approved = await deviceApproval(device, fresh, reads);
     expect(approved.status).toBe(200);
     await approved.body?.cancel();
     const polled = await devicePoll(device);
     expect(polled.status).toBe(200);
-    expect(scopesOf(polled.scope)).toEqual(
-      [
-        "core.note:read",
-        "edge.parent-of:read",
-        "metadata:read",
-        "profile.name:read",
-      ].sort(),
-    );
+    expect(scopesOf(polled.scope)).toEqual([...reads].sort());
   });
 
   it("approves from a session that signed in more than fifteen minutes ago a permission the app was approved for before", async () => {
@@ -387,9 +422,9 @@ describe("approving a device", () => {
     );
   });
 
-  it("refuses a browser that approves a device code for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending", async () => {
+  it("refuses a browser that approves a device code on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending", async () => {
     const { stale, fresh } = await staleAndFresh();
-    for (const scope of ["keys.manage", "core.note:write"]) {
+    for (const scope of ["keys.manage", "profile.name:read"]) {
       const device = await deviceCode(`core.note:read ${scope}`);
       const scopes = ["core.note:read", scope];
       for (const headers of [BROWSER, { accept: "application/json" }, {}]) {
@@ -455,9 +490,13 @@ describe("approving a device", () => {
 });
 
 describe("the device screen", () => {
-  it("shows a session that signed in more than fifteen minutes ago the request for a permission or a write, with the way to confirm it's them", async () => {
+  it("shows a session that signed in more than fifteen minutes ago a request for access the app does not hold, reads included, with the way to confirm it's them", async () => {
     const { stale, fresh } = await staleAndFresh();
-    for (const scope of ["core.note:read keys.manage", "core.note:write"]) {
+    for (const scope of [
+      "core.note:read keys.manage",
+      "core.note:write",
+      "core.note:read profile.name:read",
+    ]) {
       const device = await deviceCode(scope);
       const screen = await deviceScreen(device, stale);
       expect(screen.status, scope).toBe(200);
@@ -471,12 +510,22 @@ describe("the device screen", () => {
     }
   });
 
-  it("shows a session that signed in more than fifteen minutes ago a request that only reads, with no question", async () => {
-    const { stale } = await staleAndFresh();
-    const reading = await deviceCode("core.note:read profile.name:read");
-    const shown = await deviceScreen(reading, stale);
-    expect(shown.status).toBe(200);
-    expect(visibleText(await shown.text())).not.toContain("Confirm it’s you");
+  it("shows a session that signed in more than fifteen minutes ago a request the app's standing consent covers, with no question", async () => {
+    const first = await signIn();
+    const client = await registerDeviceClient();
+    const scope = "core.note:read profile.name:read offline_access";
+    const device = await deviceCode(scope, client);
+    // The witness: the first request, which the app does not hold, asks.
+    const asked = await deviceScreen(device, first);
+    expect(visibleText(await asked.text())).toContain("Confirm it’s you");
+    const approved = await deviceApproval(device, first, scope.split(" "));
+    expect(approved.status).toBe(200);
+    await approved.body?.cancel();
+    expect((await devicePoll(device)).status).toBe(200);
+    await pass(16 * MINUTE);
+    const again = await deviceScreen(await deviceCode(scope, client), first);
+    expect(again.status).toBe(200);
+    expect(visibleText(await again.text())).not.toContain("Confirm it’s you");
   });
 });
 
@@ -542,8 +591,8 @@ describe("approving an app", () => {
     }
   });
 
-  it("approves from a session that signed in more than fifteen minutes ago the scopes that only read, and the scopes left off", async () => {
-    const { stale } = await staleAndFresh();
+  it("refuses a session that signed in more than fifteen minutes ago 403 for scopes that only read, and a fresh session approves the same request", async () => {
+    const { stale, fresh } = await staleAndFresh();
     const reads = [
       "core.note:read",
       "edge.parent-of:read",
@@ -554,7 +603,9 @@ describe("approving an app", () => {
     const scope = [...reads, "keys.manage", "core.note:write"].join(" ");
     const app = await registerApp(server, scope);
     const { url, verifier } = await consentFor(app, scope, stale);
-    const code = await codeOf(await decision(url, stale, reads));
+    await refused(await decision(url, stale, reads));
+    // The witness: a fresh session approves the very request.
+    const code = await codeOf(await decision(url, fresh, reads));
     expect(code).toBeTruthy();
     const exchanged = await token(server, {
       grant_type: "authorization_code",
@@ -600,9 +651,9 @@ describe("approving an app", () => {
     ).toBeTruthy();
   });
 
-  it("refuses a browser that approves a request for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code", async () => {
+  it("refuses a browser that approves a request on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code", async () => {
     const { stale, fresh } = await staleAndFresh();
-    for (const gated of ["keys.manage", "core.note:write"]) {
+    for (const gated of ["keys.manage", "core.note:write", "profile:read"]) {
       const scope = `core.note:read ${gated}`;
       const app = await registerApp(server, scope);
       const { url } = await consentFor(app, scope, stale);
@@ -616,6 +667,111 @@ describe("approving an app", () => {
         await codeOf(await decision(url, fresh, scope.split(" "), BROWSER)),
         gated,
       ).toBeTruthy();
+    }
+  });
+
+  it("refuses a session that signed in more than fifteen minutes ago 403 for a request mixing access the app holds with access it does not, and approves the held part alone", async () => {
+    const first = await signIn();
+    const held = "core.note:read";
+    const app = await registerApp(server, `${held} profile:read`);
+    await codeFor(server, origin, first, app, held);
+    await pass(16 * MINUTE);
+    const wider = `${held} profile:read`;
+    const asked = await consentFor(app, wider, first);
+    await refused(
+      await decision(
+        asked.url,
+        first,
+        wider.split(" "),
+        {},
+        await heldOnScreen(asked.url, first),
+      ),
+    );
+    const again = await consentFor(app, held, first, { prompt: "consent" });
+    expect(
+      await codeOf(
+        await decision(
+          again.url,
+          first,
+          [held],
+          {},
+          await heldOnScreen(again.url, first),
+        ),
+      ),
+    ).toBeTruthy();
+  });
+
+  it("refuses a session that signed in more than fifteen minutes ago 403 for offline_access added to access the app holds, and answers offline_access the app holds with a code", async () => {
+    const first = await signIn();
+    const held = "core.note:read";
+    const app = await registerApp(server, `${held} offline_access`);
+    await codeFor(server, origin, first, app, held);
+    const keeping = await registerApp(server, `${held} offline_access`);
+    await codeFor(server, origin, first, keeping, `${held} offline_access`);
+    await pass(16 * MINUTE);
+    const added = `${held} offline_access`;
+    const asked = await consentFor(app, added, first);
+    await refused(
+      await decision(
+        asked.url,
+        first,
+        added.split(" "),
+        {},
+        await heldOnScreen(asked.url, first),
+      ),
+    );
+    const { silent } = await codeFor(server, origin, first, keeping, added);
+    expect(silent).toBe(true);
+  });
+
+  it("approves a request that only reads once a session that signed in more than fifteen minutes ago confirms it's the owner, by password or by passkey", async () => {
+    const stale = await signIn();
+    const rpID = new URL(origin).hostname;
+    const device = testAuthenticator();
+    const options = await passkeyOptions("registration", stale);
+    const added = await fetch(`${server.apiUrl}/auth/passkeys/registration`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin,
+        cookie: options.cookie,
+        [CLIENT_HEADER]: nextAddress(),
+      },
+      body: JSON.stringify({
+        name: "Consent key",
+        response: device.registration(options.challenge, origin, rpID),
+      }),
+    });
+    expect(added.status).toBe(201);
+    await pass(16 * MINUTE);
+    const scope = "core.note:read offline_access";
+    const proofs: Record<string, (cookie: string) => Promise<Response>> = {
+      password: (cookie) =>
+        confirmItsYou({ password: TEST_OWNER.password }, cookie),
+      passkey: async (cookie) => {
+        const asked = await passkeyOptions("sign-in", cookie);
+        return confirmItsYou(
+          { passkey: device.authentication(asked.challenge, origin, 1, rpID) },
+          asked.cookie,
+        );
+      },
+    };
+    let cookie = stale;
+    for (const [way, confirm] of Object.entries(proofs)) {
+      const app = await registerApp(server, scope);
+      const { url } = await consentFor(app, scope, cookie);
+      await refusedForScript(
+        await decision(url, cookie, scope.split(" "), SCRIPT),
+      );
+      const confirmed = await confirm(cookie);
+      expect(confirmed.status, way).toBe(200);
+      cookie = sessionCookieOf(confirmed)!;
+      expect(cookie, way).toBeTruthy();
+      expect(
+        await codeOf(await decision(url, cookie, scope.split(" "))),
+        way,
+      ).toBeTruthy();
+      await pass(16 * MINUTE);
     }
   });
 
@@ -647,9 +803,13 @@ describe("approving an app", () => {
 });
 
 describe("the authorization screen", () => {
-  it("shows a session that signed in more than fifteen minutes ago the request for a permission or a write, with the way to confirm it's them", async () => {
+  it("shows a session that signed in more than fifteen minutes ago a request for access the app does not hold, reads included, with the way to confirm it's them", async () => {
     const { stale, fresh } = await staleAndFresh();
-    for (const scope of ["core.note:read keys.manage", "core.note:write"]) {
+    for (const scope of [
+      "core.note:read keys.manage",
+      "core.note:write",
+      "core.note:read edge.parent-of:read profile:read",
+    ]) {
       const app = await registerApp(server, scope);
       const { url } = await consentFor(app, scope, stale);
       const screen = await ownerGet(`${url.pathname}${url.search}`, stale);
@@ -664,24 +824,57 @@ describe("the authorization screen", () => {
     }
   });
 
-  it("shows a session that signed in more than fifteen minutes ago a request that only reads, with no question", async () => {
-    const { stale } = await staleAndFresh();
-    const scope = "core.note:read edge.parent-of:read profile:read";
+  it("shows a session that signed in more than fifteen minutes ago a request the app's standing consent covers, with no question", async () => {
+    const first = await signIn();
+    const scope =
+      "core.note:read edge.parent-of:read profile:read offline_access";
     const app = await registerApp(server, scope);
-    const { url } = await consentFor(app, scope, stale);
-    const shown = await ownerGet(`${url.pathname}${url.search}`, stale);
+    // The witness: the first request, which the app does not hold, asks.
+    const asked = await consentFor(app, scope, first);
+    const screen = await ownerGet(
+      `${asked.url.pathname}${asked.url.search}`,
+      first,
+    );
+    expect(visibleText(await screen.text())).toContain("Confirm it’s you");
+    await codeFor(server, origin, first, app, scope);
+    await pass(16 * MINUTE);
+    const { url } = await consentFor(app, scope, first, { prompt: "consent" });
+    const shown = await ownerGet(`${url.pathname}${url.search}`, first);
     expect(shown.status).toBe(200);
     expect(visibleText(await shown.text())).not.toContain("Confirm it’s you");
   });
 
   it("answers a request a standing consent covers with a code, whatever the age of the session", async () => {
-    const first = await signIn();
-    const scope = "core.note:read keys.manage";
-    const app = await registerApp(server, scope);
-    await codeFor(server, origin, first, app, scope);
-    await pass(16 * MINUTE);
-    const { silent } = await codeFor(server, origin, first, app, scope);
-    expect(silent).toBe(true);
+    for (const scope of [
+      "core.note:read keys.manage",
+      "core.note:read profile:read offline_access",
+    ]) {
+      const first = await signIn();
+      const app = await registerApp(server, scope);
+      await codeFor(server, origin, first, app, scope);
+      await pass(16 * MINUTE);
+      const { silent } = await codeFor(server, origin, first, app, scope);
+      expect(silent, scope).toBe(true);
+    }
+  });
+
+  it("sends a request that only reads and no standing consent covers to the redirect URI as consent_required under prompt=none, whatever the age of the session", async () => {
+    const { stale, fresh } = await staleAndFresh();
+    const scope = "core.note:read offline_access";
+    for (const cookie of [stale, fresh]) {
+      const app = await registerApp(server, scope);
+      const landed = await sentTo(
+        server,
+        await authorize(
+          server,
+          authorizeQuery(app.clientId, scope, pkce(), { prompt: "none" }),
+          cookie,
+        ),
+      );
+      expect(landed?.href.startsWith(CALLBACK)).toBe(true);
+      expect(landed?.searchParams.get("error")).toBe("consent_required");
+      expect(landed?.searchParams.get("code")).toBeNull();
+    }
   });
 
   it("shows the sign-in form to a browser that holds a session and opens the sign-in page with prompt=login", async () => {

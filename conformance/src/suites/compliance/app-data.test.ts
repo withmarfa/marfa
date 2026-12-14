@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { controlRequest } from "../../utils/control-request.js";
+import { sessionCookieOf } from "../../client/owner-session.js";
+import { TEST_OWNER } from "../../utils/target.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -1609,6 +1611,48 @@ describe("an app's hidden data from the owner's browser", () => {
       removed_types: types.length,
       remaining_items: 0,
     });
+  });
+
+  // Moves the clock past fifteen minutes, so it signs the shared session in again for the cases after it.
+  it("lists and deletes a vendor's data for a browser session only once it signed in within fifteen minutes", async () => {
+    const { vendor, items, types } = await appWithData();
+    const older = await signIn(server, origin);
+    await server.advanceClock(16 * 60 * 1000);
+    cookie = await signIn(server, origin);
+    const asOlder = (session: string, method: "GET" | "DELETE") =>
+      fetch(`${server.apiUrl}/app-vendors/${vendor}/data`, {
+        method,
+        headers: { cookie: session, origin },
+      });
+
+    for (const method of ["GET", "DELETE"] as const) {
+      const refused = await asOlder(older, method);
+      const body = (await refused.json()) as {
+        error: { code: string; details?: { needs?: string } };
+      };
+      expect(refused.status, method).toBe(403);
+      expect(body.error.code, method).toBe("forbidden");
+      expect(body.error.details?.needs, method).toBe("recent_sign_in");
+    }
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+    const confirmed = await fetch(`${server.apiUrl}/auth/confirm`, {
+      method: "POST",
+      headers: { cookie: older, origin, "content-type": "application/json" },
+      body: JSON.stringify({ password: TEST_OWNER.password }),
+    });
+    expect(confirmed.status, await confirmed.clone().text()).toBe(200);
+    const renewed = sessionCookieOf(confirmed)!;
+    expect(renewed).toBeTruthy();
+    // The witness: the same request from the confirmed session lists and deletes.
+    const listed = await asOlder(renewed, "GET");
+    expect(listed.status).toBe(200);
+    expect(ids((await listed.json()) as Listed)).toEqual(items);
+    const deleted = await asOlder(renewed, "DELETE");
+    expect(deleted.status, await deleted.clone().text()).toBe(200);
+    expect(((await deleted.json()) as Removed).removed_types).toBe(
+      types.length,
+    );
   });
 });
 

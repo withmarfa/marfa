@@ -584,12 +584,12 @@ If a request to `PUT /owner/password` carries a key or an app's token that does 
 
 ## Where a browser session counts
 
-The owner's browser session is the caller of the sign-in pages and of what they post: setup and its claim (`/setup`, `/setup/exchange` and `/setup/claim`), the root asked for as a page (`GET /`), sign-in (`/auth/sign-in`), `POST /auth/sign-out`, the confirmation dialog's `POST /auth/confirm`, the authorization request and the consent screen (`/oauth/authorize` and `/auth/consent`), device approval (`/auth/device`, `/auth/device/check` and `/auth/device/consent`), and the passkey page (`/auth/owner/passkeys`, its password change `POST /auth/owner/password`, the doors under `/auth/passkeys/` and `/owner/passkeys`). Every other operation is reached with a key, an app's access token or the private local command.
+The owner's browser session is the caller of the sign-in pages and of what they post: setup and its claim (`/setup`, `/setup/exchange` and `/setup/claim`), the root asked for as a page (`GET /`), sign-in (`/auth/sign-in`), `POST /auth/sign-out`, the confirmation dialog's `POST /auth/confirm`, the authorization request and the consent screen (`/oauth/authorize` and `/auth/consent`), device approval (`/auth/device`, `/auth/device/check` and `/auth/device/consent`), the passkey page (`/auth/owner/passkeys`, its password change `POST /auth/owner/password`, the doors under `/auth/passkeys/` and `/owner/passkeys`), and the vendor doors (`/app-vendors` and the doors under it). Every other operation is reached with a key, an app's access token or the private local command.
 
 ### `authentication/session-pages-only`
 
 When a request to an operation other than those of the sign-in pages carries the owner's live browser session and no other credential, the server MUST answer it as a request that carries no credential.
 
-**Reason:** Marfa has no owner console, so a session is good only for signing in and approving. A browser left signed in, a copied cookie or a page that rides on the owner's cookie reaches no data and no management operation.
+**Reason:** Marfa has no owner console, so a session is good only for signing in, approving and the few owner doors named above. A browser left signed in, a copied cookie or a page that rides on the owner's cookie reaches no data and no management operation without a sign-in from the last fifteen minutes (`authentication/recent-refusal`).
 
 **Tests:** `compliance/browser-sessions.test.ts › answers the owner's live session on every door but the sign-in pages' own as a request with no credential`, `compliance/folder-status.test.ts › ignores an owner's browser session on every folder door`.
