@@ -91,6 +91,24 @@ fn read_private(path: &Path, owner: u32) -> Result<String, String> {
     if !meta.is_file() || meta.uid() != owner || meta.mode() & 0o077 != 0 {
         return Err(not_private());
     }
+    // Mode bits omit an access control entry, which can let another account
+    // read or change the file.
+    #[cfg(target_os = "macos")]
+    match marfa_acl::content_reach(&file, meta.uid()) {
+        Ok(reach) if !reach.itself => {}
+        Ok(_) => {
+            return Err(said(&format!(
+                "can be read or changed by others through an access control entry (run {} on it)",
+                marfa_acl::removal_command(false)
+            )));
+        }
+        Err(error) => {
+            return Err(said(&format!(
+                "has an access control list that cannot be read ({})",
+                error.kind()
+            )));
+        }
+    }
     let mut text = String::new();
     file.read_to_string(&mut text)
         .map_err(|error| said(&format!("cannot be read ({})", error.kind())))?;
@@ -276,6 +294,38 @@ mod tests {
             assert!(said.contains("only you can read"), "{mode:o}: {said}");
             assert!(!said.contains("from-file"));
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_access_control_entry_that_lets_others_read_or_write_refuses_the_file() {
+        let chmod = |args: &[&str], path: &Path| {
+            let status = std::process::Command::new("/bin/chmod")
+                .args(args)
+                .arg(path)
+                .status()
+                .expect("chmod");
+            assert!(status.success(), "chmod {args:?}");
+        };
+        let dir = scratch("acl");
+        let path = file_with(&dir, 0o600);
+        let _unlock = marfa_acl::testing::unlocked_after(&path);
+        assert!(read_private(&path, mine()).is_ok());
+        for entry in ["everyone allow read", "everyone allow writesecurity"] {
+            chmod(&["+a", entry], &path);
+            let said = read_private(&path, mine()).expect_err(entry);
+            assert!(said.contains("access control entry"), "{entry}: {said}");
+            assert!(said.contains("chmod -N"), "{said}");
+            assert!(said.contains(path.to_str().expect("utf8")), "{said}");
+            assert!(!said.contains("from-file"), "{said}");
+            chmod(&["-N"], &path);
+            assert!(read_private(&path, mine()).is_ok(), "{entry} cleared");
+        }
+        chmod(&["+a", "everyone allow execute"], &path);
+        assert!(read_private(&path, mine()).is_ok(), "execute alone");
+        chmod(&["-N"], &path);
+        chmod(&["+a", "everyone allow delete_child"], &path);
+        assert!(read_private(&path, mine()).is_ok(), "delete_child alone");
     }
 
     #[test]

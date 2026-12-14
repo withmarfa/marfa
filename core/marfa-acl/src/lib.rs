@@ -208,6 +208,10 @@ mod darwin {
         (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 12) | (1 << 13);
     /// Reading the data, listing a folder, or running or entering it, as well as any write.
     pub const REACH_RIGHTS: u64 = (1 << 1) | (1 << 3) | WRITE_RIGHTS;
+    /// Reading a file's data, or any write: running a file is left out.
+    pub const CONTENT_RIGHTS: u64 = (1 << 1) | (WRITE_RIGHTS & !ACL_DELETE_CHILD);
+    // Deleting a file is its own `delete` right or the folder's `delete_child`, never the file's.
+    const ACL_DELETE_CHILD: u64 = 1 << 6;
 
     /// Where an allow entry applies.
     #[derive(Clone, Copy)]
@@ -380,10 +384,21 @@ fn writes_for_others(entry: darwin::acl_entry_t, rights: u64, own: u32) -> bool 
 /// Group, `everyone` and deny entries aside, an entry for the user `own` reaches nobody else.
 #[cfg(target_os = "macos")]
 pub fn reach(file: &impl std::os::fd::AsRawFd, own: u32) -> std::io::Result<Reach> {
+    reach_by(file, own, darwin::REACH_RIGHTS)
+}
+
+/// [`reach`] for a file whose content matters: only reading its data or any write counts, and running it does not.
+#[cfg(target_os = "macos")]
+pub fn content_reach(file: &impl std::os::fd::AsRawFd, own: u32) -> std::io::Result<Reach> {
+    reach_by(file, own, darwin::CONTENT_RIGHTS)
+}
+
+#[cfg(target_os = "macos")]
+fn reach_by(file: &impl std::os::fd::AsRawFd, own: u32, counted: u64) -> std::io::Result<Reach> {
     let mut reach = Reach::default();
     if let Some(acl) = darwin::Acl::of_fd(file.as_raw_fd())? {
         acl.each_allow(|entry, rights, applies| {
-            if rights & darwin::REACH_RIGHTS != 0 && !darwin::names_user(entry, own) {
+            if rights & counted != 0 && !darwin::names_user(entry, own) {
                 reach.itself |= applies.itself;
                 reach.passed_on |= applies.passed_on;
             }
@@ -477,12 +492,23 @@ const DEFAULT: &std::ffi::CStr = c"system.posix_acl_default";
 /// Mode bits cover access ACL group and other entries; default ACLs need a separate check.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn reach(file: &impl std::os::fd::AsRawFd, own: u32) -> std::io::Result<Reach> {
+    reach_by(file, own, 0o7)
+}
+
+/// [`reach`] for a file whose content matters: only read and write count, and execute does not.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn content_reach(file: &impl std::os::fd::AsRawFd, own: u32) -> std::io::Result<Reach> {
+    reach_by(file, own, 0o6)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn reach_by(file: &impl std::os::fd::AsRawFd, own: u32, wanted: u16) -> std::io::Result<Reach> {
     let fd = file.as_raw_fd();
     Ok(Reach {
         itself: read_fd_xattr(fd, ACCESS)?
-            .is_some_and(|value| posix::grants(&value, own, false, 0o7)),
+            .is_some_and(|value| posix::grants(&value, own, false, wanted)),
         passed_on: read_fd_xattr(fd, DEFAULT)?
-            .is_some_and(|value| posix::grants(&value, own, true, 0o7)),
+            .is_some_and(|value| posix::grants(&value, own, true, wanted)),
     })
 }
 
@@ -584,6 +610,11 @@ pub fn others_may_write_file(
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
 pub fn reach(_file: &impl std::os::fd::AsRawFd, _own: u32) -> std::io::Result<Reach> {
+    Err(unsupported())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+pub fn content_reach(_file: &impl std::os::fd::AsRawFd, _own: u32) -> std::io::Result<Reach> {
     Err(unsupported())
 }
 
@@ -1149,6 +1180,54 @@ mod tests {
         chmod(&["+a", "everyone allow list,search"], &deny);
         assert!(grants_by_acl(&deny).unwrap());
         chmod(&["-N"], &deny);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn running_a_file_is_no_reach_into_its_content_and_reading_or_writing_it_is() {
+        let at = folder("content");
+        let path = at.join("file");
+        std::fs::write(&path, "x").unwrap();
+        let me = me();
+        let content = |path: &Path| content_reach(&std::fs::File::open(path).unwrap(), me).unwrap();
+        chmod(&["+a", "everyone allow execute"], &path);
+        chmod(
+            &["+a", "everyone allow execute,file_inherit,only_inherit"],
+            &at,
+        );
+        assert_eq!(content(&path), Reach::default());
+        assert_eq!(content(&at), Reach::default());
+        assert!(
+            reach(&std::fs::File::open(&path).unwrap(), me)
+                .unwrap()
+                .itself
+        );
+        for right in [
+            "read",
+            "write",
+            "append",
+            "delete",
+            "writesecurity",
+            "writeattr",
+            "writeextattr",
+            "chown",
+        ] {
+            chmod(&["-N"], &path);
+            chmod(&["+a", &format!("everyone allow {right}")], &path);
+            assert!(content(&path).itself, "{right}");
+        }
+        for right in ["readattr", "readextattr", "readsecurity", "delete_child"] {
+            chmod(&["-N"], &path);
+            chmod(&["+a", &format!("everyone allow {right}")], &path);
+            assert!(!content(&path).itself, "{right}");
+        }
+        chmod(&["-N"], &path);
+        chmod(
+            &["+a", "everyone allow read,file_inherit,only_inherit"],
+            &at,
+        );
+        assert!(content(&at).passed_on);
+        chmod(&["-N"], &at);
     }
 
     #[cfg(target_os = "macos")]

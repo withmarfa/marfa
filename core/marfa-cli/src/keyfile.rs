@@ -56,6 +56,28 @@ pub fn read(path: &Path) -> Result<KeyFile, CliError> {
             ),
         ));
     }
+    // Mode bits omit an access control entry, which can let another account
+    // read or change the key.
+    #[cfg(target_os = "macos")]
+    match marfa_acl::content_reach(&file, meta.uid()) {
+        Ok(reach) if !reach.itself => {}
+        Ok(_) => {
+            return Err(refuse(
+                path,
+                format!(
+                    "can be read or changed by others through an access control entry: run {} on '{}'",
+                    marfa_acl::removal_command(false),
+                    path.display()
+                ),
+            ));
+        }
+        Err(error) => {
+            return Err(refuse(
+                path,
+                format!("has an access control list that cannot be read: {error}"),
+            ));
+        }
+    }
     // A second name for the file may lie inside a folder, which no check of
     // this name can see.
     if meta.nlink() > 1 {
@@ -287,6 +309,74 @@ mod tests {
             !said.contains("not a url") && !said.contains("secret-k"),
             "{said}"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_access_control_entry_that_lets_others_read_or_write_refuses_the_file() {
+        let chmod = |args: &[&str], path: &std::path::Path| {
+            let status = std::process::Command::new("/bin/chmod")
+                .args(args)
+                .arg(path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "chmod {args:?}");
+        };
+        let dir = scratch();
+        let text = "MARFA_API_URL=https://m.example\nMARFA_API_KEY=marfa_k_secret\n";
+        let path = file(dir.path(), "acl", 0o600, text);
+        let _unlock = marfa_acl::testing::unlocked_after(&path);
+        assert!(read(&path).is_ok());
+        for entry in [
+            "everyone allow read",
+            "everyone allow write",
+            "everyone allow append",
+            "everyone allow delete",
+            "everyone allow writesecurity",
+        ] {
+            chmod(&["+a", entry], &path);
+            let said = said(read(&path).err().unwrap_or_else(|| panic!("{entry}")));
+            assert!(said.contains("access control entry"), "{entry}: {said}");
+            assert!(said.contains("chmod -N"), "{said}");
+            assert!(said.contains(path.to_str().unwrap()), "{said}");
+            assert!(
+                !said.contains("marfa_k_secret") && !said.contains("m.example"),
+                "{said}"
+            );
+            chmod(&["-N"], &path);
+            assert!(read(&path).is_ok(), "{entry} cleared");
+        }
+        for entry in [
+            "everyone allow execute",
+            "everyone allow readattr,readsecurity",
+            "everyone allow delete_child",
+        ] {
+            chmod(&["+a", entry], &path);
+            assert!(read(&path).is_ok(), "{entry}");
+            chmod(&["-N"], &path);
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(read(&path).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_inherited_execute_entry_from_the_folder_leaves_the_file_readable() {
+        let dir = scratch();
+        let status = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow execute,file_inherit,only_inherit"])
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let _unlock = marfa_acl::testing::unlocked_after(dir.path());
+        let path = file(
+            dir.path(),
+            "key",
+            0o600,
+            "MARFA_API_URL=https://m.example\nMARFA_API_KEY=k\n",
+        );
+        assert!(read(&path).is_ok());
     }
 
     #[test]
