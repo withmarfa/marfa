@@ -1866,7 +1866,7 @@ Where `folders autostart on` is given `--key-file` naming a file, the CLI MUST m
 
 ### `folder-setup/autostart-key-file-refused`
 
-If the file named by `folders autostart on --key-file` or `folders watch --key-file` does not exist, is not a regular file, is a symbolic link, has more than one name, belongs to another user, can be read by its group or by others, lacks a `MARFA_API_URL` line or a `MARFA_API_KEY` line, holds an address that is not a server address, or lies inside a folder the folder registry lists, then the CLI MUST exit 1 with `invalid`, naming the file and the reason and printing no value from it.
+If the file named by `folders autostart on --key-file` or `folders watch --key-file` does not exist, is not a regular file, is a symbolic link, has more than one name, belongs to another user, can be read by its group or by others, has an access control entry that lets another account read or change it, lacks a `MARFA_API_URL` line or a `MARFA_API_KEY` line, holds an address that is not a server address, or lies inside a folder the folder registry lists, then the CLI MUST exit 1 with `invalid`, naming the file and the reason and printing no value from it.
 
 **Reason:** A key readable by others is no safer than one on a command line, and a key file inside a directory, under any of its names, would be sent to the server as one of its files. Refusing in `on` finds the fault now and not at the next login.
 
