@@ -34,7 +34,7 @@ pub struct RecoverArgs {
     /// Read a JSON object containing password from standard input instead of a hidden prompt.
     #[arg(long)]
     pub stdin: bool,
-    /// Remove every passkey in the same recovery. Off, passkeys keep signing in.
+    /// Remove every passkey in the same recovery. Without this option, passkeys still sign in.
     #[arg(long)]
     pub remove_passkeys: bool,
 }
