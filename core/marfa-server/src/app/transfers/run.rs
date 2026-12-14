@@ -1136,6 +1136,20 @@ async fn stopped_by(
     }
 }
 
+// A write's saved progress that does not read gives no account of records: only that some may be saved.
+pub(super) fn unread_report(canceled: bool) -> Value {
+    let how = if canceled {
+        "Canceled while this transfer was writing."
+    } else {
+        "The server stopped while this transfer was writing."
+    };
+    json!({
+        "saved": true,
+        "complete": false,
+        "stopped": format!("{how} What was saved before then could not be read, so some records may be saved."),
+    })
+}
+
 pub(super) fn unsent_report(machine: Option<&mut Machine>, records: usize, message: &str) -> Value {
     let report = match machine {
         Some(machine) => machine.interrupt(message.into()),

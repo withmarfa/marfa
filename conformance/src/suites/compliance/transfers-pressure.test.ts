@@ -230,7 +230,7 @@ describe("a transfer meeting a failing write", () => {
       );
       expect(ended.report).toMatchObject({ created: 1, complete: false });
       expect(ended.report?.failed).toHaveLength(1);
-      expect(ended.report?.failed[0]?.key).toBe("2");
+      expect(ended.report?.failed![0]?.key).toBe("2");
       expect(await itemsOf(own, type, sourceOf(type, as))).toHaveLength(1);
       const armed = await plain.faults();
       expect(armed.find((fault) => fault.name === "fail:audit")?.fired).toBe(1);

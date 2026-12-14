@@ -138,6 +138,14 @@ fn holds(held: &HeldMachines, id: &str) -> bool {
     held.lock().is_ok_and(|held| held.contains_key(id))
 }
 
+fn cancel_message(phase: &str, confirmed: bool, machine_held: bool) -> &'static str {
+    match (phase, confirmed) {
+        (store::QUEUED, true) => "Canceled before it started writing. Nothing was saved.",
+        (store::QUEUED, false) if !machine_held => "Canceled before it started. Nothing was saved.",
+        _ => "Canceled before it was confirmed. Nothing was saved.",
+    }
+}
+
 fn unsent_report(held: &HeldMachines, id: &str, records: usize, message: &str) -> Value {
     let mut held = held.lock().ok();
     let machine = held
@@ -276,10 +284,6 @@ fn not_found() -> Refusal {
     Refusal::new(Code::TransferNotFound, "No transfer has this ID.")
 }
 
-fn number(value: &Value, path: &str) -> i64 {
-    value.pointer(path).and_then(Value::as_i64).unwrap_or(0)
-}
-
 pub fn percent_encoded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -330,46 +334,97 @@ fn place_json(place: &Place) -> Value {
     }
 }
 
-fn progress(transfer: &store::Transfer) -> Value {
-    let report = transfer.report.as_ref();
-    let counts = |field: &str| report.map_or(0, |held| number(held, &format!("/{field}")));
-    let listed = |field: &str| {
-        report.map_or(0, |held| {
-            number(held, &format!("/totals/{field}")).max(
-                held.get(field)
-                    .and_then(Value::as_array)
-                    .map_or(0, |list| list.len() as i64),
-            )
-        })
-    };
-    let refused = match (report, &transfer.preview) {
-        (Some(_), _) => listed("refused"),
-        (None, Some(preview)) => number(preview, "/counts/refused"),
-        _ => 0,
-    };
-    json!({
-        "records": transfer.records,
-        "sent": transfer.sent,
-        "created": counts("created"),
-        "updated": counts("updated"),
-        "unchanged": counts("unchanged"),
-        "refused": refused,
-        "failed": listed("failed"),
-    })
+// A stored count that is not a non-negative whole number is a value that does not read.
+fn stored_count(value: &Value, path: &str) -> Result<Option<i64>> {
+    match value.pointer(path) {
+        None => Ok(None),
+        Some(found) => found
+            .as_u64()
+            .and_then(|count| i64::try_from(count).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                Refusal::unread(&format!("a stored transfer count {path} does not read"))
+            }),
+    }
 }
 
-fn status(caller: &Caller, held: &store::Transfer) -> Value {
+fn required_count(value: &Value, path: &str) -> Result<i64> {
+    stored_count(value, path)?
+        .ok_or_else(|| Refusal::unread(&format!("a stored transfer count {path} is missing")))
+}
+
+// A report with no `created` gives no account of records (a restarted write whose progress did not read), so the five counts are left out rather than shown as 0.
+fn progress(transfer: &store::Transfer) -> Result<Value> {
+    progress_of(
+        transfer.records,
+        transfer.sent,
+        transfer.report.as_ref(),
+        transfer.preview.as_ref(),
+    )
+}
+
+fn progress_of(
+    records: Option<i64>,
+    sent: i64,
+    report: Option<&Value>,
+    preview: Option<&Value>,
+) -> Result<Value> {
+    let mut out = Map::new();
+    out.insert("records".into(), json!(records));
+    out.insert("sent".into(), json!(sent));
+    let counts: Option<[(&str, i64); 5]> = match (report, preview) {
+        (Some(report), _) => match stored_count(report, "/created")? {
+            None => None,
+            Some(created) => {
+                let listed = |field: &str| -> Result<i64> {
+                    let total = required_count(report, &format!("/totals/{field}"))?;
+                    let held = report
+                        .get(field)
+                        .and_then(Value::as_array)
+                        .map_or(0, |list| list.len() as i64);
+                    Ok(total.max(held))
+                };
+                Some([
+                    ("created", created),
+                    ("updated", required_count(report, "/updated")?),
+                    ("unchanged", required_count(report, "/unchanged")?),
+                    ("refused", listed("refused")?),
+                    ("failed", listed("failed")?),
+                ])
+            }
+        },
+        (None, preview) => Some([
+            ("created", 0),
+            ("updated", 0),
+            ("unchanged", 0),
+            (
+                "refused",
+                match preview {
+                    Some(preview) => required_count(preview, "/counts/refused")?,
+                    None => 0,
+                },
+            ),
+            ("failed", 0),
+        ]),
+    };
+    for (name, count) in counts.into_iter().flatten() {
+        out.insert(name.into(), json!(count));
+    }
+    Ok(Value::Object(out))
+}
+
+fn status(caller: &Caller, held: &store::Transfer) -> Result<Value> {
     let mut out = summary(caller, &store::Summary::of(held));
     if let Value::Object(fields) = &mut out {
-        fields.insert("progress".into(), progress(held));
+        fields.insert("progress".into(), progress(held)?);
         if let Some(code) = held.error.as_ref().and_then(code_only) {
             fields.insert("error".into(), code);
         }
     }
-    out
+    Ok(out)
 }
 
-fn answer(transfer: &store::Transfer, withheld: bool) -> Value {
+fn answer(transfer: &store::Transfer, withheld: bool) -> Result<Value> {
     let mut out = Map::new();
     out.insert("id".into(), json!(transfer.id));
     out.insert("phase".into(), json!(transfer.phase));
@@ -395,7 +450,7 @@ fn answer(transfer: &store::Transfer, withheld: bool) -> Value {
     {
         out.insert("expires_at".into(), json!(at.text()));
     }
-    out.insert("progress".into(), progress(transfer));
+    out.insert("progress".into(), progress(transfer)?);
     if withheld {
         out.insert("withheld".into(), json!(true));
     } else {
@@ -415,7 +470,7 @@ fn answer(transfer: &store::Transfer, withheld: bool) -> Value {
     if let Some(error) = error {
         out.insert("error".into(), error);
     }
-    Value::Object(out)
+    Ok(Value::Object(out))
 }
 
 fn code_only(error: &Value) -> Option<Value> {
@@ -502,10 +557,10 @@ fn seen(
     at: &str,
 ) -> Result<Value> {
     if !caller.may_use_transfer(&held.holder, false) {
-        return Ok(status(caller, held));
+        return status(caller, held);
     }
     let withheld = !readable(tx, caller, held, at)?;
-    Ok(answer(held, withheld))
+    answer(held, withheld)
 }
 
 fn limit_reached() -> Refusal {
@@ -931,14 +986,8 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
             match held.phase.as_str() {
                 store::QUEUED | store::PREVIEWED => {
-                    let message = if held.phase == store::QUEUED
-                        && !held.confirmed
-                        && !holds(&machines, &asked)
-                    {
-                        "Canceled before it started. Nothing was saved."
-                    } else {
-                        "Canceled before it was confirmed. Nothing was saved."
-                    };
+                    let message =
+                        cancel_message(&held.phase, held.confirmed, holds(&machines, &asked));
                     marked.store(true, Ordering::Release);
                     let report = match held.job {
                         Job::Export(_) => export::unwritten_report(message),
@@ -1038,6 +1087,50 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancel_says_where_the_transfer_was_when_it_ended() {
+        let said = |phase, confirmed, held| cancel_message(phase, confirmed, held);
+        assert!(said(store::QUEUED, true, false).contains("before it started writing"));
+        assert!(said(store::QUEUED, true, true).contains("before it started writing"));
+        assert!(said(store::QUEUED, false, false).contains("before it started."));
+        assert!(said(store::PREVIEWED, false, true).contains("before it was confirmed"));
+    }
+
+    fn held(report: Option<Value>) -> Result<Value> {
+        progress_of(Some(7), 2, report.as_ref(), None)
+    }
+
+    #[test]
+    fn progress_leaves_out_the_counts_when_the_report_gives_no_account() {
+        let unread = json!({"saved": true, "complete": false, "stopped": "stopped"});
+        let shown = held(Some(unread)).unwrap();
+        assert_eq!(shown, json!({"records": 7, "sent": 2}));
+    }
+
+    #[test]
+    fn progress_reads_the_counts_of_a_report_strictly() {
+        let report = json!({
+            "created": 3, "updated": 1, "unchanged": 0,
+            "refused": [{"position": "row 1", "reasons": []}], "failed": [],
+            "totals": {"refused": 1, "failed": 0},
+        });
+        let shown = held(Some(report.clone())).unwrap();
+        assert_eq!(
+            shown,
+            json!({"records": 7, "sent": 2, "created": 3, "updated": 1, "unchanged": 0, "refused": 1, "failed": 0})
+        );
+        let mut bad = report;
+        bad["updated"] = json!("one");
+        assert!(held(Some(bad)).is_err());
+    }
+
+    #[test]
+    fn progress_before_any_write_counts_nothing_saved() {
+        let shown = held(None).unwrap();
+        assert_eq!(shown["created"], 0);
+        assert_eq!(shown["failed"], 0);
+    }
 
     async fn woken(changes: &mut watch::Receiver<u64>) -> bool {
         matches!(

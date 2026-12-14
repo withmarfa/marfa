@@ -188,15 +188,16 @@ pub struct Totals {
 #[serde(default)]
 pub struct Report {
     pub complete: bool,
-    pub created: usize,
-    pub updated: usize,
-    pub unchanged: usize,
+    // The counts are absent when the server could not read what the write had saved.
+    pub created: Option<usize>,
+    pub updated: Option<usize>,
+    pub unchanged: Option<usize>,
     pub refused: Vec<Rejected>,
     pub changed_since_preview: Vec<Mark>,
     pub failed: Vec<Mark>,
     pub unsettled: Vec<Mark>,
     pub links_not_written: Vec<Mark>,
-    pub not_attempted: usize,
+    pub not_attempted: Option<usize>,
     pub stopped: Option<String>,
     pub table: Option<String>,
     pub table_maybe: Option<String>,
@@ -205,6 +206,13 @@ pub struct Report {
 }
 
 impl Report {
+    /// Whether the report accounts for the records. It does not when the server
+    /// could not read what the write had saved: the lists below then read as empty
+    /// and no count is known.
+    pub fn accounted(&self) -> bool {
+        self.created.is_some()
+    }
+
     pub fn refused_total(&self) -> usize {
         self.totals.refused.unwrap_or(self.refused.len())
     }
@@ -518,15 +526,29 @@ pub fn report_text(
     finishing: Option<&Finishing>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
+    if !report.accounted() {
+        if let Some(stopped) = &report.stopped {
+            lines.push(format!("Stopped: {}", printable(stopped)));
+        }
+        if let Some(finishing) = finishing {
+            lines.push(finishing.note.clone());
+        }
+        return lines;
+    }
+    let (created, updated, unchanged) = (
+        report.created.unwrap_or_default(),
+        report.updated.unwrap_or_default(),
+        report.unchanged.unwrap_or_default(),
+    );
     if let Some(table) = &report.table {
         lines.push(format!("Made the table {}.", printable(table)));
     }
     lines.push(format!(
         "Saved {} and {}; {} {} already as the file says.",
-        qualified(report.created, "new", noun),
-        qualified(report.updated, "changed", noun),
-        counted(report.unchanged, noun),
-        were(report.unchanged),
+        qualified(created, "new", noun),
+        qualified(updated, "changed", noun),
+        counted(unchanged, noun),
+        were(unchanged),
     ));
     let refused_total = report.refused_total();
     if refused_total > 0 {
@@ -577,11 +599,12 @@ pub fn report_text(
         report.links_not_written_total(),
         &mut lines,
     );
-    if report.not_attempted > 0 {
+    let not_attempted = report.not_attempted.unwrap_or_default();
+    if not_attempted > 0 {
         lines.push(format!(
             "{} {} never sent.",
-            counted(report.not_attempted, noun),
-            were(report.not_attempted)
+            counted(not_attempted, noun),
+            were(not_attempted)
         ));
     }
     if let Some(stopped) = &report.stopped {

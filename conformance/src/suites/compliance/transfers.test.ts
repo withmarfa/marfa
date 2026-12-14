@@ -102,7 +102,7 @@ describe("a transfer of a spreadsheet's items", () => {
       unchanged: 0,
       stopped: null,
     });
-    expect(ended.report?.undo.created_items).toHaveLength(2);
+    expect(ended.report?.undo!.created_items).toHaveLength(2);
     expect(ended.progress).toMatchObject({ records: 2, created: 2 });
     expect(ended.finished_at).toBeDefined();
     const saved = await itemsOf(client, book, sourceOf(book, as));
@@ -169,8 +169,8 @@ describe("a transfer of a spreadsheet's items", () => {
       refused: 0,
     });
     expect(second.report).toMatchObject({ created: 0, updated: 0 });
-    expect(second.report?.undo.created_items).toEqual([]);
-    expect(second.report?.undo.changed_items).toEqual([]);
+    expect(second.report?.undo!.created_items).toEqual([]);
+    expect(second.report?.undo!.changed_items).toEqual([]);
     expect(await itemsOf(client, book, sourceOf(book, as))).toHaveLength(2);
   });
 
@@ -244,7 +244,7 @@ describe("a transfer of a spreadsheet's items", () => {
     const second = await settled(client, marked.id, ["completed"], signal);
     for (const ended of [first, second]) {
       expect(ended.report).toMatchObject({ created: 1, complete: true });
-      const made = await client.getItem(ended.report!.undo.created_items[0]!);
+      const made = await client.getItem(ended.report!.undo!.created_items[0]!);
       expect(made.data.item.properties.title).toBe("Café au lait");
     }
   });
@@ -260,7 +260,7 @@ describe("a transfer of a spreadsheet's items", () => {
       confirm: true,
     });
     const made = await settled(client, seed.id, ["completed"], signal);
-    const id = made.report!.undo.created_items[0]!;
+    const id = made.report!.undo!.created_items[0]!;
     const blank = "ID,Title,Author\n1,Dune,\n";
 
     const kept = await start(client, {
@@ -377,7 +377,7 @@ describe("a transfer of a spreadsheet's rows", () => {
     expect(ended.preview?.new_table?.title).toBe("Wine list");
     expect(ended.report).toMatchObject({ created: 2, complete: true });
     expect(ended.report?.table).toEqual(expect.any(String));
-    expect(ended.report?.undo.row_batches).toHaveLength(1);
+    expect(ended.report?.undo!.row_batches).toHaveLength(1);
 
     const table = ended.report!.table!;
     const rows = await client.listRows(table, "table", { limit: 100 });
@@ -387,7 +387,7 @@ describe("a transfer of a spreadsheet's rows", () => {
     const undone = await client.undoBatch(
       table,
       "table",
-      ended.report!.undo.row_batches[0]!,
+      ended.report!.undo!.row_batches[0]!,
     );
     expect(undone.status).toBe(200);
     const after = await client.listRows(table, "table", { limit: 100 });

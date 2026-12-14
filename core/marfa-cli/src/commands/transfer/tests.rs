@@ -870,6 +870,46 @@ fn a_record_marfa_refused_or_left_unsettled_leaves_a_finishing_command_and_a_com
     assert!(report_json(&fake::report(json!({})), None)["finish"].is_null());
 }
 
+#[test]
+fn a_report_with_no_account_of_records_says_only_what_stopped_it_and_offers_no_rerun() {
+    let args = flags(&[]);
+    let given = Given {
+        links: &[],
+        file: "wine.csv",
+        flags: &args,
+    };
+    let stopped = "The server stopped while this transfer was writing. What was saved before then could not be read, so some records may be saved.";
+    let value = json!({ "saved": true, "complete": false, "stopped": stopped });
+    let report: Report = typed(value.clone());
+    assert!(!report.accounted());
+    for place in [
+        rows_place(),
+        Place::NewTable {
+            title: "Wines".into(),
+            kinds: vec![],
+        },
+    ] {
+        let finish = finishing(&report, &place, &given, &keyed()).unwrap();
+        assert!(finish.command.is_none());
+        let text = report_text(&report, "rows", &rows_undoing(), Some(&finish)).join("\n");
+        assert!(text.contains(stopped), "{text}");
+        assert!(
+            text.contains("Check what was imported before you import again"),
+            "{text}"
+        );
+        for claim in [
+            "Saved",
+            "Nothing was saved",
+            "same command",
+            "marfa rows import",
+        ] {
+            assert!(!text.contains(claim), "{text}");
+        }
+    }
+    let shown = report_json(&value, None);
+    assert!(shown.get("created").is_none() && shown.get("totals").is_none());
+}
+
 mod driving {
     use super::*;
 

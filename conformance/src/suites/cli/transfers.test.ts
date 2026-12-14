@@ -76,7 +76,7 @@ describe("marfa transfers", () => {
     await cli.json<Transfer>(["transfers", "confirm", started.id]);
     const done = await settled(started.id, ["completed"], signal);
     expect(done.report?.created).toBe(2);
-    expect(done.report?.undo.created_items).toHaveLength(2);
+    expect(done.report?.undo!.created_items).toHaveLength(2);
     expect(await itemsOf(client, book, `import:${book}/${name}`)).toHaveLength(
       2,
     );

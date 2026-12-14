@@ -572,11 +572,11 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
                 } else {
                     stopped
                 };
-                let report = stopped_report(
-                    report.and_then(|text| serde_json::from_str(&text).ok()),
-                    records,
-                    reason,
-                );
+                let report = match report.as_deref().map(serde_json::from_str::<Value>) {
+                    Some(Err(_)) => super::run::unread_report(canceled),
+                    Some(Ok(saved)) => stopped_report(Some(saved), records, reason),
+                    None => stopped_report(None, records, reason),
+                };
                 if canceled {
                     end(tx, &id, CANCELED, at, Some(&report), None)?;
                 } else {
@@ -1055,6 +1055,48 @@ mod tests {
         assert_eq!(phase, FAILED);
         let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
         assert_eq!(report["saved"], false);
+    }
+
+    #[test]
+    fn a_writing_import_whose_saved_report_does_not_read_ends_without_claiming_nothing_was_saved() {
+        let mut conn = database();
+        row(&conn, "damaged", "writing", REQUEST);
+        row(&conn, "canceled", "writing", REQUEST);
+        let tx = conn.transaction().unwrap();
+        tx.execute("UPDATE transfers SET report = '1e999', records = 7", [])
+            .unwrap();
+        ask_cancel(&tx, "canceled").unwrap();
+
+        let mut ended = recover(&tx, "later", "stopped").unwrap();
+        ended.sort();
+        assert_eq!(ended, ["canceled", "damaged"]);
+
+        for (id, phase, said) in [
+            ("damaged", FAILED, "The server stopped while"),
+            ("canceled", CANCELED, "Canceled while"),
+        ] {
+            let (found, report, _) = phase_of(&tx, id);
+            assert_eq!(found, phase);
+            let report: Value = serde_json::from_str(&report.unwrap()).unwrap();
+            let mut fields: Vec<&str> = report
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            fields.sort_unstable();
+            assert_eq!(fields, ["complete", "saved", "stopped"]);
+            assert_eq!(report["saved"], true);
+            assert_eq!(report["complete"], false);
+            let text = report["stopped"].as_str().unwrap();
+            assert!(text.starts_with(said), "{text}");
+            assert!(
+                text.ends_with("could not be read, so some records may be saved."),
+                "{text}"
+            );
+        }
+        let (_, _, error) = phase_of(&tx, "damaged");
+        assert!(error.unwrap().contains("server_stopped"));
     }
 
     const EXPORT: &str = r#"{"kind":"export","format":"csv","selection":{"kind":"items","type_id":"t","filter":null},"guard_formulas":false}"#;

@@ -853,19 +853,19 @@ export interface TransferMark {
 export interface TransferReport {
   saved: boolean;
   complete: boolean;
-  created: number;
-  updated: number;
-  unchanged: number;
-  refused: { position: string; reasons: string[] }[];
-  changed_since_preview: TransferMark[];
-  failed: TransferMark[];
-  unsettled: TransferMark[];
-  links_not_written: TransferMark[];
-  not_attempted: number;
+  created?: number;
+  updated?: number;
+  unchanged?: number;
+  refused?: { position: string; reasons: string[] }[];
+  changed_since_preview?: TransferMark[];
+  failed?: TransferMark[];
+  unsettled?: TransferMark[];
+  links_not_written?: TransferMark[];
+  not_attempted?: number;
   stopped: string | null;
-  table: string | null;
-  table_maybe: string | null;
-  undo: {
+  table?: string | null;
+  table_maybe?: string | null;
+  undo?: {
     row_batches: string[];
     created_items: string[];
     changed_items: {
@@ -877,7 +877,7 @@ export interface TransferReport {
     moved_links: unknown[];
     removed_links: unknown[];
   };
-  totals: Record<string, number>;
+  totals?: Record<string, number>;
 }
 
 export interface TransferPreview {
