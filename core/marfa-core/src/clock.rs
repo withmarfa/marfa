@@ -91,6 +91,13 @@ pub(crate) fn waiting_on(thread: std::thread::ThreadId) -> bool {
     manual::set().is_some_and(|manual| manual.waiting_on(thread))
 }
 
+/// Moves the clock only when `thread` is inside a wait, so a step cannot land
+/// between the check and the advance.
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn advance_if_waiting(thread: std::thread::ThreadId, by: Duration) -> bool {
+    manual::set().is_some_and(|manual| manual.advance_if_waiting(thread, by))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +270,29 @@ mod manual {
             state.waits.iter().any(|wait| {
                 wait.thread == thread && wait.until.is_none_or(|until| state.elapsed < until)
             })
+        }
+
+        #[cfg(test)]
+        pub(super) fn advance_if_waiting(
+            &self,
+            thread: std::thread::ThreadId,
+            by: Duration,
+        ) -> bool {
+            let mut state = held(&self.state);
+            let waiting = state.waits.iter().any(|wait| {
+                wait.thread == thread && wait.until.is_none_or(|until| state.elapsed < until)
+            });
+            if !waiting {
+                return false;
+            }
+            state.elapsed = state.elapsed.saturating_add(by);
+            let elapsed = state.elapsed;
+            state
+                .waits
+                .retain(|wait| wait.until.is_none_or(|until| elapsed < until));
+            drop(state);
+            self.moved.notify_all();
+            true
         }
 
         fn close(&self) {
@@ -536,6 +566,24 @@ mod manual {
             let started = Instant::now();
             super::super::wait(&AtomicBool::new(false), MS(40), MS(5));
             assert!(started.elapsed() >= MS(40), "the system clock did not wait");
+        }
+
+        #[test]
+        fn advance_if_waiting_moves_the_clock_only_while_that_thread_waits() {
+            let clock = Arc::new(Manual::new());
+            let stop = Arc::new(AtomicBool::new(false));
+            let (send, receive) = std::sync::mpsc::channel::<()>();
+            let waiting = {
+                let (clock, stop) = (Arc::clone(&clock), Arc::clone(&stop));
+                thread::spawn(move || clock.recv_timeout(&receive, &stop, MS(10_000)))
+            };
+            until("the wait was never reported", || !clock.waits().is_empty());
+            assert!(!clock.advance_if_waiting(thread::current().id(), MS(1_000)));
+            assert_eq!(clock.waits()[0].left, Some(MS(10_000)));
+            assert!(clock.advance_if_waiting(waiting.thread().id(), MS(10_000)));
+            assert!(clock.waits().is_empty());
+            assert!(waiting.join().unwrap().is_err());
+            drop(send);
         }
     }
 }

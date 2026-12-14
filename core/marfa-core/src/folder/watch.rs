@@ -3058,14 +3058,36 @@ mod backoff_tests {
 
     fn ten_minutes(probe: &Probe, ended: &AtomicBool, mut each: impl FnMut(usize)) {
         for second in 0..600 {
+            // The callback runs once the watch is blocked, then the second is
+            // stepped only while it is still blocked, so a pass is never crossed.
             if !until("the watch never waited on the clock", ended, || {
                 probe.waits_on_the_clock()
             }) {
                 return;
             }
             each(second);
-            crate::clock::advance(SECOND);
+            if !step_while_waiting(probe, ended) {
+                return;
+            }
         }
+    }
+
+    fn step_while_waiting(probe: &Probe, ended: &AtomicBool) -> bool {
+        let gave_up = Instant::now() + Duration::from_secs(60);
+        let Some(thread) = probe.watched_thread() else {
+            return false;
+        };
+        while !crate::clock::advance_if_waiting(thread, SECOND) {
+            if ended.load(Ordering::SeqCst) {
+                return false;
+            }
+            assert!(
+                Instant::now() < gave_up,
+                "the watch never waited on the clock"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
     }
 
     fn until(what: &str, ended: &AtomicBool, signal: impl Fn() -> bool) -> bool {
