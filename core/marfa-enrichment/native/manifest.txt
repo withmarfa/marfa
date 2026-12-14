@@ -21,16 +21,16 @@
 archive leptonica 1.87.0 https://github.com/DanBloomberg/leptonica/archive/13275a278eb55b5746e33f95fbf5a2c8f604b3ab.tar.gz e72242133adf678e8584081a506ca3a665c8f6f6de8c3fe7b47d1d5fcf9a4ce4
 archive tesseract 5.5.4 https://github.com/tesseract-ocr/tesseract/archive/7e548e6eff172f38f97664afe7f7ce40db36c8d6.tar.gz 445603ab1d0a63df552e193a600d9d5c4021aff36e144f3091af149e5efb381a
 
-# bblanchon/pdfium-binaries at the commit that tagged release chromium/8138.
+# bblanchon/pdfium-binaries at the commit that tagged release chromium/8206.
 # Its build.sh builds PDFium; pdfium-render's `pdfium_8125` feature is the newest
-# API its bindings carry, and the 8138 library links against it.
-archive pdfium-binaries chromium/8138 https://github.com/bblanchon/pdfium-binaries/archive/0eb94b28c2252d2baae3dfe15dc6b237131d8cd8.tar.gz 112d87a6e1e2204ad2aa01a24465f45ce967299c541c07543d613b9b0a5dee9f
+# API its bindings carry, and the 8206 library links against it.
+archive pdfium-binaries chromium/8206 https://github.com/bblanchon/pdfium-binaries/archive/eef255536b8752cbf8f71ea48e038a9e6d9e36f7.tar.gz e94b786d6cb9e2cf973cb34f9a20c897f0a0161762c4000b277cd17671b9ff1a
 
 # What build.sh checks out: depot_tools, and the PDFium branch of that release.
 # The script stops before it builds if the branch no longer resolves to this
 # commit.
 git depot_tools https://chromium.googlesource.com/chromium/tools/depot_tools.git main 80c090262c7a53632a4a0a5c551732d197068e40
-git pdfium https://pdfium.googlesource.com/pdfium chromium/8138 5f092b52993bfd98f94f04deff391918fe0fdcfd
+git pdfium https://pdfium.googlesource.com/pdfium chromium/8206 9469fd74d12d2ed03cbbf600962d95cb032bf7b9
 
 # The musl cross compilers bblanchon's build.sh would otherwise fetch unchecked.
 # They run on x86_64 Linux and build for both Linux targets. PDFium, Leptonica,
