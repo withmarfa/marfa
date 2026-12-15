@@ -1672,7 +1672,7 @@ If a discard stops after it moved a kept file to a name of its own, then a devic
 
 ### `folder-files/write-retained-discard-unproved-listed`
 
-If a device cannot prove that the file a stopped discard left is gone, as when the directory the discard used is no longer at its path, another directory has that directory's name or the device cannot read its record of the discard, then a device MUST list the file's path in `folders kept` with a reason that names `marfa folders kept --forget`.
+If a device cannot prove that the file a stopped discard left is gone, as when the directory the discard used is no longer at its path, another directory has that directory's name or the device cannot read its record of the discard, and the record names only directories in the folder, then a device MUST list the file's path in `folders kept` with a reason that names `marfa folders kept --forget`.
 
 **Reason:** the owner can find and delete the file, and only the owner can say the record is no longer needed. A file, a symbolic link or a symbolic link loop at the directory's path means the directory is no longer at its path: the device follows no link there.
 
@@ -1680,7 +1680,7 @@ If a device cannot prove that the file a stopped discard left is gone, as when t
 
 ### `folder-files/write-retained-discard-unreadable-listed`
 
-If a device cannot read the directory a stopped discard used, then a device MUST list the file the discard left in `folders kept` with a reason that says the device cannot read that directory.
+If a device cannot read the directory a stopped discard used, and the record names only directories in the folder, then a device MUST list the file the discard left in `folders kept` with a reason that says the device cannot read that directory.
 
 **Reason:** the directory is still at its path, so the file may still be in it. The owner learns what stops the device from settling the record, and once the device can read the directory it settles the record as `folder-files/write-retained-discard-proved-gone` says.
 
@@ -1728,7 +1728,7 @@ When a scan that may change files, or a pull, settles a folder's records, a devi
 
 ### `folder-files/write-retained-outside-undated`
 
-A device MUST list, in `folders kept` and through a binding, each file a folder keeps under a record that names a place outside the folder, with no date of deletion, as not looked at, and with a reason that says Marfa does not change files outside the folder.
+A device MUST list, in `folders kept` and through a binding, each file a folder keeps under a record it can read that names a place outside the folder and that a stopped discard did not leave, with no date of deletion, as not looked at, and with a reason that says Marfa does not change files outside the folder.
 
 **Tests:** `device/folders-outside-records.test.ts › lists a kept file outside the folder with no date, and leaves it through folders kept --discard and a binding`.
 
