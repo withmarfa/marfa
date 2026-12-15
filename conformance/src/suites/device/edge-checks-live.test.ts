@@ -6,9 +6,11 @@ import type { TestContext } from "../../client/types.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import type { EdgeDraft, Outcome } from "../../device/protocol.js";
 import { refusedCode, refusedDetails } from "../../device/refusal.js";
+import { withoutLogHead } from "../../utils/log-head.js";
 import {
   cleanup,
   createTestContext,
+  newRunId,
   trackEdge,
   trackEdgeType,
   trackItem,
@@ -94,7 +96,7 @@ async function edgeType(
   source: string[],
   target: string[],
 ): Promise<string> {
-  const id = `mock.${name}.${ctx.runId}`;
+  const id = `mock.${name}.${newRunId()}`;
   const made = await client.registerEdgeType({
     id,
     label: name,
@@ -132,6 +134,21 @@ interface Served {
   error?: {
     error: { code: string; details?: Record<string, unknown> };
   } | null;
+}
+
+/** The server's refusal of an edge create without its `log_head`, which a device judging from its copy cannot name. */
+function createRefused(answer: Served): Served {
+  if (answer.error === undefined || answer.error === null) return answer;
+  const { error } = answer.error;
+  return {
+    ...answer,
+    error: {
+      error: {
+        ...error,
+        details: withoutLogHead(error.details) as Record<string, unknown>,
+      },
+    },
+  };
 }
 
 function serverCode(answer: Served, what: string): string | undefined {
@@ -179,7 +196,7 @@ async function refusedAlike(
     refusal[1],
   );
   if (refusal[0] === "validation")
-    detailsAlike([checked, created], served, what);
+    detailsAlike([checked, created], createRefused(served), what);
 }
 
 async function queuedAfterCheck(
@@ -265,7 +282,7 @@ async function constraintAlike(
   });
   if (served.ok) trackEdge(ctx, served.data.edge.id);
   expect(
-    servedRefusal(served, what),
+    servedRefusal(createRefused(served), what),
     `the server refused ${what} otherwise`,
   ).toEqual([CONSTRAINT[1], details(draft)]);
 }
@@ -736,7 +753,7 @@ it("counts an edge waiting to be sent, and frees the end a waiting delete leaves
     });
     if (served.ok) trackEdge(ctx, served.data.edge.id);
     expect(
-      servedRefusal(served, what),
+      servedRefusal(createRefused(served), what),
       `the server refused ${what} otherwise`,
     ).toEqual([CONSTRAINT[1], details(draft)]);
   }
