@@ -90,8 +90,8 @@ impl Area {
         found
     }
 
-    /// Refused unless the folder at `root` is still the one the lock was taken on, by device and inode, and holds this store's marker.
-    /// It proves the folder at the path is that folder, not that a network share still honors the lock. It blocks.
+    /// Refused unless the folder at `root` is still the one the lock was taken on, by device and inode, holds this store's marker and holds no other server's lease.
+    /// It does not show that a network share still honors the lock. It blocks.
     pub fn kept(&self, root: &Path) -> io::Result<()> {
         match self.standing(root) {
             Standing::Kept => self.marked(root),
