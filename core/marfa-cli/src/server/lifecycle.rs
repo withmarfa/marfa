@@ -1111,8 +1111,14 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
             }
         }
     }
-    if let Some(programs) = programs {
-        ran::Kept::new(programs, &state.name).remove()?;
+    if let Some(programs) = programs
+        && let Err(error) = ran::Kept::new(programs.clone(), &state.name).remove()
+    {
+        crate::errln!(
+            "The programs {} kept in {} stay: {error}",
+            state.name,
+            programs.display()
+        );
     }
     let mut unserved = false;
     if state.access == Access::Tailscale {
