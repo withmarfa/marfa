@@ -1418,6 +1418,33 @@ mod tests {
     }
 
     #[cfg(debug_assertions)]
+    #[test]
+    fn a_stop_during_an_immediate_discard_leaves_a_listed_record_and_the_file() {
+        let (dir, folder) = scanned_folder();
+        let root = dir.path().canonicalize().unwrap();
+        changed_on_the_server(&root, &folder);
+        {
+            let _none = crate::fault::fail_on_this_thread("writers-none");
+            let _stop = crate::fault::fail_on_this_thread("crash-after-private-rename");
+            let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| folder.pull()));
+            assert!(stopped.is_err(), "it did not stop");
+        }
+        drop(folder);
+        let folder = Folder::open(&root, None).unwrap();
+        let marks = marks(&folder);
+        assert_eq!(marks.len(), 1, "{marks:?}");
+        let private = marks[0].1.clone().unwrap().private;
+        let path = format!("Notes/{private}");
+        assert!(root.join(&path).is_file());
+        let kept = folder.kept_files().unwrap();
+        assert!(
+            kept.iter()
+                .any(|file| file.path == path && file.stopped_discard),
+            "{kept:?}"
+        );
+    }
+
+    #[cfg(debug_assertions)]
     fn stopped_discard(
         unread: bool,
     ) -> (

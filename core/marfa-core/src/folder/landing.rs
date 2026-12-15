@@ -631,10 +631,6 @@ fn let_go(
     if !proved.unchanged()? {
         return Ok(LetGo::Changed);
     }
-    if writers == Some(Writers::None) {
-        discard(guard.aside, name)?;
-        return Ok(LetGo::Gone);
-    }
     let (device, inode) = identity(&metadata);
     let retained = Retained {
         id: displacement.id.clone(),
@@ -654,6 +650,31 @@ fn let_go(
         since: seconds(crate::clock::system_time()),
         writers,
     };
+    if writers == Some(Writers::None) {
+        replace_before_discard(guard.aside, name);
+        let mark =
+            |private: &Path, mark: Mark<'_>| guard.ledger.discarding(&retained, private, mark);
+        match discard_checked(
+            guard.aside,
+            name,
+            Some((device, inode)),
+            |_| proved.unchanged(),
+            mark,
+        ) {
+            Ok(Discard::Removed | Discard::Absent | Discard::Left) => return Ok(LetGo::Gone),
+            Ok(Discard::Changed)
+                if guard.aside.entry_identity(name).ok() != Some((device, inode)) =>
+            {
+                guard.ledger.kept(
+                    name,
+                    true,
+                    "another file took the name Marfa kept a file under, so Marfa left it; check it, and delete it when it is not needed".into(),
+                );
+                return Ok(LetGo::Gone);
+            }
+            Ok(Discard::Changed) | Err(_) => {}
+        }
+    }
     if let Err(error) = guard.ledger.retain(&retained) {
         guard.ledger.kept(
             name,
@@ -2418,6 +2439,48 @@ mod tests {
         assert_eq!(place.read("note.md"), b"first half\nsecond half\n");
         assert!(place.ledger.retained.borrow().is_empty());
         place.clean();
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_file_no_program_writes_to_is_deleted_at_once() {
+        let place = Place::new(Some(b"as last written"));
+        let _none = crate::fault::fail_on_this_thread("writers-none");
+        place.write(b"as last written").unwrap();
+        assert_eq!(place.read("note.md"), b"from the server");
+        assert!(place.ledger.retained.borrow().is_empty());
+        place.clean();
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn another_file_that_takes_the_reserved_name_before_the_deletion_is_kept() {
+        let place = Place::new(Some(b"as last written"));
+        let _none = crate::fault::fail_on_this_thread("writers-none");
+        let _replace = crate::fault::fail_on_this_thread("replace-before-discard");
+        place.write(b"as last written").unwrap();
+        assert_eq!(place.read("note.md"), b"from the server");
+        let left = reserved_left(&place.root);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(place.read(&left[0]), b"another file\n");
+        assert!(place.ledger.retained.borrow().is_empty());
+        assert_eq!(place.ledger.kept.borrow().len(), 1);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_file_written_to_before_the_deletion_is_kept_not_deleted() {
+        let place = Place::new(Some(b"as last written"));
+        let _none = crate::fault::fail_on_this_thread("writers-none");
+        let _write = crate::fault::fail_on_this_thread("write-before-discard");
+        place.write(b"as last written").unwrap();
+        let left = reserved_left(&place.root);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(
+            place.read(&left[0]),
+            b"as last writtenwritten before the discard\n"
+        );
+        assert_eq!(place.ledger.retained.borrow().len(), 1);
     }
 
     #[cfg(debug_assertions)]
