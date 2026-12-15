@@ -37,7 +37,12 @@ A build installs a PDFium library only when its hash is the one `core/marfa-enri
    gh workflow run release.yml --ref <branch> -f version=<next version>
    ```
 
-   Replace the three lines of `core/marfa-enrichment/native/pdfium-libraries.txt` with the lines the builds print, and push. The dry run's `Read the version` refuses a branch that does not come after the latest release's commit; if it does, rebase the branch on `origin/main` first.
+   A dry run builds only once `Require green CI` and `Require green Core` pass for the exact commit, and `Full CI` cannot pass until the `x86_64-unknown-linux-musl` line matches. So commit the lines in two steps:
+
+   1. Commit the `x86_64-unknown-linux-musl` line that `Core native (x86_64 Linux)` printed, push, and wait for `Full CI` to pass. If the dry run then finds no `Core` run for that commit, start one with `gh workflow run core.yml --ref <branch>`.
+   2. Run the dry run. It stops on the other two targets and prints their lines. Commit them and push.
+
+   Each new line replaces the target's old line in `core/marfa-enrichment/native/pdfium-libraries.txt`. The dry run's `Read the version` refuses a branch that does not come after the latest release's commit; if it does, rebase the branch on `origin/main` first.
 
    The hash is of what the library holds, not of its archive, so every build from the same pins makes the same one. Compare the line the dry run prints for `x86_64-unknown-linux-musl` with the one `Core native (x86_64 Linux)` prints: a mismatch means the build is not reproducible, and no line is to be committed until the cause is known. Never commit a line from a library nobody built from the pins.
 
