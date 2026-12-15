@@ -134,7 +134,7 @@ Where `backup_path` is set, while the folder at `<backup_path>/files/<instance i
 
 Where `backup_path` is set and the folder at `<backup_path>/files/<instance id>/` is on a local file system, if the lock file `.server-lock` was removed or replaced, or the lease file `.server-lease` was removed, while the server held the folder's lock, and the server made it again, then the server MUST include one entry of kind `backup` with the reference `folder_lock_restored` in each later `GET /attention` until it restarts.
 
-**Reason:** the server makes a lock file or a lease file that was removed again under the folder's own lock, so it keeps copying, but something other than the server changed the folder, and the owner should know. A lease replaced by another token (`instance/attention-backup-lock-lost`), and a lock file or lease file removed on a network share are not made again: the folder is then refused as lost, with no such entry.
+**Reason:** the server makes a lock file or a lease file that was removed again under the folder's own lock, so it keeps copying, but something other than the server changed the folder, and the owner should know. A lease replaced by another token (`instance/attention-backup-lock-lost`) and a lock file or lease file removed on a network share are not made again: the folder is then refused as lost, with no such entry.
 
 **Tests:** `compliance/backup-folder.test.ts › makes a removed lock file in the files folder again and says so in attention`, `› makes a removed lease file in the files folder again and says so in attention`.
 
