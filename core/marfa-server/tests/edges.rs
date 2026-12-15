@@ -856,3 +856,70 @@ async fn an_item_write_asks_the_stale_version_before_the_checks_that_read_the_ed
     let answer = instance.local(Method::PATCH, &path, Some(body)).await;
     answer.refused(StatusCode::BAD_REQUEST, "edge_cycle");
 }
+
+#[tokio::test]
+async fn a_judged_create_refusal_names_the_log_head_it_was_judged_at_and_replays_it() {
+    let instance = Instance::start().await;
+    let (newer, older, other) = (
+        instance.note().await,
+        instance.note().await,
+        instance.note().await,
+    );
+    instance.edge(&newer, &older, "supersedes").await;
+    let head: i64 = instance
+        .db()
+        .query_row("SELECT MAX(id) FROM event_log", [], |row| row.get(0))
+        .unwrap();
+    let key = uuid::Uuid::now_v7().to_string();
+    let refuse = || {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/edges")
+            .header(header::AUTHORIZATION, format!("Bearer {}", instance.owner))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("idempotency-key", key.as_str())
+            .body(Body::from(
+                json!({ "from_id": other, "to_id": older, "edge_type": "supersedes" }).to_string(),
+            ))
+            .unwrap();
+        let router = instance.public.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+    let (status, first) = refuse().await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{first}");
+    assert_eq!(first["error"]["code"], "edge_constraint_violation");
+    assert_eq!(
+        first["error"]["details"]["log_head"],
+        json!(head.to_string())
+    );
+
+    let later = instance.note().await;
+    let made: i64 = instance
+        .db()
+        .query_row(
+            "SELECT id FROM event_log WHERE item_id = ?1",
+            [&later],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(made > head, "{made} after {head}");
+    let (status, replayed) = refuse().await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        replayed, first,
+        "a replay answers the first judgement's head"
+    );
+
+    let cycle = json!({ "from_id": older, "to_id": newer, "edge_type": "supersedes" });
+    let answer = instance.local(Method::POST, "/edges", Some(cycle)).await;
+    answer.refused(StatusCode::BAD_REQUEST, "edge_cycle");
+    assert_eq!(
+        answer.body["error"]["details"]["log_head"],
+        json!(made.to_string())
+    );
+}
