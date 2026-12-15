@@ -500,7 +500,7 @@ impl Folder {
                             state::Change::Edge { shown: true, .. }
                                 if row.kind == WriteKind::CreateEdge =>
                             {
-                                crate::met::refused_at(&conn, row.answer.as_deref())?
+                                crate::met::refused_at(&conn, &row.id, row.answer.as_deref())?
                             }
                             _ => None,
                         };

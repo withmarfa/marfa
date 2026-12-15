@@ -1,13 +1,17 @@
 use marfa_rules::catalog::Catalog;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::Result;
 use crate::folder::state::After;
 use crate::wire::WireEdge;
 
-/// The log head a server named in refusing an edge create, on the instance the copy follows.
-pub(crate) fn refused_at(conn: &Connection, answer: Option<&str>) -> Result<Option<After>> {
+/// The log head a server named in refusing the edge create `write`, on the instance the copy follows.
+pub(crate) fn refused_at(
+    conn: &Connection,
+    write: &str,
+    answer: Option<&str>,
+) -> Result<Option<After>> {
     let Some(head) = answer
         .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
         .and_then(|answer| {
@@ -18,11 +22,21 @@ pub(crate) fn refused_at(conn: &Connection, answer: Option<&str>) -> Result<Opti
     else {
         return Ok(None);
     };
-    Ok(
-        crate::store::meta_get(conn, crate::store::META_INSTANCE_ID)?
-            .filter(|instance| !instance.is_empty())
-            .map(|instance| After { instance, head }),
-    )
+    let Some(instance) = crate::store::meta_get(conn, crate::store::META_INSTANCE_ID)?
+        .filter(|instance| !instance.is_empty())
+    else {
+        return Ok(None);
+    };
+    // A write made before the copy moved to another instance names the one it was made for.
+    let made_for: Option<String> = conn
+        .query_row("SELECT made_for FROM queue WHERE id = ?1", [write], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .flatten();
+    Ok(made_for
+        .is_none_or(|made_for| made_for == instance)
+        .then_some(After { instance, head }))
 }
 
 /// Called in the transaction that stores `edge` from the copy stream's event at `position`.

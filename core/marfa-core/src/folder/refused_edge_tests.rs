@@ -874,7 +874,8 @@ fn refused_naming(folder: &Folder, head: Option<&str>) {
         if row.kind == WriteKind::CreateEdge {
             let mut answer = json!({ "error": { "code": CONSTRAINT, "message": "one-to-one" } });
             if let Some(head) = head {
-                answer["error"]["details"] = json!({ "constraint": "cardinality", "log_head": head });
+                answer["error"]["details"] =
+                    json!({ "constraint": "cardinality", "log_head": head });
             }
             store::record_refusal(&conn, &row, CONSTRAINT, Some(&answer.to_string()), false)
                 .unwrap();
@@ -923,8 +924,14 @@ fn caught_up_trying(fixture: &Fixture, events: &[(&str, &str, String)]) -> Resul
     frames.push(scripted::copy_marker("stream_live", last));
     let server = &fixture._server;
     for (path, data) in [
-        ("/types", json!(marfa_rules::builtin::shipped_types().unwrap())),
-        ("/edge-types", json!(marfa_rules::builtin::shipped_edge_types().unwrap())),
+        (
+            "/types",
+            json!(marfa_rules::builtin::shipped_types().unwrap()),
+        ),
+        (
+            "/edge-types",
+            json!(marfa_rules::builtin::shipped_edge_types().unwrap()),
+        ),
     ] {
         let page = json!({ "data": data, "next_cursor": null }).to_string();
         server.on(path, vec![scripted::certified(scripted::json(200, &page))]);
@@ -975,10 +982,7 @@ fn a_refused_line_clears_when_the_copy_takes_its_edge_from_an_event_after_the_re
         .unwrap();
     assert_eq!(
         marks(folder, "a.md")[0].after,
-        Some(state::After {
-            instance,
-            head: 10
-        })
+        Some(state::After { instance, head: 10 })
     );
     let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
 
@@ -987,7 +991,14 @@ fn a_refused_line_clears_when_the_copy_takes_its_edge_from_an_event_after_the_re
         &[(
             "11",
             "edge.created",
-            edge_event("edge.created", "elsewhere", &fixture.source, &fixture.target, ONE_TO_ONE, 1),
+            edge_event(
+                "edge.created",
+                "elsewhere",
+                &fixture.source,
+                &fixture.target,
+                ONE_TO_ONE,
+                1,
+            ),
         )],
     );
 
@@ -1035,11 +1046,21 @@ fn typed_as(fixture: &Fixture, field: &str, body: &str) {
 fn made(fixture: &Fixture, id: &str, edge_type: &str) -> (&'static str, String) {
     (
         "edge.created",
-        edge_event("edge.created", id, &fixture.source, &fixture.target, edge_type, 1),
+        edge_event(
+            "edge.created",
+            id,
+            &fixture.source,
+            &fixture.target,
+            edge_type,
+            1,
+        ),
     )
 }
 
-fn at(id: &'static str, (kind, payload): (&'static str, String)) -> (&'static str, &'static str, String) {
+fn at(
+    id: &'static str,
+    (kind, payload): (&'static str, String),
+) -> (&'static str, &'static str, String) {
     (id, kind, payload)
 }
 
@@ -1053,8 +1074,15 @@ fn a_refused_line_stays_for_an_edge_event_at_the_refusals_log_head() {
     let fixture = fixture();
     // The witness is the test above, where the same event at 11 clears a mark stamped at 10.
     stamped(&fixture, "first", Some("11"));
-    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
-    assert_eq!(cursor(&fixture.folder).as_deref(), Some("11"), "the event was taken");
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))],
+    );
+    assert_eq!(
+        cursor(&fixture.folder).as_deref(),
+        Some("11"),
+        "the event was taken"
+    );
     still_refused(&fixture.folder);
 }
 
@@ -1064,7 +1092,11 @@ fn a_refused_line_stays_for_an_edge_the_copy_read_and_no_event_made() {
     stamped(&fixture, "first", Some("10"));
     held(&fixture, "read", ONE_TO_ONE, json!({}));
     caught_up(&fixture, &[]);
-    assert!(edges_of(&fixture.folder).iter().any(|edge| edge.0 == "read"));
+    assert!(
+        edges_of(&fixture.folder)
+            .iter()
+            .any(|edge| edge.0 == "read")
+    );
     still_refused(&fixture.folder);
 }
 
@@ -1081,7 +1113,14 @@ fn an_old_create_and_delete_replayed_after_the_refusal_leave_the_line_and_its_ma
             (
                 "12",
                 "edge.deleted",
-                edge_event("edge.deleted", "old", &fixture.source, &fixture.target, ONE_TO_ONE, 1),
+                edge_event(
+                    "edge.deleted",
+                    "old",
+                    &fixture.source,
+                    &fixture.target,
+                    ONE_TO_ONE,
+                    1,
+                ),
             ),
         ],
     );
@@ -1096,7 +1135,10 @@ fn a_refused_line_the_server_named_no_log_head_for_stays() {
     let fixture = fixture();
     stamped(&fixture, "first", None);
     assert_eq!(marks(&fixture.folder, "a.md")[0].after, None);
-    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))],
+    );
     still_refused(&fixture.folder);
 }
 
@@ -1111,7 +1153,10 @@ fn a_refused_line_stamped_on_another_instance_stays() {
         bound.writes.refused[0].after.as_mut().unwrap().instance = "another".into();
         state::set_writes(&conn, "a.md", &bound.writes).unwrap();
     }
-    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))],
+    );
     still_refused(folder);
 }
 
@@ -1120,7 +1165,11 @@ fn a_refused_line_stays_for_an_event_whose_edge_is_another_type() {
     let fixture = fixture();
     stamped(&fixture, "first", Some("10"));
     caught_up(&fixture, &[at("11", made(&fixture, "about", "about"))]);
-    assert!(edges_of(&fixture.folder).iter().any(|edge| edge.0 == "about"));
+    assert!(
+        edges_of(&fixture.folder)
+            .iter()
+            .any(|edge| edge.0 == "about")
+    );
     still_refused(&fixture.folder);
 }
 
@@ -1130,7 +1179,10 @@ fn a_typed_references_line_clears_and_stays_in_the_file_when_the_body_does_not_l
     let (dir, folder) = (fixture.dir.path(), &fixture.folder);
     stamped_as(&fixture, LINK_EDGE, "plain", Some("10"));
     let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
-    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", LINK_EDGE))]);
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", LINK_EDGE))],
+    );
     assert_eq!(marks(folder, "a.md"), Vec::new());
     folder.pull().unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
@@ -1144,7 +1196,10 @@ fn a_typed_references_line_whose_file_also_links_its_item_keeps_its_mark_and_byt
     let body = format!("see [[{}]]", fixture.target);
     stamped_as(&fixture, LINK_EDGE, &body, Some("10"));
     let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
-    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", LINK_EDGE))]);
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", LINK_EDGE))],
+    );
     still_refused(folder);
     folder.pull().unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
@@ -1158,9 +1213,16 @@ fn a_typed_references_line_keeps_its_mark_when_another_client_links_its_item_in_
     stamped_as(&fixture, LINK_EDGE, "plain", Some("10"));
     let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
     let held = folder.core.get(&fixture.source).unwrap().unwrap();
-    assert!(held.properties.get("body").is_some(), "{:?}", held.properties);
+    assert!(
+        held.properties.get("body").is_some(),
+        "{:?}",
+        held.properties
+    );
     let mut properties = held.properties.clone();
-    properties.insert("body".into(), json!(format!("plain [[{}]]\n", fixture.target)));
+    properties.insert(
+        "body".into(),
+        json!(format!("plain [[{}]]\n", fixture.target)),
+    );
     let updated = json!({
         "event_type": "item.updated",
         "listed": true,
@@ -1182,7 +1244,13 @@ fn a_typed_references_line_keeps_its_mark_when_another_client_links_its_item_in_
         ],
     );
     assert_eq!(cursor(folder).as_deref(), Some("12"));
-    let body = folder.core.get(&fixture.source).unwrap().unwrap().properties["body"].clone();
+    let body = folder
+        .core
+        .get(&fixture.source)
+        .unwrap()
+        .unwrap()
+        .properties["body"]
+        .clone();
     assert!(
         body.as_str().unwrap().contains(&fixture.target),
         "the copy holds the other client's body: {body}"
@@ -1225,8 +1293,7 @@ fn a_watch_that_only_follows_clears_a_refused_line() {
     );
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let following =
-            scope.spawn(|| folder.core().follow_observed(&stop, false, |_| {}, |_| {}));
+        let following = scope.spawn(|| folder.core().follow_observed(&stop, false, |_| {}, |_| {}));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !marks(folder, "a.md").is_empty() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1256,7 +1323,10 @@ fn a_replay_cut_short_after_the_edge_event_keeps_the_clear_it_committed() {
             Then::End,
         )],
     );
-    assert!(folder.core.catch_up().is_err(), "the replay ended before its head");
+    assert!(
+        folder.core.catch_up().is_err(),
+        "the replay ended before its head"
+    );
     assert_eq!(cursor(folder).as_deref(), Some("11"));
     assert_eq!(marks(folder, "a.md"), Vec::new());
 }
@@ -1276,6 +1346,27 @@ fn a_clear_that_fails_leaves_the_event_untaken_and_the_mark_for_the_next_pass() 
     assert!(!edges_of(folder).iter().any(|edge| edge.0 == "elsewhere"));
     still_refused(folder);
 
-    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))],
+    );
     assert_eq!(marks(folder, "a.md"), Vec::new());
+}
+
+#[test]
+fn a_refusal_answered_for_a_write_made_for_another_instance_names_no_head() {
+    let fixture = fixture();
+    let folder = &fixture.folder;
+    // The witness is the clearing test above, where the same refusal is stamped.
+    following(&fixture);
+    lined(fixture.dir.path(), folder, "a.md", &fixture.target, "first");
+    refused_naming(folder, Some("10"));
+    execute(
+        folder,
+        "UPDATE queue SET made_for = 'another' WHERE kind = 'create_edge'",
+        [],
+    );
+    folder.drain().unwrap();
+    assert_eq!(file_status(folder, "a.md").flag, Some("refused"));
+    assert_eq!(marks(folder, "a.md")[0].after, None);
 }

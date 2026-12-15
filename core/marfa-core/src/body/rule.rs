@@ -364,7 +364,6 @@ struct Row {
     reason: Option<String>,
     held: Option<i64>,
     write_id: Option<String>,
-    /// The instance and log head a refusal named: `device/body-link-refused-met`.
     refused_after: Option<After>,
 }
 
@@ -1448,7 +1447,7 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
                         .and_then(|refusal| refusal.message.clone())
                         .or_else(|| row.reason.clone())
                         .unwrap_or_else(|| "refused".into());
-                    let after = crate::met::refused_at(tx, row.answer.as_deref())?;
+                    let after = crate::met::refused_at(tx, &write, row.answer.as_deref())?;
                     refuse_names_of(tx, &host, &other, &reason, after.as_ref())?;
                     true
                 }
@@ -3871,7 +3870,11 @@ mod tests {
         let rows = rows_of(&core.conn().unwrap(), &host).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(
-            (rows[0].state.as_str(), rows[0].other_id.as_deref(), rows[0].refused_after.clone()),
+            (
+                rows[0].state.as_str(),
+                rows[0].other_id.as_deref(),
+                rows[0].refused_after.clone()
+            ),
             (
                 "refused",
                 Some(plan.as_str()),
@@ -3890,7 +3893,10 @@ mod tests {
         let core = copy(&dir);
         let (host, plan) = refused_plan(&core, Some("10"));
         made_at(&core, &host, &plan, 11);
-        assert_eq!(refused_link(&core, &host), vec![BodyTarget::Item { id: plan }]);
+        assert_eq!(
+            refused_link(&core, &host),
+            vec![BodyTarget::Item { id: plan }]
+        );
     }
 
     #[test]
@@ -3942,7 +3948,10 @@ mod tests {
             .unwrap();
         made_at(&core, &host, &plan, 11);
         let rows = rows_of(&core.conn().unwrap(), &host).unwrap();
-        assert_eq!((rows[0].kind, rows[0].state.as_str()), (Kind::Embed, "refused"));
+        assert_eq!(
+            (rows[0].kind, rows[0].state.as_str()),
+            (Kind::Embed, "refused")
+        );
     }
 
     #[test]
@@ -3988,7 +3997,11 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert_eq!(
             (&after[0].state, &after[0].other_id, &after[0].refused_after),
-            (&before[0].state, &before[0].other_id, &before[0].refused_after)
+            (
+                &before[0].state,
+                &before[0].other_id,
+                &before[0].refused_after
+            )
         );
         assert_eq!(after[0].other_id.as_deref(), Some(plan.as_str()));
     }
