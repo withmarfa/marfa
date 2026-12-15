@@ -114,7 +114,10 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "clients-freshness",
     ],
   ],
-  [/^\.github\/(ISSUE_TEMPLATE\/|dependabot\.yml$|actionlint\.yaml$)/, []],
+  [
+    /^\.github\/(ISSUE_TEMPLATE\/|codeql\/|dependabot\.yml$|actionlint\.yaml$)/,
+    [],
+  ],
   [/^\.gitattributes$/, ALL],
 
   // Fixtures and unit tests of the Rust server read these chapters while they run.

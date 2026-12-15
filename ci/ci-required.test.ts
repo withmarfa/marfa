@@ -155,6 +155,7 @@ describe("what a change runs", () => {
       "what only GitHub reads under .github/",
       [
         ".github/dependabot.yml",
+        ".github/codeql/codeql-config.yml",
         ".github/SECURITY.md",
         ".github/PULL_REQUEST_TEMPLATE.md",
       ],
