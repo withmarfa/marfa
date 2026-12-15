@@ -1,7 +1,7 @@
 use super::bases::{Generation, PutBack};
 use super::{
     Directory, Folder, Rows, carries_frontmatter, device, document, identity, in_state, joined,
-    landing, line_of, state, writers,
+    landing, line_of, outside_reason, state, writers,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,6 +26,9 @@ pub struct KeptFile {
     pub reason: String,
     /// A file a stopped discard left that `discard_kept` does not delete: it stays listed until Marfa proves it gone or `forget_kept` clears its record.
     pub stopped_discard: bool,
+    /// Its record names a place outside the folder, so Marfa and `discard_kept` leave it and its record as they are.
+    #[serde(skip)]
+    pub outside: bool,
 }
 
 /// What discarding the kept files did.
@@ -67,8 +70,20 @@ fn until(retained: &landing::Retained) -> String {
 fn kept_file(row: &state::Retained) -> KeptFile {
     let retained = &row.retained;
     let from = joined(&row.dir, &retained.target);
+    let path = joined(&row.aside, &retained.kept);
+    if row.outside() {
+        return KeptFile {
+            reason: outside_reason(&path, &from),
+            path,
+            from,
+            writers: "none",
+            until: None,
+            stopped_discard: false,
+            outside: true,
+        };
+    }
     KeptFile {
-        path: joined(&row.aside, &retained.kept),
+        path,
         writers: match retained.writers {
             Some(writers::Writers::Open) => "open",
             Some(writers::Writers::Unknown) => "unknown",
@@ -78,19 +93,26 @@ fn kept_file(row: &state::Retained) -> KeptFile {
         reason: retained_reason(&from, retained),
         from,
         stopped_discard: false,
+        outside: false,
     }
 }
 
 pub(super) const UNREAD: &str = "Marfa could not read its record";
 
 fn unread_file(row: &state::Unread) -> KeptFile {
+    let path = joined(&row.aside, &row.kept);
     KeptFile {
-        path: joined(&row.aside, &row.kept),
+        reason: if row.outside {
+            outside_reason(&path, &row.from)
+        } else {
+            UNREAD.into()
+        },
+        path,
         from: row.from.clone(),
         writers: "unknown",
         until: None,
-        reason: UNREAD.into(),
         stopped_discard: false,
+        outside: row.outside,
     }
 }
 
@@ -458,6 +480,19 @@ impl Folder {
         > = std::collections::HashMap::new();
         let mut files = Vec::new();
         for (path, mark) in state::discarding(&conn)? {
+            if state::mark_outside(&path, mark.as_ref()) {
+                let from = mark.map(|mark| mark.from).unwrap_or_default();
+                files.push(KeptFile {
+                    reason: outside_reason(&path, &from),
+                    path,
+                    from,
+                    writers: "unknown",
+                    until: None,
+                    stopped_discard: true,
+                    outside: true,
+                });
+                continue;
+            }
             match mark {
                 Some(mark) => match self.discard_mark(&mark) {
                     MarkAt::Gone => {}
@@ -481,6 +516,7 @@ impl Folder {
                         until: None,
                         reason: unproved_reason(why),
                         stopped_discard: true,
+                        outside: false,
                     }),
                 },
                 None => {
@@ -496,6 +532,7 @@ impl Folder {
                         until: None,
                         reason,
                         stopped_discard: true,
+                        outside: false,
                     });
                 }
             }
@@ -538,6 +575,7 @@ impl Folder {
                 writers: "unknown",
                 until: None,
                 stopped_discard: true,
+                outside: false,
             }));
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -587,6 +625,14 @@ impl Folder {
                 let mut places = HashMap::new();
                 for row in batch {
                     match row {
+                        Ok(row) if row.outside() => {
+                            let file = kept_file(row);
+                            state::put_kept(&conn, &file.path, &file.reason)?;
+                        }
+                        Err(row) if row.outside => {
+                            let file = unread_file(row);
+                            state::put_kept(&conn, &file.path, &file.reason)?;
+                        }
                         Ok(row) => {
                             if let Some(open) = self.retained_open(&conn, row, now, &mut places)? {
                                 opened.push((row, open));
@@ -693,9 +739,12 @@ impl Folder {
     pub fn forget_kept(&self, paths: &[String]) -> Result<KeptForgotten> {
         self.refuse_if_gone()?;
         let conn = self.core.conn()?;
-        let marks: std::collections::HashSet<String> = state::discarding(&conn)?
+        let marks: HashMap<String, bool> = state::discarding(&conn)?
             .into_iter()
-            .map(|(path, _)| path)
+            .map(|(path, mark)| {
+                let outside = state::mark_outside(&path, mark.as_ref());
+                (path, outside)
+            })
             .collect();
         let rows: std::collections::HashSet<String> = state::retained(&conn)?
             .into_iter()
@@ -714,12 +763,18 @@ impl Folder {
                 path: path.clone(),
                 reason,
             };
-            if !marks.contains(path) {
+            let Some(&outside) = marks.get(path) else {
                 done.not_forgotten.push(refused(if rows.contains(path) {
                     "it is a file Marfa keeps, not the record of a stopped discard; `marfa folders kept <DIR> --discard` deletes it".into()
                 } else {
                     "it names no record of a stopped discard; `marfa folders kept <DIR>` lists them".into()
                 }));
+                continue;
+            };
+            if outside {
+                done.not_forgotten.push(refused(
+                    "it names a place outside the folder, and Marfa does not open, change or delete files outside the folder".into(),
+                ));
                 continue;
             }
             match self.mark_found(path) {
@@ -751,6 +806,11 @@ impl Folder {
             })
             .collect();
         for (path, mark) in marks {
+            if state::mark_outside(&path, mark.as_ref()) {
+                let from = mark.map(|mark| mark.from).unwrap_or_default();
+                state::put_kept(conn, &path, &outside_reason(&path, &from))?;
+                continue;
+            }
             let Some(mark) = mark else { continue };
             let aside = match self.discard_mark(&mark) {
                 MarkAt::Found(aside) => aside,
