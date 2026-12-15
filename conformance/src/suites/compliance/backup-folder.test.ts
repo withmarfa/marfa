@@ -1599,6 +1599,100 @@ describe("a backup folder that lacks a file or its disk", () => {
       signal,
     );
   });
+
+  it("makes a removed lease file in the files folder again and says so in attention", async ({
+    signal,
+  }) => {
+    await withFolder(
+      "backup-folder-lease-file",
+      async (server, root) => {
+        const id = await instanceIdOf(server);
+        const lease = join(root, "files", id, ".server-lease");
+        const own = readFileSync(lease, "utf8");
+        expect(await referencesOf(server)).not.toContain(
+          "folder_lock_restored",
+        );
+
+        rmSync(lease);
+        const held = await fileItem(
+          server,
+          bytesOf("a file copied after the lease file went", 2048),
+        );
+        await replicated(server, signal);
+        expect(existsSync(copyIn(root, id, held.hash))).toBe(true);
+        expect(readFileSync(lease, "utf8")).toBe(own);
+        expect(await referencesOf(server)).toContain("folder_lock_restored");
+      },
+      signal,
+    );
+  });
+
+  it("writes a new token to the lease file each time the server takes its files folder", async ({
+    signal,
+  }) => {
+    await withFolder(
+      "backup-folder-lease-written",
+      async (server, root) => {
+        const lease = join(
+          root,
+          "files",
+          await instanceIdOf(server),
+          ".server-lease",
+        );
+        const first = readFileSync(lease, "utf8");
+        expect(first).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+
+        const exit = await server.restart();
+        expect(exit.code).toBe(0);
+        const second = readFileSync(lease, "utf8");
+        expect(second).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+        expect(second).not.toBe(first);
+      },
+      signal,
+    );
+  });
+
+  it("lists in attention a files folder whose lease names another holder, copies no file into it, and copies again once its own token is back", async ({
+    signal,
+  }) => {
+    await withFolder(
+      "backup-folder-lease-other",
+      async (server, root) => {
+        const id = await instanceIdOf(server);
+        const lease = join(root, "files", id, ".server-lease");
+        const own = readFileSync(lease, "utf8");
+        const manifests = () =>
+          readdirSync(join(root, "backups", id)).filter((name) =>
+            name.endsWith(".json"),
+          );
+        // The witness: with its own token in the lease file, a backup is put.
+        const first = await ownerOf(server).runBackup();
+        expect(first.status, JSON.stringify(first.error)).toBe(200);
+        const before = manifests();
+        expect(await referencesOf(server)).not.toContain("folder_lock_lost");
+
+        writeFileSync(lease, "another server took this folder");
+        const held = await fileItem(
+          server,
+          bytesOf("a file sent while another server's lease is there", 2048),
+        );
+        const refused = await ownerOf(server).runBackup();
+        expect(refused.status, JSON.stringify(refused.data)).toBe(503);
+        expect(JSON.stringify(refused.error)).toContain(
+          "its lease file names another holder",
+        );
+        expect(manifests()).toEqual(before);
+        expect(existsSync(copyIn(root, id, held.hash))).toBe(false);
+        expect(await referencesOf(server)).toContain("folder_lock_lost");
+
+        writeFileSync(lease, own);
+        await replicated(server, signal);
+        expect(existsSync(copyIn(root, id, held.hash))).toBe(true);
+        expect(await referencesOf(server)).not.toContain("folder_lock_lost");
+      },
+      signal,
+    );
+  });
 });
 
 describe("where backups may go", () => {

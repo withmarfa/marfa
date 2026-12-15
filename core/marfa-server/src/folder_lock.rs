@@ -1,19 +1,25 @@
 //! The folder's own descriptor is locked first, before anything in it is made or changed, and
 //! every write goes through it, so a folder renamed or replaced at its path takes no write meant
 //! for the one that was locked.
-//! The lock file inside is the only lock another machine sees on a network share.
+//! The lock file inside is the only lock another machine sees on a network share. A lease file
+//! beside it names the server that took the folder last, which shows a lock a share dropped.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use rustix::fs::AtFlags;
+use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::io::Errno;
+use uuid::Uuid;
 
 use crate::server_lock::{self, Untaken};
 
 pub const LOCK: &str = ".server-lock";
+pub const LEASE: &str = ".server-lease";
+pub const LEASE_NEW: &str = ".server-lease.new";
+const LEASE_READ_LIMIT: u64 = 128;
 
 /// Opens the folder at `path` as the descriptor its lock and writes go through. A FIFO planted
 /// there would block the open.
@@ -216,16 +222,64 @@ impl DirLocked {
                 other => other,
             }
         })?;
+        let token = Uuid::now_v7().to_string();
+        write_lease(&self.dir, &token).map_err(|error| {
+            Untaken::Refused(format!("its lease file could not be written: {error}"))
+        })?;
         Ok(Held {
             dir: self.dir,
             lock: Some(Locked {
                 file: Mutex::new(file),
+                token,
                 shared: self.shared,
                 locked: self.locked,
             }),
             unlocked: None,
             note: Mutex::new(None),
         })
+    }
+}
+
+// A temporary name and a rename, so a reader sees a whole token or none.
+fn write_lease(dir: &File, token: &str) -> io::Result<()> {
+    match rustix::fs::unlinkat(dir, LEASE_NEW, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut file = File::from(rustix::fs::openat(
+        dir,
+        LEASE_NEW,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?);
+    file.write_all(token.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    rustix::fs::renameat(dir, LEASE_NEW, dir, LEASE)?;
+    dir.sync_all()
+}
+
+enum Lease {
+    Ours,
+    Other,
+    Missing,
+    Unread(io::Error),
+}
+
+// Opened afresh each time: an open revalidates what a network client cached, a held
+// descriptor does not.
+fn lease_in(dir: &File, token: &str) -> Lease {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = match rustix::fs::openat(dir, LEASE, flags, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(Errno::NOENT) => return Lease::Missing,
+        Err(error) => return Lease::Unread(error.into()),
+    };
+    let mut found = Vec::new();
+    match file.take(LEASE_READ_LIMIT).read_to_end(&mut found) {
+        Ok(_) if found == token.as_bytes() => Lease::Ours,
+        Ok(_) => Lease::Other,
+        Err(error) => Lease::Unread(error),
     }
 }
 
@@ -240,8 +294,22 @@ pub struct Held {
 #[derive(Debug)]
 struct Locked {
     file: Mutex<File>,
+    token: String,
     shared: Option<String>,
     locked: bool,
+}
+
+impl Locked {
+    // Only a folder locked on a local file system shows that no other server holds it.
+    fn unmended(&self, what: &str) -> Option<String> {
+        if let Some(share) = &self.shared {
+            return Some(format!(
+                "its {what} was removed or replaced, and it is on a file system ({share}) whose \
+                 locks may not reach every server that could open it"
+            ));
+        }
+        (!self.locked).then(|| format!("its {what} was removed or replaced"))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -270,10 +338,21 @@ fn removed(dir: &File, own: &rustix::fs::Stat) -> bool {
     if own.st_nlink == 0 {
         return true;
     }
-    use rustix::io::Errno;
+    unreachable(rustix::fs::mkdirat(dir, "tmp", Mode::from_raw_mode(0o777)))
+}
+
+// A share whose host is down or silent is unreachable, not another folder.
+fn unreachable(tried: Result<(), Errno>) -> bool {
     matches!(
-        rustix::fs::mkdirat(dir, "tmp", rustix::fs::Mode::from_raw_mode(0o777)),
-        Err(Errno::NOENT | Errno::IO | Errno::NXIO | Errno::NODEV | Errno::STALE)
+        tried,
+        Err(Errno::NOENT
+            | Errno::IO
+            | Errno::NXIO
+            | Errno::NODEV
+            | Errno::STALE
+            | Errno::HOSTDOWN
+            | Errno::HOSTUNREACH
+            | Errno::TIMEDOUT)
     )
 }
 
@@ -306,10 +385,10 @@ impl Held {
             .clone()
     }
 
-    /// Whether the folder at `path` is this one, and holds the lock file this server holds.
-    /// Only looks: opening the lock file again would drop its lock where locks are emulated by
-    /// record locks. A lock file removed or replaced on a local file system is made again
-    /// under the folder's lock. It blocks.
+    /// Whether the folder at `path` is this one, and holds the lock file and the lease this
+    /// server holds. Opening the lock file again would drop its lock where locks are emulated
+    /// by record locks, so the lease is a file of its own. A lock file or lease removed on a
+    /// local file system is made again under the folder's lock. It blocks.
     pub fn check(&self, path: &Path) -> Standing {
         let Ok(own) = rustix::fs::fstat(&self.dir) else {
             return Standing::Moved { gone: true };
@@ -326,41 +405,67 @@ impl Held {
             return Standing::Kept;
         };
         let mut file = lock.file.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut mended = Vec::new();
         let held = rustix::fs::fstat(&*file);
         let named = rustix::fs::statat(&self.dir, LOCK, AtFlags::SYMLINK_NOFOLLOW);
-        if let (Ok(held), Ok(named)) = (&held, &named)
-            && same(held, named)
-        {
-            return Standing::Kept;
-        }
-        if let Some(share) = &lock.shared {
-            return Standing::Lost(format!(
-                "its lock file was removed or replaced, and it is on a file system ({share}) \
-                 whose locks may not reach every server that could open it"
-            ));
-        }
-        if !lock.locked {
-            return Standing::Lost("its lock file was removed or replaced".into());
-        }
-        let mended = match server_lock::take_in(&self.dir, LOCK, server_lock::me()) {
-            Ok(taken) => {
-                *file = taken;
-                "its lock file was removed or replaced, and the server made it again".to_string()
+        if !matches!((&held, &named), (Ok(held), Ok(named)) if same(held, named)) {
+            if let Some(why) = lock.unmended("lock file") {
+                return Standing::Lost(why);
             }
-            Err(Untaken::Held) => {
+            match server_lock::take_in(&self.dir, LOCK, server_lock::me()) {
+                Ok(taken) => {
+                    *file = taken;
+                    mended.push(
+                        "its lock file was removed or replaced, and the server made it again"
+                            .to_string(),
+                    );
+                }
+                Err(Untaken::Held) => {
+                    return Standing::Lost(
+                        "another Marfa server holds the lock file that replaced its own".into(),
+                    );
+                }
+                Err(Untaken::Unsupported(error)) => mended.push(format!(
+                    "its lock file was replaced by one that could not be locked: {error}"
+                )),
+                Err(Untaken::Refused(why)) => {
+                    mended.push(format!("its lock file was replaced, and {why}"));
+                }
+            }
+        }
+        match lease_in(&self.dir, &lock.token) {
+            Lease::Ours => {}
+            Lease::Other => {
                 return Standing::Lost(
-                    "another Marfa server holds the lock file that replaced its own".into(),
+                    "its lease file names another holder, so another Marfa server took the \
+                     folder, or the file system dropped this server's lock"
+                        .into(),
                 );
             }
-            Err(Untaken::Unsupported(error)) => {
-                format!("its lock file was replaced by one that could not be locked: {error}")
+            Lease::Unread(error) => {
+                return Standing::Lost(format!(
+                    "its lease file could not be read, so the folder may be unreachable: {error}"
+                ));
             }
-            Err(Untaken::Refused(why)) => format!("its lock file was replaced, and {why}"),
-        };
-        let mut note = self.note.lock().unwrap_or_else(PoisonError::into_inner);
-        if note.as_deref() != Some(mended.as_str()) {
-            tracing::warn!(folder = %path.display(), reason = %mended, "A folder's lock file changed under the server");
-            *note = Some(mended);
+            Lease::Missing => {
+                if let Some(why) = lock.unmended("lease file") {
+                    return Standing::Lost(why);
+                }
+                if let Err(error) = write_lease(&self.dir, &lock.token) {
+                    return Standing::Lost(format!(
+                        "its lease file was removed, and could not be made again: {error}"
+                    ));
+                }
+                mended.push("its lease file was removed, and the server made it again".into());
+            }
+        }
+        if !mended.is_empty() {
+            let mended = mended.join("; ");
+            let mut note = self.note.lock().unwrap_or_else(PoisonError::into_inner);
+            if note.as_deref() != Some(mended.as_str()) {
+                tracing::warn!(folder = %path.display(), reason = %mended, "A folder's lock file changed under the server");
+                *note = Some(mended);
+            }
         }
         Standing::Kept
     }
@@ -470,5 +575,112 @@ mod tests {
         assert_eq!(held.check(&path), Standing::Moved { gone: false });
         std::fs::remove_dir_all(dir.path().join("moved")).unwrap();
         assert_eq!(held.check(&path), Standing::Moved { gone: true });
+    }
+
+    fn taken(path: &Path) -> Held {
+        lock_dir(open_dir(path).unwrap())
+            .unwrap()
+            .with_file()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_lock_a_share_dropped_is_found_once_another_server_takes_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = taken(dir.path());
+        first.dir().unlock().unwrap();
+        first
+            .lock
+            .as_ref()
+            .unwrap()
+            .file
+            .lock()
+            .unwrap()
+            .unlock()
+            .unwrap();
+        // The witness: with nothing holding the folder, the lock files and their names still agree.
+        assert_eq!(first.check(dir.path()), Standing::Kept);
+
+        let second = taken(dir.path());
+        match first.check(dir.path()) {
+            Standing::Lost(why) => assert!(why.contains("another Marfa server"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(second.check(dir.path()), Standing::Kept);
+    }
+
+    #[test]
+    fn a_lease_another_token_replaced_is_lost_on_every_file_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = taken(dir.path());
+        std::fs::write(dir.path().join(LEASE), Uuid::now_v7().to_string()).unwrap();
+        assert!(matches!(held.check(dir.path()), Standing::Lost(_)));
+        std::fs::write(dir.path().join(LEASE), b"").unwrap();
+        assert!(matches!(held.check(dir.path()), Standing::Lost(_)));
+    }
+
+    #[test]
+    fn a_lease_removed_is_made_again_on_a_local_file_system_and_lost_on_a_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = taken(dir.path());
+        let lease = std::fs::read(dir.path().join(LEASE)).unwrap();
+        std::fs::remove_file(dir.path().join(LEASE)).unwrap();
+        assert_eq!(held.check(dir.path()), Standing::Kept);
+        assert_eq!(std::fs::read(dir.path().join(LEASE)).unwrap(), lease);
+        assert!(held.note().is_some_and(|note| note.contains("lease file")));
+
+        let other = tempfile::tempdir().unwrap();
+        let shared = on_a_network_share(|| taken(other.path()));
+        std::fs::remove_file(other.path().join(LEASE)).unwrap();
+        assert!(matches!(shared.check(other.path()), Standing::Lost(_)));
+        assert!(!other.path().join(LEASE).exists());
+    }
+
+    #[test]
+    fn a_lease_that_cannot_be_read_is_never_taken_as_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = taken(dir.path());
+        std::fs::remove_file(dir.path().join(LEASE)).unwrap();
+        std::fs::create_dir(dir.path().join(LEASE)).unwrap();
+        match held.check(dir.path()) {
+            Standing::Lost(why) => assert!(why.contains("could not be read"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_folder_whose_lease_cannot_be_written_is_not_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(LEASE).join("inside")).unwrap();
+        let locked = lock_dir(open_dir(dir.path()).unwrap()).unwrap();
+        match locked.with_file() {
+            Err(Untaken::Refused(why)) => {
+                assert!(why.contains("lease file could not be written"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // The witness: with nothing in its way, the same folder is taken, over a leftover name.
+        std::fs::remove_dir_all(dir.path().join(LEASE)).unwrap();
+        std::fs::write(dir.path().join(LEASE_NEW), b"left by a server that stopped").unwrap();
+        let held = taken(dir.path());
+        assert_eq!(held.check(dir.path()), Standing::Kept);
+        assert!(!dir.path().join(LEASE_NEW).exists());
+    }
+
+    #[test]
+    fn a_host_that_is_down_or_silent_reads_as_the_folder_unreachable() {
+        for code in [
+            Errno::HOSTDOWN,
+            Errno::HOSTUNREACH,
+            Errno::TIMEDOUT,
+            Errno::STALE,
+        ] {
+            assert!(unreachable(Err(code)), "{code}");
+        }
+        for code in [Errno::EXIST, Errno::ACCESS] {
+            assert!(!unreachable(Err(code)), "{code}");
+        }
+        assert!(!unreachable(Ok(())));
     }
 }

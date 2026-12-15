@@ -467,7 +467,7 @@ fn locking(files: &Disk) -> Vec<Concern> {
     if let Some(note) = files.lock_note() {
         found.push(backup(
             "folder_lock_restored",
-            "The backup folder's lock file was put back",
+            "A file the server keeps in the backup folder was put back",
             format!(
                 "Something other than this server changed {folder}: {note}. Check that no other \
                  program or server changes the backup folder."

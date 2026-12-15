@@ -443,7 +443,14 @@ impl Folder {
         let in_files = entries_of(&files, &[&self.instance])?;
         let in_area = entries_of(
             &area,
-            &[disk::MARKER, disk::PENDING, folder_lock::LOCK, disk::TMP],
+            &[
+                disk::MARKER,
+                disk::PENDING,
+                folder_lock::LOCK,
+                folder_lock::LEASE,
+                folder_lock::LEASE_NEW,
+                disk::TMP,
+            ],
         )?;
         let area_empty = empty_place(&area, meta.dev(), in_area.as_deref())?;
         let files_empty = area_empty && empty_place(&files, meta.dev(), in_files.as_deref())?;
@@ -1702,6 +1709,8 @@ mod tests {
             area.join(disk::MARKER),
             area.join(disk::PENDING),
             area.join(folder_lock::LOCK),
+            area.join(folder_lock::LEASE),
+            area.join(folder_lock::LEASE_NEW),
         ] {
             fs::write(made, b"x").unwrap();
         }
