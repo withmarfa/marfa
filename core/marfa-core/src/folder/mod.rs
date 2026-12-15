@@ -116,7 +116,7 @@ use std::io::{Read, Seek};
 
 use crate::body::embed::bytes_of;
 use crate::body::resolve::{Names, Resolver};
-use disk::{Rows, in_state, joined, same_directory};
+use disk::{Rows, in_state, joined, outside_reason, same_directory};
 use edge_types::EdgeTypes;
 use elsewhere::{Among, Look, Lost, Peers};
 use embeds::ATTACHMENT_EDGE;
@@ -1827,6 +1827,8 @@ mod old_buffer_model_tests;
 mod old_buffer_tests;
 #[cfg(test)]
 mod open_tests;
+#[cfg(all(test, unix))]
+mod outside_tests;
 #[cfg(test)]
 mod pull_write_tests;
 #[cfg(all(test, debug_assertions))]

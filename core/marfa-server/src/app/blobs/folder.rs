@@ -405,8 +405,8 @@ impl Folder {
 
     /// The lock one write under `backups/` or `backup-parts/` is made under, which it keeps to
     /// its end, since the caller may stop waiting for it first. A backup's own lock is never
-    /// exchanged for another, and is checked first: the check proves that the folder at the path
-    /// is the one the lock was taken on, not that a network share still honors the lock.
+    /// exchanged for another, and is checked first: the folder at the path is the one locked and
+    /// holds no other server's lease, which does not show that a share still honors the lock.
     fn writing(&self) -> io::Result<Lock> {
         let held = self
             .writing
@@ -443,7 +443,14 @@ impl Folder {
         let in_files = entries_of(&files, &[&self.instance])?;
         let in_area = entries_of(
             &area,
-            &[disk::MARKER, disk::PENDING, folder_lock::LOCK, disk::TMP],
+            &[
+                disk::MARKER,
+                disk::PENDING,
+                folder_lock::LOCK,
+                folder_lock::LEASE,
+                folder_lock::LEASE_NEW,
+                disk::TMP,
+            ],
         )?;
         let area_empty = empty_place(&area, meta.dev(), in_area.as_deref())?;
         let files_empty = area_empty && empty_place(&files, meta.dev(), in_files.as_deref())?;
@@ -1702,6 +1709,8 @@ mod tests {
             area.join(disk::MARKER),
             area.join(disk::PENDING),
             area.join(folder_lock::LOCK),
+            area.join(folder_lock::LEASE),
+            area.join(folder_lock::LEASE_NEW),
         ] {
             fs::write(made, b"x").unwrap();
         }

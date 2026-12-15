@@ -559,11 +559,34 @@ pub(crate) fn displaced_base(
         .and_then(|displaced| displaced.base))
 }
 
-pub(crate) fn displaced(conn: &Connection) -> Result<Vec<Result<Displaced, String>>, CoreError> {
+pub(crate) fn displaced(
+    conn: &Connection,
+) -> Result<Vec<Result<Displaced, Box<Unread>>>, CoreError> {
     Ok(under(conn, DISPLACED)?
         .into_iter()
-        .map(|(id, value)| serde_json::from_str(&value).map_err(|_| id))
+        .map(|(id, value)| {
+            serde_json::from_str(&value)
+                .map_err(|_| Box::new(Unread::of(id, &value, "displacement")))
+        })
         .collect())
+}
+
+pub(super) fn in_folder(place: &str) -> bool {
+    std::path::Path::new(place)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+impl Displaced {
+    pub(crate) fn outside(&self) -> bool {
+        !in_folder(&self.dir) || !in_folder(&self.aside)
+    }
+}
+
+impl Retained {
+    pub(crate) fn outside(&self) -> bool {
+        !in_folder(&self.dir) || !in_folder(&self.aside)
+    }
 }
 
 const RETAINED: &str = "folder_retained:";
@@ -597,35 +620,43 @@ pub(crate) struct Unread {
     pub(crate) kept: String,
     pub(crate) from: String,
     pub(crate) hash: Option<String>,
+    pub(crate) outside: bool,
 }
 
 impl Unread {
-    fn of(id: String, value: &str) -> Unread {
+    fn of(id: String, value: &str, file: &str) -> Unread {
         let row: serde_json::Value = serde_json::from_str(value).unwrap_or_default();
         let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
-        let kept = text(&row["retained"]["kept"])
+        let outside = [&row["dir"], &row["aside"]]
+            .into_iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|place| !in_folder(place));
+        let kept = text(&row[file]["kept"])
             .filter(|name| {
                 !name.contains('/') && super::landing::is_reserved(std::path::Path::new(name))
             })
             .unwrap_or_else(|| super::landing::reserved(&id).to_string_lossy().into_owned());
         let from = text(&row["dir"])
-            .zip(text(&row["retained"]["target"]))
+            .zip(text(&row[file]["target"]))
             .map(|(dir, target)| super::joined(&dir, &target))
             .unwrap_or_default();
         Unread {
-            hash: text(&row["retained"]["read"]["hash"]),
+            hash: text(&row[file]["read"]["hash"]),
             aside: text(&row["aside"]).unwrap_or_default(),
             kept,
             from,
+            outside,
             id,
         }
     }
 }
 
-pub(crate) fn retained(conn: &Connection) -> Result<Vec<Result<Retained, Unread>>, CoreError> {
+pub(crate) fn retained(conn: &Connection) -> Result<Vec<Result<Retained, Box<Unread>>>, CoreError> {
     Ok(under(conn, RETAINED)?
         .into_iter()
-        .map(|(id, value)| serde_json::from_str(&value).map_err(|_| Unread::of(id, &value)))
+        .map(|(id, value)| {
+            serde_json::from_str(&value).map_err(|_| Box::new(Unread::of(id, &value, "retained")))
+        })
         .collect())
 }
 
@@ -691,6 +722,14 @@ pub(crate) fn discarding(
         .into_iter()
         .map(|(path, value)| (path, serde_json::from_str(&value).ok()))
         .collect())
+}
+
+pub(crate) fn mark_outside(path: &str, mark: Option<&Discarding>) -> bool {
+    let aside = std::path::Path::new(path)
+        .parent()
+        .map(|place| place.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    !in_folder(&aside) || mark.is_some_and(|mark| !in_folder(&mark.aside))
 }
 
 pub(crate) fn clear_discarding_at(conn: &Connection, path: &str) -> Result<(), CoreError> {

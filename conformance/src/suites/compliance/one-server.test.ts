@@ -3,6 +3,7 @@ import {
   copyFile,
   link,
   mkdir,
+  readFile,
   readdir,
   rename,
   rm,
@@ -290,13 +291,16 @@ describe("a blob folder that returns to a server started without it", () => {
     expect(new TextDecoder().decode(read.data)).toBe(KEPT_TEXT);
   }
 
-  const blobStorage = async (server: FreshServer) => {
+  const blobStorageHealth = async (server: FreshServer) => {
     const { body } = await controlRequest(server.controlSocket, "/health");
     const { components } = body as {
-      components: Record<string, { status: string }>;
+      components: Record<string, { status: string; error?: string }>;
     };
-    return components.blob_storage?.status;
+    return components.blob_storage;
   };
+
+  const blobStorage = async (server: FreshServer) =>
+    (await blobStorageHealth(server))?.status;
 
   it(
     "refuses a second server on a returned folder while an upload is in progress there, and the upload lands",
@@ -478,6 +482,55 @@ describe("a blob folder that returns to a server started without it", () => {
           "text/plain",
         );
         expect(after.status, JSON.stringify(after.error)).toBe(201);
+      } finally {
+        await server.stop();
+      }
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "stores nothing in a blob folder whose lease names another holder, says blob storage is down, and stores again once its own token is back",
+    async () => {
+      const folder = join(tempFolder("marfa-one-server-lease-"), "blobs");
+      const lease = join(folder, ".server-lease");
+      const server = await bootFreshServer("one-server-lease", {
+        ...DISK_ONLY,
+        MARFA_BLOB_PATH: folder,
+      });
+      const { working: client } = clientsFor(server);
+      try {
+        const own = (await readFile(lease, "utf8")).trim();
+        expect(own).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+        const witness = await client.uploadBlob(
+          new TextEncoder().encode("stored while the lease is the server's"),
+          "text/plain",
+        );
+        expect(witness.status, JSON.stringify(witness.error)).toBe(201);
+
+        await writeFile(lease, "another server took this folder");
+        const refused = await client.uploadBlob(
+          new TextEncoder().encode(
+            "sent while another server's lease is there",
+          ),
+          "text/plain",
+        );
+        expect(refused.status).toBe(503);
+        expect(refused.error?.error.code).toBe("blob_store_unavailable");
+        const down = await blobStorageHealth(server);
+        expect(down?.status).toBe("down");
+        expect(down?.error).toContain("another Marfa server");
+
+        await writeFile(lease, own);
+        expect(await blobStorage(server)).toBe("ok");
+        const after = await client.uploadBlob(
+          new TextEncoder().encode("stored once its own token is back"),
+          "text/plain",
+        );
+        expect(after.status, JSON.stringify(after.error)).toBe(201);
+        const restarted = await server.restart();
+        expect(restarted.code).toBe(0);
+        expect((await readFile(lease, "utf8")).trim()).not.toBe(own);
       } finally {
         await server.stop();
       }

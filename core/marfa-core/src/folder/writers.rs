@@ -34,7 +34,7 @@ impl Census {
 
     /// Whether an answer covers every program that opened the file before it was asked; where it does not, only a census taken after a moment covers what opened before it.
     pub(crate) fn current(&self) -> bool {
-        cfg!(target_os = "linux")
+        cfg!(target_os = "linux") || forced("writers-none")
     }
 
     /// `file` must be open read-only in this process while it is asked.
@@ -44,6 +44,9 @@ impl Census {
         }
         if forced("writers-open") {
             return Writers::Open;
+        }
+        if forced("writers-none") {
+            return Writers::None;
         }
         self.asked(file)
     }

@@ -124,19 +124,19 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 ### `instance/attention-backup-lock-lost`
 
-Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
+Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, or its lease file `.server-lease` holds a token other than the one the server wrote when it took the folder, cannot be read, or is missing in a folder on a network file system, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
 
-**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it and writes no backup there (`instance/backup-folder-lock-lost-run`) until it has the folder it took again, and the owner learns why the copies and backups wait. A folder the server found gone, and that is back at its path, stays refused while work that began in it earlier has not ended (`instance/backup-folder-lock-until-end`), and the entry then says that the server waits for that work, not that another server holds the folder.
+**Reason:** a folder moved away and another put at its path, a lock file another server holds, or a lease file another server wrote means the folder may be another server's. A network share can drop the server's lock without telling it, and another server that then takes the folder replaces the token (`instance/backup-folder-lease-written`). The server copies nothing into it and writes no backup there (`instance/backup-folder-lock-lost-run`) until it has the folder it took again, and the owner learns why the copies and backups wait. A folder the server found gone, and that is back at its path, stays refused while work that began in it earlier has not ended (`instance/backup-folder-lock-until-end`), and the entry then says that the server waits for that work, not that another server holds the folder.
 
-**Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`.
+**Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`, `› lists in attention a files folder whose lease names another holder, copies no file into it, and copies again once its own token is back`, `› fails a backup and writes no manifest while the lease file cannot be read or is missing on a network share, and puts one once its own token is back`.
 
 ### `instance/attention-backup-lock-restored`
 
-Where `backup_path` is set, if the lock file `<backup_path>/files/<instance id>/.server-lock` was removed or replaced while the server held the folder, then the server MUST include one entry of kind `backup` with the reference `folder_lock_restored` in each later `GET /attention` until it restarts.
+Where `backup_path` is set and the folder at `<backup_path>/files/<instance id>/` is on a local file system, if the lock file `.server-lock` was removed or replaced, or the lease file `.server-lease` was removed, while the server held the folder's lock, and the server made it again, then the server MUST include one entry of kind `backup` with the reference `folder_lock_restored` in each later `GET /attention` until it restarts.
 
-**Reason:** the server makes the lock file again under the folder's own lock, so it keeps copying, but something other than the server changed the folder, and the owner should know.
+**Reason:** the server makes a lock file or a lease file that was removed again under the folder's own lock, so it keeps copying, but something other than the server changed the folder, and the owner should know. A lease replaced by another token (`instance/attention-backup-lock-lost`) and a lock file or lease file removed on a network share are not made again: the folder is then refused as lost, with no such entry.
 
-**Tests:** `compliance/backup-folder.test.ts › makes a removed lock file in the files folder again and says so in attention`.
+**Tests:** `compliance/backup-folder.test.ts › makes a removed lock file in the files folder again and says so in attention`, `› makes a removed lease file in the files folder again and says so in attention`.
 
 ### `instance/attention-backup-shared`
 
@@ -838,17 +838,33 @@ Where `backup_path` is set, when the server runs a backup, the server MUST first
 
 Where the file system takes file locks and keeps them, while a backup the server began to write in a backup folder has not ended, the server MUST keep any other process from taking an exclusive lock on that folder's `files/<instance id>/`, even once `backup_path` names another folder or none.
 
-**Reason:** a server that took the folder meanwhile could find a half-written backup beside its own work. The backup keeps its own handle on the folder's lock to its end, whether it was put, failed or was given up, and the server lets the folder go then. A folder the server found gone, and that came back, is taken by the store again only once that work ends, since the server cannot tell whether a share it lost took its locks with it; it neither looks at the old lock nor lends it again in the meantime. Work that never ends, such as a call stuck on a share that stopped answering, keeps the folder from being taken until that call returns or the server restarts. The server checks that the folder at the path is the one the lock was taken on (`instance/backup-folder-lock-lost-run`). That check does not show that a network share still honors the lock.
+**Reason:** a server that took the folder meanwhile could find a half-written backup beside its own work. The backup keeps its own handle on the folder's lock to its end, whether it was put, failed or was given up, and the server lets the folder go then. A folder the server found gone, and that came back, is taken by the store again only once that work ends, since the server cannot tell whether a share it lost took its locks with it; it neither looks at the old lock nor lends it again in the meantime. Work that never ends, such as a call stuck on a share that stopped answering, keeps the folder from being taken until that call returns or the server restarts. The server checks that the folder at the path is the one the lock was taken on, and that its lease file still holds the token the server wrote (`instance/backup-folder-lock-lost-run`).
 
 **Tests:** `compliance/backup-folder.test.ts › keeps another process off its files folder until a backup ends, though backup_path was removed while it was written`.
 
+### `instance/backup-folder-lease-written`
+
+Where the file system takes file locks, when the server takes `<backup_path>/files/<instance id>/` into use, the server MUST write a new random token to the file `.server-lease` in that folder, replacing what the file held.
+
+**Reason:** a network share can drop a server's lock without telling it, and a lock cannot be tested again to find out, since a share can refuse a second lock on the file alike when this server holds it and when another server does. The token is what the server reads back before each write. A server that took the folder after the lock was dropped replaced it, so the first server finds the other token and stops writing. The server writes it once, when it takes the folder, and never on a timer, so an idle folder on a share is not written to.
+
+**Tests:** `compliance/backup-folder.test.ts › writes a new token to the lease file each time the server takes its files folder`.
+
 ### `instance/backup-folder-lock-lost-run`
 
-Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when the server runs a backup that `instance/backup-unchanged` does not skip, the server MUST fail the run without writing its manifest.
+Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, or its lease file `.server-lease` holds a token other than the one the server wrote when it took the folder, when the server runs a backup that `instance/backup-unchanged` does not skip, the server MUST fail the run without writing its manifest.
 
-**Reason:** the folder may be another server's, which could find a manifest it did not write, naming files that folder does not hold. This holds when no file is left to copy, and when the folder changes while the backup is written: each write, delete and clean-up in the backup folder, and the placing of each part and manifest, first checks that the folder at the path is the one the backup's lock was taken on, by its device and inode, and that it holds the store's marker. Where the folder is locked, the check also finds the lock file the lock was taken with, or makes it again under the lock on a local disk, so on a local disk it can pass after the lock file was removed or replaced; a folder that takes no locks has no lock file to check. The check does not show that a network share still honors the lock. A run that `instance/backup-unchanged` skips writes nothing to the destination, so it does not fail.
+**Reason:** the folder may be another server's, which could find a manifest it did not write, naming files that folder does not hold. This holds when no file is left to copy, and when the folder changes while the backup is written: each write, delete and clean-up in the backup folder, and the placing of each part and manifest, first checks that the folder at the path is the one the backup's lock was taken on, by its device and inode, and that it holds the store's marker. Where the folder is locked, the check also finds the lock file the lock was taken with, or makes it again under the lock on a local disk, so on a local disk it can pass after the lock file was removed or replaced; a folder that takes no locks has no lock file to check. The check also opens the lease file afresh and reads it, which shows that another server took the folder after a network share dropped this server's lock; it does not show that the share still honors the lock. A lease file that is missing on a network share, or cannot be read, shows nothing either way, so the check fails (`instance/backup-folder-lease-unread-lost`); the server makes a missing one again only on a local disk, under the folder's lock. A run that `instance/backup-unchanged` skips writes nothing to the destination, so it does not fail.
 
-**Tests:** `compliance/backup-folder.test.ts › fails a backup and writes no manifest while another folder is in the files folder's place though no file is left to copy, and puts one once that folder is back`.
+**Tests:** `compliance/backup-folder.test.ts › fails a backup and writes no manifest while another folder is in the files folder's place though no file is left to copy, and puts one once that folder is back`, `› lists in attention a files folder whose lease names another holder, copies no file into it, and copies again once its own token is back`.
+
+### `instance/backup-folder-lease-unread-lost`
+
+Where `backup_path` is set and the file system takes file locks, while the lease file `<backup_path>/files/<instance id>/.server-lease` cannot be read, or is missing in a folder on a network file system, when the server runs a backup that `instance/backup-unchanged` does not skip, the server MUST fail the run without writing its manifest.
+
+**Reason:** a lease file that cannot be read, or one gone from a share, does not show that the folder is the server's alone, so the server treats the folder as lost (`instance/attention-backup-lock-lost`) and copies nothing into it until its own token is back. A lease file missing on a local disk is made again under the folder's lock (`instance/attention-backup-lock-restored`).
+
+**Tests:** `compliance/backup-folder.test.ts › fails a backup and writes no manifest while the lease file cannot be read or is missing on a network share, and puts one once its own token is back`.
 
 ### `instance/backup-folder-named-again`
 

@@ -2212,6 +2212,7 @@ mod tests {
                 until: until.map(str::to_string),
                 reason: "set aside".into(),
                 stopped_discard: true,
+                outside: false,
             })
         };
         assert_eq!(

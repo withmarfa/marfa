@@ -200,6 +200,30 @@ When the folder the server took for its disk store is back at the blob folder's 
 
 **Tests:** `compliance/one-server.test.ts › stores nothing in a blob folder put in place of the one the server took, says blob storage is down, and stores again once that folder is back`.
 
+### `stores/folder-lease-written`
+
+Where the file system takes file locks, when the server takes the blob folder for its disk store, the server MUST write a new random token to the file `.server-lease` in that folder, replacing what the file held.
+
+**Reason:** a network share can drop a server's lock without telling it, and the lock cannot be tested again to find out, since a share can refuse a second lock on the file alike when this server holds it and when another server does. A server that took the folder after the lock was dropped replaced the token, so the first server finds the other token before its next write (`stores/folder-lease-other-refused`). The server writes it once, and never on a timer, so an idle blob folder on a share is not written to.
+
+**Tests:** `compliance/one-server.test.ts › stores nothing in a blob folder whose lease names another holder, says blob storage is down, and stores again once its own token is back`.
+
+### `stores/folder-lease-other-refused`
+
+While the file `.server-lease` in the blob folder holds a token other than the one the server wrote when it took the folder, when a credential that may upload sends `POST /blobs`, the server MUST answer `503 blob_store_unavailable`.
+
+**Reason:** another server took the folder, or the share dropped the lock this server held, so the folder may be another server's.
+
+**Tests:** `compliance/one-server.test.ts › stores nothing in a blob folder whose lease names another holder, says blob storage is down, and stores again once its own token is back`.
+
+### `stores/folder-lease-other-health`
+
+While the file `.server-lease` in the blob folder holds a token other than the one the server wrote when it took the folder, the server MUST answer the `blob_storage` component of `GET /health` as `down`, with a reason that says another server took the folder.
+
+**Reason:** nothing can be stored until the folder is the server's alone, and the owner learns why.
+
+**Tests:** `compliance/one-server.test.ts › stores nothing in a blob folder whose lease names another holder, says blob storage is down, and stores again once its own token is back`.
+
 ### `stores/folder-shared-health`
 
 Where the blob folder is on a network file system, the server MUST answer the `blob_storage` component of `GET /health` as `degraded`, with a reason that names the file system.
