@@ -2654,7 +2654,7 @@ When the server that a native install's `marfa server run` started names its rel
 
 ### `cli/server-refused-start-restores`
 
-If the server that a native install's `marfa server run` started refuses the database, the programs that last ran on that install report the release the database names, that release is not the CLI's own, the server has no update of its own programs under way, and that release's `marfa-server` opens the database, then the CLI MUST put those programs back in place of the ones it started.
+If the server that a native install's `marfa server run` started refuses the database, the programs that last ran on that install report the release the database names, that release is not the CLI's own, the server has no update of its own programs under way, no other native install whose service runs the same programs last ran another release or a release that cannot be told, and that release's `marfa-server` opens the database, then the CLI MUST put those programs back in place of the ones it started.
 
 **Reason:** the service would otherwise stay down until a person put the earlier release back by hand.
 
