@@ -104,6 +104,10 @@ const ALLOWED: readonly (readonly [path: string, reason: string])[] = [
     "tests that an update installs the connector, and installs an older release without one",
   ],
   [
+    "core/marfa-cli/src/server/ran.rs",
+    "keeps the connector beside the programs that last ran on an install, so that a put-back puts it back with them",
+  ],
+  [
     "core/marfa-server/src/app/cloud/connector.rs",
     "finds the connector beside the server's own program and runs it while the instance is linked to Marfa Cloud",
   ],

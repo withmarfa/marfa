@@ -10,7 +10,8 @@ use super::backups;
 use super::docker::{self, Docker};
 use super::install::{Watch, wait_until_healthy, write_compose};
 use super::prompt::Prompter;
-use super::run::{self, OWN, REFUSED_DATABASE};
+use super::ran::{self, PutBack};
+use super::run::{self, OWN, RAN_PUT_BACK, REFUSED_DATABASE};
 use super::service::{Control, Manager, Service};
 use super::{
     Access, DirArgs, Folder, IMAGE, Runtime, StartArgs, State, Steps, UninstallArgs, UpgradeArgs,
@@ -84,12 +85,22 @@ fn upgrade_native(
         let environment = native::environment(&folder.dir, state.port, &settings);
         let database = native::Layout::new(&folder.dir).database();
         if let Some(said) = run::will_not_open(&server, &database, &environment) {
+            let program = service.program().unwrap_or(binary);
+            let replaced = serviced.as_deref().ok() == Some(target.as_str()) && !on_target;
+            let kept = match (replaced, from.as_deref()) {
+                (true, Some(from)) => {
+                    let kept = ran::Kept::new(ran::programs_of(&program), &state.name);
+                    ran::put_back(&kept, &folder.dir, from)
+                }
+                _ => PutBack::Absent,
+            };
             return Err(CliError::Install(cannot_open(
                 &target,
                 from.as_deref(),
-                serviced.as_deref().ok() == Some(target.as_str()) && !on_target,
+                replaced.then_some(&kept),
+                running.is_some(),
                 &said,
-                &service.program().unwrap_or(binary),
+                &program,
                 &folder.dir,
             )));
         }
@@ -105,7 +116,31 @@ fn upgrade_native(
         service: &service,
         mark,
     };
-    if let Err(error) = wait_until_healthy(&watch, state.port, args.wait) {
+    let healthy = wait_until_healthy(&watch, state.port, args.wait);
+    let log = watch.log(2000);
+    let restored =
+        moves && !on_target && log.as_deref().is_some_and(|log| log.contains(RAN_PUT_BACK));
+    if let (true, Some(from)) = (restored, from.as_deref()) {
+        let refusal = log
+            .as_deref()
+            .and_then(refused_update)
+            .unwrap_or(Refusal::Database);
+        let back = serves(state.port, from, args.wait);
+        if back {
+            folder.keep_applied(
+                dotenv,
+                &folder.applied(state.port, from)?,
+                files::kept_for(state.manager).dotenv,
+            )?;
+        }
+        let error = healthy
+            .err()
+            .map(|error| format!("{error}\n\n"))
+            .unwrap_or_default();
+        let note = refusal.put_back(&target, from, back, args.wait, &folder.dir);
+        return Err(CliError::Install(format!("{error}{note}")));
+    }
+    if let Err(error) = healthy {
         let note = match (moves, watch.log(40).as_deref().and_then(refused_update)) {
             (true, Some(refusal)) if !on_target => {
                 refusal.note(&target, from.as_deref(), &binary, &folder.dir)
@@ -154,6 +189,19 @@ fn upgrade_native(
     })
 }
 
+fn serves(port: u16, release: &str, seconds: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        if running_release(port).as_deref() == Some(release) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 fn running_release(port: u16) -> Option<String> {
     http_agent(port)
         .get(&format!("http://127.0.0.1:{port}/"))
@@ -186,7 +234,8 @@ pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Resul
 fn cannot_open(
     target: &str,
     from: Option<&str>,
-    replaced: bool,
+    replaced: Option<&PutBack>,
+    serving: bool,
     said: &str,
     program: &Path,
     dir: &Path,
@@ -199,12 +248,40 @@ fn cannot_open(
     let mut text = format!(
         "{target} will not run on this install's settings and database, so nothing was changed: the service and the database stay as they were.{said}"
     );
-    if replaced {
-        text.push_str(&format!(
-            "\n\nThe programs the service runs, in {}, are already {target}, so the server will refuse to start the next time it starts, such as when this machine restarts. {}",
-            program.parent().unwrap_or(program).display(),
+    let programs = program.parent().unwrap_or(program).display();
+    match replaced {
+        None => {}
+        Some(PutBack::Done { left }) => {
+            let then = match serving {
+                true => format!("{which} goes on serving"),
+                false => format!(
+                    "the service runs {which} the next time it starts. `marfa server restart --dir {}` starts it now",
+                    shell_word(dir)
+                ),
+            };
+            text.push_str(&format!(
+                "\n\nThe programs the service runs, in {programs}, were already {target}. The service kept the programs {which} ran when it last ran on this install, and they are back in place, so {then}."
+            ));
+            for words in left {
+                text.push_str(&format!(" {words}."));
+            }
+        }
+        Some(PutBack::Partly(words)) => text.push_str(&format!(
+            "\n\nThe programs the service runs, in {programs}, were already {target}. The service kept the programs {which} ran when it last ran on this install, but putting them back stopped: {words} {}",
             put_back(from, program, dir)
-        ));
+        )),
+        Some(kept) => {
+            let left = match kept {
+                PutBack::Left(why) => format!(
+                    " The programs the service kept when it last ran on this install stay where they are, because {why}."
+                ),
+                _ => String::new(),
+            };
+            text.push_str(&format!(
+                "\n\nThe programs the service runs, in {programs}, are already {target}, so the server will refuse to start the next time it starts, such as when this machine restarts.{left} {}",
+                put_back(from, program, dir)
+            ));
+        }
     }
     if from != Some(target) {
         text.push_str(&format!(
@@ -527,6 +604,20 @@ impl Refusal {
             from.unwrap_or("the release it ran before"),
             shell_word(dir),
             put_back(from, program, dir),
+        )
+    }
+
+    fn put_back(&self, target: &str, from: &str, back: bool, seconds: u64, dir: &Path) -> String {
+        let back = match back {
+            true => format!("and {from} serves again."),
+            false => format!(
+                "but {from} did not answer in {seconds} seconds. `marfa server status --dir {}` shows how the service stands.",
+                shell_word(dir)
+            ),
+        };
+        format!(
+            "{target} {} A refused update leaves the database as it was, so {from} still reads it. The service put back the programs {from} ran when it last ran on this install and started them, {back}",
+            self.words(),
         )
     }
 }
@@ -997,6 +1088,14 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
             return Err(CliError::Usage("not confirmed; nothing was deleted".into()));
         }
     }
+    // The service file names the programs, and `off` removes it.
+    let programs = service.as_ref().and_then(|service| {
+        let program = service
+            .program()
+            .ok()
+            .or_else(|| native::stable_binary_of_this().ok())?;
+        Some(ran::programs_of(&program))
+    });
     steps.say(&format!("Stopping {}...", state.name));
     match &service {
         Some(service) => {
@@ -1011,6 +1110,15 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
                 launchd::off(&state.name, &folder.dir, !out.json)?;
             }
         }
+    }
+    if let Some(programs) = programs
+        && let Err(error) = ran::Kept::new(programs.clone(), &state.name).remove()
+    {
+        crate::errln!(
+            "The programs {} kept in {} stay: {error}",
+            state.name,
+            programs.display()
+        );
     }
     let mut unserved = false;
     if state.access == Access::Tailscale {

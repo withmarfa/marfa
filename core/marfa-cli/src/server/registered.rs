@@ -4,34 +4,48 @@ use crate::autostart::{after, line_value, plist_strings, unquoted};
 use crate::server::launchd;
 use crate::server::systemd::{self, Scope};
 
-fn folder_of(arguments: &[String]) -> Option<PathBuf> {
+/// A server's service: the folder it serves and the program it runs, which runs the
+/// `marfa-server` beside it when the service is `native`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Install {
+    pub dir: PathBuf,
+    pub program: PathBuf,
+    pub native: bool,
+}
+
+fn install_of(arguments: &[String]) -> Option<Install> {
     if !arguments.iter().any(|argument| argument == "server") {
         return None;
     }
     let at = arguments.iter().position(|argument| argument == "--dir")?;
-    arguments
+    let dir = arguments
         .get(at + 1)
         .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
+        .filter(|dir| dir.is_absolute())?;
+    Some(Install {
+        dir,
+        program: PathBuf::from(arguments.first()?),
+        native: arguments.iter().any(|argument| argument == "run"),
+    })
 }
 
-fn from_plist(text: &str) -> Option<PathBuf> {
-    folder_of(&plist_strings(
+fn from_plist(text: &str) -> Option<Install> {
+    install_of(&plist_strings(
         after(text, "<key>ProgramArguments</key>")?,
         "</array>",
     )?)
 }
 
-fn from_unit(text: &str) -> Option<PathBuf> {
-    folder_of(&unquoted(line_value(text, "ExecStart=")?)?)
+fn from_unit(text: &str) -> Option<Install> {
+    install_of(&unquoted(line_value(text, "ExecStart=")?)?)
 }
 
 fn scan(
     dir: &Path,
     prefix: &str,
     suffix: &str,
-    read: fn(&str) -> Option<PathBuf>,
-    found: &mut Vec<PathBuf>,
+    read: fn(&str) -> Option<Install>,
+    found: &mut Vec<Install>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -47,17 +61,17 @@ fn scan(
         .collect();
     files.sort();
     for path in files {
-        if let Some(folder) = std::fs::read_to_string(&path)
+        if let Some(install) = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| read(&text))
-            && !found.contains(&folder)
+            && !found.contains(&install)
         {
-            found.push(folder);
+            found.push(install);
         }
     }
 }
 
-pub fn folders() -> Vec<PathBuf> {
+pub fn installs() -> Vec<Install> {
     let mut found = Vec::new();
     if let Ok(home) = launchd::home() {
         scan(
@@ -74,6 +88,16 @@ pub fn folders() -> Vec<PathBuf> {
             .and_then(|file| file.parent().map(Path::to_path_buf))
         {
             scan(&dir, "marfa-", ".service", from_unit, &mut found);
+        }
+    }
+    found
+}
+
+pub fn folders() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for install in installs() {
+        if !found.contains(&install.dir) {
+            found.push(install.dir);
         }
     }
     found
@@ -96,12 +120,22 @@ mod tests {
             stdout: PathBuf::from("/tmp/out.log"),
             at_login: true,
         };
-        assert_eq!(from_plist(&agent.plist().unwrap()), Some(dir.clone()));
+        let marfa = PathBuf::from("/usr/local/bin/marfa");
+        let read = |install: Option<Install>| {
+            install.map(|install| (install.dir, install.program, install.native))
+        };
+        assert_eq!(
+            read(from_plist(&agent.plist().unwrap())),
+            Some((dir.clone(), marfa.clone(), true))
+        );
         let container = Agent {
             job: Job::Container,
             ..agent
         };
-        assert_eq!(from_plist(&container.plist().unwrap()), Some(dir.clone()));
+        assert_eq!(
+            read(from_plist(&container.plist().unwrap())),
+            Some((dir.clone(), marfa.clone(), false))
+        );
         let unit = Unit {
             name: "work".into(),
             binary: PathBuf::from("/usr/local/bin/marfa"),
@@ -109,7 +143,10 @@ mod tests {
             scope: Scope::User,
             protect_home: false,
         };
-        assert_eq!(from_unit(&unit.text().unwrap()), Some(dir));
+        assert_eq!(
+            read(from_unit(&unit.text().unwrap())),
+            Some((dir, marfa, true))
+        );
     }
 
     #[test]
@@ -117,11 +154,11 @@ mod tests {
         let watch = ["/usr/bin/marfa", "folders", "watch", "--dir", "/tmp/x"]
             .map(String::from)
             .to_vec();
-        assert_eq!(folder_of(&watch), None);
+        assert_eq!(install_of(&watch), None);
         let relative = ["marfa", "server", "run", "--dir", "marfa-server"]
             .map(String::from)
             .to_vec();
-        assert_eq!(folder_of(&relative), None);
+        assert_eq!(install_of(&relative), None);
         assert_eq!(from_unit("ExecStart=\"a\" \"b\"\n"), None);
         assert_eq!(from_plist("not a plist"), None);
     }

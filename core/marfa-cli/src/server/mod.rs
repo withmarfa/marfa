@@ -11,6 +11,7 @@ mod logs;
 mod names;
 mod native;
 mod prompt;
+mod ran;
 mod registered;
 mod run;
 mod service;
@@ -71,12 +72,14 @@ pub enum ServerCommand {
     /// a database a later release upgraded, so to go back, restore that copy. This command
     /// first asks the release it moves to, newer or older, whether it opens the install's
     /// database and settings, and changes nothing when it does not. When the programs the
-    /// service runs were already replaced, the error says how to put back the release the
-    /// install is on. When a release up to 0.0.85 last served the database, which names none,
-    /// the error says the release cannot be told and gives the general way back. A release
-    /// that could not be asked is started, and a Docker install whose new release then refuses
-    /// the database starts its earlier release again. A Docker image before 0.0.76 cannot be
-    /// asked, so it is refused. The way to move is then to export, make a new install of the
+    /// service runs were already replaced, it puts back the programs that last ran on the
+    /// install, which its service keeps, and otherwise the error says how to put that release
+    /// back. When a release up to 0.0.85 last served the database, which names none, the error
+    /// says the release cannot be told and gives the general way back. A release that could
+    /// not be asked is started. When a native release then refuses the database, its service
+    /// puts back the programs that last ran on the install and starts them, and a Docker
+    /// install starts its earlier release again. A Docker image before 0.0.76 cannot be asked,
+    /// so it is refused. The way to move is then to export, make a new install of the
     /// other release and restore the archive there.
     ///
     /// To go back to an earlier release, install it the way you installed marfa and run this
@@ -130,8 +133,18 @@ pub enum ServerCommand {
     /// without `--dir` it uses the settings in its own environment, as the
     /// container does. It passes a stop on to the server and ends with its
     /// status. On a Mac it keeps the server's output in
-    /// `~/Library/Logs/Marfa`. A server that refuses its database is not
-    /// started again: this command says so and waits until it is stopped.
+    /// `~/Library/Logs/Marfa`.
+    ///
+    /// With `--dir`, once the server has named its release beside the
+    /// database, it keeps each program of the release that ran beside it as
+    /// `.<program>.ran.<name>`, where `<name>` is the install's name, except
+    /// where Homebrew installed them or the folder cannot be written. When a
+    /// later release refuses the database, it puts those programs back and
+    /// exits with status 75, so the service starts them, when they are of the
+    /// release that last ran on the database, that release is not its own, no
+    /// self-update is under way and they open the database. Otherwise a
+    /// server that refuses its database is not started again: this command
+    /// says so and waits until it is stopped.
     ///
     /// After a self-update, this command tries the new `marfa-server` before
     /// the new `marfa` takes its place. It counts each start of the new
