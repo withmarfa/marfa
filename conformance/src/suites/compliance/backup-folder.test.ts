@@ -431,12 +431,14 @@ describe("a backup folder that lacks a file or its disk", () => {
     label: string,
     body: (server: FreshServer, root: string) => Promise<void>,
     signal: AbortSignal,
+    onShare = false,
   ): Promise<void> {
     const root = tempFolder(`marfa-${label}-`);
     const server = await bootFreshServer(label, {
       ...FOLDER_ONLY,
       MARFA_BACKUP_PATH: root,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+      ...(onShare ? { MARFA_TEST_NETWORK_SHARE: root } : {}),
     });
     try {
       await afterFirstScheduledBackup(server, signal);
@@ -1691,6 +1693,66 @@ describe("a backup folder that lacks a file or its disk", () => {
         expect(await referencesOf(server)).not.toContain("folder_lock_lost");
       },
       signal,
+    );
+  });
+
+  it("fails a backup and writes no manifest while the lease file cannot be read or is missing on a network share, and puts one once its own token is back", async ({
+    signal,
+  }) => {
+    const refusedUntilBack = async (
+      spoil: (lease: string) => void,
+      onShare: boolean,
+      label: string,
+    ) =>
+      withFolder(
+        label,
+        async (server, root) => {
+          const id = await instanceIdOf(server);
+          const lease = join(root, "files", id, ".server-lease");
+          const own = readFileSync(lease, "utf8");
+          const manifests = () =>
+            readdirSync(join(root, "backups", id)).filter((name) =>
+              name.endsWith(".json"),
+            );
+          const before = manifests();
+          expect(await referencesOf(server)).not.toContain("folder_lock_lost");
+
+          spoil(lease);
+          const held = await fileItem(
+            server,
+            bytesOf(
+              "a file sent while the lease file is not the server's",
+              2048,
+            ),
+          );
+          const refused = await ownerOf(server).runBackup();
+          expect(refused.status, JSON.stringify(refused.data)).toBe(503);
+          expect(manifests()).toEqual(before);
+          expect(existsSync(copyIn(root, id, held.hash))).toBe(false);
+          expect(await referencesOf(server)).toContain("folder_lock_lost");
+
+          rmSync(lease, { recursive: true, force: true });
+          writeFileSync(lease, own);
+          await replicated(server, signal);
+          expect(existsSync(copyIn(root, id, held.hash))).toBe(true);
+          expect(await referencesOf(server)).not.toContain("folder_lock_lost");
+        },
+        signal,
+        onShare,
+      );
+
+    await refusedUntilBack(
+      (lease) => {
+        rmSync(lease);
+        mkdirSync(lease);
+      },
+      false,
+      "backup-folder-lease-unread",
+    );
+    await refusedUntilBack(
+      (lease) => rmSync(lease),
+      true,
+      "backup-folder-lease-share",
     );
   });
 });
