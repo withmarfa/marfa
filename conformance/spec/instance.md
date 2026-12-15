@@ -124,11 +124,11 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 ### `instance/attention-backup-lock-lost`
 
-Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, or its lease file `.server-lease` holds a token other than the one the server wrote when it took the folder, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
+Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, or its lease file `.server-lease` holds a token other than the one the server wrote when it took the folder, cannot be read, or is missing in a folder on a network file system, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
 
 **Reason:** a folder moved away and another put at its path, a lock file another server holds, or a lease file another server wrote means the folder may be another server's. A network share can drop the server's lock without telling it, and another server that then takes the folder replaces the token (`instance/backup-folder-lease-written`). The server copies nothing into it and writes no backup there (`instance/backup-folder-lock-lost-run`) until it has the folder it took again, and the owner learns why the copies and backups wait. A folder the server found gone, and that is back at its path, stays refused while work that began in it earlier has not ended (`instance/backup-folder-lock-until-end`), and the entry then says that the server waits for that work, not that another server holds the folder.
 
-**Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`, `› lists in attention a files folder whose lease names another holder, copies no file into it, and copies again once its own token is back`.
+**Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`, `› lists in attention a files folder whose lease names another holder, copies no file into it, and copies again once its own token is back`, `› fails a backup and writes no manifest while the lease file cannot be read or is missing on a network share, and puts one once its own token is back`.
 
 ### `instance/attention-backup-lock-restored`
 
@@ -860,7 +860,7 @@ Where `backup_path` is set, while the folder at `<backup_path>/files/<instance i
 
 ### `instance/backup-folder-lease-unread-lost`
 
-Where `backup_path` is set, while the lease file `<backup_path>/files/<instance id>/.server-lease` cannot be read, or is missing in a folder on a network file system, when the server runs a backup that `instance/backup-unchanged` does not skip, the server MUST fail the run without writing its manifest.
+Where `backup_path` is set and the file system takes file locks, while the lease file `<backup_path>/files/<instance id>/.server-lease` cannot be read, or is missing in a folder on a network file system, when the server runs a backup that `instance/backup-unchanged` does not skip, the server MUST fail the run without writing its manifest.
 
 **Reason:** a lease file that cannot be read, or one gone from a share, does not show that the folder is the server's alone, so the server treats the folder as lost (`instance/attention-backup-lock-lost`) and copies nothing into it until its own token is back. A lease file missing on a local disk is made again under the folder's lock (`instance/attention-backup-lock-restored`).
 

@@ -202,7 +202,7 @@ When the folder the server took for its disk store is back at the blob folder's 
 
 ### `stores/folder-lease-written`
 
-When the server takes the blob folder for its disk store, the server MUST write a new random token to the file `.server-lease` in that folder, replacing what the file held.
+Where the file system takes file locks, when the server takes the blob folder for its disk store, the server MUST write a new random token to the file `.server-lease` in that folder, replacing what the file held.
 
 **Reason:** a network share can drop a server's lock without telling it, and the lock cannot be tested again to find out, since a share can refuse a second lock on the file alike when this server holds it and when another server does. A server that took the folder after the lock was dropped replaced the token, so the first server finds the other token before its next write (`stores/folder-lease-other-refused`). The server writes it once, and never on a timer, so an idle blob folder on a share is not written to.
 
