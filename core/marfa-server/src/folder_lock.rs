@@ -340,7 +340,8 @@ fn removed(dir: &File, own: &rustix::fs::Stat) -> bool {
     unreachable(rustix::fs::mkdirat(dir, "tmp", Mode::from_raw_mode(0o777)))
 }
 
-// A share whose host is down or silent is unreachable, not another folder.
+// A share whose host is down is unreachable, not another folder. A timed-out call shows nothing
+// about the folder.
 fn unreachable(tried: Result<(), Errno>) -> bool {
     matches!(
         tried,
@@ -350,8 +351,7 @@ fn unreachable(tried: Result<(), Errno>) -> bool {
             | Errno::NODEV
             | Errno::STALE
             | Errno::HOSTDOWN
-            | Errno::HOSTUNREACH
-            | Errno::TIMEDOUT)
+            | Errno::HOSTUNREACH)
     )
 }
 
@@ -666,16 +666,11 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_is_down_or_silent_reads_as_the_folder_unreachable() {
-        for code in [
-            Errno::HOSTDOWN,
-            Errno::HOSTUNREACH,
-            Errno::TIMEDOUT,
-            Errno::STALE,
-        ] {
+    fn a_host_that_is_down_reads_as_the_folder_unreachable_and_a_timeout_does_not() {
+        for code in [Errno::HOSTDOWN, Errno::HOSTUNREACH, Errno::STALE] {
             assert!(unreachable(Err(code)), "{code}");
         }
-        for code in [Errno::EXIST, Errno::ACCESS] {
+        for code in [Errno::EXIST, Errno::ACCESS, Errno::TIMEDOUT] {
             assert!(!unreachable(Err(code)), "{code}");
         }
         assert!(!unreachable(Ok(())));
