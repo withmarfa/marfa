@@ -17,9 +17,8 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** The head the door's stream names: each change is one event, counting on from the head read's `1`. */
 function head(edges: EdgeDoor): number {
-  return edges.events.length + 1;
+  return Number(edges.head());
 }
 
 async function twoNotes(
