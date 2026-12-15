@@ -206,6 +206,15 @@ pub struct Refused {
     pub change: Change,
     pub save: i64,
     pub reason: String,
+    /// Where the server's log stood when it refused an edge create: `folder-sync/refused-edge-line-met`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<After>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct After {
+    pub instance: String,
+    pub head: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

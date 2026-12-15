@@ -66,8 +66,25 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before a refused body link kept where the server's log stood left it, at schema 25. */
+function asStoreBeforeRefusalHeads(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "ALTER TABLE body_names DROP COLUMN refused_instance",
+        "ALTER TABLE body_names DROP COLUMN refused_head",
+        "PRAGMA user_version = 25",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before folders kept each hold by its kind left it, at schema 24, where each binding held the words its hold showed. */
 export function asStoreBeforeHoldKinds(store: string): void {
+  asStoreBeforeRefusalHeads(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(

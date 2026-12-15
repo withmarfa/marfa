@@ -203,6 +203,7 @@ fn flag_line(folder: &Folder, path: &str, change: state::Change) {
         change,
         save: 1,
         reason: format!("{CONSTRAINT}: one-to-one"),
+        after: None,
     });
     state::bind(&conn, &bound).unwrap();
 }
@@ -508,6 +509,7 @@ fn a_refused_create_a_files_flag_shows_stays_with_its_reason() {
             },
             save: 1,
             reason: CONSTRAINT.into(),
+            after: None,
         });
         bound.writes.landing = Some(state::Landing {
             before: Some(Box::new(before)),

@@ -582,6 +582,7 @@ mod tests {
                 },
                 save: 2,
                 reason: "validation_error".into(),
+                after: None,
             };
             for record in [vec![recorded], vec![]] {
                 let (dir, _) = refused_folder(true, &format!("{} {row}", bound_recording(&record)));
@@ -784,6 +785,7 @@ mod tests {
             change: state::Change::Edge { line, shown: true },
             save: 2,
             reason: "validation_error".into(),
+            after: None,
         }]);
         let edge = "{\"edge_type\":\"references\"}";
         let from_note = answered(
