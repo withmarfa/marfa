@@ -1,0 +1,10 @@
+name: Marfa CodeQL configuration
+
+# Files that are only test code. Inline test modules in product files are still analyzed.
+paths-ignore:
+  - "core/**/tests/**"
+  - "core/**/test/**"
+  - "core/**/tests.rs"
+  - "core/**/*_tests.rs"
+  - "conformance/**"
+  - "**/*.test.ts"
