@@ -34,5 +34,10 @@ pub(crate) fn edge_stored(
     position: u64,
 ) -> Result<()> {
     crate::folder::refusals_met(tx, catalog, edge, instance, position)?;
-    crate::body::rule::refusals_met(tx, catalog, edge, instance, position)
+    crate::body::rule::refusals_met(tx, catalog, edge, instance, position)?;
+    #[cfg(debug_assertions)]
+    if crate::fault::fails(|| "refusals-met") {
+        return Err(crate::CoreError::Store("injected: refusals met".into()));
+    }
+    Ok(())
 }

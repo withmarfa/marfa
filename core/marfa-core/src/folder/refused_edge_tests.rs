@@ -866,3 +866,416 @@ fn a_store_holding_such_rows_clears_them_with_no_change_of_format() {
     assert_eq!(folder.status().unwrap(), status);
     drop((dir, server));
 }
+
+fn refused_naming(folder: &Folder, head: Option<&str>) {
+    let conn = folder.core.conn().unwrap();
+    for row in store::read_writes(&conn, "WHERE verdict IS NULL", []).unwrap() {
+        store::mark_sent(&conn, &row.id).unwrap();
+        if row.kind == WriteKind::CreateEdge {
+            let mut answer = json!({ "error": { "code": CONSTRAINT, "message": "one-to-one" } });
+            if let Some(head) = head {
+                answer["error"]["details"] = json!({ "constraint": "cardinality", "log_head": head });
+            }
+            store::record_refusal(&conn, &row, CONSTRAINT, Some(&answer.to_string()), false)
+                .unwrap();
+        } else {
+            store::record_verdict(
+                &conn,
+                &row.id,
+                &Answered {
+                    verdict: Verdict::Accepted,
+                    reason: None,
+                    answer: None,
+                    conflicted_copy_id: None,
+                },
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn edge_event(kind: &str, id: &str, from: &str, to: &str, edge_type: &str, version: i64) -> String {
+    json!({
+        "event_type": kind,
+        "edge": {
+            "id": id, "from_id": from, "to_id": to, "edge_type": edge_type,
+            "properties": {}, "version": version,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        },
+    })
+    .to_string()
+}
+
+fn caught_up(fixture: &Fixture, events: &[(&str, &str, String)]) {
+    caught_up_trying(fixture, events).unwrap();
+}
+
+fn caught_up_trying(fixture: &Fixture, events: &[(&str, &str, String)]) -> Result<()> {
+    use crate::scripted::{self, Then};
+    let first = events.first().map_or("10", |(id, ..)| id);
+    let last = events.last().map_or("10", |(id, ..)| id);
+    let mut frames = vec![scripted::copy_marker("stream_cursor", first)];
+    frames.extend(
+        events
+            .iter()
+            .map(|(id, kind, payload)| scripted::event(id, kind, payload)),
+    );
+    frames.push(scripted::copy_marker("stream_live", last));
+    let server = &fixture._server;
+    for (path, data) in [
+        ("/types", json!(marfa_rules::builtin::shipped_types().unwrap())),
+        ("/edge-types", json!(marfa_rules::builtin::shipped_edge_types().unwrap())),
+    ] {
+        let page = json!({ "data": data, "next_cursor": null }).to_string();
+        server.on(path, vec![scripted::certified(scripted::json(200, &page))]);
+    }
+    server.on("/events", vec![scripted::stream(frames, Then::End)]);
+    fixture.folder.core.catch_up().map(|_| ())
+}
+
+// The fixture's copy as one hydrated from the scripted server, so a catch-up reads its stream.
+fn following(fixture: &Fixture) {
+    let conn = fixture.folder.core.conn().unwrap();
+    store::meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
+    store::mark_read_only_read(&conn).unwrap();
+}
+
+fn stamped(fixture: &Fixture, body: &str, head: Option<&str>) {
+    stamped_as(fixture, ONE_TO_ONE, body, head);
+}
+
+fn stamped_as(fixture: &Fixture, field: &str, body: &str, head: Option<&str>) {
+    following(fixture);
+    typed_as(fixture, field, body);
+    refused_naming(&fixture.folder, head);
+    fixture.folder.drain().unwrap();
+    assert_eq!(file_status(&fixture.folder, "a.md").flag, Some("refused"));
+}
+
+fn marks(folder: &Folder, path: &str) -> Vec<state::Refused> {
+    state::bound_at(&folder.core.conn().unwrap(), path)
+        .unwrap()
+        .unwrap()
+        .writes
+        .refused
+}
+
+fn cursor(folder: &Folder) -> Option<String> {
+    store::meta_get(&folder.core.conn().unwrap(), store::META_EVENT_CURSOR).unwrap()
+}
+
+#[test]
+fn a_refused_line_clears_when_the_copy_takes_its_edge_from_an_event_after_the_refusal() {
+    let fixture = fixture();
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    stamped(&fixture, "first", Some("10"));
+    let refused = waiting_refused(folder);
+    let instance = store::meta_get(&folder.core.conn().unwrap(), store::META_INSTANCE_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        marks(folder, "a.md")[0].after,
+        Some(state::After {
+            instance,
+            head: 10
+        })
+    );
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+
+    caught_up(
+        &fixture,
+        &[(
+            "11",
+            "edge.created",
+            edge_event("edge.created", "elsewhere", &fixture.source, &fixture.target, ONE_TO_ONE, 1),
+        )],
+    );
+
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+    assert_eq!(cursor(folder).as_deref(), Some("11"));
+    let file = file_status(folder, "a.md");
+    assert_eq!(file.flag, None, "{file:?}");
+    folder.drain().unwrap();
+    assert!(!in_queue(folder, &refused), "the refused create leaves");
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+fn waiting_refused(folder: &Folder) -> String {
+    let refused = store::read_writes(
+        &folder.core.conn().unwrap(),
+        "WHERE verdict = 'refused' AND kind = 'create_edge'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    refused[0].id.clone()
+}
+
+fn typed_as(fixture: &Fixture, field: &str, body: &str) {
+    let path = fixture.dir.path().join("a.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let rest = text.strip_prefix("---\n").unwrap();
+    let end = rest.find("\n---\n").unwrap();
+    let frontmatter: String = rest[..=end]
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with(&format!("{field}:")))
+        .collect();
+    std::fs::write(
+        &path,
+        format!(
+            "---\n{field}: \"[[{}]]\"\n{frontmatter}---\n{body}\n",
+            fixture.target
+        ),
+    )
+    .unwrap();
+    fixture.folder.scan().unwrap();
+}
+
+fn made(fixture: &Fixture, id: &str, edge_type: &str) -> (&'static str, String) {
+    (
+        "edge.created",
+        edge_event("edge.created", id, &fixture.source, &fixture.target, edge_type, 1),
+    )
+}
+
+fn at(id: &'static str, (kind, payload): (&'static str, String)) -> (&'static str, &'static str, String) {
+    (id, kind, payload)
+}
+
+fn still_refused(folder: &Folder) {
+    assert_eq!(marks(folder, "a.md").len(), 1, "the mark stays");
+    assert_eq!(file_status(folder, "a.md").flag, Some("refused"));
+}
+
+#[test]
+fn a_refused_line_stays_for_an_edge_event_at_the_refusals_log_head() {
+    let fixture = fixture();
+    // The witness is the test above, where the same event at 11 clears a mark stamped at 10.
+    stamped(&fixture, "first", Some("11"));
+    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    assert_eq!(cursor(&fixture.folder).as_deref(), Some("11"), "the event was taken");
+    still_refused(&fixture.folder);
+}
+
+#[test]
+fn a_refused_line_stays_for_an_edge_the_copy_read_and_no_event_made() {
+    let fixture = fixture();
+    stamped(&fixture, "first", Some("10"));
+    held(&fixture, "read", ONE_TO_ONE, json!({}));
+    caught_up(&fixture, &[]);
+    assert!(edges_of(&fixture.folder).iter().any(|edge| edge.0 == "read"));
+    still_refused(&fixture.folder);
+}
+
+#[test]
+fn an_old_create_and_delete_replayed_after_the_refusal_leave_the_line_and_its_mark() {
+    let fixture = fixture();
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    stamped(&fixture, "first", Some("13"));
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    caught_up(
+        &fixture,
+        &[
+            at("11", made(&fixture, "old", ONE_TO_ONE)),
+            (
+                "12",
+                "edge.deleted",
+                edge_event("edge.deleted", "old", &fixture.source, &fixture.target, ONE_TO_ONE, 1),
+            ),
+        ],
+    );
+    assert_eq!(cursor(folder).as_deref(), Some("12"));
+    still_refused(folder);
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+#[test]
+fn a_refused_line_the_server_named_no_log_head_for_stays() {
+    let fixture = fixture();
+    stamped(&fixture, "first", None);
+    assert_eq!(marks(&fixture.folder, "a.md")[0].after, None);
+    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    still_refused(&fixture.folder);
+}
+
+#[test]
+fn a_refused_line_stamped_on_another_instance_stays() {
+    let fixture = fixture();
+    let folder = &fixture.folder;
+    stamped(&fixture, "first", Some("10"));
+    {
+        let conn = folder.core.conn().unwrap();
+        let mut bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
+        bound.writes.refused[0].after.as_mut().unwrap().instance = "another".into();
+        state::set_writes(&conn, "a.md", &bound.writes).unwrap();
+    }
+    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    still_refused(folder);
+}
+
+#[test]
+fn a_refused_line_stays_for_an_event_whose_edge_is_another_type() {
+    let fixture = fixture();
+    stamped(&fixture, "first", Some("10"));
+    caught_up(&fixture, &[at("11", made(&fixture, "about", "about"))]);
+    assert!(edges_of(&fixture.folder).iter().any(|edge| edge.0 == "about"));
+    still_refused(&fixture.folder);
+}
+
+#[test]
+fn a_typed_references_line_clears_and_stays_in_the_file_when_the_body_does_not_link_its_item() {
+    let fixture = fixture();
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    stamped_as(&fixture, LINK_EDGE, "plain", Some("10"));
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", LINK_EDGE))]);
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+#[test]
+fn a_typed_references_line_whose_file_also_links_its_item_keeps_its_mark_and_bytes() {
+    let fixture = fixture();
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    // The witness is the test above: the same line in a body with no link clears.
+    let body = format!("see [[{}]]", fixture.target);
+    stamped_as(&fixture, LINK_EDGE, &body, Some("10"));
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", LINK_EDGE))]);
+    still_refused(folder);
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+#[test]
+fn a_typed_references_line_keeps_its_mark_when_another_client_links_its_item_in_the_body() {
+    let fixture = fixture();
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    // The witness is the clearing test above: the same line, with no link in the body, clears.
+    stamped_as(&fixture, LINK_EDGE, "plain", Some("10"));
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    let held = folder.core.get(&fixture.source).unwrap().unwrap();
+    assert!(held.properties.get("body").is_some(), "{:?}", held.properties);
+    let mut properties = held.properties.clone();
+    properties.insert("body".into(), json!(format!("plain [[{}]]\n", fixture.target)));
+    let updated = json!({
+        "event_type": "item.updated",
+        "listed": true,
+        "item": {
+            "id": fixture.source, "type": held.r#type, "properties": properties,
+            "state": "active", "tier": "library", "version": held.version + 1,
+            "schema_version": 1, "source": "another-client",
+            "occurred_at": held.occurred_at, "created_at": held.created_at,
+            "updated_at": "2030-01-01T00:00:00Z", "last_activity_at": "2030-01-01T00:00:00Z",
+        },
+        "metadata": { "tags": [] },
+    })
+    .to_string();
+    caught_up(
+        &fixture,
+        &[
+            ("11", "item.updated", updated),
+            at("12", made(&fixture, "elsewhere", LINK_EDGE)),
+        ],
+    );
+    assert_eq!(cursor(folder).as_deref(), Some("12"));
+    let body = folder.core.get(&fixture.source).unwrap().unwrap().properties["body"].clone();
+    assert!(
+        body.as_str().unwrap().contains(&fixture.target),
+        "the copy holds the other client's body: {body}"
+    );
+    assert!(
+        state::bound_at(&folder.core.conn().unwrap(), "a.md")
+            .unwrap()
+            .unwrap()
+            .links
+            .is_empty(),
+        "the file's record shows no link"
+    );
+    still_refused(folder);
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+#[test]
+fn a_watch_that_only_follows_clears_a_refused_line() {
+    use crate::scripted::{self, Then};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let fixture = fixture();
+    let folder = &fixture.folder;
+    stamped(&fixture, "first", Some("10"));
+    caught_up(&fixture, &[]);
+    let (_, kind, payload) = at("11", made(&fixture, "elsewhere", ONE_TO_ONE));
+    fixture._server.on(
+        "/events",
+        vec![scripted::stream(
+            vec![
+                scripted::copy_marker("stream_cursor", "10"),
+                scripted::event("11", kind, &payload),
+                scripted::copy_marker("stream_live", "11"),
+            ],
+            Then::Hold {
+                keepalive: None,
+                lasting: None,
+            },
+        )],
+    );
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let following =
+            scope.spawn(|| folder.core().follow_observed(&stop, false, |_| {}, |_| {}));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !marks(folder, "a.md").is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        stop.store(true, Ordering::SeqCst);
+        following.join().unwrap().unwrap();
+    });
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+    assert_eq!(cursor(folder).as_deref(), Some("11"));
+}
+
+#[test]
+fn a_replay_cut_short_after_the_edge_event_keeps_the_clear_it_committed() {
+    use crate::scripted::{self, Then};
+    let fixture = fixture();
+    let folder = &fixture.folder;
+    stamped(&fixture, "first", Some("10"));
+    caught_up(&fixture, &[]);
+    let (_, kind, payload) = at("11", made(&fixture, "elsewhere", ONE_TO_ONE));
+    fixture._server.on(
+        "/events",
+        vec![scripted::stream(
+            vec![
+                scripted::copy_marker("stream_cursor", "12"),
+                scripted::event("11", kind, &payload),
+            ],
+            Then::End,
+        )],
+    );
+    assert!(folder.core.catch_up().is_err(), "the replay ended before its head");
+    assert_eq!(cursor(folder).as_deref(), Some("11"));
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_clear_that_fails_leaves_the_event_untaken_and_the_mark_for_the_next_pass() {
+    let fixture = fixture();
+    let folder = &fixture.folder;
+    stamped(&fixture, "first", Some("10"));
+    {
+        let _failing = crate::fault::fail_on_this_thread("refusals-met");
+        let (_, kind, payload) = at("11", made(&fixture, "elsewhere", ONE_TO_ONE));
+        caught_up_trying(&fixture, &[("11", kind, payload)]).unwrap_err();
+    }
+    assert_eq!(cursor(folder).as_deref(), Some("10"));
+    assert!(!edges_of(folder).iter().any(|edge| edge.0 == "elsewhere"));
+    still_refused(folder);
+
+    caught_up(&fixture, &[at("11", made(&fixture, "elsewhere", ONE_TO_ONE))]);
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+}
