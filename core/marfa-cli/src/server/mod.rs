@@ -139,13 +139,12 @@ pub enum ServerCommand {
     /// database, it keeps each program of the release that ran beside it as
     /// `.<program>.ran.<name>`, where `<name>` is the install's name, except
     /// where Homebrew installed them or the folder cannot be written. When a
-    /// later release refuses the database, it
-    /// puts those programs back and exits with status 75, so the service
-    /// starts them, when they are of the release that last ran on the
-    /// database, that release is not its own, no self-update is under way and
-    /// they open the database. Otherwise a server that refuses its database
-    /// is not started again: this command says so and waits until it is
-    /// stopped.
+    /// later release refuses the database, it puts those programs back and
+    /// exits with status 75, so the service starts them, when they are of the
+    /// release that last ran on the database, that release is not its own, no
+    /// self-update is under way and they open the database. Otherwise a
+    /// server that refuses its database is not started again: this command
+    /// says so and waits until it is stopped.
     ///
     /// After a self-update, this command tries the new `marfa-server` before
     /// the new `marfa` takes its place. It counts each start of the new
