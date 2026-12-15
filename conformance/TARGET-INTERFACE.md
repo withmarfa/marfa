@@ -523,6 +523,11 @@ stays because that thing is what it checks.
   file moved into it once the copy is removed and forgotten", copies a
   folder's `.marfa` directory to another directory, as a person copying a
   folder by hand does. No operation copies a folder's saved state.
+- `device/folders-outside-records.test.ts` writes a record of a set-aside file
+  into a folder's store, and moves another so that it names a directory
+  outside the folder. No operation or fault writes a record that names a
+  place outside the folder; only a store an earlier release wrote holds one.
+  The witnesses write the same record naming a directory in the folder.
 - `device/folders-open-writer.test.ts`, "deletes a file it set aside unchanged
   a week after it could not tell whether a program writes to it", moves back
   the time a folder's store records for a file it keeps. The command line has

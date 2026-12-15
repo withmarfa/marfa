@@ -1324,7 +1324,7 @@ While a file has a name of the form `.marfa-kept-<id>.tmp`, a device MUST NOT re
 
 ### `folder-files/write-crash-displaced-kept`
 
-When a device stops after it moved a file out of its path and before it settled what it moved, a device MUST, at its next scan or pull, put a person's save it moved back at the path or beside it.
+When a device stops after it moved a file out of its path and before it settled what it moved, where its record of the move names only directories in the folder, a device MUST, at its next scan or pull, put a person's save it moved back at the path or beside it.
 
 **Tests:** `device/folders-contract-extra-c.test.ts › puts a save back when a pull is cut off after moving it out of its path`, `device/folders-placement.test.ts › counts nothing missing when it finishes taking an old buffer after a crash`.
 
@@ -1378,7 +1378,7 @@ While a file that a device moved out of its path and has not settled is in a dir
 
 ### `folder-files/write-crash-displaced-unfound-reported`
 
-When a full scan walks the whole folder and does not find a file that a device moved out of its path and has not settled, a device MUST report that file in `flagged` with the flag `kept` and a reason that says the file is no longer in the folder.
+When a full scan walks the whole folder and does not find a file that a device moved out of its path and has not settled under a record that names only directories in the folder, a device MUST report that file in `flagged` with the flag `kept` and a reason that says the file is no longer in the folder.
 
 **Reason:** the file's directory left the folder or was deleted, so a device cannot put the file back. Where the directory went, the file stays under its `.marfa-kept-<id>.tmp` name.
 
@@ -1394,7 +1394,7 @@ When a full scan has reported a file as `folder-files/write-crash-displaced-unfo
 
 ### `folder-files/write-crash-displaced-unfound-status`
 
-While a device cannot find in the folder the directory of a file it moved out of its path and has not settled, and no full scan has reported that file as `folder-files/write-crash-displaced-unfound-reported` says, a device MUST list that file in the folder's status as `held` with the flag `kept`.
+While a device cannot find in the folder the directory of a file it moved out of its path and has not settled under a record that names only directories in the folder, and no full scan has reported that file as `folder-files/write-crash-displaced-unfound-reported` says, a device MUST list that file in the folder's status as `held` with the flag `kept`.
 
 **Tests:** `device/folders-contract-extra-c.test.ts › reports a save it moved out of its path once, after the directory it was in left the folder`.
 
@@ -1532,7 +1532,7 @@ When a device replaces or removes a file and cannot tell that no program holds i
 
 ### `folder-files/write-retained-put-back`
 
-When a program writes to a file a device keeps under a name of the form `.marfa-kept-<id>.tmp`, and the path the file came from holds the file the device wrote there, a device MUST move the kept file back to that path at its next scan or pull.
+When a program writes to a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` under a record that names only directories in the folder, and the path the file came from holds the file the device wrote there, a device MUST move the kept file back to that path at its next scan or pull.
 
 **Tests:** `device/folders-open-writer.test.ts › keeps a file it set aside where it cannot tell whether a program writes to it, and puts back what the program wrote`.
 
@@ -1586,13 +1586,13 @@ If a device moves a `.txt` note or a file item back from a name of the form `.ma
 
 ### `folder-files/write-retained-beside`
 
-If a program writes to a file a device keeps under a name of the form `.marfa-kept-<id>.tmp`, and the path the file came from holds a file other than the one the device wrote, then a device MUST move the kept file to the first free numbered name beside the path, as `folder-files/placement-collision-number` numbers it.
+If a program writes to a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` under a record that names only directories in the folder, and the path the file came from holds a file other than the one the device wrote, then a device MUST move the kept file to the first free numbered name beside the path, as `folder-files/placement-collision-number` numbers it.
 
 **Tests:** `device/folders-open-writer.test.ts › keeps what a program wrote to a file it set aside beside the path, where a person saved over the path meanwhile`.
 
 ### `folder-files/write-retained-discarded`
 
-When a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` is unchanged since the device moved it out and no program holds it open for writing, a device MUST delete it at its next scan or pull.
+When a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` under a record that names only directories in the folder is unchanged since the device moved it out and no program holds it open for writing, a device MUST delete it at its next scan or pull.
 
 **Reason:** a change to the file's mode, times or extended attributes alone, as a tag in Finder makes, leaves it unchanged.
 
@@ -1600,7 +1600,7 @@ When a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` is un
 
 ### `folder-files/write-retained-unknown-week`
 
-Where a device cannot tell whether a program holds a file it keeps under a name of the form `.marfa-kept-<id>.tmp` open for writing, a device MUST delete the file at its first scan or pull once seven days have passed since it moved the file out with the file unchanged.
+Where a device cannot tell whether a program holds a file it keeps under a name of the form `.marfa-kept-<id>.tmp` under a record that names only directories in the folder open for writing, a device MUST delete the file at its first scan or pull once seven days have passed since it moved the file out with the file unchanged.
 
 **Reason:** a device that cannot tell would otherwise keep every file it replaces there for ever.
 
@@ -1608,7 +1608,7 @@ Where a device cannot tell whether a program holds a file it keeps under a name 
 
 ### `folder-files/write-retained-reported`
 
-While a device keeps a file under a name of the form `.marfa-kept-<id>.tmp` because a program may still write to it, a device MUST list the file in the folder's status with the flag `kept` and a reason that says why it is kept.
+While a device keeps a file in a directory of the folder under a name of the form `.marfa-kept-<id>.tmp` because a program may still write to it, a device MUST list the file in the folder's status with the flag `kept` and a reason that says why it is kept.
 
 **Tests:** `device/folders-open-writer.test.ts › lists a file it keeps for a program that might still write to it, and deletes it when the owner discards it`.
 
@@ -1620,13 +1620,13 @@ A device MUST list, in `folders kept` and through a binding, each file a folder 
 
 ### `folder-files/write-retained-discard`
 
-When the owner confirms `folders kept --discard`, or an app discards a folder's kept files through a binding, a device MUST settle each file the folder keeps under a record it can read as `folder-files/write-retained-put-back`, `folder-files/write-retained-beside` and `folder-files/write-retained-discarded` settle it, taking it that no program holds the file open for writing.
+When the owner confirms `folders kept --discard`, or an app discards a folder's kept files through a binding, a device MUST settle each file the folder keeps under a record it can read and that names only directories in the folder as `folder-files/write-retained-put-back`, `folder-files/write-retained-beside` and `folder-files/write-retained-discarded` settle it, taking it that no program holds the file open for writing.
 
 **Tests:** `device/folders-open-writer.test.ts › lists a file it keeps for a program that might still write to it, and deletes it when the owner discards it`, `› puts back a file it kept that a program wrote to, when the owner discards the files it keeps`, `› lists through a binding a file a folder keeps, and discards it %s as folders kept does`.
 
 ### `folder-files/write-retained-unread-listed`
 
-A device MUST list, in `folders kept` and through a binding, each file a folder keeps under a name of the form `.marfa-kept-<id>.tmp` under a record it cannot read, with the reason `Marfa could not read its record`.
+A device MUST list, in `folders kept` and through a binding, each file a folder keeps under a name of the form `.marfa-kept-<id>.tmp` under a record it cannot read and whose readable part names no place outside the folder, with the reason `Marfa could not read its record`.
 
 **Reason:** a device cannot tell whether a program wrote to such a file, so it keeps the file until the owner decides.
 
@@ -1634,7 +1634,7 @@ A device MUST list, in `folders kept` and through a binding, each file a folder 
 
 ### `folder-files/write-retained-unread-discard`
 
-When the owner confirms `folders kept --discard`, or an app discards a folder's kept files through a binding, a device MUST delete each file the folder keeps under a name of the form `.marfa-kept-<id>.tmp` under a record it cannot read, where the file holds the bytes the record says were set aside.
+When the owner confirms `folders kept --discard`, or an app discards a folder's kept files through a binding, a device MUST delete each file the folder keeps under a name of the form `.marfa-kept-<id>.tmp` under a record it cannot read and whose readable part names no place outside the folder, where the file holds the bytes the record says were set aside.
 
 **Tests:** `device/folders-open-writer.test.ts › lists a file it keeps under a record it cannot read, and deletes it when the owner discards it`, `› lists through a binding a file kept under a record it cannot read, and discards it only %s as set aside`.
 
@@ -1699,6 +1699,38 @@ When the owner confirms `folders kept --forget` for a path, a device MUST clear 
 When the owner confirms `folders kept --forget`, a device MUST NOT delete any file.
 
 **Tests:** `device/folders-open-writer.test.ts › keeps listing a file a stopped discard left once another directory takes its directory's name, until the owner forgets it`, `› keeps listing a file a stopped discard left once %s takes its directory's path, until the owner forgets it`, `› forgets no file it keeps and no path it holds no record for`.
+
+## A record that names a place outside the folder
+
+A record of a file a device moved out of its path, kept because a program may still write to it, or began to discard names a place outside the folder where that place is not a relative path of plain names, such as an absolute path or one with a `..` component.
+
+### `folder-files/write-crash-outside-untouched`
+
+A device MUST NOT open, change, move or delete anything at a place that a record of a file it moved out of its path, kept or began to discard names outside the folder.
+
+**Reason:** nothing a device can read shows that the directory at that path is the one the record named, so acting there can change or delete another directory's files.
+
+**Tests:** `device/folders-outside-records.test.ts › leaves a file a record keeps outside the folder, and reports it at every scan and pull`, `› settles the same record when it names a place in the folder, the witness`, `› lists a kept file outside the folder with no date, and leaves it through folders kept --discard and a binding`, `› deletes the same kept file at folders kept --discard where its record names a place in the folder, the witness`.
+
+### `folder-files/write-crash-outside-kept`
+
+If a record of a file a device moved out of its path, kept or began to discard names a place outside the folder, then a device MUST keep that record, whatever is at that place, whether or not the device can read the rest of the record, and whatever a discard or seven days would do to a file kept in the folder.
+
+**Reason:** nothing at the path does not prove the file gone, because the volume that holds it may not be mounted.
+
+**Tests:** `device/folders-outside-records.test.ts › leaves a file a record keeps outside the folder, and reports it at every scan and pull`, `› lists a kept file outside the folder with no date, and leaves it through folders kept --discard and a binding`.
+
+### `folder-files/write-crash-outside-reported`
+
+When a scan that may change files, or a pull, settles a folder's records, a device MUST report in `flagged`, with the flag `kept`, the file each record that names a place outside the folder sets aside, at its full path as the record names it, with a reason that names that path and says Marfa does not change files outside the folder.
+
+**Tests:** `device/folders-outside-records.test.ts › leaves a file a record keeps outside the folder, and reports it at every scan and pull`, `› lists a kept file outside the folder with no date, and leaves it through folders kept --discard and a binding`.
+
+### `folder-files/write-retained-outside-undated`
+
+A device MUST list, in `folders kept` and through a binding, each file a folder keeps under a record that names a place outside the folder, with no date of deletion, as not looked at, and with a reason that says Marfa does not change files outside the folder.
+
+**Tests:** `device/folders-outside-records.test.ts › lists a kept file outside the folder with no date, and leaves it through folders kept --discard and a binding`.
 
 ## Deletion, purges and missing directories
 

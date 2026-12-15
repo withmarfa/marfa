@@ -226,7 +226,9 @@ pub enum FoldersCommand {
     /// the directory it used; where it cannot, or cannot read the record, the
     /// list counts the file apart and says why, `--discard` leaves it, and
     /// `--forget` clears the record once Marfa can see that nothing is at its
-    /// path. With `--discard` or `--forget`, a watch holding the
+    /// path. A file whose record names a place outside the directory is listed
+    /// with no date, and Marfa, `--discard` and `--forget` leave it and its
+    /// record as they are. With `--discard` or `--forget`, a watch holding the
     /// directory lets it go while this runs, and this is refused if the process
     /// holding the directory does not let it go within 10 seconds.
     Kept {
@@ -1087,8 +1089,11 @@ fn kept(dir: &Path, discard: bool, yes: bool, json: bool) -> Result<(), CliError
     }
     let folder = working(dir, None)?;
     let files = folder.kept_files()?;
-    let agreed =
-        files.iter().all(|file| file.stopped_discard) || yes || asks_to_discard(dir, &files)?;
+    let agreed = files
+        .iter()
+        .all(|file| file.stopped_discard || file.outside)
+        || yes
+        || asks_to_discard(dir, &files)?;
     let done = if agreed {
         folder.discard_kept()?
     } else {
@@ -1578,7 +1583,8 @@ fn describe_kept(files: &[marfa_core::KeptFile]) -> String {
     if files.is_empty() {
         return "no kept files".into();
     }
-    let (left, going): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.stopped_discard);
+    let (outside, files): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.outside);
+    let (left, going): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| file.stopped_discard);
     let listed = |file: &&marfa_core::KeptFile| {
         format!("{} {}", printable(&file.path), printable(&file.reason))
     };
@@ -1597,11 +1603,18 @@ fn describe_kept(files: &[marfa_core::KeptFile]) -> String {
         ));
         lines.extend(left.iter().map(listed));
     }
+    if !outside.is_empty() {
+        lines.push(format!(
+            "{} file(s) whose record names a place outside the directory, which Marfa and `folders kept --discard` never change",
+            outside.len()
+        ));
+        lines.extend(outside.iter().map(listed));
+    }
     lines.join("\n")
 }
 
 fn still_kept(file: &marfa_core::KeptFile) -> String {
-    let why = if file.stopped_discard {
+    let why = if file.stopped_discard || file.outside {
         printable(&file.reason)
     } else {
         "Marfa could not reach it".into()
@@ -1610,7 +1623,9 @@ fn still_kept(file: &marfa_core::KeptFile) -> String {
 }
 
 fn discard_question(dir: &Path, files: &[marfa_core::KeptFile]) -> String {
-    let (left, going): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.stopped_discard);
+    let (left, going): (Vec<_>, Vec<_>) = files
+        .iter()
+        .partition(|file| file.stopped_discard || file.outside);
     let mut lines = vec![format!(
         "{} kept file(s) in {} would be deleted. A file a program wrote to goes back to its path instead, or is kept where Marfa could not read its record:",
         going.len(),
@@ -1623,7 +1638,7 @@ fn discard_question(dir: &Path, files: &[marfa_core::KeptFile]) -> String {
     );
     if !left.is_empty() {
         lines.push(format!(
-            "{} file(s) a stopped discard left stay as they are, and `folders kept` lists them with what to do:",
+            "{} file(s) a stopped discard left, or whose record names a place outside the directory, stay as they are, and `folders kept` lists them with what to do:",
             left.len()
         ));
         lines.extend(
@@ -2815,12 +2830,20 @@ mod tests {
             until: None,
             reason: format!("the reason for {path}"),
             stopped_discard,
+            outside: false,
         }
     }
 
     #[test]
     fn kept_files_count_apart_what_a_discard_never_deletes() {
-        let files = [kept_file("a", false), kept_file("b", true)];
+        let files = [
+            kept_file("a", false),
+            kept_file("b", true),
+            marfa_core::KeptFile {
+                outside: true,
+                ..kept_file("c", false)
+            },
+        ];
 
         let described = super::describe_kept(&files);
 
@@ -2835,9 +2858,15 @@ mod tests {
             "{described}"
         );
         assert!(described.contains("b the reason for b"), "{described}");
+        assert!(
+            described.contains(
+                "1 file(s) whose record names a place outside the directory, which Marfa and `folders kept --discard` never change\nc the reason for c"
+            ),
+            "{described}"
+        );
         let asked = super::discard_question(std::path::Path::new("dir"), &files);
         let (deleted, left) = asked
-            .split_once("1 file(s) a stopped discard left stay as they are")
+            .split_once("2 file(s) a stopped discard left, or whose record names a place outside the directory, stay as they are")
             .unwrap_or_else(|| panic!("{asked}"));
         assert!(
             deleted.starts_with("1 kept file(s) in dir would be deleted"),
@@ -2847,10 +2876,15 @@ mod tests {
             deleted.contains("\n  a\n") && !deleted.contains("\n  b"),
             "{asked}"
         );
-        assert!(left.contains("\n  b\n"), "{asked}");
+        assert!(left.contains("\n  b\n  c\n"), "{asked}");
+        assert!(!deleted.contains("\n  c"), "{asked}");
         assert_eq!(
             super::still_kept(&files[1]),
             "b is still kept: the reason for b"
+        );
+        assert_eq!(
+            super::still_kept(&files[2]),
+            "c is still kept: the reason for c"
         );
         assert_eq!(
             super::still_kept(&files[0]),

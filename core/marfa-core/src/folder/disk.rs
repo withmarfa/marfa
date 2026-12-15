@@ -127,8 +127,21 @@ impl Rows<'_> {
     }
 }
 
+impl Rows<'_> {
+    fn refuse_outside(&self) -> std::io::Result<()> {
+        if state::in_folder(&self.dir) && state::in_folder(&self.aside) {
+            return Ok(());
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Marfa keeps no record of a place outside the folder",
+        ))
+    }
+}
+
 impl landing::Ledger for Rows<'_> {
     fn record(&self, displacement: &landing::Displacement) -> std::io::Result<()> {
+        self.refuse_outside()?;
         let io = |error: CoreError| std::io::Error::other(error.to_string());
         state::set_displaced(
             self.conn,
@@ -152,6 +165,7 @@ impl landing::Ledger for Rows<'_> {
     }
 
     fn retain(&self, retained: &landing::Retained) -> std::io::Result<()> {
+        self.refuse_outside()?;
         let io = |error: CoreError| std::io::Error::other(error.to_string());
         state::set_retained(
             self.conn,
@@ -173,6 +187,7 @@ impl landing::Ledger for Rows<'_> {
         private: &Path,
         mark: landing::Mark<'_>,
     ) -> std::io::Result<()> {
+        self.refuse_outside()?;
         let discarding = state::Discarding {
             id: retained.id.clone(),
             aside: self.aside.clone(),
@@ -202,6 +217,18 @@ fn named_as(path: &str, name: &str) -> bool {
     Path::new(path).file_name() == Some(std::ffi::OsStr::new(name))
 }
 
+/// folder-files/write-crash-outside-reported
+pub(super) fn outside_reason(path: &str, from: &str) -> String {
+    let set_aside = if from.is_empty() {
+        format!("Marfa set a file aside as {path}")
+    } else {
+        format!("Marfa set {from} aside as {path}")
+    };
+    format!(
+        "{set_aside}, and its record names a place outside the folder. Marfa does not open, change or delete files outside the folder, so it leaves this file and its record as they are; check the file, and move or delete it yourself"
+    )
+}
+
 pub(super) fn joined(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_string()
@@ -225,7 +252,7 @@ fn settle_row(
         dir_at: row.dir_at,
         aside: aside_place.to_string(),
         aside_at: row.aside_at,
-        follow: (dir_place != row.dir && !Path::new(&row.dir).is_absolute()).then(|| Follow {
+        follow: (dir_place != row.dir).then(|| Follow {
             from: joined(&row.dir, &row.displacement.target),
             dir,
             name: target,
@@ -379,10 +406,14 @@ impl Folder {
     }
 
     pub(super) fn place_dir(&self, place: &str) -> std::io::Result<Directory> {
+        if !state::in_folder(place) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Marfa does not open a place outside the folder",
+            ));
+        }
         let place = Path::new(place);
-        Ok(if place.is_absolute() {
-            Directory::open(place)?
-        } else if place.as_os_str().is_empty() {
+        Ok(if place.as_os_str().is_empty() {
             self.root_dir.clone()
         } else if let Ok(below) = place.strip_prefix(STATE_DIR) {
             if below.as_os_str().is_empty() {
@@ -405,7 +436,7 @@ impl Folder {
         Ok(state::displaced(&*self.core.conn()?)?
             .into_iter()
             .flatten()
-            .filter(|row| !Path::new(&row.dir).is_absolute() && self.displaced_away(row))
+            .filter(|row| !row.outside() && self.displaced_away(row))
             .map(|row| joined(&row.dir, &row.displacement.target))
             .collect())
     }
@@ -420,9 +451,20 @@ impl Folder {
         let root_device = device(&self.root_dir);
         for row in state::displaced(&conn)? {
             let row = match row {
+                Ok(row) if row.outside() => {
+                    let path = joined(&row.aside, &row.displacement.kept);
+                    let from = joined(&row.dir, &row.displacement.target);
+                    state::put_kept(&conn, &path, &outside_reason(&path, &from))?;
+                    continue;
+                }
                 Ok(row) => row,
-                Err(id) => {
-                    state::clear_displaced(&conn, &id)?;
+                Err(row) if row.outside => {
+                    let path = joined(&row.aside, &row.kept);
+                    state::put_kept(&conn, &path, &outside_reason(&path, &row.from))?;
+                    continue;
+                }
+                Err(row) => {
+                    state::clear_displaced(&conn, &row.id)?;
                     continue;
                 }
             };
@@ -454,7 +496,10 @@ impl Folder {
         let root_device = device(&self.root_dir);
         let mut settled = false;
         for row in state::displaced(&conn)?.into_iter().flatten() {
-            if row.dir != row.aside || self.displaced_dir(&row.aside, row.aside_at).is_ok() {
+            if row.outside()
+                || row.dir != row.aside
+                || self.displaced_dir(&row.aside, row.aside_at).is_ok()
+            {
                 continue;
             }
             let found = kept
@@ -564,12 +609,24 @@ impl Folder {
             .map(|row| match row {
                 Ok(row) => {
                     let retained = &row.retained;
-                    (
-                        joined(&row.aside, &retained.kept),
-                        retained::retained_reason(&joined(&row.dir, &retained.target), retained),
-                    )
+                    let path = joined(&row.aside, &retained.kept);
+                    let from = joined(&row.dir, &retained.target);
+                    let reason = if row.outside() {
+                        outside_reason(&path, &from)
+                    } else {
+                        retained::retained_reason(&from, retained)
+                    };
+                    (path, reason)
                 }
-                Err(row) => (joined(&row.aside, &row.kept), retained::UNREAD.into()),
+                Err(row) => {
+                    let path = joined(&row.aside, &row.kept);
+                    let reason = if row.outside {
+                        outside_reason(&path, &row.from)
+                    } else {
+                        retained::UNREAD.into()
+                    };
+                    (path, reason)
+                }
             })
             .collect()
     }
