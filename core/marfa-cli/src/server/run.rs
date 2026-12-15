@@ -291,6 +291,7 @@ fn uncleared(sink: &Sink, error: &std::io::Error) {
 
 struct Install {
     dir: PathBuf,
+    name: String,
     record: record::Folder,
     database: PathBuf,
     environment: Vec<(String, String)>,
@@ -612,6 +613,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         }
         install = Some(Install {
             dir: folder.dir.clone(),
+            name: state.name.clone(),
             record,
             database: native::Layout::new(&folder.dir).database(),
             environment,
@@ -733,7 +735,8 @@ fn keep_ran(install: &Install, sink: &Sink, server: &Path, release: &str) -> Opt
     }
     let programs = ran::programs_of(server);
     let link = |from: &Path, to: &Path| std::fs::hard_link(from, to);
-    match ran::keep(&programs, release, &install.database, link) {
+    let kept = ran::Kept::new(programs.clone(), &install.name);
+    match ran::keep(kept, release, &install.database, link) {
         Ok(keeping) => Some(keeping),
         Err(error) => {
             sink.say(&format!(
@@ -781,9 +784,9 @@ fn put_back_ran(install: &Install, sink: &Sink, server: &Path) {
     if native::from_homebrew(server) {
         return;
     }
-    let programs = ran::programs_of(server);
+    let kept = ran::Kept::new(ran::programs_of(server), &install.name);
     let opens = |kept: &Path| opens(kept, &install.database, &install.environment);
-    match ran::put_back_refused(&programs, &install.dir, OWN, opens) {
+    match ran::put_back_refused(&kept, &install.dir, OWN, opens) {
         Ok((release, left)) => {
             for line in left {
                 sink.say(&line);
@@ -1001,6 +1004,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let install = Install {
             dir: dir.path().to_path_buf(),
+            name: "marfa".into(),
             record: record_of(dir.path()),
             database: dir.path().join("marfa.db"),
             environment: Vec::new(),
@@ -1033,6 +1037,7 @@ mod tests {
     fn trial(dir: &Path) -> (Install, Pending) {
         let install = Install {
             dir: dir.to_path_buf(),
+            name: "marfa".into(),
             record: record_of(dir),
             database: dir.join("marfa.db"),
             environment: Vec::new(),

@@ -88,7 +88,10 @@ fn upgrade_native(
             let program = service.program().unwrap_or(binary);
             let replaced = serviced.as_deref().ok() == Some(target.as_str()) && !on_target;
             let kept = match (replaced, from.as_deref()) {
-                (true, Some(from)) => ran::put_back(&ran::programs_of(&program), &folder.dir, from),
+                (true, Some(from)) => {
+                    let kept = ran::Kept::new(ran::programs_of(&program), &state.name);
+                    ran::put_back(&kept, &folder.dir, from)
+                }
                 _ => PutBack::Absent,
             };
             return Err(CliError::Install(cannot_open(

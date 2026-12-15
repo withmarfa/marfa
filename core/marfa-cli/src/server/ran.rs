@@ -14,19 +14,64 @@ const CONNECTOR: &str = "cloudflared";
 
 const NAMES: [&str; 3] = [SERVER, MARFA, CONNECTOR];
 
-pub(super) fn kept(programs: &Path, name: &str) -> PathBuf {
-    programs.join(format!(".{name}.ran"))
+/// One install's programs that last ran, kept as `.<program>.ran.<install>` while a start is
+/// kept aside as `.<program>.ran.<install>.<pid>`; an install's name has no dot.
+#[derive(Clone)]
+pub(super) struct Kept {
+    programs: PathBuf,
+    install: String,
 }
 
-fn aside(programs: &Path, name: &str, pid: u32) -> PathBuf {
-    programs.join(format!(".{name}.ran.{pid}"))
-}
+impl Kept {
+    pub(super) fn new(programs: PathBuf, install: &str) -> Kept {
+        Kept {
+            programs,
+            install: install.to_string(),
+        }
+    }
 
-fn kept_names(programs: &Path) -> Vec<&'static str> {
-    NAMES
-        .into_iter()
-        .filter(|name| fs::symlink_metadata(kept(programs, name)).is_ok())
-        .collect()
+    fn path(&self, name: &str) -> PathBuf {
+        self.programs.join(format!(".{name}.ran.{}", self.install))
+    }
+
+    fn aside(&self, name: &str, pid: u32) -> PathBuf {
+        self.programs
+            .join(format!(".{name}.ran.{}.{pid}", self.install))
+    }
+
+    fn names(&self) -> Vec<&'static str> {
+        NAMES
+            .into_iter()
+            .filter(|name| fs::symlink_metadata(self.path(name)).is_ok())
+            .collect()
+    }
+
+    fn absent(&self) -> bool {
+        [SERVER, MARFA]
+            .iter()
+            .all(|name| fs::symlink_metadata(self.path(name)).is_err())
+    }
+
+    fn sweep(&self) {
+        let Ok(entries) = fs::read_dir(&self.programs) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Some(pid) = NAMES.iter().find_map(|program| {
+                name.strip_prefix(&format!(".{program}.ran.{}.", self.install))?
+                    .parse::<u32>()
+                    .ok()
+            }) else {
+                continue;
+            };
+            if !alive(pid) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
 }
 
 pub(super) fn programs_of(program: &Path) -> PathBuf {
@@ -50,29 +95,8 @@ fn alive(pid: u32) -> bool {
     sent == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-fn sweep(programs: &Path) {
-    let Ok(entries) = fs::read_dir(programs) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        let Some(pid) = NAMES.iter().find_map(|program| {
-            name.strip_prefix(&format!(".{program}.ran."))?
-                .parse::<u32>()
-                .ok()
-        }) else {
-            continue;
-        };
-        if !alive(pid) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
 pub(super) struct Keeping {
-    programs: PathBuf,
+    kept: Kept,
     pid: u32,
     made: Vec<&'static str>,
     release: String,
@@ -81,14 +105,14 @@ pub(super) struct Keeping {
 }
 
 pub(super) fn keep(
-    programs: &Path,
+    kept: Kept,
     release: &str,
     database: &Path,
     link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<Keeping> {
-    sweep(programs);
+    kept.sweep();
     let mut keeping = Keeping {
-        programs: programs.to_path_buf(),
+        kept,
         pid: std::process::id(),
         made: Vec::new(),
         release: release.to_string(),
@@ -97,12 +121,12 @@ pub(super) fn keep(
         before: identity(&release_record(database)),
     };
     for name in NAMES {
-        let live = programs.join(name);
+        let live = keeping.kept.programs.join(name);
         if name == CONNECTOR && !live.is_file() {
             continue;
         }
         keeping.made.push(name);
-        keep_aside(&live, &aside(programs, name, keeping.pid), &link)?;
+        keep_aside(&live, &keeping.kept.aside(name, keeping.pid), &link)?;
     }
     Ok(keeping)
 }
@@ -121,25 +145,22 @@ impl Keeping {
 
     pub(super) fn promote(self) -> io::Result<()> {
         if !self.made.contains(&CONNECTOR) {
-            match fs::remove_file(kept(&self.programs, CONNECTOR)) {
+            match fs::remove_file(self.kept.path(CONNECTOR)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
         }
         for name in &self.made {
-            fs::rename(
-                aside(&self.programs, name, self.pid),
-                kept(&self.programs, name),
-            )?;
+            fs::rename(self.kept.aside(name, self.pid), self.kept.path(name))?;
         }
-        sync_folder(&self.programs)
+        sync_folder(&self.kept.programs)
     }
 }
 
 impl Drop for Keeping {
     fn drop(&mut self) {
         for name in &self.made {
-            let _ = fs::remove_file(aside(&self.programs, name, self.pid));
+            let _ = fs::remove_file(self.kept.aside(name, self.pid));
         }
     }
 }
@@ -151,17 +172,17 @@ pub(super) enum PutBack {
     Partly(String),
 }
 
-pub(super) fn put_back(programs: &Path, dir: &Path, from: &str) -> PutBack {
-    put_back_if(programs, dir, from, || None)
+pub(super) fn put_back(kept: &Kept, dir: &Path, from: &str) -> PutBack {
+    put_back_if(kept, dir, from, || None)
 }
 
 pub(super) fn put_back_refused(
-    programs: &Path,
+    kept: &Kept,
     dir: &Path,
     own: &str,
     opens: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(String, Vec<String>), PutBack> {
-    if absent(programs) {
+    if kept.absent() {
         return Err(PutBack::Absent);
     }
     let database = native::Layout::new(dir).database();
@@ -185,8 +206,8 @@ pub(super) fn put_back_refused(
             "{own}, the release that refused, is the one that last ran on this install"
         )));
     }
-    let server = kept(programs, SERVER);
-    let done = put_back_if(programs, dir, &release, || {
+    let server = kept.path(SERVER);
+    let done = put_back_if(kept, dir, &release, || {
         opens(&server).err().map(|why| {
             format!(
                 "{release}'s {SERVER}, kept as {}, will not open the database: {why}",
@@ -200,34 +221,30 @@ pub(super) fn put_back_refused(
     }
 }
 
-fn absent(programs: &Path) -> bool {
-    [SERVER, MARFA]
-        .iter()
-        .all(|name| fs::symlink_metadata(kept(programs, name)).is_err())
-}
-
 fn put_back_if(
-    programs: &Path,
+    kept: &Kept,
     dir: &Path,
     from: &str,
     check: impl FnOnce() -> Option<String>,
 ) -> PutBack {
-    if absent(programs) {
+    if kept.absent() {
         return PutBack::Absent;
     }
-    if let Some(why) = unusable(programs, dir, from).or_else(check) {
+    if let Some(why) = unusable(kept, dir, from).or_else(check) {
         return PutBack::Left(why);
     }
+    let programs = &kept.programs;
     for (at, name) in [SERVER, MARFA].iter().enumerate() {
-        if let Err(error) = fs::rename(kept(programs, name), programs.join(name)) {
+        if let Err(error) = fs::rename(kept.path(name), programs.join(name)) {
             let _ = sync_folder(programs);
-            return PutBack::Partly(stopped(programs, from, name, &error, at == 0));
+            return PutBack::Partly(stopped(kept, from, name, &error, at == 0));
         }
     }
-    let left = kept_names(programs)
+    let left = kept
+        .names()
         .into_iter()
         .filter_map(|name| {
-            let path = kept(programs, name);
+            let path = kept.path(name);
             fs::rename(&path, programs.join(name)).err().map(|error| {
                 format!(
                     "{name} stays as it was, because {} could not be put back: {error}",
@@ -240,9 +257,9 @@ fn put_back_if(
     PutBack::Done { left }
 }
 
-fn unusable(programs: &Path, dir: &Path, from: &str) -> Option<String> {
+fn unusable(kept: &Kept, dir: &Path, from: &str) -> Option<String> {
     for name in [SERVER, MARFA] {
-        let path = kept(programs, name);
+        let path = kept.path(name);
         if !path.is_file() {
             return Some(format!("{} is missing", path.display()));
         }
@@ -282,7 +299,7 @@ fn unusable(programs: &Path, dir: &Path, from: &str) -> Option<String> {
         .collect();
     let served = |dir: &Path| served_release(&native::Layout::new(dir).database()).ok()?;
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    moved_on(&real(programs), &real(dir), from, &installs, served)
+    moved_on(&real(&kept.programs), &real(dir), from, &installs, served)
 }
 
 fn moved_on(
@@ -308,24 +325,23 @@ fn moved_on(
         })
 }
 
-fn stopped(programs: &Path, from: &str, name: &str, error: &io::Error, first: bool) -> String {
-    let release = |name: &str| release_of(&programs.join(name), ASK_LIMIT);
-    let left: Vec<&str> = kept_names(programs);
+fn stopped(kept: &Kept, from: &str, name: &str, error: &io::Error, first: bool) -> String {
+    let release = |name: &str| release_of(&kept.programs.join(name), ASK_LIMIT);
     stopped_words(
-        programs,
+        kept,
         from,
         &format!(
             "{} could not be put back: {error}",
-            kept(programs, name).display()
+            kept.path(name).display()
         ),
         first,
         (release(SERVER), release(MARFA)),
-        &left,
+        &kept.names(),
     )
 }
 
 fn stopped_words(
-    programs: &Path,
+    kept: &Kept,
     from: &str,
     failed: &str,
     first: bool,
@@ -342,7 +358,7 @@ fn stopped_words(
     };
     let mut text = format!(
         "{failed}. {moved}, so in {}, {} and {}.",
-        programs.display(),
+        kept.programs.display(),
         say(SERVER, &server),
         say(MARFA, &marfa),
     );
@@ -357,8 +373,8 @@ fn stopped_words(
         .map(|name| {
             format!(
                 "`mv {} {}`",
-                shell_word(&kept(programs, name)),
-                shell_word(&programs.join(name))
+                shell_word(&kept.path(name)),
+                shell_word(&kept.programs.join(name))
             )
         })
         .collect();
@@ -414,17 +430,18 @@ mod tests {
 
     #[test]
     fn a_put_back_that_stopped_part_way_names_each_program_and_the_moves_left() {
-        let programs = Path::new("/opt/it's");
+        let programs = Kept::new(PathBuf::from("/opt/it's"), "marfa");
+        let programs = &programs;
         let text = stopped_words(
             programs,
             "0.0.1",
-            "/opt/it's/.marfa.ran could not be put back: denied",
+            "/opt/it's/.marfa.ran.marfa could not be put back: denied",
             false,
             (Ok("0.0.1".into()), Ok("0.0.2".into())),
             &[MARFA, CONNECTOR],
         );
         assert!(
-            text.starts_with("/opt/it's/.marfa.ran could not be put back: denied. marfa-server was put back, so in /opt/it's, marfa-server is 0.0.1 and marfa is 0.0.2."),
+            text.starts_with("/opt/it's/.marfa.ran.marfa could not be put back: denied. marfa-server was put back, so in /opt/it's, marfa-server is 0.0.1 and marfa is 0.0.2."),
             "{text}"
         );
         assert!(
@@ -432,7 +449,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains(r"run `mv '/opt/it'\''s/.marfa.ran' '/opt/it'\''s/marfa'`, then `mv '/opt/it'\''s/.cloudflared.ran' '/opt/it'\''s/cloudflared'`."),
+            text.contains(r"run `mv '/opt/it'\''s/.marfa.ran.marfa' '/opt/it'\''s/marfa'`, then `mv '/opt/it'\''s/.cloudflared.ran.marfa' '/opt/it'\''s/cloudflared'`."),
             "{text}"
         );
 
@@ -473,6 +490,7 @@ mod tests {
     struct Install {
         _root: tempfile::TempDir,
         programs: PathBuf,
+        kept: Kept,
         dir: PathBuf,
         database: PathBuf,
     }
@@ -487,6 +505,7 @@ mod tests {
         program(&programs.join(MARFA), live, MARFA);
         let database = native::Layout::new(&dir).database();
         Install {
+            kept: Kept::new(programs.clone(), "marfa"),
             programs,
             dir,
             database,
@@ -509,9 +528,12 @@ mod tests {
     fn a_start_is_kept_once_its_release_names_itself_after_the_start() {
         let install = install("0.0.2");
         update_record::keep_served_release(&install.database, "0.0.2").unwrap();
-        let keeping = keep(&install.programs, "0.0.2", &install.database, |from, to| {
-            fs::hard_link(from, to)
-        })
+        let keeping = keep(
+            install.kept.clone(),
+            "0.0.2",
+            &install.database,
+            |from, to| fs::hard_link(from, to),
+        )
         .unwrap();
         // A record from before the start is not this start's.
         assert!(!keeping.ran(), "the witness: the record was there already");
@@ -520,11 +542,11 @@ mod tests {
         keeping.promote().unwrap();
         assert_eq!(
             names(&install.programs),
-            [".marfa-server.ran", ".marfa.ran"]
+            [".marfa-server.ran.marfa", ".marfa.ran.marfa"]
         );
         let same = |name: &str| {
             fs::metadata(install.programs.join(name)).unwrap().ino()
-                == fs::metadata(kept(&install.programs, name)).unwrap().ino()
+                == fs::metadata(install.kept.path(name)).unwrap().ino()
         };
         assert!(same(SERVER) && same(MARFA));
     }
@@ -532,9 +554,12 @@ mod tests {
     #[test]
     fn a_record_of_another_release_does_not_keep_the_start() {
         let install = install("0.0.2");
-        let keeping = keep(&install.programs, "0.0.2", &install.database, |from, to| {
-            fs::hard_link(from, to)
-        })
+        let keeping = keep(
+            install.kept.clone(),
+            "0.0.2",
+            &install.database,
+            |from, to| fs::hard_link(from, to),
+        )
         .unwrap();
         update_record::keep_served_release(&install.database, "0.0.1").unwrap();
         assert!(!keeping.ran());
@@ -545,12 +570,12 @@ mod tests {
     #[test]
     fn a_folder_that_refuses_hard_links_gets_copies() {
         let install = install("0.0.2");
-        let keeping = keep(&install.programs, "0.0.2", &install.database, |_, _| {
+        let keeping = keep(install.kept.clone(), "0.0.2", &install.database, |_, _| {
             Err(io::Error::from(io::ErrorKind::PermissionDenied))
         })
         .unwrap();
         keeping.promote().unwrap();
-        let server = kept(&install.programs, SERVER);
+        let server = install.kept.path(SERVER);
         let meta = fs::metadata(&server).unwrap();
         assert_ne!(
             meta.ino(),
@@ -564,23 +589,73 @@ mod tests {
     fn links_of_a_run_that_is_gone_are_swept_and_a_live_ones_stay() {
         let install = install("0.0.2");
         // No process has this ID: it is above every system's limit.
-        let gone = install.programs.join(".marfa.ran.4000000000");
-        let live = aside(&install.programs, MARFA, std::process::id());
-        fs::write(&gone, "").unwrap();
-        fs::write(&live, "").unwrap();
-        sweep(&install.programs);
+        let gone = install.kept.aside(SERVER, 4_000_000_000);
+        let live = install.kept.aside(MARFA, std::process::id());
+        let others = Kept::new(install.programs.clone(), "other").aside(MARFA, 4_000_000_000);
+        for path in [&gone, &live, &others] {
+            fs::write(path, "").unwrap();
+        }
+        install.kept.sweep();
         assert!(!gone.exists());
         assert!(
             live.exists(),
             "the witness: a run that is alive keeps its links"
+        );
+        assert!(
+            others.exists(),
+            "another install's links are its own to sweep"
+        );
+    }
+
+    #[test]
+    fn installs_on_the_same_programs_keep_and_put_back_only_their_own() {
+        let a = install("0.0.2");
+        let b = Kept::new(a.programs.clone(), "b");
+        let b_database = a.dir.join("b.db");
+        let keep_as = |kept: &Kept, database: &Path| {
+            let keeping = keep(kept.clone(), "0.0.2", database, |from, to| {
+                fs::hard_link(from, to)
+            })
+            .unwrap();
+            update_record::keep_served_release(database, "0.0.2").unwrap();
+            assert!(keeping.ran());
+            keeping.promote().unwrap();
+        };
+        keep_as(&a.kept, &a.database);
+        keep_as(&b, &b_database);
+        assert_eq!(
+            names(&a.programs),
+            [
+                ".marfa-server.ran.b",
+                ".marfa-server.ran.marfa",
+                ".marfa.ran.b",
+                ".marfa.ran.marfa"
+            ]
+        );
+
+        for name in [SERVER, MARFA] {
+            // A hard link to the live program until removed.
+            fs::remove_file(a.kept.path(name)).unwrap();
+            program(&a.kept.path(name), "0.0.1", name);
+        }
+        update_record::keep_served_release(&a.database, "0.0.1").unwrap();
+        let (release, _) = put_back_refused(&a.kept, &a.dir, "0.0.2", |_| Ok(()))
+            .ok()
+            .unwrap();
+        assert_eq!(release, "0.0.1");
+        assert_eq!(names(&a.programs), [".marfa-server.ran.b", ".marfa.ran.b"]);
+        assert_eq!(
+            release_of(&b.path(SERVER), ASK_LIMIT).unwrap(),
+            "0.0.2",
+            "b's kept programs are the ones b ran"
         );
     }
 
     #[test]
     fn a_refused_start_puts_back_only_the_release_the_database_names_when_it_opens_it() {
         let set = |install: &Install, release: &str| {
-            program(&kept(&install.programs, SERVER), release, SERVER);
-            program(&kept(&install.programs, MARFA), release, MARFA);
+            program(&install.kept.path(SERVER), release, SERVER);
+            program(&install.kept.path(MARFA), release, MARFA);
         };
         let opens = |_: &Path| Ok(());
         let left = |done: Result<(String, Vec<String>), PutBack>| match done {
@@ -589,23 +664,23 @@ mod tests {
         };
 
         let one = install("0.0.2");
-        let done = put_back_refused(&one.programs, &one.dir, "0.0.2", opens);
+        let done = put_back_refused(&one.kept, &one.dir, "0.0.2", opens);
         assert!(matches!(done, Err(PutBack::Absent)));
 
         set(&one, "0.0.1");
-        let why = left(put_back_refused(&one.programs, &one.dir, "0.0.2", opens));
+        let why = left(put_back_refused(&one.kept, &one.dir, "0.0.2", opens));
         assert!(why.contains("does not exist"), "{why}");
 
         update_record::keep_served_release(&one.database, "0.0.0").unwrap();
-        let why = left(put_back_refused(&one.programs, &one.dir, "0.0.2", opens));
+        let why = left(put_back_refused(&one.kept, &one.dir, "0.0.2", opens));
         assert!(why.contains("is 0.0.1, not 0.0.0"), "{why}");
 
         update_record::keep_served_release(&one.database, "0.0.2").unwrap();
-        let why = left(put_back_refused(&one.programs, &one.dir, "0.0.2", opens));
+        let why = left(put_back_refused(&one.kept, &one.dir, "0.0.2", opens));
         assert!(why.contains("is the one that last ran"), "{why}");
 
         update_record::keep_served_release(&one.database, "0.0.1").unwrap();
-        let why = left(put_back_refused(&one.programs, &one.dir, "0.0.2", |_| {
+        let why = left(put_back_refused(&one.kept, &one.dir, "0.0.2", |_| {
             Err("the schema is newer".into())
         }));
         assert!(
@@ -624,14 +699,14 @@ mod tests {
         };
         let record = update_record::Folder::beside(&one.database);
         record.keep_pending(&pending).unwrap();
-        let why = left(put_back_refused(&one.programs, &one.dir, "0.0.2", opens));
+        let why = left(put_back_refused(&one.kept, &one.dir, "0.0.2", opens));
         assert!(why.contains("under way"), "{why}");
         record.clear_pending().unwrap();
         let live = |name: &str| release_of(&one.programs.join(name), ASK_LIMIT).unwrap();
         assert_eq!(live(SERVER), "0.0.2");
 
         // Witness: with every condition met, the programs are put back.
-        let (release, left) = put_back_refused(&one.programs, &one.dir, "0.0.2", opens)
+        let (release, left) = put_back_refused(&one.kept, &one.dir, "0.0.2", opens)
             .ok()
             .unwrap();
         assert_eq!((release.as_str(), left.len()), ("0.0.1", 0));
