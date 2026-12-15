@@ -1088,6 +1088,14 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
             return Err(CliError::Usage("not confirmed; nothing was deleted".into()));
         }
     }
+    // The service file names the programs, and `off` removes it.
+    let programs = service.as_ref().and_then(|service| {
+        let program = service
+            .program()
+            .ok()
+            .or_else(|| native::stable_binary_of_this().ok())?;
+        Some(ran::programs_of(&program))
+    });
     steps.say(&format!("Stopping {}...", state.name));
     match &service {
         Some(service) => {
@@ -1102,6 +1110,9 @@ pub fn uninstall(args: UninstallArgs, out: &Printer) -> Result<(), CliError> {
                 launchd::off(&state.name, &folder.dir, !out.json)?;
             }
         }
+    }
+    if let Some(programs) = programs {
+        ran::Kept::new(programs, &state.name).remove()?;
     }
     let mut unserved = false;
     if state.access == Access::Tailscale {

@@ -52,25 +52,44 @@ impl Kept {
             .all(|name| fs::symlink_metadata(self.path(name)).is_err())
     }
 
-    fn sweep(&self) {
+    /// The files kept aside by a start of this install, with the process each belongs to.
+    fn asides(&self) -> Vec<(PathBuf, u32)> {
         let Ok(entries) = fs::read_dir(&self.programs) else {
-            return;
+            return Vec::new();
         };
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let Some(pid) = NAMES.iter().find_map(|program| {
-                name.strip_prefix(&format!(".{program}.ran.{}.", self.install))?
-                    .parse::<u32>()
-                    .ok()
-            }) else {
-                continue;
-            };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let pid = NAMES.iter().find_map(|program| {
+                    name.strip_prefix(&format!(".{program}.ran.{}.", self.install))?
+                        .parse::<u32>()
+                        .ok()
+                })?;
+                Some((entry.path(), pid))
+            })
+            .collect()
+    }
+
+    fn sweep(&self) {
+        for (path, pid) in self.asides() {
             if !alive(pid) {
-                let _ = fs::remove_file(entry.path());
+                let _ = fs::remove_file(path);
             }
         }
+    }
+
+    /// Everything this install kept, and nothing another install in the folder kept.
+    pub(super) fn remove(&self) -> io::Result<()> {
+        let kept = NAMES.iter().map(|name| self.path(name));
+        let asides = self.asides().into_iter().map(|(path, _)| path);
+        for path in kept.chain(asides) {
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        sync_folder(&self.programs)
     }
 }
 

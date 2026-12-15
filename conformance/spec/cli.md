@@ -2642,13 +2642,13 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 ## Upgrading a native server
 
-A native install's `marfa server run` keeps the programs it started as `.marfa.ran.<name>`, `.marfa-server.ran.<name>` and, when the connector is there, `.cloudflared.ran.<name>` beside them, where `<name>` is the install's name, once the server has named its release beside the database. While the server starts, it keeps them aside as `.<program>.ran.<name>.<pid>`. These are the programs that last ran on the install, and each install that runs the same programs keeps its own.
+A native install's `marfa server run` keeps the programs it started as `.marfa.ran.<name>`, `.marfa-server.ran.<name>` and, when the connector is there, `.cloudflared.ran.<name>` beside them, where `<name>` is the install's name, once the server has named its release beside the database. While the server starts, it keeps them aside as `.<program>.ran.<name>.<pid>`. These are the programs that last ran on the install, and each install that runs the same programs keeps its own. `marfa server uninstall` removes the programs its install kept, with or without `--delete-data`, and no other install's.
 
 ### `cli/server-keeps-ran`
 
 When the server that a native install's `marfa server run` started names its release beside the database, Homebrew did not install the programs it started, and the CLI can write to the folder they are in, the CLI MUST keep those programs as the programs that last ran on that install.
 
-**Reason:** a later release that refuses the database can then be replaced by programs known to open it.
+**Reason:** a later release that refuses the database can then be replaced by programs known to open it. The set is kept per install name, so two installs of one name on the same programs share it, and a put-back then happens only when the set is the release the database names.
 
 **Tests:** `cli/upgrade-put-back.test.ts › keeps the programs that ran once the server has named its release`.
 

@@ -4798,14 +4798,13 @@ fn a_server_that_names_its_release_and_ends_at_once_is_kept() {
 }
 
 #[test]
-fn a_first_open_longer_than_a_database_upgrade_is_still_kept() {
+fn a_release_named_late_is_still_kept() {
     let rig = Rig::new("r-keeps-slow");
     rig.isolate();
     rig.native_installed(&["--access", "local"]);
     let bin = rig.root.join("bin");
-    // The server names its release after the limit a database upgrade has, cut here.
+    // The server names its release only after a delay.
     let mut child = rig.run_server(&[
-        ("MARFA_TEST_UPGRADE_LIMIT_MS", "50"),
         ("FAKE_SERVER_RECORDS_AFTER", "1"),
         ("FAKE_SERVER_RECORDS", "1"),
         ("FAKE_SERVER_HANG", "1"),
@@ -4876,6 +4875,32 @@ fn installs_on_the_same_programs_each_keep_and_put_back_their_own() {
     assert_eq!(
         String::from_utf8_lossy(&theirs.stdout).trim(),
         "marfa-server 0.0.0"
+    );
+}
+
+#[test]
+fn uninstalling_removes_the_kept_programs_of_that_install_only() {
+    let rig = Rig::new("r-keeps-uninstall");
+    rig.isolate();
+    rig.native_installed(&["--access", "local"]);
+    let other = sharing(&rig, "r-keeps-uninstall-b", "other");
+    let bin = rig.root.join("bin");
+    let quick = [("FAKE_SERVER_RECORDS", "1"), ("FAKE_SERVER_EXIT", "7")];
+    for install in [&rig, &other] {
+        let mut child = install.run_server(&quick);
+        assert_eq!(ended(&mut child, 20).unwrap().code(), Some(7));
+    }
+    // A start of this install that was cut off leaves its aside files too.
+    for name in ["marfa-server", "marfa"] {
+        fs::write(bin.join(format!(".{name}.ran.marfa.4000000000")), "").unwrap();
+    }
+    assert_eq!(ran_files(&bin).len(), 6);
+
+    let (code, _, stderr) = rig.marfa(&["uninstall"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        ran_files(&bin),
+        [".marfa-server.ran.other", ".marfa.ran.other"]
     );
 }
 
