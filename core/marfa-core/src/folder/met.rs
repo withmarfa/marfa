@@ -86,7 +86,7 @@ fn left_out_by_pull(
     let Some(settings) = settings(tx, catalog)? else {
         return Ok(true);
     };
-    // A folder narrowed beneath a file the copy has yet to name reads that file from disk: every item counts as outside.
+    // A pull decides a folder narrowed beneath a file from that file on disk, which the clear cannot read: keep the mark.
     if settings.pending_beneath().is_some() {
         return Ok(true);
     }

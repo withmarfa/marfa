@@ -1179,12 +1179,10 @@ pub(super) fn body_links(
     Ok(found)
 }
 
-/// The item the copy holds, as `Core::get` answers it.
+// The mark first: a row missing under a mark already read as complete is truly not held.
 pub(super) fn held_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
-    crate::store::held_or_refused(
-        crate::store::item_by_id(conn, id)?,
-        crate::store::read_completeness(conn)?,
-    )
+    let completeness = crate::store::read_completeness(conn)?;
+    crate::store::held_or_refused(crate::store::item_by_id(conn, id)?, completeness)
 }
 
 fn recorded_link(
