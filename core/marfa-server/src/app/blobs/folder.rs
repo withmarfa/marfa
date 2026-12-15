@@ -405,9 +405,8 @@ impl Folder {
 
     /// The lock one write under `backups/` or `backup-parts/` is made under, which it keeps to
     /// its end, since the caller may stop waiting for it first. A backup's own lock is never
-    /// exchanged for another, and is checked first: the check shows that the folder at the path
-    /// is the one the lock was taken on and that no other server has written its lease there,
-    /// not that a network share still honors the lock.
+    /// exchanged for another, and is checked first: the folder at the path is the one locked and
+    /// holds no other server's lease, which does not show that a share still honors the lock.
     fn writing(&self) -> io::Result<Lock> {
         let held = self
             .writing
