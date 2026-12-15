@@ -554,7 +554,6 @@ pub(crate) fn displaced(
         .collect())
 }
 
-/// Whether a place a record names is a directory in the folder: a relative path of plain names.
 pub(super) fn in_folder(place: &str) -> bool {
     std::path::Path::new(place)
         .components()
@@ -597,7 +596,6 @@ pub(crate) fn clear_retained(conn: &Connection, id: &str) -> Result<(), CoreErro
     crate::store::meta_delete(conn, &format!("{RETAINED}{id}"))
 }
 
-/// A record that does not read, placed by what of its JSON does.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Unread {
     pub(crate) id: String,
@@ -605,7 +603,6 @@ pub(crate) struct Unread {
     pub(crate) kept: String,
     pub(crate) from: String,
     pub(crate) hash: Option<String>,
-    /// Whether its JSON names a place outside the folder; JSON that does not parse names none.
     pub(crate) outside: bool,
 }
 
@@ -710,7 +707,6 @@ pub(crate) fn discarding(
         .collect())
 }
 
-/// Whether a discard's mark, at `path` under its key, names a place outside the folder.
 pub(crate) fn mark_outside(path: &str, mark: Option<&Discarding>) -> bool {
     let aside = std::path::Path::new(path)
         .parent()

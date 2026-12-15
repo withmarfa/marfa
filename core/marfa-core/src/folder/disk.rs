@@ -107,6 +107,16 @@ fn follow_binding(
 }
 
 impl Rows<'_> {
+    fn refuse_outside(&self) -> std::io::Result<()> {
+        if state::in_folder(&self.dir) && state::in_folder(&self.aside) {
+            return Ok(());
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Marfa keeps no record of a place outside the folder",
+        ))
+    }
+
     /// folder-files/write-retained-base-apart: read from the record as it stood before a pull bound its own write over it.
     fn base_of(&self, displacement: &landing::Displacement) -> Result<Option<Generation>> {
         let Some(read) = displacement.read.hash.as_deref() else {
@@ -124,18 +134,6 @@ impl Rows<'_> {
             None => bound.bases,
         };
         Ok(bases.read_as(read).cloned())
-    }
-}
-
-impl Rows<'_> {
-    fn refuse_outside(&self) -> std::io::Result<()> {
-        if state::in_folder(&self.dir) && state::in_folder(&self.aside) {
-            return Ok(());
-        }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "Marfa keeps no record of a place outside the folder",
-        ))
     }
 }
 
@@ -217,7 +215,7 @@ fn named_as(path: &str, name: &str) -> bool {
     Path::new(path).file_name() == Some(std::ffi::OsStr::new(name))
 }
 
-/// folder-files/write-crash-outside-reported
+// folder-files/write-crash-outside-reported
 pub(super) fn outside_reason(path: &str, from: &str) -> String {
     let set_aside = if from.is_empty() {
         format!("Marfa set a file aside as {path}")

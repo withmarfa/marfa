@@ -10,7 +10,6 @@ const TAKEN: &[u8] = b"as the server has it\n";
 const SAVE: &[u8] = b"as the server has it\nthe person's edit\n";
 const OUTSIDE: &str = "outside the folder";
 
-/// A directory beside the folder's, as another folder's is.
 fn beside(root: &Path) -> (tempfile::TempDir, PathBuf) {
     let other = tempfile::tempdir_in(root.join("..")).unwrap();
     let path = other.path().canonicalize().unwrap();
@@ -21,7 +20,6 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// A file under a fresh reserved name in `aside`. Answers the name.
 fn set_aside(aside: &Path, bytes: &[u8]) -> String {
     let name = text(&landing::reserved(
         &uuid::Uuid::now_v7().simple().to_string(),
@@ -41,7 +39,6 @@ fn taken_read(path: &Path) -> Object {
     }
 }
 
-/// A displacement of `Recovery.md` in `dir`, set aside as `kept` in `aside`, each named by the place the record gives it.
 fn displaced_record(folder: &Folder, dir: (&Path, &str), aside: (&Path, &str), kept: &str) {
     state::set_displaced(
         &folder.core.conn().unwrap(),
@@ -64,7 +61,6 @@ fn displaced_record(folder: &Folder, dir: (&Path, &str), aside: (&Path, &str), k
     .unwrap();
 }
 
-/// A kept file of `Recovery.md` past its seven days, placed as `displaced_record` places it.
 fn retained_record(folder: &Folder, dir: (&Path, &str), aside: (&Path, &str), kept: &str) {
     state::set_retained(
         &folder.core.conn().unwrap(),
@@ -92,7 +88,6 @@ fn retained_record(folder: &Folder, dir: (&Path, &str), aside: (&Path, &str), ke
     .unwrap();
 }
 
-/// A kept-file record that does not read, but whose JSON places its file in `aside`.
 fn unread_retained_record(folder: &Folder, dir: &str, aside: &str, kept: &str) {
     crate::store::meta_set(
         &folder.core.conn().unwrap(),
@@ -112,7 +107,6 @@ fn unread_retained_record(folder: &Folder, dir: &str, aside: &str, kept: &str) {
     .unwrap();
 }
 
-/// A stopped discard of the kept file `kept` in `aside`, renamed to a private name; unreadable where `readable` is not. Answers the private name.
 fn discard_mark(folder: &Folder, aside: (&Path, &str), kept: &str, readable: bool) -> String {
     let private = text(&landing::reserved(
         &uuid::Uuid::now_v7().simple().to_string(),
@@ -144,7 +138,6 @@ fn discard_mark(folder: &Folder, aside: (&Path, &str), kept: &str, readable: boo
     private
 }
 
-/// A note scanned, answered and pulled, so a pull runs against the folder's copy and changes nothing.
 fn pullable(root: &Path, folder: &Folder) {
     std::fs::write(root.join("Ready.md"), "ready\n").unwrap();
     assert_eq!(folder.scan().unwrap().created, 1);
@@ -152,7 +145,6 @@ fn pullable(root: &Path, folder: &Folder) {
     folder.pull().unwrap();
 }
 
-/// Every file under `dirs`, with its bytes, leaving out each folder's state.
 fn files_under(dirs: &[&Path]) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
     let mut walking: Vec<PathBuf> = dirs.iter().map(|dir| dir.to_path_buf()).collect();
@@ -176,7 +168,6 @@ fn files_under(dirs: &[&Path]) -> Vec<(PathBuf, Vec<u8>)> {
     found
 }
 
-/// The keys of every recovery record in the store.
 fn records(folder: &Folder) -> Vec<String> {
     records_in(&folder.core.conn().unwrap())
 }
@@ -194,7 +185,6 @@ fn records_in(conn: &rusqlite::Connection) -> Vec<String> {
         .collect()
 }
 
-/// Whether `flagged` names the file at `path` as kept, with a reason that names it and says it is outside the folder.
 fn reported(flagged: &[Flagged], path: &str) -> bool {
     flagged.iter().any(|flagged| {
         flagged.flag == "kept"
@@ -204,7 +194,6 @@ fn reported(flagged: &[Flagged], path: &str) -> bool {
     })
 }
 
-/// Runs each pass that settles the folder's records, answering what each flagged.
 fn settling_passes(folder: &Folder) -> Vec<(&'static str, Vec<Flagged>)> {
     let quick = Duration::from_millis(50);
     let scope = scoped::Scope::default();
@@ -235,7 +224,6 @@ fn reported_by_every_pass(folder: &Folder, path: &str, case: &str) {
     }
 }
 
-/// A folder with a note to pull, and a directory beside it.
 fn folder_beside() -> (
     super::test_support::ScannedDir,
     Folder,

@@ -188,10 +188,9 @@ describe("a record that names a place outside the folder", () => {
     expect(existsSync(kept), "the record in the folder did not settle").toBe(
       false,
     );
-    // Admitted as a note, so it gains its ID lines above the save.
-    expect(
-      readFileSync(join(harness.dir, "Source/Recovery.md"), "utf8"),
-    ).toMatch(new RegExp(`\\n${SAVE}$`));
+    expect(readFileSync(join(harness.dir, "Source/Recovery.md"), "utf8")).toBe(
+      SAVE,
+    );
     expect(records(harness)).toBe("[]");
   });
 
