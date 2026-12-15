@@ -150,6 +150,20 @@ mod injected {
         }
     }
 
+    pub(crate) fn replace_before_discard(dir: &Directory, name: &Path) {
+        if asked_for(dir, name, "replace-before-discard") {
+            let staged = PathBuf::from(format!(".{}.replacing", name.display()));
+            let _ = dir
+                .open_file(
+                    &staged,
+                    OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
+                    Mode::from_raw_mode(0o666),
+                )
+                .and_then(|mut file| file.write_all(b"another file\n"))
+                .and_then(|()| dir.rename(&staged, dir, name, false));
+        }
+    }
+
     pub(crate) fn write_after_last_look(dir: &Directory, target: &Path) {
         if asked_for(dir, target, "write-after-last-look") {
             let _ = dir
@@ -267,6 +281,8 @@ mod absent {
     pub(crate) fn save_during_put_back(_dir: &Directory, _target: &Path) {}
 
     pub(crate) fn write_before_discard(_dir: &Directory, _name: &Path) {}
+
+    pub(crate) fn replace_before_discard(_dir: &Directory, _name: &Path) {}
 
     pub(crate) fn write_after_last_look(_dir: &Directory, _target: &Path) {}
 }
