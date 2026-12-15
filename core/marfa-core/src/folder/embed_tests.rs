@@ -686,10 +686,8 @@ fn an_embed_reads_as_the_attached_file_before_a_referenced_one_of_its_name() {
         crate::store::put_server_edge(&conn, &edge).unwrap();
     }
     let host = crate::store::item_by_id(&conn, note).unwrap().unwrap();
+    let shown = embeds::shown_in(&conn, &host, "Note.md", "![[pic.png]]", &catalog).unwrap();
     drop(conn);
-    let shown = folder
-        .shown_in(&host, "Note.md", "![[pic.png]]", &catalog)
-        .unwrap();
     assert_eq!(
         shown
             .iter()

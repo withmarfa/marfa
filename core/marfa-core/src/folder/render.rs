@@ -78,7 +78,7 @@ impl Folder {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let links = self.body_links(item, &body, catalog, lines.0)?;
+        let links = super::lines::body_links(&*self.core.conn()?, item, &body, catalog, lines.0)?;
         if !carries_frontmatter(Path::new(path)) {
             return Ok(Rendered {
                 text: Ok(body),
@@ -87,24 +87,14 @@ impl Folder {
                 lines: Vec::new(),
             });
         }
-        let mut embeds: Vec<String> = Vec::new();
-        for id in self
-            .shown_in(item, path, &body, catalog)?
-            .into_iter()
-            .filter_map(|shown| shown.item)
-        {
-            if id != item.id && !embeds.contains(&id) {
-                embeds.push(id);
-            }
-        }
+        let embeds = embedded_items(&*self.core.conn()?, item, path, &body, catalog)?;
         let mut shown = links.clone();
         shown.extend(embeds.iter().filter(|id| !links.contains(id)).cloned());
         let mut outside = embeds.clone();
         if !outside.is_empty() {
             let settings = self.settings()?;
-            let held = self
-                .core
-                .held_among(&*self.holds_by(&settings)?, &outside)?;
+            let holds = self.holds_by(&settings)?;
+            let held = crate::folder_settings::held_among(&*self.core.conn()?, &holds, &outside)?;
             outside.retain(|id| !held.contains(id));
         }
         let (names, typed, recorded) = lines;
@@ -166,4 +156,23 @@ pub(super) struct Rendered {
     pub(super) links: Vec<String>,
     pub(super) embeds: Vec<String>,
     pub(super) lines: Vec<state::Line>,
+}
+
+pub(super) fn embedded_items(
+    conn: &rusqlite::Connection,
+    item: &Item,
+    path: &str,
+    body: &str,
+    catalog: &Catalog,
+) -> Result<Vec<String>> {
+    let mut embeds: Vec<String> = Vec::new();
+    for id in super::embeds::shown_in(conn, item, path, body, catalog)?
+        .into_iter()
+        .filter_map(|shown| shown.item)
+    {
+        if id != item.id && !embeds.contains(&id) {
+            embeds.push(id);
+        }
+    }
+    Ok(embeds)
 }
