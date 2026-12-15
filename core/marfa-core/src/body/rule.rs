@@ -3806,4 +3806,190 @@ mod tests {
             Err(CoreError::NotFound { .. })
         ));
     }
+
+    const REFUSED_ON: &str = "instance-a";
+
+    // A host whose link to Plan made a references edge the server refused, naming `head` as its log head.
+    fn refused_plan(core: &Core, head: Option<&str>) -> (String, String) {
+        let plan = note(core, "Plan", "");
+        let host = note(core, "Host", &format!("[[{plan}]]"));
+        let conn = core.conn().unwrap();
+        store::meta_set(&conn, store::META_INSTANCE_ID, REFUSED_ON).unwrap();
+        let create = store::read_writes(&conn, "WHERE kind = 'create_edge'", [])
+            .unwrap()
+            .into_iter()
+            .find(|row| row.item_id.as_deref() == Some(host.as_str()))
+            .expect("the body's link queued its edge");
+        conn.execute(
+            "UPDATE queue SET verdict = 'accepted' WHERE kind <> 'create_edge'",
+            [],
+        )
+        .unwrap();
+        store::mark_sent(&conn, &create.id).unwrap();
+        let mut answer = serde_json::json!({
+            "error": { "code": "edge_constraint_violation", "message": "not allowed" }
+        });
+        if let Some(head) = head {
+            answer["error"]["details"] = serde_json::json!({ "log_head": head });
+        }
+        store::record_refusal(
+            &conn,
+            &create,
+            "edge_constraint_violation",
+            Some(&answer.to_string()),
+            false,
+        )
+        .unwrap();
+        drop(conn);
+        after_answers(&mut core.conn().unwrap()).unwrap();
+        (host, plan)
+    }
+
+    fn made_at(core: &Core, host: &str, plan: &str, position: u64) {
+        let edge = link_edge(host, plan);
+        land_remote_edge(core, edge.clone());
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        crate::met::edge_stored(&conn, &catalog, &edge, REFUSED_ON, position).unwrap();
+    }
+
+    fn refused_link(core: &Core, host: &str) -> Vec<BodyTarget> {
+        targets(&core.body_links(host).unwrap().links)
+    }
+
+    fn not_allowed() -> Vec<BodyTarget> {
+        vec![BodyTarget::Refused {
+            reason: "not allowed".into(),
+        }]
+    }
+
+    #[test]
+    fn a_refused_link_keeps_its_target_and_the_log_head_its_refusal_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        let rows = rows_of(&core.conn().unwrap(), &host).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].state.as_str(), rows[0].other_id.as_deref(), rows[0].refused_after.clone()),
+            (
+                "refused",
+                Some(plan.as_str()),
+                Some(After {
+                    instance: REFUSED_ON.into(),
+                    head: 10
+                })
+            )
+        );
+        assert_eq!(refused_link(&core, &host), not_allowed());
+    }
+
+    #[test]
+    fn a_refused_link_resolves_once_its_edge_is_stored_from_an_event_after_the_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        made_at(&core, &host, &plan, 11);
+        assert_eq!(refused_link(&core, &host), vec![BodyTarget::Item { id: plan }]);
+    }
+
+    #[test]
+    fn a_refused_link_stays_for_an_event_at_its_log_head_or_with_no_head_named() {
+        // The witness is the test above, where an event at 11 resolves a link refused at 10.
+        for (head, position) in [(Some("11"), 11), (None, 11)] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = copy(&dir);
+            let (host, plan) = refused_plan(&core, head);
+            made_at(&core, &host, &plan, position);
+            assert_eq!(refused_link(&core, &host), not_allowed(), "head {head:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_link_by_name_resolves_only_while_its_name_answers_its_target_alone() {
+        for renamed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = copy(&dir);
+            let (host, plan) = refused_plan(&core, Some("10"));
+            core.conn()
+                .unwrap()
+                .execute("UPDATE body_names SET text = 'Plan'", [])
+                .unwrap();
+            land_remote_body(&core, &host, "[[Plan]]");
+            if renamed {
+                land_remote(&core, &plan, serde_json::json!({ "title": "Plan v2" }));
+                remote_note(&core, "plan-b", "Plan");
+            }
+            made_at(&core, &host, &plan, 11);
+            // The witness is the first round, where the name still answers the target.
+            let expected = if renamed {
+                not_allowed()
+            } else {
+                vec![BodyTarget::Item { id: plan }]
+            };
+            assert_eq!(refused_link(&core, &host), expected, "renamed {renamed}");
+        }
+    }
+
+    #[test]
+    fn a_refused_embed_stays_when_its_edge_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        core.conn()
+            .unwrap()
+            .execute("UPDATE body_names SET kind = 'embed'", [])
+            .unwrap();
+        made_at(&core, &host, &plan, 11);
+        let rows = rows_of(&core.conn().unwrap(), &host).unwrap();
+        assert_eq!((rows[0].kind, rows[0].state.as_str()), (Kind::Embed, "refused"));
+    }
+
+    #[test]
+    fn a_refused_link_stays_while_a_file_of_its_host_shows_the_typed_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        let line = crate::folder::state::Line {
+            edge_type: LINK_EDGE.into(),
+            end: marfa_rules::catalog::End::From,
+            other: plan.clone(),
+        };
+        core.conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at)
+                 VALUES ('host.md', ?1, 'hash', '[]', ?2, '2026-01-01T00:00:00Z')",
+                params![host, serde_json::to_string(&[line]).unwrap()],
+            )
+            .unwrap();
+        made_at(&core, &host, &plan, 11);
+        assert_eq!(refused_link(&core, &host), not_allowed());
+    }
+
+    #[test]
+    fn a_body_write_that_keeps_a_refused_link_keeps_its_target_and_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        core.conn()
+            .unwrap()
+            .execute("UPDATE body_names SET text = 'Plan'", [])
+            .unwrap();
+        land_remote_body(&core, &host, "[[Plan]]");
+        let before = rows_of(&core.conn().unwrap(), &host).unwrap();
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let mut item = store::item_by_id(&conn, &host).unwrap().unwrap();
+        item.properties
+            .insert("body".into(), Value::from("[[Plan]] and more"));
+        derive(&conn, &catalog, "[[Plan]]", &item, "later-write").unwrap();
+        let after = rows_of(&conn, &host).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(
+            (&after[0].state, &after[0].other_id, &after[0].refused_after),
+            (&before[0].state, &before[0].other_id, &before[0].refused_after)
+        );
+        assert_eq!(after[0].other_id.as_deref(), Some(plan.as_str()));
+    }
 }
