@@ -1,15 +1,13 @@
-use crate::store::Cached;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde_json::Value;
 
+use super::lines::{self, BoundFiles};
 use super::state::{self, Change, Line};
-use super::{ATTACHMENT_EDGE, LINK_EDGE, bytes_of, fields};
+use super::{ATTACHMENT_EDGE, LINK_EDGE, Settings, fields, render, settings_file};
 use crate::Result;
+use crate::body::resolve::Names;
 use crate::wire::WireEdge;
-use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::{Catalog, End};
-use marfa_rules::names::folded;
-use marfa_rules::resolve::file_names;
 
 /// `folder-sync/refused-edge-line-met`.
 pub(crate) fn refusals_met(
@@ -37,7 +35,7 @@ pub(crate) fn refusals_met(
                         .after
                         .as_ref()
                         .is_some_and(|after| after.instance == instance && after.head < position);
-                if stamped && !repeated_in_body(tx, catalog, &bound, &line)? {
+                if stamped && !left_out_by_pull(tx, catalog, &bound, &line)? {
                     met = true;
                 } else {
                     kept.push(refused);
@@ -52,23 +50,19 @@ pub(crate) fn refusals_met(
     Ok(())
 }
 
-// A pull leaves out a line the item's body already shows (`folder-documents/body-edge-not-repeated`), so a
-// mark stays wherever the body the copy holds could name the line's other end.
-fn repeated_in_body(
+// Whether a pull now leaves the line out because the body shows it (`folder-documents/body-edge-not-repeated`),
+// read as `Folder::render_with` reads it. Where a pull could not render the file, the mark stays.
+fn left_out_by_pull(
     tx: &Connection,
     catalog: &Catalog,
     bound: &state::Bound,
     line: &Line,
 ) -> Result<bool> {
-    let shown_by_body = matches!(
+    if !matches!(
         (line.edge_type.as_str(), line.end),
         (LINK_EDGE, End::From) | (ATTACHMENT_EDGE, End::To)
-    );
-    if !shown_by_body {
+    ) {
         return Ok(false);
-    }
-    if bound.links.contains(&line.other) || bound.embeds.contains(&line.other) {
-        return Ok(true);
     }
     let Some(item) = crate::store::item_by_id(tx, &bound.item_id)? else {
         return Ok(true);
@@ -78,56 +72,38 @@ fn repeated_in_body(
         .get(fields::body_field(catalog, &item.r#type))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !text::embeds(body).is_empty() {
-        let other = crate::store::item_by_id(tx, &line.other)?;
-        if other.is_none_or(|other| bytes_of(&other, catalog).is_some()) {
+    let embeds = render::embedded_items(tx, &item, &bound.path, body, catalog)?;
+    if line.edge_type == LINK_EDGE {
+        if embeds.contains(&line.other) {
             return Ok(true);
         }
+        let names = Names::load(tx, catalog, &BoundFiles)?;
+        return Ok(lines::body_links(tx, &item, body, catalog, &names)?.contains(&line.other));
     }
-    for raw in text::links(body) {
-        if recorded_to(tx, &item.id, &raw, &line.other)? {
-            return Ok(true);
-        }
-        let typed = Typed::new(&raw);
-        for name in [&typed.name, &typed.raw] {
-            if names(tx, catalog, name, &line.other)? {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
-fn recorded_to(tx: &Connection, host: &str, raw: &str, other: &str) -> Result<bool> {
-    Ok(tx
-        .query_row_cached(
-            "SELECT 1 FROM body_names WHERE item_id = ?1 AND kind = 'link' AND text = ?2 AND other_id = ?3",
-            [host, raw, other],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
-fn names(tx: &Connection, catalog: &Catalog, text: &str, id: &str) -> Result<bool> {
-    let text = text.trim();
-    if text == id {
-        return Ok(true);
-    }
-    if text.is_empty() || is_id(text) {
+    if !embeds.contains(&line.other) {
         return Ok(false);
     }
-    let wanted = folded(text);
-    let titled = crate::store::item_by_id(tx, id)?.is_some_and(|item| {
-        item.properties
-            .get(fields::title_field(catalog, &item.r#type))
-            .and_then(Value::as_str)
-            .is_some_and(|title| folded(title.trim()) == wanted)
-    });
-    if titled {
+    let Some(settings) = settings(tx, catalog)? else {
+        return Ok(true);
+    };
+    // A folder narrowed beneath a file the copy has yet to name reads that file from disk: every item counts as outside.
+    if settings.pending_beneath().is_some() {
         return Ok(true);
     }
-    Ok(state::every_bound_to_item(tx, id)?
-        .iter()
-        .any(|bound| file_names(&bound.path).contains(&wanted)))
+    let held =
+        crate::folder_settings::held_among(tx, &settings, std::slice::from_ref(&line.other))?;
+    Ok(!held.contains(&line.other))
+}
+
+// The folder's settings as `Folder::settings` reads them; `None` where a pull could not read them either.
+fn settings(tx: &Connection, catalog: &Catalog) -> Result<Option<Settings>> {
+    let Some(folder) = crate::store::meta_get(tx, settings_file::META_FOLDER)? else {
+        return Ok(None);
+    };
+    let Some(item) = crate::store::item_by_id(tx, &folder)? else {
+        return Ok(None);
+    };
+    Ok(Settings::of(&item)
+        .and_then(|settings| settings.check_types(catalog).map(|()| settings))
+        .ok())
 }

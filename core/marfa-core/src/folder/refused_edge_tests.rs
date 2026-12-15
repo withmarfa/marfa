@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::test_support::{rendered, watched_notes};
+use super::test_support::{rendered, watched_notes_in};
 use super::*;
 use crate::model::{QueuedWrite, Verdict, WriteKind};
 use crate::store::{self, Answered};
@@ -20,7 +20,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let (dir, folder, server, _passes) = watched_notes(&["a.md", "t.md"]);
+    fixture_in(json!({ "query": {} }))
+}
+
+fn fixture_in(settings: Value) -> Fixture {
+    let (dir, folder, server, _passes) = watched_notes_in(settings, &["a.md", "t.md"]);
     let source = item_of(&folder, "a.md");
     let target = item_of(&folder, "t.md");
     Fixture {
@@ -1212,30 +1216,7 @@ fn a_typed_references_line_keeps_its_mark_when_another_client_links_its_item_in_
     // The witness is the clearing test above: the same line, with no link in the body, clears.
     stamped_as(&fixture, LINK_EDGE, "plain", Some("10"));
     let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
-    let held = folder.core.get(&fixture.source).unwrap().unwrap();
-    assert!(
-        held.properties.get("body").is_some(),
-        "{:?}",
-        held.properties
-    );
-    let mut properties = held.properties.clone();
-    properties.insert(
-        "body".into(),
-        json!(format!("plain [[{}]]\n", fixture.target)),
-    );
-    let updated = json!({
-        "event_type": "item.updated",
-        "listed": true,
-        "item": {
-            "id": fixture.source, "type": held.r#type, "properties": properties,
-            "state": "active", "tier": "library", "version": held.version + 1,
-            "schema_version": 1, "source": "another-client",
-            "occurred_at": held.occurred_at, "created_at": held.created_at,
-            "updated_at": "2030-01-01T00:00:00Z", "last_activity_at": "2030-01-01T00:00:00Z",
-        },
-        "metadata": { "tags": [] },
-    })
-    .to_string();
+    let updated = body_from_another_client(&fixture, &format!("plain [[{}]]\n", fixture.target));
     caught_up(
         &fixture,
         &[
@@ -1266,6 +1247,177 @@ fn a_typed_references_line_keeps_its_mark_when_another_client_links_its_item_in_
     still_refused(folder);
     folder.pull().unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+fn body_from_another_client(fixture: &Fixture, body: &str) -> String {
+    let held = fixture.folder.core.get(&fixture.source).unwrap().unwrap();
+    assert!(
+        held.properties.get("body").is_some(),
+        "{:?}",
+        held.properties
+    );
+    let mut properties = held.properties.clone();
+    properties.insert("body".into(), json!(body));
+    json!({
+        "event_type": "item.updated",
+        "listed": true,
+        "item": {
+            "id": fixture.source, "type": held.r#type, "properties": properties,
+            "state": "active", "tier": "library", "version": held.version + 1,
+            "schema_version": 1, "source": "another-client",
+            "occurred_at": held.occurred_at, "created_at": held.created_at,
+            "updated_at": "2030-01-01T00:00:00Z", "last_activity_at": "2030-01-01T00:00:00Z",
+        },
+        "metadata": { "tags": [] },
+    })
+    .to_string()
+}
+
+#[test]
+fn a_typed_references_line_clears_when_another_client_takes_the_link_out_of_the_body() {
+    let fixture = fixture();
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    stamped_as(
+        &fixture,
+        LINK_EDGE,
+        &format!("see [[{}]]", fixture.target),
+        Some("10"),
+    );
+    assert_eq!(
+        state::bound_at(&folder.core.conn().unwrap(), "a.md")
+            .unwrap()
+            .unwrap()
+            .links,
+        std::slice::from_ref(&fixture.target),
+        "the file's record still names the link"
+    );
+    let updated = body_from_another_client(&fixture, "plain\n");
+    caught_up(
+        &fixture,
+        &[
+            ("11", "item.updated", updated),
+            at("12", made(&fixture, "elsewhere", LINK_EDGE)),
+        ],
+    );
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+    folder.pull().unwrap();
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    assert!(
+        text.contains(&format!("references: \"[[{}]]\"", fixture.target))
+            && text.ends_with("---\nplain\n"),
+        "the pull writes the line the body no longer shows: {text}"
+    );
+}
+
+const FILE: &str = "01a00000-0000-7000-8000-0000000b0d9e";
+
+// The line's other item is a file the copy holds, with bytes and no file in the folder.
+fn file_target(fixture: Fixture) -> Fixture {
+    let conn = fixture.folder.core.conn().unwrap();
+    let catalog = crate::catalog::load(&conn).unwrap();
+    let file = store::testing::wire_item(
+        FILE,
+        "core.file",
+        "active",
+        "2026-01-01T00:00:00Z",
+        json!({
+            "title": "budget.pdf",
+            "blob_ref": crate::blob::name_of(b"budget"),
+            "mime_type": "application/pdf",
+        }),
+    );
+    store::put_server_item(&conn, &file, None, &catalog).unwrap();
+    drop(conn);
+    Fixture {
+        target: FILE.into(),
+        ..fixture
+    }
+}
+
+#[test]
+fn a_typed_references_line_beside_an_embed_of_another_file_clears_and_stays_in_the_file() {
+    let fixture = file_target(fixture());
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    stamped_as(&fixture, LINK_EDGE, "![[diagram.png]]", Some("10"));
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    caught_up(
+        &fixture,
+        &[at("11", made(&fixture, "elsewhere", LINK_EDGE))],
+    );
+    assert_eq!(marks(folder, "a.md"), Vec::new());
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+#[test]
+fn a_typed_references_line_keeps_its_mark_when_another_client_embeds_its_file_in_the_body() {
+    let fixture = file_target(fixture());
+    let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+    // The witness is the test above: the same line beside an embed of another file clears.
+    stamped_as(&fixture, LINK_EDGE, "plain", Some("10"));
+    let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+    let updated = body_from_another_client(&fixture, "plain ![[budget.pdf]]\n");
+    caught_up(
+        &fixture,
+        &[
+            ("11", "item.updated", updated),
+            at("12", made(&fixture, "elsewhere", LINK_EDGE)),
+        ],
+    );
+    assert_eq!(cursor(folder).as_deref(), Some("12"));
+    still_refused(folder);
+    folder.pull().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+}
+
+#[test]
+fn a_has_attachment_line_whose_file_the_body_embeds_keeps_its_mark_only_while_the_query_leaves_the_file_out()
+ {
+    for (settings, kept) in [
+        (json!({ "query": { "types": ["core.note"] } }), true),
+        (json!({ "query": {} }), false),
+    ] {
+        let fixture = file_target(fixture_in(settings.clone()));
+        let (dir, folder) = (fixture.dir.path(), &fixture.folder);
+        stamped_as(&fixture, "has-attachment", "plain", Some("10"));
+        let text = std::fs::read_to_string(dir.join("a.md")).unwrap();
+        let updated = body_from_another_client(&fixture, "plain ![[budget.pdf]]\n");
+        let made = edge_event(
+            "edge.created",
+            "elsewhere",
+            FILE,
+            &fixture.source,
+            ATTACHMENT_EDGE,
+            1,
+        );
+        caught_up(
+            &fixture,
+            &[
+                ("11", "item.updated", updated),
+                ("12", "edge.created", made),
+            ],
+        );
+        assert_eq!(cursor(folder).as_deref(), Some("12"), "{settings}");
+        let line = format!("has-attachment: \"[[{FILE}]]\"");
+        if kept {
+            still_refused(folder);
+            folder.pull().unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), text);
+            // The witness: without the mark, the pull leaves the line out.
+            unflag(folder, "a.md");
+            folder.pull().unwrap();
+            let pulled = std::fs::read_to_string(dir.join("a.md")).unwrap();
+            assert!(!pulled.contains(&line), "{pulled}");
+        } else {
+            assert_eq!(marks(folder, "a.md"), Vec::new());
+            folder.pull().unwrap();
+            let pulled = std::fs::read_to_string(dir.join("a.md")).unwrap();
+            assert!(
+                pulled.contains(&line) && pulled.ends_with("---\nplain ![[budget.pdf]]\n"),
+                "{pulled}"
+            );
+        }
+    }
 }
 
 #[test]
