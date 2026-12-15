@@ -1600,7 +1600,7 @@ When a file a device keeps under a name of the form `.marfa-kept-<id>.tmp` under
 
 ### `folder-files/write-retained-unknown-week`
 
-Where a device cannot tell whether a program holds a file it keeps under a name of the form `.marfa-kept-<id>.tmp` under a record that names only directories in the folder open for writing, a device MUST delete the file at its first scan or pull once seven days have passed since it moved the file out with the file unchanged.
+Where a device cannot tell whether a program holds open for writing a file it keeps under a name of the form `.marfa-kept-<id>.tmp` under a record that names only directories in the folder, a device MUST delete the file at its first scan or pull once seven days have passed since it moved the file out with the file unchanged.
 
 **Reason:** a device that cannot tell would otherwise keep every file it replaces there for ever.
 

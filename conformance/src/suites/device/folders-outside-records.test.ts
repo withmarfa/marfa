@@ -65,7 +65,7 @@ const pair = (path: string) => {
 
 const reserved = (id: string) => `.marfa-kept-${id}.tmp`;
 
-/** A record of a take-in that stopped with the person's save under its reserved name in `dir`, which the record names as `place`, as releases before this one could write it. Answers the save's path. */
+/** A record of a take-in that stopped with the person's save under its reserved name in `dir`, which the record names as `place`. Answers the save's path. */
 function stoppedTakeIn(harness: FolderHarness, dir: string, place: string) {
   const id = randomUUID().replaceAll("-", "");
   const kept = join(dir, reserved(id));
