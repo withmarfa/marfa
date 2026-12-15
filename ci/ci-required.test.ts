@@ -2022,6 +2022,109 @@ describe("CodeQL", () => {
       expect(skips(path), path).toBe(false);
     }
   });
+
+  describe("configuration file", () => {
+    const CONFIG = ".github/codeql/codeql-config.yml";
+    const config = parse(readFileSync(join(ROOT, CONFIG), "utf8")) as {
+      "paths-ignore"?: string[];
+      queries?: unknown;
+      "query-filters"?: unknown;
+      packs?: unknown;
+    };
+    const skipped = (path: string) =>
+      (config["paths-ignore"] ?? []).some((pattern) =>
+        filterMatches(pattern, path),
+      );
+
+    it("is the one every language's analysis loads", () => {
+      const { jobs } = workflow("codeql.yml") as unknown as {
+        jobs: {
+          analyze: {
+            steps: { uses?: string; with?: Record<string, string> }[];
+          };
+        };
+      };
+      const init = jobs.analyze.steps.find((step) =>
+        step.uses?.startsWith("github/codeql-action/init@"),
+      );
+      expect(init?.with?.["config-file"]).toBe(`./${CONFIG}`);
+      expect(existsSync(join(ROOT, CONFIG))).toBe(true);
+    });
+
+    it("skips files that are only test code and excludes no query", () => {
+      expect(config["paths-ignore"]).toEqual([
+        "core/**/tests/**",
+        "core/**/test/**",
+        "core/**/tests.rs",
+        "core/**/*_tests.rs",
+        "conformance/**",
+        "**/*.test.ts",
+      ]);
+      expect(config.queries).toBeUndefined();
+      expect(config["query-filters"]).toBeUndefined();
+      expect(config.packs).toBeUndefined();
+    });
+
+    it("keeps analyzing product files, including the ones that hold inline test modules", () => {
+      const skippedFiles = tracked().filter(skipped);
+      expect(skippedFiles).toContain("core/marfa-server/tests/sign_in.rs");
+      expect(skippedFiles).toContain("conformance/src/suites/cli/harness.ts");
+      expect(skippedFiles).toContain("packages/client/src/client.test.ts");
+      for (const path of [
+        "core/marfa-server/src/app/auth/password.rs",
+        "core/marfa-server/src/app/auth/sign_in.rs",
+        "core/bindings/node/src/lib.rs",
+        "core/bindings/node/scripts/proof.mjs",
+        "core/marfa-server/src/http/pages/assets/page.js",
+        "packages/client/src/client.ts",
+        "scripts/check-comments.ts",
+        ".github/workflows/ci.yml",
+      ]) {
+        expect(skipped(path), path).toBe(false);
+      }
+    });
+
+    it("skips a Rust file only when the code that declares its module compiles it for tests alone", () => {
+      const rust = tracked().filter(
+        (path) =>
+          path.startsWith("core/") && path.endsWith(".rs") && skipped(path),
+      );
+      const under = rust.filter((path) => path.includes("/src/"));
+      const files = tracked();
+      const siblings = (dir: string) =>
+        files.filter(
+          (path) =>
+            path.startsWith(`${dir}/`) &&
+            path.endsWith(".rs") &&
+            !path.slice(dir.length + 1).includes("/"),
+        );
+      expect(under.length).toBeGreaterThan(100);
+      for (const path of under) {
+        const parts = path.split("/");
+        const at = parts.findIndex((part) => /^tests?$/.test(part));
+        const moduleParts = at >= 0 ? parts.slice(0, at + 1) : parts;
+        const last = moduleParts.pop() ?? "";
+        const name = last.replace(/\.rs$/, "");
+        const dir = moduleParts.join("/");
+        const owners = [`${dir}.rs`, ...siblings(dir)].filter((owner) =>
+          existsSync(join(ROOT, owner)),
+        );
+        const testOnly = "#\\[cfg\\((?:all\\()?test[,)][^\\n]*\\n";
+        const attributes = "(?:\\s*#\\[[^\\n]*\\n)*";
+        const named = new RegExp(
+          `${testOnly}${attributes}\\s*(?:pub(?:\\([a-z]+\\))? )?mod ${name};`,
+        );
+        const byPath = new RegExp(
+          `${testOnly}${attributes}\\s*#\\[path = "${last}"\\]`,
+        );
+        const declared = owners.some((owner) => {
+          const source = readFileSync(join(ROOT, owner), "utf8");
+          return named.test(source) || byPath.test(source);
+        });
+        expect(declared, path).toBe(true);
+      }
+    });
+  });
 });
 
 describe("what a job reads reaches it", () => {
