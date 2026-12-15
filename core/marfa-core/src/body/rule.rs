@@ -11,6 +11,7 @@ use super::embed::{blob_ref_of, bytes_of};
 use super::resolve::{Names, Others, Paths, Resolver};
 use crate::error::CoreError;
 use crate::folder::fields;
+use crate::folder::state::After;
 use crate::model::{Edge, EdgeDraft, Item, Verdict, WriteKind};
 use crate::wire::{WireEdge, WireItem};
 use crate::{Core, Result, store};
@@ -363,9 +364,12 @@ struct Row {
     reason: Option<String>,
     held: Option<i64>,
     write_id: Option<String>,
+    /// The instance and log head a refusal named: `folder-documents/body-link-refused-met`.
+    refused_after: Option<After>,
 }
 
-const ROW_COLUMNS: &str = "item_id, kind, text, state, other_id, reason, held, write_id";
+const ROW_COLUMNS: &str =
+    "item_id, kind, text, state, other_id, reason, held, write_id, refused_instance, refused_head";
 
 fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -377,6 +381,15 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         reason: row.get(5)?,
         held: row.get(6)?,
         write_id: row.get(7)?,
+        refused_after: match (
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<i64>>(9)?,
+        ) {
+            (Some(instance), Some(head)) => u64::try_from(head)
+                .ok()
+                .map(|head| After { instance, head }),
+            _ => None,
+        },
     })
 }
 
@@ -391,7 +404,7 @@ fn rows_of(conn: &Connection, host: &str) -> Result<Vec<Row>> {
 fn put_row(conn: &Connection, row: &Row) -> Result<()> {
     conn.execute(
         &format!(
-            "INSERT OR REPLACE INTO body_names ({ROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+            "INSERT OR REPLACE INTO body_names ({ROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         ),
         params![
             row.item_id,
@@ -401,7 +414,11 @@ fn put_row(conn: &Connection, row: &Row) -> Result<()> {
             row.other_id,
             row.reason,
             row.held,
-            row.write_id
+            row.write_id,
+            row.refused_after.as_ref().map(|after| &after.instance),
+            row.refused_after
+                .as_ref()
+                .and_then(|after| i64::try_from(after.head).ok())
         ],
     )?;
     Ok(())
@@ -659,6 +676,7 @@ pub(crate) fn derive(
                 reason: None,
                 held: None,
                 write_id: Some(write.to_string()),
+                refused_after: None,
             },
         )?;
     }
@@ -669,6 +687,7 @@ pub(crate) fn derive(
                 "missing" | "ambiguous" | "unanswered" | "refused"
             )
         });
+        let refused = kept.filter(|row| row.state == "refused");
         let (state, reason, held) = match kept {
             Some(row) => (row.state.clone(), row.reason.clone(), row.held),
             None => {
@@ -683,10 +702,11 @@ pub(crate) fn derive(
                 kind: *kind,
                 text: text.clone(),
                 state,
-                other_id: None,
+                other_id: refused.and_then(|row| row.other_id.clone()),
                 reason,
                 held,
                 write_id: Some(write.to_string()),
+                refused_after: refused.and_then(|row| row.refused_after.clone()),
             },
         )?;
     }
@@ -781,6 +801,7 @@ fn record_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()> {
                 reason: None,
                 held: None,
                 write_id,
+                refused_after: None,
             },
         )?;
     }
@@ -1236,6 +1257,7 @@ fn settle_one(core: &Core, row: &Row, resolved: Resolved, held: i64) -> Result<(
                 other_id: Some(found),
                 reason: None,
                 held: None,
+                refused_after: None,
                 ..row.clone()
             },
         )?;
@@ -1426,7 +1448,8 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
                         .and_then(|refusal| refusal.message.clone())
                         .or_else(|| row.reason.clone())
                         .unwrap_or_else(|| "refused".into());
-                    refuse_names_of(tx, &host, &other, &reason)?;
+                    let after = crate::met::refused_at(tx, row.answer.as_deref())?;
+                    refuse_names_of(tx, &host, &other, &reason, after.as_ref())?;
                     true
                 }
             }
@@ -1483,15 +1506,101 @@ fn latest_body_write(conn: &Connection, host: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-fn refuse_names_of(conn: &Connection, host: &str, other: &str, reason: &str) -> Result<()> {
+fn refuse_names_of(
+    conn: &Connection,
+    host: &str,
+    other: &str,
+    reason: &str,
+    after: Option<&After>,
+) -> Result<()> {
     for row in rows_of(conn, host)? {
         if row.other_id.as_deref() == Some(other) {
             put_row(
                 conn,
                 &Row {
                     state: "refused".into(),
-                    other_id: None,
                     reason: Some(reason.to_string()),
+                    refused_after: after.cloned(),
+                    ..row
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `folder-documents/body-link-refused-met`, in the transaction that stores `edge` from the event at `position`.
+pub(crate) fn refusals_met(
+    tx: &Connection,
+    catalog: &Catalog,
+    edge: &WireEdge,
+    instance: &str,
+    position: u64,
+) -> Result<()> {
+    if edge.edge_type != LINK_EDGE {
+        return Ok(());
+    }
+    let met: Vec<Row> = {
+        let mut statement = tx.prepare_cached(&format!(
+            "SELECT {ROW_COLUMNS} FROM body_names
+              WHERE item_id = ?1 AND kind = 'link' AND state = 'refused' AND other_id = ?2
+                AND refused_instance = ?3 AND refused_head < ?4"
+        ))?;
+        let rows = statement.query_map(
+            params![
+                edge.from_id,
+                edge.to_id,
+                instance,
+                i64::try_from(position).unwrap_or(i64::MAX)
+            ],
+            row_of,
+        )?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if met.is_empty() {
+        return Ok(());
+    }
+    let typed_line = crate::folder::state::Line {
+        edge_type: LINK_EDGE.into(),
+        end: marfa_rules::catalog::End::From,
+        other: edge.to_id.clone(),
+    };
+    if crate::folder::state::every_bound_to_item(tx, &edge.from_id)?
+        .iter()
+        .any(|bound| bound.lines.contains(&typed_line))
+    {
+        return Ok(());
+    }
+    let names = Names::load(tx, catalog, &Placements)?;
+    for row in met {
+        let named = resolve_reference(&Typed::new(&row.text), |text| -> Result<Resolved> {
+            if is_id(text) {
+                return Ok(if text == edge.to_id {
+                    Resolved::Found {
+                        id: text.to_string(),
+                        r#type: None,
+                    }
+                } else {
+                    Resolved::Unmatched
+                });
+            }
+            Ok(match names.of(text) {
+                Some(ids) if ids.len() == 1 => Resolved::Found {
+                    id: ids.iter().next().cloned().unwrap_or_default(),
+                    r#type: None,
+                },
+                Some(_) => Resolved::Ambiguous,
+                None => Resolved::Unmatched,
+            })
+        })?;
+        if matches!(named, Resolved::Found { ref id, .. } if *id == edge.to_id) {
+            put_row(
+                tx,
+                &Row {
+                    state: "resolved".into(),
+                    reason: None,
+                    held: None,
+                    refused_after: None,
                     ..row
                 },
             )?;
@@ -2882,6 +2991,7 @@ mod tests {
                 reason: None,
                 held: None,
                 write_id: None,
+                refused_after: None,
             },
         )
         .unwrap();

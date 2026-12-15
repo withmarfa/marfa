@@ -193,18 +193,6 @@ pub(super) fn moved_line(
     }))
 }
 
-fn refused_after(conn: &rusqlite::Connection, answer: &Value) -> Result<Option<state::After>> {
-    let Some(head) = answer["error"]["details"]["log_head"]
-        .as_str()
-        .and_then(crate::reach::cursor)
-    else {
-        return Ok(None);
-    };
-    Ok(crate::store::meta_get(conn, crate::store::META_INSTANCE_ID)?
-        .filter(|instance| !instance.is_empty())
-        .map(|instance| state::After { instance, head }))
-}
-
 fn edge_change(
     conn: &rusqlite::Connection,
     row: &crate::model::QueuedWrite,
@@ -501,18 +489,18 @@ impl Folder {
                     }
                     Some(crate::model::Verdict::Refused) if !gone => {
                         let code = verdict.reason.clone().unwrap_or_default();
-                        let answer = row
+                        let message = row
                             .answer
                             .as_deref()
-                            .and_then(|answer| serde_json::from_str::<Value>(answer).ok());
-                        let message = answer.as_ref().and_then(|answer| {
-                            answer["error"]["message"].as_str().map(str::to_string)
-                        });
-                        let after = match (&change, answer.as_ref()) {
-                            (state::Change::Edge { shown: true, .. }, Some(answer))
+                            .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
+                            .and_then(|answer| {
+                                answer["error"]["message"].as_str().map(str::to_string)
+                            });
+                        let after = match &change {
+                            state::Change::Edge { shown: true, .. }
                                 if row.kind == WriteKind::CreateEdge =>
                             {
-                                refused_after(&conn, answer)?
+                                crate::met::refused_at(&conn, row.answer.as_deref())?
                             }
                             _ => None,
                         };

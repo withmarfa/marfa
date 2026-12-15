@@ -332,6 +332,14 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     Ok(())
 }
 
+pub(crate) fn set_writes(conn: &Connection, path: &str, writes: &Writes) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE folder_files SET writes = ?2 WHERE path = ?1",
+        params![path, serde_json::to_string(writes)?],
+    )?;
+    Ok(())
+}
+
 /// Also ends any removal record at `path`, which belongs to the binding.
 pub fn unbind(conn: &Connection, path: &str) -> Result<(), CoreError> {
     let before = bound_at(conn, path)?;
