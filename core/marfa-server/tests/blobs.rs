@@ -136,8 +136,13 @@ impl Instance {
                 if path.is_dir() {
                     walk(&path, root, into);
                 } else if path.file_name().is_some_and(|name| {
-                    ![".marfa-store", ".server-lock", ".server-lease"]
-                        .contains(&name.to_str().unwrap_or_default())
+                    ![
+                        ".marfa-store",
+                        ".server-lock",
+                        ".server-lease",
+                        ".server-lease.new",
+                    ]
+                    .contains(&name.to_str().unwrap_or_default())
                 }) {
                     into.push(path.strip_prefix(root).unwrap().to_path_buf());
                 }

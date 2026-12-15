@@ -1,8 +1,7 @@
 //! The folder's own descriptor is locked first, before anything in it is made or changed, and
 //! every write goes through it, so a folder renamed or replaced at its path takes no write meant
 //! for the one that was locked.
-//! The lock file inside is the only lock another machine sees on a network share. A lease file
-//! beside it names the server that took the folder last, which shows a lock a share dropped.
+//! The lock file inside is the only lock another machine sees on a network share.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read as _, Write as _};
@@ -266,8 +265,8 @@ enum Lease {
     Unread(io::Error),
 }
 
-// Opened afresh each time: an open revalidates what a network client cached, a held
-// descriptor does not.
+// Open and close the lease on every check. A descriptor kept open would not show a token
+// written after it was opened.
 fn lease_in(dir: &File, token: &str) -> Lease {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let file = match rustix::fs::openat(dir, LEASE, flags, Mode::empty()) {
@@ -385,10 +384,8 @@ impl Held {
             .clone()
     }
 
-    /// Whether the folder at `path` is this one, and holds the lock file and the lease this
-    /// server holds. Opening the lock file again would drop its lock where locks are emulated
-    /// by record locks, so the lease is a file of its own. A lock file or lease removed on a
-    /// local file system is made again under the folder's lock. It blocks.
+    // The lease is a separate file: opening the lock file again drops its lock where a share
+    // emulates locks with record locks. It blocks.
     pub fn check(&self, path: &Path) -> Standing {
         let Ok(own) = rustix::fs::fstat(&self.dir) else {
             return Standing::Moved { gone: true };
@@ -463,7 +460,7 @@ impl Held {
             let mended = mended.join("; ");
             let mut note = self.note.lock().unwrap_or_else(PoisonError::into_inner);
             if note.as_deref() != Some(mended.as_str()) {
-                tracing::warn!(folder = %path.display(), reason = %mended, "A folder's lock file changed under the server");
+                tracing::warn!(folder = %path.display(), reason = %mended, "A folder's lock file or lease file changed under the server");
                 *note = Some(mended);
             }
         }
