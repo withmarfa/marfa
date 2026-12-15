@@ -750,29 +750,31 @@ fn serve(
     sink: &Sink,
     mut keeping: Option<ran::Keeping>,
 ) -> std::io::Result<ExitStatus> {
-    let began = Instant::now();
     let mut wait = POLL;
     while let Some(kept) = keeping.take() {
-        if let Some(status) = child.try_wait()? {
+        // Asked after `try_wait`, so a server that named its release and ended is still kept.
+        let exited = child.try_wait()?;
+        if kept.ran() {
+            promote(sink, kept);
+        } else if exited.is_none() {
+            keeping = Some(kept);
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(LOOK_EVERY);
+        }
+        if let Some(status) = exited {
             return Ok(status);
         }
-        if kept.ran() {
-            let release = kept.release().to_string();
-            if let Err(error) = kept.promote() {
-                sink.say(&format!(
-                    "Release {release}'s programs could not be kept as the ones that last ran on this install: {error}"
-                ));
-            }
-            break;
-        }
-        // A database upgrade is the longest a start can take before the server names its release.
-        if began.elapsed() < UPGRADE_LIMIT {
-            keeping = Some(kept);
-        }
-        std::thread::sleep(wait);
-        wait = (wait * 2).min(LOOK_EVERY);
     }
     child.wait()
+}
+
+fn promote(sink: &Sink, kept: ran::Keeping) {
+    let release = kept.release().to_string();
+    if let Err(error) = kept.promote() {
+        sink.say(&format!(
+            "Release {release}'s programs could not be kept as the ones that last ran on this install: {error}"
+        ));
+    }
 }
 
 fn put_back_ran(install: &Install, sink: &Sink, server: &Path) {

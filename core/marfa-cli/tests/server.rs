@@ -366,6 +366,7 @@ if [ -n "$FAKE_SERVER_LISTS" ]; then ls -a "$(dirname "$0")" > "$FAKE_DOCKER_STA
 if [ "$FAKE_SERVER_REFUSES" = "${FAKE_SERVER_VERSION:-0.0.0}" ]; then
   echo "the database is from a newer release" >&2; exit 78
 fi
+if [ -n "$FAKE_SERVER_RECORDS_AFTER" ]; then sleep "$FAKE_SERVER_RECORDS_AFTER"; fi
 if [ -n "$FAKE_SERVER_RECORDS" ]; then
   mkdir -p "$(dirname "$MARFA_DATABASE_PATH")"
   echo "${FAKE_SERVER_VERSION:-0.0.0}" > "$MARFA_DATABASE_PATH.release.partial"
@@ -4761,6 +4762,47 @@ fn run_keeps_the_programs_that_ran_once_the_server_names_its_release() {
         ran_files(&bin),
         [".cloudflared.ran", ".marfa-server.ran", ".marfa.ran"]
     );
+    signal(&child, "TERM");
+    ended(&mut child, 20).expect("run did not end after a stop");
+}
+
+#[test]
+fn a_server_that_names_its_release_and_ends_at_once_is_kept() {
+    let rig = Rig::new("r-keeps-quick");
+    rig.isolate();
+    rig.native_installed(&["--access", "local"]);
+    let mut child = rig.run_server(&[("FAKE_SERVER_RECORDS", "1"), ("FAKE_SERVER_EXIT", "7")]);
+    let status = ended(&mut child, 20).expect("run did not end");
+    assert_eq!(status.code(), Some(7));
+    assert_eq!(
+        ran_files(&rig.root.join("bin")),
+        [".marfa-server.ran", ".marfa.ran"]
+    );
+}
+
+#[test]
+fn a_first_open_longer_than_a_database_upgrade_is_still_kept() {
+    let rig = Rig::new("r-keeps-slow");
+    rig.isolate();
+    rig.native_installed(&["--access", "local"]);
+    let bin = rig.root.join("bin");
+    // The server names its release after the limit a database upgrade has, cut here.
+    let mut child = rig.run_server(&[
+        ("MARFA_TEST_UPGRADE_LIMIT_MS", "50"),
+        ("FAKE_SERVER_RECORDS_AFTER", "1"),
+        ("FAKE_SERVER_RECORDS", "1"),
+        ("FAKE_SERVER_HANG", "1"),
+    ]);
+    wait_for(&rig.state.join("ready"));
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while ran_files(&bin) != [".marfa-server.ran", ".marfa.ran"] {
+        assert!(
+            std::time::Instant::now() < until,
+            "not kept: {:?}",
+            ran_files(&bin)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     signal(&child, "TERM");
     ended(&mut child, 20).expect("run did not end after a stop");
 }
