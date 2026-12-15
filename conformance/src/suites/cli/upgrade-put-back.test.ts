@@ -2,9 +2,11 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   linkSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -19,10 +21,22 @@ import {
 
 // The install starts on an earlier release, which the real programs stand in for by reporting
 // another one, and the install script then replaces them with a release that refuses the database.
-// The earlier release's `marfa server run` would have kept its programs as `.<program>.ran`, so the
-// tests keep them as it does: hard links beside the programs.
+// The earlier release's `marfa server run` would have kept its programs as `.<program>.ran.<install>`,
+// so the tests keep them as it does: hard links beside the programs.
 const EARLIER = "8.8.8";
 const OTHER = "7.7.7";
+
+function ran(install: Supervised, name: string): string {
+  const env = readFileSync(join(install.dir, ".env"), "utf8");
+  const installName = /^MARFA_NAME=(.+)$/m.exec(env)?.[1];
+  if (installName === undefined) throw new Error("the install names no name");
+  return join(install.programs, `.${name}.ran.${installName}`);
+}
+
+const ranNames = (install: Supervised) =>
+  ["marfa-server", "marfa"].map((name) =>
+    ran(install, name).slice(install.programs.length + 1),
+  );
 
 function program(path: string, text: string): void {
   rmSync(path, { force: true });
@@ -77,14 +91,13 @@ async function onTheEarlierRelease(install: Supervised): Promise<Started> {
 /** Keeps the programs that serve as the ones that last ran, then installs a refusing release. */
 function installRefusingRelease(install: Supervised, kept?: string): void {
   for (const name of ["marfa", "marfa-server"]) {
-    const ran = join(install.programs, `.${name}.ran`);
-    rmSync(ran, { force: true });
-    linkSync(join(install.programs, name), ran);
+    rmSync(ran(install, name), { force: true });
+    linkSync(join(install.programs, name), ran(install, name));
   }
   if (kept !== undefined) {
     const other = reporting(install, kept);
-    program(join(install.programs, ".marfa-server.ran"), other.server);
-    program(join(install.programs, ".marfa.ran"), other.marfa);
+    program(ran(install, "marfa-server"), other.server);
+    program(ran(install, "marfa"), other.marfa);
   }
   install.replace(
     "marfa-server",
@@ -172,7 +185,7 @@ describe("an upgrade to a release that refuses the database", () => {
     expect(refused.stderr).toContain(LEFT);
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
-    expect(kept(install).sort()).toEqual([".marfa-server.ran", ".marfa.ran"]);
+    expect(kept(install).sort()).toEqual(ranNames(install));
   });
 
   it("leaves the kept programs where they are while another install on the same programs ran another release", async () => {
@@ -198,7 +211,7 @@ describe("an upgrade to a release that refuses the database", () => {
     );
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
-    expect(kept(install).sort()).toEqual([".marfa-server.ran", ".marfa.ran"]);
+    expect(kept(install).sort()).toEqual(ranNames(install));
   });
 
   it("leaves the kept programs where they are while the server's own update is under way", async () => {
@@ -226,7 +239,7 @@ describe("an upgrade to a release that refuses the database", () => {
     );
     expect(refused.stderr).toContain(`MARFA_VERSION=${EARLIER}`);
     expect(install.digest(join(install.programs, "marfa"))).toBe(marfa);
-    expect(kept(install).sort()).toEqual([".marfa-server.ran", ".marfa.ran"]);
+    expect(kept(install).sort()).toEqual(ranNames(install));
   });
 });
 
@@ -261,9 +274,9 @@ describe("a start of a release that refuses the database", () => {
     await install.healthy();
     for (const name of ["marfa", "marfa-server"]) {
       await expect
-        .poll(() => kept(install).includes(`.${name}.ran`), { timeout: 30_000 })
+        .poll(() => existsSync(ran(install, name)), { timeout: 30_000 })
         .toBe(true);
-      expect(install.digest(join(install.programs, `.${name}.ran`))).toBe(
+      expect(install.digest(ran(install, name))).toBe(
         install.digest(join(install.programs, name)),
       );
     }

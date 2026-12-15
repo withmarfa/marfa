@@ -2642,11 +2642,11 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 ## Upgrading a native server
 
-A native install's `marfa server run` keeps the programs it started as `.marfa.ran`, `.marfa-server.ran` and, when the connector is there, `.cloudflared.ran` beside them, once the server has named its release beside the database. Homebrew's programs are not kept. These are the programs that last ran on the install.
+A native install's `marfa server run` keeps the programs it started as `.marfa.ran.<name>`, `.marfa-server.ran.<name>` and, when the connector is there, `.cloudflared.ran.<name>` beside them, where `<name>` is the install's name, once the server has named its release beside the database. While the server starts, it keeps them aside as `.<program>.ran.<name>.<pid>`. These are the programs that last ran on the install, and each install that runs the same programs keeps its own.
 
 ### `cli/server-keeps-ran`
 
-When the server that a native install's `marfa server run` started names its release beside the database, the CLI MUST keep the programs it started as the programs that last ran on that install.
+When the server that a native install's `marfa server run` started names its release beside the database, Homebrew did not install the programs it started, and the CLI can write to the folder they are in, the CLI MUST keep those programs as the programs that last ran on that install.
 
 **Reason:** a later release that refuses the database can then be replaced by programs known to open it.
 

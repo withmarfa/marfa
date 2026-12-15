@@ -653,8 +653,8 @@ run` over an install `marfa server install` made behind stand-in service
   managers. It replaces the install's programs as the install script does:
   shell scripts that run the build under test as an earlier release, then a
   `marfa-server` that refuses the database beside them. It keeps the earlier
-  programs as `.marfa.ran` and `.marfa-server.ran`, as that release's
-  `marfa server run` does, writes the earlier release beside the database, and
+  programs as `.marfa.ran.<install>` and `.marfa-server.ran.<install>`, as
+  that release's `marfa server run` does, writes the earlier release beside the database, and
   reads the programs' bytes afterwards. It also writes a launchd agent for
   another install on the same programs, with the release that install last
   ran, and the record of an update of the server's own programs that is under
