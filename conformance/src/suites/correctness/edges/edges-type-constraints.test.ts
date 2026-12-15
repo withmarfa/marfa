@@ -16,6 +16,7 @@ import {
   createNote,
   createSeries,
 } from "../../../generators/items.js";
+import { refusedCreate } from "../../../utils/log-head.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -182,12 +183,14 @@ describe("edge type-constraints", () => {
       });
       expect(refused.status, source.type).toBe(400);
       expect(refused.error?.error.code).toBe("edge_constraint_violation");
-      expect(refused.error?.error.details).toEqual({
-        edge_type: "in-collection",
-        from_id: source.id,
-        from_type: source.type,
-        constraint: "nesting",
-      });
+      expect(refused.error?.error.details).toEqual(
+        refusedCreate({
+          edge_type: "in-collection",
+          from_id: source.id,
+          from_type: source.type,
+          constraint: "nesting",
+        }),
+      );
     }
 
     const held = await client.listItemEdges(album, {
@@ -262,7 +265,7 @@ describe("endpoint constraints on every write path", () => {
     });
     expect(source.status).toBe(400);
     expect(source.error?.error.code).toBe("edge_constraint_violation");
-    expect(source.error?.error.details).toEqual(wrongSource());
+    expect(source.error?.error.details).toEqual(refusedCreate(wrongSource()));
     const target = await client.createEdge({
       from_id: highlight,
       to_id: bookmark,
@@ -270,7 +273,7 @@ describe("endpoint constraints on every write path", () => {
     });
     expect(target.status).toBe(400);
     expect(target.error?.error.code).toBe("edge_constraint_violation");
-    expect(target.error?.error.details).toEqual(wrongTarget());
+    expect(target.error?.error.details).toEqual(refusedCreate(wrongTarget()));
     expect(await stored(highlight)).toEqual([]);
 
     // The witness: the same source and a target of the allowed type.

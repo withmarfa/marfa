@@ -16,6 +16,7 @@ import {
   cleanup,
 } from "../../../utils/setup.js";
 import { createNote } from "../../../generators/items.js";
+import { refusedCreate } from "../../../utils/log-head.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -646,11 +647,9 @@ describe("a cycle of parts", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("edge_cycle");
-    expect(refused.error?.error.details).toEqual({
-      edge_type: "attached-to",
-      from_id: c,
-      to_id: a,
-    });
+    expect(refused.error?.error.details).toEqual(
+      refusedCreate({ edge_type: "attached-to", from_id: c, to_id: a }),
+    );
 
     // The witness: the same edge to an item outside the chain lands.
     await edge(c, await note(tag), "attached-to");
