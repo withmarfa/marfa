@@ -104,6 +104,14 @@ If `POST /edges` names a triple of `from_id`, `to_id` and `edge_type` that an ed
 
 **Tests:** `compliance/edge-refusals.test.ts › refuses a second edge naming a triple one already holds as a duplicate`, `device/fidelity.test.ts › matches the refusal of a second placement of one item in one folder`.
 
+### `edges/create-refused-log-head`
+
+When the server refuses `POST /edges` with `edge_constraint_violation` or `edge_cycle`, the server MUST name in `details.log_head`, as a string, the ID of the newest event in its event log as the transaction that judged the edge read it.
+
+**Reason:** a client following the copy stream can then tell an edge event made after the refusal from one made before it, so it can stop showing a refusal that a later edge met (`folder-sync/refused-edge-line-met`). The number is the head a copy stream's `stream_cursor` already names.
+
+**Tests:** `compliance/edge-refusals.test.ts › names the log head it judged a refused create at, below every event made after the refusal`.
+
 ### `edges/create-end-missing`
 
 If `POST /edges` names a `from_id` or a `to_id` that no item holds, then the server MUST answer `404 item_not_found`.

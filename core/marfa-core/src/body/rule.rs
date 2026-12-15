@@ -364,7 +364,7 @@ struct Row {
     reason: Option<String>,
     held: Option<i64>,
     write_id: Option<String>,
-    /// The instance and log head a refusal named: `folder-documents/body-link-refused-met`.
+    /// The instance and log head a refusal named: `device/body-link-refused-met`.
     refused_after: Option<After>,
 }
 
@@ -1529,7 +1529,7 @@ fn refuse_names_of(
     Ok(())
 }
 
-/// `folder-documents/body-link-refused-met`, in the transaction that stores `edge` from the event at `position`.
+/// `device/body-link-refused-met`, in the transaction that stores `edge` from the event at `position`.
 pub(crate) fn refusals_met(
     tx: &Connection,
     catalog: &Catalog,

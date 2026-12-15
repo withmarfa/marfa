@@ -898,11 +898,27 @@ When a folder's drain begins and the working copy holds, as the server last gave
 
 **Tests:** `device/folders-cleared-answers.test.ts › takes out a refused edge create once the server has given the copy its edge, moving nothing else`.
 
+### `folder-sync/refused-edge-line-met`
+
+When a device takes from the copy stream an `edge.created` or `edge.updated` event whose ID is greater than the `details.log_head` the server named in refusing a file's edge create, from the instance the copy follows, and the event's edge has that create's from item, to item and type, a device MUST stop flagging the file `refused` for that line, other than a `references` line whose other item the item's body links or embeds, or an `attached-to` line whose other item the body embeds.
+
+**Reason:** the server's log head at the refusal is the newest event the refusal could see, so an event after it made the edge after the refusal, and every deletion of the edge older than that event is already in the copy. A pull leaves out a line the body already shows (`folder-documents/body-edge-not-repeated`), so a line the body repeats keeps its flag and the file keeps the person's line. A refusal the device judged itself names no log head and keeps its flag.
+
+**Tests:** `device/folders-refused-met.test.ts › clears once the copy takes its edge from an event after the refusal's log head, and leaves the file as it was`, `device/folders-refused-met-live.test.ts › clears once another client frees the one-to-one end and makes the line's edge, and leaves the file as it was`.
+
+### `folder-sync/refused-edge-line-kept`
+
+While no `edge.created` or `edge.updated` event whose ID is greater than the `details.log_head` the server named in refusing a file's edge create has made that create's edge, a device MUST keep flagging the file `refused` for that line, including where the refusal named no `details.log_head`.
+
+**Reason:** an edge the copy reads, or an event at or before the refusal, can be an edge a later deletion the copy has yet to take removes, and a pull that dropped the line then would lose what the person wrote.
+
+**Tests:** `device/folders-refused-met.test.ts › stays for an edge event at or before the refusal's log head, and for a refusal that named no log head`.
+
 ### `folder-sync/clears-repeated-edge-refusal`
 
 When a folder's drain begins and the folder's queue holds an edge create the server refused and a later create of the same from item, to item and type that carries every property the earlier one carried and that is unanswered, `blocked` or refused by the server, a device MUST take the earlier create out of the folder's queue, other than a placement, a create another write depends on or follows, a create whose answer a file's record or a link rewrite still waits on, or a create with a receipt or a read still owed.
 
-**Reason:** a refusal the server gave stands until the file changes (`folder-setup/refused-line-retried`), and where the copy does not hold what the server refused it for, such as an edge from an item outside the directory, each save of the file queues the line's edge again under a new id, so without this the queue grows by one create with each save for as long as the refusal stands. The later create carries all the earlier one did. A file's flag and its reason are in the file's record and not in the create, so the file shows the refusal as it did.
+**Reason:** a refusal the server gave stands until the file changes (`folder-setup/refused-line-retried`) or its edge is made after it (`folder-sync/refused-edge-line-met`), and where the copy does not hold what the server refused it for, such as an edge from an item outside the directory, each save of the file queues the line's edge again under a new id, so without this the queue grows by one create with each save for as long as the refusal stands. The later create carries all the earlier one did. A file's flag and its reason are in the file's record and not in the create, so the file shows the refusal as it did.
 
 **Tests:** `device/folders-cleared-answers.test.ts › holds one refused edge create of a line however often its file is saved, and the file keeps its reason`.
 

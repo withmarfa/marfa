@@ -11,13 +11,19 @@ import {
   cleanup,
 } from "../../utils/setup.js";
 import { createNote } from "../../generators/items.js";
+import {
+  baselineEventId,
+  collectUntil,
+  withStream,
+} from "../../utils/stream.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
+let apiKey: string;
 
 beforeAll(async () => {
-  ({ ctx, client, apiUrl } = await createTestContext(
+  ({ ctx, client, apiUrl, apiKey } = await createTestContext(
     "compliance",
     "edge-refusals",
   ));
@@ -266,6 +272,53 @@ describe("POST /edges refusals", () => {
 
     const held = await client.listItemEdges(a, { edge_type: "about" });
     expect(held.data.data.map((e) => e.id)).toEqual([first.id]);
+  });
+
+  it("names the log head it judged a refused create at, below every event made after the refusal", async ({
+    signal,
+  }) => {
+    const newer = await makeItem("head-newer");
+    const older = await makeItem("head-older");
+    const other = await makeItem("head-other");
+    await makeEdge(newer, older, "supersedes");
+    const before = BigInt(await baselineEventId(apiUrl, apiKey, signal));
+
+    const refused = await client.createEdge({
+      from_id: other,
+      to_id: older,
+      edge_type: "supersedes",
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("edge_constraint_violation");
+    const logHead = refused.error?.error.details?.log_head;
+    expect(typeof logHead, JSON.stringify(refused.error)).toBe("string");
+    expect(BigInt(logHead as string) >= before).toBe(true);
+
+    const made = await makeEdge(other, older, "about");
+    await withStream(
+      apiUrl,
+      apiKey,
+      { lastEventId: logHead as string },
+      async (stream) => {
+        const { events } = await collectUntil(
+          stream,
+          (seen) =>
+            seen.some(
+              (event) =>
+                (event.data as { edge?: { id?: string } }).edge?.id === made.id,
+            ),
+          `the edge ${made.id} made after the refusal`,
+          signal,
+        );
+        const event = events.find(
+          (seen) =>
+            (seen.data as { edge?: { id?: string } }).edge?.id === made.id,
+        );
+        expect(BigInt(event?.id ?? "0") > BigInt(logHead as string)).toBe(true);
+      },
+    );
+    const after = BigInt(await baselineEventId(apiUrl, apiKey, signal));
+    expect(BigInt(logHead as string) < after).toBe(true);
   });
 
   it("answers an edge type nothing registered with edge_type_not_found", async () => {
