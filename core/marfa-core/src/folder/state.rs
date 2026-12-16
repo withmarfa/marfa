@@ -293,11 +293,12 @@ pub(crate) fn untake(conn: &Connection, item_id: &str) -> Result<(), CoreError> 
 pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     // One step: a stop between the record's end and the binding would leave the item with neither.
     conn.execute_batch("SAVEPOINT folder_bind")?;
-    let bind = bind_in_step(conn, bound);
+    let bind =
+        bind_in_step(conn, bound).and_then(|()| Ok(conn.execute_batch("RELEASE folder_bind")?));
     if bind.is_err() {
-        let _ = conn.execute_batch("ROLLBACK TO folder_bind");
+        // SQLite can have rolled back by itself, with no savepoint left: the first error is the one to report.
+        let _ = conn.execute_batch("ROLLBACK TO folder_bind; RELEASE folder_bind");
     }
-    conn.execute_batch("RELEASE folder_bind")?;
     bind
 }
 

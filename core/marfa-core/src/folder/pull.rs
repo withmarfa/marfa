@@ -1896,7 +1896,7 @@ impl Folder {
         Ok(())
     }
 
-    /// Lets go of a carried item that left the folder. The file that carries it is the person's, and stays.
+    // The file that carries an item that left the folder is the person's, and stays.
     fn end_departed(
         &self,
         record: &state::Carried,
@@ -2006,7 +2006,6 @@ impl Folder {
         self.departing_from(row, &row.path, members, settings)
     }
 
-    /// As `departing`, of an item whose file is the one at `path`.
     fn departing_from(
         &self,
         row: &state::Bound,

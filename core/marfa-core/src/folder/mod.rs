@@ -1312,13 +1312,10 @@ struct Carrying<'a> {
     identity: Option<&'a str>,
 }
 
-/// An item as the search for the file that carries it reads it.
 struct Wanted<'a> {
     item_id: &'a str,
     identity: Option<&'a str>,
-    /// The path the item was bound at.
     home: &'a str,
-    /// The file last found carrying it.
     carrier: Option<&'a str>,
 }
 

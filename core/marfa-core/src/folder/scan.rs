@@ -63,7 +63,7 @@ pub(super) fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static s
 struct Claim {
     item_id: String,
     bound: Option<state::Bound>,
-    /// The path a carried item leaves as its file takes a name the folder sends. `bound` then has the path of the file that carried it, so no step binds the item at a path another item's file can hold.
+    // The path a carried item leaves as its file takes a name the folder sends. `bound` then has the path of the file that carried it, so no step binds the item at a path another item's file can hold.
     left: Option<String>,
 }
 
@@ -76,7 +76,6 @@ impl Claim {
         }
     }
 
-    /// The binding as a rename reads it: at the path its item leaves.
     fn leaving(&self) -> Option<state::Bound> {
         let bound = self.bound.clone()?;
         Some(match &self.left {
@@ -89,11 +88,10 @@ impl Claim {
     }
 }
 
-/// A binding whose file may stand under another name while another file stands at its path, and that cannot be moved to a record this pass.
+// A binding whose file may stand under another name while another file stands at its path, and that cannot be moved to a record this pass.
 struct Undecided {
     item_id: String,
     reason: String,
-    /// A file that carries the item was found.
     carried: bool,
 }
 
@@ -163,11 +161,10 @@ struct ScanState {
     only_embedded: HashSet<String>,
     files: Vec<Scanned>,
     stale: HashMap<String, String>,
-    /// Every carried item, as the pass last recorded it.
     records: Vec<state::Carried>,
-    /// Carried items whose file this pass found.
+    // Carried items whose file this pass found.
     found: HashSet<String>,
-    /// Carried items whose file a complete walk did not find.
+    // Carried items whose file a complete walk did not find.
     gone: HashSet<String>,
     removing: super::pull::Removing<String>,
 }
@@ -235,9 +232,9 @@ pub(super) enum Letting {
 
 enum Carry {
     Moved,
-    /// Another file of the item stands at another path it is bound at.
+    // Another file of the item stands at another path it is bound at.
     Elsewhere,
-    /// A write or a removal at one of its paths is not settled, or one of its paths cannot be reached.
+    // A write or a removal at one of its paths is not settled, or one of its paths cannot be reached.
     Unsettled,
 }
 
@@ -247,7 +244,6 @@ fn unsettled_path(carrier: &str) -> String {
     )
 }
 
-/// Whether a file this pass read is the item's by its identity or its ID line.
 fn is_read(files: &[Scanned], item_id: &str, identity: Option<&str>) -> bool {
     files.iter().any(|file| {
         file.id.as_deref() == Some(item_id)
@@ -1093,7 +1089,7 @@ impl Folder {
         Ok((claims, waiting, replaced))
     }
 
-    /// Moves each binding whose path another file stands at, and whose own file the scan holds or does not send, to a record by item, so whichever item the file at the path is can be bound there. Follows the file of each item already carried.
+    // Runs before the claim, so whichever item the file at a carried item's path is can be bound there.
     fn carry_before_claim(&self, scan: &mut ScanState) -> Result<HashMap<String, Undecided>> {
         let mut undecided = HashMap::new();
         let displaced: Vec<state::Bound> = {
@@ -1170,7 +1166,6 @@ impl Folder {
         Ok(undecided)
     }
 
-    /// Records the item as carried by the file at `carrier`, in place of its binding at `path`.
     fn carry_to(
         &self,
         scan: &mut ScanState,
@@ -1200,12 +1195,12 @@ impl Folder {
         Ok(Carry::Moved)
     }
 
-    /// Not reached is not gone.
+    // Not reached is not gone.
     fn unreached(&self, scan: &ScanState, path: &str) -> bool {
         !self.reaches(&scan.lists, path) || scan.walked.passed_over(path)
     }
 
-    /// Whether a complete walk proves the file last found carrying the item is not there, for a record no file found carries.
+    // Asked only of a record that no file found carries.
     fn carrier_gone(&self, scan: &ScanState, record: &state::Carried) -> bool {
         if scan.scope.is_some() || scan.incomplete {
             return false;
@@ -1252,7 +1247,7 @@ impl Folder {
         })
     }
 
-    /// Records as carried each item whose file was read only for an embed that no document shows now, where another file took the path the item is bound at. The queue passes such a file over as one the folder does not send.
+    // A file read only for an embed that no document shows now is claimed, and then passed over by the queue as one the folder does not send: where another file took its item's path, it carries the item.
     fn carry_left_out(
         &self,
         scan: &mut ScanState,
@@ -2289,7 +2284,6 @@ impl Folder {
         Ok(ControlFlow::Continue(()))
     }
 
-    /// Whether the file at `key` is one this pass read and left for a later one.
     fn waits(scan: &ScanState, key: &str) -> bool {
         scan.report.flagged.iter().any(|flagged| {
             flagged.path == key && matches!(flagged.flag, "waiting" | super::pull::REMOVING)
@@ -2304,7 +2298,7 @@ impl Folder {
         })
     }
 
-    /// Settles each carried item whose file a complete walk no longer found, once every file of the pass is bound. Latest first: of two items carried from one path, the last one bound there is missing there.
+    // Runs once every file of the pass is bound. Latest first: of two items carried from one path, the last one bound there is missing there.
     fn settle_records(&self, scan: &ScanState, carriers: Option<Carriers>) -> Result<usize> {
         let mut missing = 0;
         let mut records: Vec<state::Carried> = state::every_carried(&*self.core.conn()?)?
@@ -3099,7 +3093,7 @@ impl Folder {
         Ok((claims, waiting, replaced))
     }
 
-    /// The binding of each carried item whose file is gone, at the path of the file that now stands where the item was bound and names no item: the file is that item's, saved anew.
+    // With its carrying file gone, a file that names no item where a carried item was bound is that item's, saved anew.
     fn released(scan: &ScanState, known: impl Fn(&str) -> bool) -> Vec<state::Bound> {
         let same = marfa_rules::names::same;
         let latest = |record: &state::Carried| {
