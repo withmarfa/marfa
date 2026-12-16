@@ -1112,9 +1112,8 @@ impl Folder {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         state::journal_clear(&tx, &bound.path, &bound.item_id)?;
-        if bound.path != path {
-            state::unbind(&tx, &bound.path)?;
-        }
+        Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        state::end_carried(&tx, &bound.item_id)?;
         state::bind(
             &tx,
             &state::Bound {

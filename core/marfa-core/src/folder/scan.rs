@@ -3785,7 +3785,11 @@ impl Folder {
         Self::unbind_item_at(&*self.core.conn()?, &bound.path, &bound.item_id)
     }
 
-    fn unbind_item_at(conn: &rusqlite::Connection, path: &str, item_id: &str) -> Result<()> {
+    pub(super) fn unbind_item_at(
+        conn: &rusqlite::Connection,
+        path: &str,
+        item_id: &str,
+    ) -> Result<()> {
         if state::bound_at(conn, path)?.is_some_and(|row| row.item_id == item_id) {
             state::unbind(conn, path)?;
             state::journal_clear(conn, path, item_id)?;
