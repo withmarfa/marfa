@@ -1300,3 +1300,162 @@ fn a_carried_file_moved_to_another_directory_takes_its_item_there() {
     assert!(deletes_queued(&left).is_empty(), "{swept:?}");
     assert!(left.core.get(&a).unwrap().is_some());
 }
+
+#[test]
+fn a_quick_pass_that_finds_a_new_file_at_a_carried_items_old_path_walks_first() {
+    for gone in [true, false] {
+        let (dir, folder, server, mut passes) = watched_notes_in(
+            serde_json::json!({ "query": { "types": ["core.note"] } }),
+            &["note.md", "other.md"],
+        );
+        let a = bound_item(&folder, "note.md").unwrap();
+        for path in [format!("/items/{a}"), "/items".into()] {
+            server.on(
+                &path,
+                (0..8)
+                    .map(|_| crate::scripted::refusal(429, "rate_limited"))
+                    .collect(),
+            );
+        }
+        rename(dir.path(), "note.md", "note.bin");
+        passes
+            .hearing(
+                &folder,
+                &[heard(
+                    dir.path().join("note.md"),
+                    dir.path().join("note.bin"),
+                )],
+            )
+            .unwrap();
+        assert_eq!(records(&folder).len(), 1);
+        passes.run(&folder, false).unwrap();
+        if gone {
+            std::fs::remove_file(dir.path().join("note.bin")).unwrap();
+        }
+        std::fs::write(dir.path().join("note.md"), "saved again\n").unwrap();
+        passes
+            .touching(&folder, &[&dir.path().join("note.md")])
+            .unwrap();
+        // The witness: with its carrier still there, the new file is another note.
+        assert_eq!(bound_item(&folder, "note.md") == Some(a.clone()), gone);
+        assert_eq!(records(&folder).len(), usize::from(!gone));
+        assert!(deletes_queued(&folder).is_empty());
+    }
+}
+
+#[test]
+fn a_watch_that_hears_the_two_renames_apart_keeps_both_notes() {
+    for (first, second) in [
+        (("note.md", "note.bin"), ("other.md", "note.md")),
+        (("other.md", "note.md"), ("note.md", "note.bin")),
+    ] {
+        let (dir, folder, server, mut passes) = watched_notes_in(
+            serde_json::json!({ "query": { "types": ["core.note"] } }),
+            &["note.md", "other.md"],
+        );
+        let (a, b) = (
+            bound_item(&folder, "note.md").unwrap(),
+            bound_item(&folder, "other.md").unwrap(),
+        );
+        for id in [&a, &b] {
+            server.on(
+                &format!("/items/{id}"),
+                (0..8)
+                    .map(|_| crate::scripted::refusal(429, "rate_limited"))
+                    .collect(),
+            );
+        }
+        rename(dir.path(), "note.md", "note.bin");
+        rename(dir.path(), "other.md", "note.md");
+        for (from, to) in [first, second] {
+            passes
+                .hearing(
+                    &folder,
+                    &[heard(dir.path().join(from), dir.path().join(to))],
+                )
+                .unwrap();
+            assert_eq!(
+                records(&folder),
+                [(a.clone(), "note.md".into(), "note.bin".into())]
+            );
+            assert_eq!(bindings(&folder), [("note.md".into(), b.clone())]);
+            assert_eq!(names(dir.path()), ["note.bin", "note.md"]);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_walk_that_cannot_read_a_directory_lets_go_of_no_carried_item() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder, a, _) = carried_beneath_another("01a00000-0000-7000-8000-00000000d150");
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/x.bin"), "x").unwrap();
+    rename(dir.path(), "note.bin", "sub/note.bin");
+    {
+        let _locked = crate::test_folders::locked(dir.path().join("sub"), 0o000);
+        folder.scan().unwrap();
+        assert_eq!(records(&folder)[0].2, "note.bin");
+        assert_eq!(unsure(&folder, &a), None);
+    }
+    // The witness: read again, the carrier is found where it went; gone, the item is let go.
+    folder.scan().unwrap();
+    assert_eq!(records(&folder)[0].2, "sub/note.bin");
+    std::fs::remove_file(dir.path().join("sub/note.bin")).unwrap();
+    folder.scan().unwrap();
+    assert!(unsure(&folder, &a).is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_carrier_the_folder_holds_for_its_name_is_followed_once_the_name_is_free() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d151");
+    if !super::test_support::keeps_case_apart(dir.path()) {
+        eprintln!("skipped: the temporary folder reads names in either case as one");
+        return;
+    }
+    let a = note(dir.path(), &folder, "a.md", "the first words\n");
+    let b = note(dir.path(), &folder, "B.md", "other words\n");
+    let c = note(dir.path(), &folder, "c.md", "third words\n");
+    rename(dir.path(), "a.md", "b.md");
+    rename(dir.path(), "c.md", "a.md");
+    {
+        // Unread, the file held for its name may be the first note's, so the one at its path waits.
+        let _locked = crate::test_folders::locked(dir.path().join("b.md"), 0o000);
+        let scanned = folder.scan().unwrap();
+        assert!(
+            scanned
+                .flagged
+                .iter()
+                .any(|file| file.path == "a.md" && file.flag == "waiting"),
+            "{scanned:?}"
+        );
+        assert_eq!(bound_item(&folder, "a.md"), Some(a.clone()));
+        assert_eq!(bound_item(&folder, "c.md"), Some(c.clone()));
+        assert_eq!(journaled(&folder), []);
+    }
+    folder.scan().unwrap();
+    assert_eq!(
+        records(&folder),
+        [(a.clone(), "a.md".into(), "b.md".into())]
+    );
+    assert_eq!(bound_item(&folder, "a.md"), Some(c.clone()));
+    folder.pull().unwrap();
+    assert_eq!(names(dir.path()), ["B.md", "a.md", "b.md"]);
+    rename(dir.path(), "B.md", "free.md");
+    let back = folder.scan().unwrap();
+    assert_eq!(back.created, 0, "{back:?}");
+    assert_eq!(
+        bindings(&folder),
+        [
+            ("a.md".into(), c),
+            ("b.md".into(), a.clone()),
+            ("free.md".into(), b)
+        ]
+    );
+    let edge = folder.placement(&a).unwrap().unwrap();
+    assert_eq!(super::placement::path_of(&edge), Some("b.md"));
+    folder.pull().unwrap();
+    assert_eq!(names(dir.path()), ["a.md", "b.md", "free.md"]);
+}

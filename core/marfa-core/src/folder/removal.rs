@@ -727,13 +727,6 @@ mod tests {
         assert_eq!(deletes_queued(folder).len(), 1);
     }
 
-    fn keeps_case_apart(dir: &std::path::Path) -> bool {
-        std::fs::write(dir.join("case.probe"), b"").unwrap();
-        let apart = !dir.join("CASE.probe").exists();
-        std::fs::remove_file(dir.join("case.probe")).unwrap();
-        apart
-    }
-
     #[test]
     fn a_confirmed_removal_keeps_the_item_of_a_file_back_under_a_name_another_file_holds() {
         let (_, _registry) = registry::tests::own_registry();
@@ -741,7 +734,7 @@ mod tests {
             "01a00000-0000-7000-8000-00000000c607",
             &["original.md", "gone.md"],
         );
-        if !keeps_case_apart(paused.dir.path()) {
+        if !super::super::test_support::keeps_case_apart(paused.dir.path()) {
             eprintln!("skipped: the temporary folder reads names in either case as one");
             return;
         }
@@ -753,7 +746,10 @@ mod tests {
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "gone.md"), None);
-        assert_eq!(bound_item(folder, "original.md").as_ref(), Some(&items[0]));
+        assert_eq!(
+            carried_by(folder, &items[0]),
+            Some(("original.md".into(), "q.md".into()))
+        );
         let status = folder.status().unwrap();
         let held = status.files.iter().find(|file| file.path == "q.md");
         assert_eq!(
@@ -1185,7 +1181,7 @@ mod tests {
             serde_json::json!({ "query": {} }),
             None,
         );
-        if !keeps_case_apart(dir.path()) {
+        if !super::super::test_support::keeps_case_apart(dir.path()) {
             eprintln!("skipped: the temporary folder reads names in either case as one");
             return;
         }

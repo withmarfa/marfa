@@ -524,3 +524,10 @@ pub(super) fn queued_edge_writes(folder: &Folder) -> Vec<(&'static str, String, 
     found.sort();
     found
 }
+
+pub(super) fn keeps_case_apart(dir: &std::path::Path) -> bool {
+    std::fs::write(dir.join("case.probe"), b"").unwrap();
+    let apart = !dir.join("CASE.probe").exists();
+    std::fs::remove_file(dir.join("case.probe")).unwrap();
+    apart
+}
