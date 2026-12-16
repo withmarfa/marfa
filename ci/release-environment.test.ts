@@ -105,6 +105,7 @@ describe("Require green CI accepts a run of main only for a tag", () => {
     event: string;
     branch: string;
     title?: string;
+    conclusion?: string | null;
   }
 
   function gate(eventName: string, runs: Ci[]) {
@@ -119,6 +120,8 @@ describe("Require green CI accepts a run of main only for a tag", () => {
             event: run.event,
             head_branch: run.branch,
             display_title: run.title,
+            conclusion:
+              run.conclusion === undefined ? "success" : run.conclusion,
           })),
         }),
       );
@@ -158,6 +161,17 @@ jq -r "$filter" "${answer}"
     expect(
       gate("push", [{ event: "workflow_dispatch", branch: "main" }]).status,
     ).toBe(0);
+  });
+
+  it("refuses a run of main that did not pass or has not ended", () => {
+    for (const conclusion of ["failure", "cancelled", null])
+      for (const eventName of ["push", "workflow_dispatch"]) {
+        const refused = gate(eventName, [
+          { event: "push", branch: "main", conclusion },
+        ]);
+        expect(refused.status, `${eventName} ${String(conclusion)}`).toBe(1);
+        expect(refused.said).toContain("No successful ci.yml run");
+      }
   });
 
   it("refuses a nightly dispatch, which runs only what needs a Mac, and accepts any other dispatch", () => {
