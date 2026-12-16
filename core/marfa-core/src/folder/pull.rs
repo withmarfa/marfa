@@ -1908,14 +1908,12 @@ impl Folder {
         let item_id = record.item_id();
         let departing =
             || self.departing_from(record.record(), record.carrier(), members, settings);
+        // Where the folder places the item ends with it; any other write is the person's.
         let unanswered = || -> Result<bool> {
             let conn = self.core.conn()?;
             Ok(crate::store::waiting_writes_for_item(&conn, item_id)?
                 .iter()
-                .any(|write| {
-                    !(write.kind == crate::model::WriteKind::DeleteEdge
-                        && write.to_id.as_deref() == Some(self.folder.as_str()))
-                }))
+                .any(|write| write.to_id.as_deref() != Some(self.folder.as_str())))
         };
         match departing()? {
             Departing::No => return Ok(()),

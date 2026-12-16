@@ -66,8 +66,47 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before folders kept a record of each carried item left it, at schema 26, where each was bound at the path its file left and a journal row named the file that carries it. */
+export function asStoreBeforeCarriedRecords(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    const columns =
+      "item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, writes, embeds, bases, hold, hold_detail";
+    db.exec(
+      [
+        "CREATE TEMP TABLE carried AS SELECT * FROM folder_carried",
+        "DROP TABLE folder_carried",
+        "DROP TRIGGER folder_files_not_carried",
+        "DROP TRIGGER folder_files_not_carried_update",
+        `INSERT INTO folder_files (path, seen_at, ${columns})
+           SELECT home, since, ${columns} FROM carried`,
+        "CREATE TEMP TABLE journal_kept AS SELECT * FROM folder_journal",
+        "DROP TABLE folder_journal",
+        `CREATE TABLE folder_journal (
+           path TEXT NOT NULL,
+           item_id TEXT NOT NULL,
+           missing_since TEXT NOT NULL,
+           kept TEXT CHECK (kept IN ('arriving', 'unsure', 'carried')),
+           reason TEXT,
+           identity TEXT,
+           content_hash TEXT,
+           waits_on TEXT,
+           PRIMARY KEY (path, item_id)
+         ) WITHOUT ROWID`,
+        "INSERT INTO folder_journal SELECT * FROM journal_kept",
+        `INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, identity, content_hash)
+           SELECT home, item_id, since, 'carried', carrier, identity, content_hash FROM carried`,
+        "PRAGMA user_version = 26",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before a refused body link kept where the server's log stood left it, at schema 25. */
 function asStoreBeforeRefusalHeads(store: string): void {
+  asStoreBeforeCarriedRecords(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(

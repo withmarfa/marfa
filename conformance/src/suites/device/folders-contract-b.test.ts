@@ -44,6 +44,7 @@ import {
   hashOf,
   KEY,
   requireBinary,
+  asStoreBeforeCarriedRecords,
   type FolderHarness,
 } from "./harness.js";
 
@@ -956,119 +957,119 @@ async function itemWrites(made: FolderHarness) {
     : undefined;
 }
 
-it("holds a new file at the path of a file the folder does not send, and sends it once that file has a name the folder sends", async () => {
-  harness = await folderHarness("contract-b-carried-path-held", {
+const unsent = {
+  query: { types: ["core.note"] },
+  removal_threshold: { files: 100, fraction: 1 },
+};
+
+async function carried(made: FolderHarness, name: string) {
+  const status = await made.folder.status();
+  return (status.ok ? status.value.files : []).find(
+    (file) => file.path === name,
+  );
+}
+
+async function carriedIn(made: FolderHarness) {
+  return {
+    "Note 0.bin": (await carried(made, "Note 0.bin"))?.item_id,
+    "Note 0.md": (await carried(made, "Note 0.md"))?.item_id,
+  };
+}
+
+const notesIn = (made: FolderHarness) =>
+  readdirSync(made.dir)
+    .filter((name) => !name.startsWith("."))
+    .sort();
+
+it("keeps a note bound to the file that carries it when another note is moved onto its old name", async () => {
+  harness = await folderHarness("contract-b-carried-path-other", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
-    settings: {
-      query: { types: ["core.note"] },
-      removal_threshold: { files: 100, fraction: 1 },
-    },
+    settings: unsent,
   });
+  scriptFolderWrites(harness);
   expect((await harness.folder.pull()).ok).toBe(true);
   renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
   const moved = await harness.folder.scan();
-  expect(moved.ok && moved.value.missing, JSON.stringify(moved)).toBe(0);
-  writeFileSync(join(harness.dir, "Note 0.md"), "a different note\n");
+  expect(moved.ok && moved.value.carried, JSON.stringify(moved)).toBe(1);
+  renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.md"));
+  const names = notesIn(harness);
   for (const pass of ["first", "second"]) {
-    const held = await harness.folder.scan();
+    const scanned = await harness.folder.push();
     expect(
-      held.ok && [held.value.created, held.value.updated, held.value.missing],
-      `${pass}: ${JSON.stringify(held)}`,
-    ).toEqual([0, 0, 0]);
-    const waits = (held.ok ? held.value.flagged : []).find(
-      (file) => file.path === "Note 0.md",
-    );
-    expect(waits?.flag).toBe("waiting");
-    expect(waits?.reason).toContain("Note 0.bin carries");
-  }
-  expect(await itemWrites(harness)).toEqual([]);
-  const pulled = await harness.folder.pull();
-  expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
-  const carried = (pulled.ok ? pulled.value.flagged : []).find(
-    (file) => file.item === row(0).item.id,
-  );
-  expect([carried?.path, carried?.flag]).toEqual(["Note 0.md", "carried"]);
-  expect(pulled.ok && pulled.value.unwritten, JSON.stringify(pulled)).toBe(0);
-  expect(readFileSync(join(harness.dir, "Note 0.md"), "utf8")).toBe(
-    "a different note\n",
-  );
-  const status = await harness.folder.status();
-  const files = status.ok ? status.value.files : [];
-  const at = (path: string) => files.find((file) => file.path === path);
-  expect([at("Note 0.md")?.flag, at("Note 0.md")?.item_id]).toEqual([
-    "waiting",
-    undefined,
-  ]);
-  expect(at("Note 0.bin")?.item_id).toBe(row(0).item.id);
-
-  renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Moved.md"));
-  const sent = await harness.folder.scan();
-  expect(
-    sent.ok && [sent.value.created, sent.value.renamed],
-    JSON.stringify(sent),
-  ).toEqual([1, 1]);
-  const writes = (await itemWrites(harness)) ?? [];
-  expect(writes.filter(([kind]) => kind === "create_item")).toHaveLength(1);
-  expect(writes.filter(([kind]) => kind === "delete_item")).toEqual([]);
-});
-
-it("holds a new file at the path of a file the folder does not send while that file is renamed again, and trashes nothing", async () => {
-  harness = await folderHarness("contract-b-carried-path-renamed", {
-    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
-    settings: {
-      query: { types: ["core.note"] },
-      removal_threshold: { files: 100, fraction: 1 },
-    },
-  });
-  expect((await harness.folder.pull()).ok).toBe(true);
-  renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
-  const moved = await harness.folder.scan();
-  expect(moved.ok && moved.value.missing, JSON.stringify(moved)).toBe(0);
-  renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Note 0.dat"));
-  writeFileSync(join(harness.dir, "Note 0.md"), "a different note\n");
-  const held = await harness.folder.scan();
-  expect(
-    held.ok && [held.value.created, held.value.updated],
-    JSON.stringify(held),
-  ).toEqual([0, 0]);
-  const waits = (held.ok ? held.value.flagged : []).find(
-    (file) => file.path === "Note 0.md",
-  );
-  expect(waits?.reason).toContain("Note 0.dat carries");
-  expect(await itemWrites(harness)).toEqual([]);
-  renameSync(join(harness.dir, "Note 0.dat"), join(harness.dir, "Note 0.bak"));
-  const again = await harness.folder.scan();
-  expect(again.ok && again.value.missing, JSON.stringify(again)).toBe(0);
-  await pastTheGrace();
-  const swept = await harness.folder.scan();
-  expect(swept.ok && swept.value.trashed, JSON.stringify(swept)).toEqual([]);
-  expect(await itemWrites(harness)).toEqual([]);
-  rmSync(join(harness.dir, "Note 0.md"));
-  for (const pass of ["first", "second"]) {
-    const scanned = await harness.folder.scan();
-    expect(
-      scanned.ok && scanned.value.missing,
+      scanned.ok && [scanned.value.scan.created, scanned.value.scan.carried],
       `${pass}: ${JSON.stringify(scanned)}`,
-    ).toBe(0);
+    ).toEqual([0, 1]);
+    const theirs = readFileSync(join(harness.dir, "Note 0.md"));
+    const pulled = await harness.folder.pull();
+    expect(
+      pulled.ok && [
+        pulled.value.written,
+        pulled.value.moved,
+        pulled.value.beside,
+      ],
+      `${pass}: ${JSON.stringify(pulled)}`,
+    ).toEqual([0, 0, 0]);
+    const flagged = (pulled.ok ? pulled.value.flagged : []).find(
+      (file) => file.item === row(0).item.id,
+    );
+    expect([flagged?.path, flagged?.flag]).toEqual(["Note 0.md", "carried"]);
+    expect(flagged?.reason).toContain("Note 0.bin");
+    expect(notesIn(harness)).toEqual(names);
+    expect(readFileSync(join(harness.dir, "Note 0.md"))).toEqual(theirs);
   }
-  const pulled = await harness.folder.pull();
-  expect(pulled.ok && pulled.value.unwritten, JSON.stringify(pulled)).toBe(0);
+  expect((await carried(harness, "Note 0.md"))?.item_id).toBe(row(1).item.id);
+  expect((await carried(harness, "Note 0.bin"))?.item_id).toBe(row(0).item.id);
+
+  renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Back.md"));
+  const back = await harness.folder.push();
   expect(
-    (pulled.ok ? pulled.value.flagged : []).map((file) => [
-      file.item,
-      file.flag,
-    ]),
-  ).toEqual([[row(0).item.id, "carried"]]);
-  expect(await itemWrites(harness)).toEqual([]);
+    back.ok && [back.value.scan.renamed, back.value.scan.created],
+    JSON.stringify(back),
+  ).toEqual([1, 0]);
+  expect((await carried(harness, "Back.md"))?.item_id).toBe(row(0).item.id);
+  expect(
+    harness.server.requests.filter((request) => request.method === "DELETE"),
+  ).toEqual([]);
+  expect(
+    harness.server.requests.filter(
+      (request) => request.method === "POST" && request.pathname === "/items",
+    ),
+  ).toEqual([]);
 });
 
-it("holds a new file written in the same scan as its path's file moved to a name the folder does not send", async () => {
-  harness = await folderHarness("contract-b-carried-path-same-scan", {
+it("keeps a note whose file and another note's file are renamed in one scan, and writes a file again for one whose file is gone", async () => {
+  harness = await folderHarness("contract-b-carried-path-one-scan", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
-    settings: {
-      query: { types: ["core.note"] },
-      removal_threshold: { files: 100, fraction: 1 },
-    },
+    settings: unsent,
+  });
+  expect((await harness.folder.pull()).ok).toBe(true);
+  renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
+  renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.md"));
+  // The witness: with the first file's bytes gone, its item has no file, and the pull writes one.
+  renameSync(join(harness.dir, "Note 3.md"), join(harness.dir, "Note 2.md"));
+  const scanned = await harness.folder.scan();
+  expect(
+    scanned.ok && [scanned.value.carried, scanned.value.renamed],
+    JSON.stringify(scanned),
+  ).toEqual([1, 2]);
+  const pulled = await harness.folder.pull();
+  expect(pulled.ok && pulled.value.written, JSON.stringify(pulled)).toBe(1);
+  expect(notesIn(harness)).toEqual([
+    "Note 0.bin",
+    "Note 0.md",
+    "Note 2 (2).md",
+    "Note 2.md",
+    "Note 4.md",
+    "Note 5.md",
+  ]);
+  expect((await carried(harness, "Note 0.md"))?.item_id).toBe(row(1).item.id);
+  expect((await carried(harness, "Note 0.bin"))?.item_id).toBe(row(0).item.id);
+});
+
+it("sends a new file at the path of a file the folder does not send as a new item, and keeps that file's item", async () => {
+  harness = await folderHarness("contract-b-carried-path-new", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
   });
   expect((await harness.folder.pull()).ok).toBe(true);
   renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
@@ -1076,60 +1077,164 @@ it("holds a new file written in the same scan as its path's file moved to a name
   // The witness: a file saved anew at a path whose file went is its edit.
   rmSync(join(harness.dir, "Note 1.md"));
   writeFileSync(join(harness.dir, "Note 1.md"), "the words, saved again\n");
-  for (const pass of ["first", "second"]) {
-    const held = await harness.folder.scan();
-    expect(
-      held.ok && [held.value.created, held.value.missing],
-      `${pass}: ${JSON.stringify(held)}`,
-    ).toEqual([0, 0]);
-    const waits = (held.ok ? held.value.flagged : []).find(
-      (file) => file.path === "Note 0.md",
-    );
-    expect(waits?.flag).toBe("waiting");
-    expect(waits?.reason).toContain("Note 0.bin carries");
-  }
-  expect(await itemWrites(harness)).toEqual([["update_item", row(1).item.id]]);
+  const sent = await harness.folder.scan();
+  expect(
+    sent.ok && [sent.value.created, sent.value.updated, sent.value.carried],
+    JSON.stringify(sent),
+  ).toEqual([1, 1, 1]);
+  expect(
+    (sent.ok ? sent.value.flagged : []).filter(
+      (file) => file.flag === "waiting",
+    ),
+  ).toEqual([]);
+  const writes = (await itemWrites(harness)) ?? [];
+  expect(writes.map(([kind]) => kind).sort()).toEqual([
+    "create_item",
+    "update_item",
+  ]);
+  expect(writes).toContainEqual(["update_item", row(1).item.id]);
+  expect((await carried(harness, "Note 0.bin"))?.item_id).toBe(row(0).item.id);
+  renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Moved.md"));
+  const back = await harness.folder.scan();
+  expect(
+    back.ok && [back.value.created, back.value.renamed],
+    JSON.stringify(back),
+  ).toEqual([0, 1]);
+  expect((await carried(harness, "Moved.md"))?.item_id).toBe(row(0).item.id);
 });
 
-it("holds a new file at the path of a file the folder does not send while that file is saved by a rename over it", async () => {
-  harness = await folderHarness("contract-b-carried-path-saved", {
+it("follows a file the folder does not send through a save and a rename while another file has its old path, and trashes nothing", async () => {
+  harness = await folderHarness("contract-b-carried-path-followed", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
-    settings: {
-      query: { types: ["core.note"] },
-      removal_threshold: { files: 100, fraction: 1 },
-    },
+    settings: unsent,
   });
   expect((await harness.folder.pull()).ok).toBe(true);
   renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
-  const moved = await harness.folder.scan();
-  expect(moved.ok && moved.value.missing, JSON.stringify(moved)).toBe(0);
+  expect((await harness.folder.scan()).ok).toBe(true);
   writeFileSync(join(harness.dir, "Note 0.md"), "a different note\n");
-  const held = await harness.folder.scan();
-  expect(held.ok && held.value.updated, JSON.stringify(held)).toBe(0);
+  expect((await harness.folder.scan()).ok).toBe(true);
   // Saved as many editors save, which gives the file a new identity.
   writeFileSync(join(harness.dir, "Note 0.bin.tmp"), "the words, saved\n");
   renameSync(
     join(harness.dir, "Note 0.bin.tmp"),
     join(harness.dir, "Note 0.bin"),
   );
-  const saved = await harness.folder.scan();
+  for (const name of ["Note 0.bin", "Note 0.dat"]) {
+    if (name !== "Note 0.bin")
+      renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, name));
+    const scanned = await harness.folder.scan();
+    expect(
+      scanned.ok && [
+        scanned.value.created,
+        scanned.value.updated,
+        scanned.value.missing,
+        scanned.value.carried,
+      ],
+      `${name}: ${JSON.stringify(scanned)}`,
+    ).toEqual([0, 0, 0, 1]);
+    expect((await carried(harness, name))?.item_id).toBe(row(0).item.id);
+  }
+  await pastTheGrace();
+  const swept = await harness.folder.scan();
+  expect(swept.ok && swept.value.trashed, JSON.stringify(swept)).toEqual([]);
+  const writes = (await itemWrites(harness)) ?? [];
+  expect(writes.map(([kind]) => kind)).toEqual(["create_item"]);
+});
+
+it("holds the delete of a carried note whose file is gone while another note has its old path", async () => {
+  harness = await folderHarness("contract-b-carried-path-taken", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
+  });
+  expect((await harness.folder.pull()).ok).toBe(true);
+  renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
+  expect((await harness.folder.scan()).ok).toBe(true);
+  renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.md"));
+  expect((await harness.folder.scan()).ok).toBe(true);
+  rmSync(join(harness.dir, "Note 0.bin"));
+  // The witness: a file gone from a path no other file took is trashed past the grace.
+  rmSync(join(harness.dir, "Note 2.md"));
+  expect((await harness.folder.scan()).ok).toBe(true);
+  await pastTheGrace();
+  const swept = await harness.folder.scan();
+  expect(swept.ok && swept.value.trashed, JSON.stringify(swept)).toEqual([
+    "Note 2.md",
+  ]);
+  const held = await harness.folder.held();
   expect(
-    saved.ok && [saved.value.created, saved.value.updated, saved.value.missing],
-    JSON.stringify(saved),
-  ).toEqual([0, 0, 0]);
-  const waits = (saved.ok ? saved.value.flagged : []).find(
-    (file) => file.path === "Note 0.md",
+    held.ok && held.value.held.map((file) => [file.path, file.item]),
+    JSON.stringify(held),
+  ).toEqual([["Note 0.md", row(0).item.id]]);
+  expect(held.ok && held.value.held[0]?.reason).toContain("Note 0.bin");
+  const pulled = await harness.folder.pull();
+  expect(pulled.ok && pulled.value.written, JSON.stringify(pulled)).toBe(0);
+  const deletes = async () =>
+    (await itemWrites(harness!))?.filter(([kind]) => kind === "delete_item");
+  expect(await deletes()).toEqual([["delete_item", row(2).item.id]]);
+  const trashed = await harness.folder.trashHeld(["Note 0.md"]);
+  expect(trashed.ok, JSON.stringify(trashed)).toBe(true);
+  expect(await deletes()).toContainEqual(["delete_item", row(0).item.id]);
+  expect((await carried(harness, "Note 0.md"))?.item_id).toBe(row(1).item.id);
+});
+
+it("lets go of a carried note that leaves the folder and leaves the file that carried it, and keeps one whose file was edited", async () => {
+  harness = await departing("contract-b-carried-departed");
+  for (const n of [0, 1])
+    renameSync(
+      join(harness.dir, `Note ${String(n)}.md`),
+      join(harness.dir, `Note ${String(n)}.bin`),
+    );
+  const scanned = await harness.folder.scan();
+  expect(scanned.ok && scanned.value.carried, JSON.stringify(scanned)).toBe(2);
+  writeFileSync(join(harness.dir, "Note 1.bin"), "edited since\n");
+  const bytes = readFileSync(join(harness.dir, "Note 0.bin"));
+  const pulled = await harness.folder.pull();
+  expect(
+    pulled.ok && [pulled.value.removed, pulled.value.kept],
+    JSON.stringify(pulled),
+  ).toEqual([1, 2]);
+  // The witness: the file of a note that leaves with them, under a name the folder sends, is removed.
+  expect(existsSync(join(harness.dir, "Note 2.md"))).toBe(false);
+  expect(readFileSync(join(harness.dir, "Note 0.bin"))).toEqual(bytes);
+  expect(readFileSync(join(harness.dir, "Note 1.bin"), "utf8")).toBe(
+    "edited since\n",
   );
-  expect(waits?.reason).toContain("Note 0.bin carries");
-  expect(await itemWrites(harness)).toEqual([]);
-  renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Note 0.dat"));
-  const renamed = await harness.folder.scan();
-  expect(renamed.ok && renamed.value.missing, JSON.stringify(renamed)).toBe(0);
-  const still = (renamed.ok ? renamed.value.flagged : []).find(
-    (file) => file.path === "Note 0.md",
-  );
-  expect(still?.reason).toContain("Note 0.dat carries");
-  expect(await itemWrites(harness)).toEqual([]);
+  expect((await carried(harness, "Note 0.bin"))?.item_id).toBeUndefined();
+  expect((await carried(harness, "Note 1.bin"))?.item_id).toBe(row(1).item.id);
+});
+
+it("upgrades a store whose record of missing files names the file that carries a note, and keeps the note carried", async () => {
+  harness = await folderHarness("contract-b-carried-upgrade", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
+  });
+  expect((await harness.folder.pull()).ok).toBe(true);
+  renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
+  expect((await harness.folder.scan()).ok).toBe(true);
+  const store = join(harness.dir, ".marfa", "core.sqlite");
+  asStoreBeforeCarriedRecords(store);
+  renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.md"));
+  await pastTheGrace();
+  const scanned = await harness.folder.scan();
+  expect(
+    scanned.ok && [
+      scanned.value.carried,
+      scanned.value.missing,
+      scanned.value.trashed,
+    ],
+    JSON.stringify(scanned),
+  ).toEqual([1, 0, []]);
+  expect((await harness.folder.pull()).ok).toBe(true);
+  expect(notesIn(harness)).toEqual([
+    "Note 0.bin",
+    "Note 0.md",
+    "Note 2.md",
+    "Note 3.md",
+    "Note 4.md",
+    "Note 5.md",
+  ]);
+  expect((await carried(harness, "Note 0.bin"))?.item_id).toBe(row(0).item.id);
+  expect((await carried(harness, "Note 0.md"))?.item_id).toBe(row(1).item.id);
 });
 
 it("sends each save that keeps a backup by renaming the file as the item's edit", async () => {
@@ -1181,19 +1286,15 @@ it("sends each save that keeps a backup by renaming the file as the item's edit"
     expect(updates).toHaveLength(save);
   }
   expect((await bound())?.item_id).toBe(item);
-  // The witness: a file of another name that carries the item holds a new
-  // file at its path.
+  // The witness: a file of another name carries the item, so a new file at
+  // its path is another note.
   renameSync(note, join(harness.dir, "Kept.bin"));
   writeFileSync(note, "a different note\n");
-  const held = await harness.folder.scan();
+  const other = await harness.folder.scan();
   expect(
-    held.ok && [held.value.created, held.value.updated],
-    JSON.stringify(held),
-  ).toEqual([0, 0]);
-  const waits = (held.ok ? held.value.flagged : []).find(
-    (file) => file.path === "Kept.txt",
-  );
-  expect(waits?.reason).toContain("Kept.bin carries");
+    other.ok && [other.value.created, other.value.carried],
+    JSON.stringify(other),
+  ).toEqual([1, 1]);
 });
 
 it("takes a new file at the path of a file the folder does not send as that file's edit once the other file is gone too", async () => {
@@ -1295,57 +1396,123 @@ it("trashes no item a watch's quick passes meet while a file the folder does not
   }
 });
 
-it("holds a new file a watch finds at the path of a file the folder does not send, and sends it as that file's edit once the other file is deleted", async () => {
-  harness = await folderHarness("contract-b-watch-held-at-carried", {
+it("keeps both notes while a watch hears a note renamed to a name the folder does not send and another moved onto its path", async () => {
+  harness = await folderHarness("contract-b-watch-carried-path", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
-    settings: {
-      query: { types: ["core.note"] },
-      removal_threshold: { files: 100, fraction: 1 },
-    },
+    settings: unsent,
   });
   scriptFolderWrites(harness);
   expect((await harness.folder.pull()).ok).toBe(true);
   const made = harness;
-  const updated = (id: string) =>
-    itemRequests(made, "PATCH").filter(
-      (request) => request.pathname === `/items/${id}`,
-    ).length;
-  const created = (title: string) =>
-    itemRequests(made, "POST").filter(
-      (request) =>
-        request.pathname === "/items" &&
-        (JSON.parse(request.body) as { properties?: { title?: string } })
-          .properties?.title === title,
-    ).length;
+  const names = () =>
+    notesIn(made).filter((name) => !/^(first|last)/.test(name));
   const watching = harness.folder.watch();
   try {
-    // The witness: a file saved anew at a note's path is that note's edit.
-    const note = readFileSync(join(harness.dir, "Note 3.md"), "utf8");
-    rmSync(join(harness.dir, "Note 3.md"));
-    writeFileSync(join(harness.dir, "Note 3.md"), `${note}edited\n`);
+    renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
+    await sentinel(harness, "first.md");
+    renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.md"));
+    await sentinel(harness, "first-again.md");
+    const expected = [
+      "Note 0.bin",
+      "Note 0.md",
+      "Note 2.md",
+      "Note 3.md",
+      "Note 4.md",
+      "Note 5.md",
+    ];
+    expect(names()).toEqual(expected);
+    expect(await carriedIn(harness)).toEqual({
+      "Note 0.bin": row(0).item.id,
+      "Note 0.md": row(1).item.id,
+    });
+    // The witness: a file deleted while the watch runs is sent as a delete, after anything the renames let go.
+    rmSync(join(harness.dir, "Note 2.md"));
     await vi.waitFor(
       () => {
-        expect(updated(row(3).item.id)).toBe(1);
+        expect(
+          itemRequests(made, "DELETE").map((request) => request.pathname),
+        ).toEqual([`/items/${row(2).item.id}`]);
       },
       { timeout: 30_000, interval: 200 },
     );
+    renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Back.md"));
+    await vi.waitFor(
+      async () => {
+        expect((await carried(made, "Back.md"))?.item_id).toBe(row(0).item.id);
+      },
+      { timeout: 30_000, interval: 200 },
+    );
+    await sentinel(harness, "last.md");
+    expect(names()).toEqual([
+      "Back.md",
+      "Note 0.md",
+      "Note 3.md",
+      "Note 4.md",
+      "Note 5.md",
+    ]);
+    expect(itemRequests(made, "DELETE")).toHaveLength(1);
+    expect(watching.running(), watching.stderr).toBe(true);
+  } finally {
+    await watching.stop();
+  }
+});
+
+it("sends a new file a watch finds at the path of a file the folder does not send, and holds that file's item once the file is deleted", async () => {
+  harness = await folderHarness("contract-b-watch-new-at-carried", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
+  });
+  scriptFolderWrites(harness);
+  expect((await harness.folder.pull()).ok).toBe(true);
+  const made = harness;
+  const watching = harness.folder.watch();
+  try {
     renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
     await sentinel(harness, "first.md");
     writeFileSync(join(harness.dir, "Note 0.md"), "a different note\n");
-    await sentinel(harness, "second.md");
-    writeFileSync(join(harness.dir, "c.bin"), "other bytes");
-    await sentinel(harness, "third.md");
-    expect(created("Note 0")).toBe(0);
-    expect(updated(row(0).item.id)).toBe(0);
-    rmSync(join(harness.dir, "Note 0.bin"));
     await vi.waitFor(
       () => {
-        expect(updated(row(0).item.id)).toBe(1);
+        expect(
+          itemRequests(made, "POST").filter(
+            (request) =>
+              request.pathname === "/items" &&
+              (
+                JSON.parse(request.body) as {
+                  properties?: { title?: string };
+                }
+              ).properties?.title === "Note 0",
+          ),
+        ).toHaveLength(1);
       },
       { timeout: 30_000, interval: 200 },
     );
-    expect(created("Note 0")).toBe(0);
-    expect(itemRequests(made, "DELETE")).toEqual([]);
+    rmSync(join(harness.dir, "Note 0.bin"));
+    await vi.waitFor(
+      async () => {
+        const held = await made.folder.held();
+        expect(held.ok && held.value.held.map((file) => file.item)).toEqual([
+          row(0).item.id,
+        ]);
+      },
+      { timeout: 30_000, interval: 200 },
+    );
+    await pastTheGrace();
+    // The witness: a file deleted while the watch runs is sent as a delete.
+    rmSync(join(harness.dir, "Note 2.md"));
+    await vi.waitFor(
+      () => {
+        expect(itemRequests(made, "DELETE").length).toBeGreaterThan(0);
+      },
+      { timeout: 30_000, interval: 200 },
+    );
+    expect(
+      itemRequests(made, "DELETE").map((request) => request.pathname),
+    ).toEqual([`/items/${row(2).item.id}`]);
+    expect(
+      itemRequests(made, "PATCH").filter(
+        (request) => request.pathname === `/items/${row(0).item.id}`,
+      ),
+    ).toEqual([]);
     expect(watching.running(), watching.stderr).toBe(true);
   } finally {
     await watching.stop();
