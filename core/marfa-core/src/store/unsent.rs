@@ -141,7 +141,13 @@ fn unrecorded_answers(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     ]
     .map(WriteKind::as_str);
     let bound: HashSet<String> = if held_shape(conn)?.contains_key("folder_files") {
-        let mut statement = conn.prepare("SELECT item_id FROM main.folder_files")?;
+        let mut statement = conn.prepare(match crate::folder::state::keeps_carried(conn)? {
+            true => {
+                "SELECT item_id FROM main.folder_files
+                 UNION ALL SELECT item_id FROM main.folder_carried"
+            }
+            false => "SELECT item_id FROM main.folder_files",
+        })?;
         statement
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?
@@ -187,17 +193,31 @@ fn queue_holds(conn: &Connection, column: &str) -> Result<bool, CoreError> {
 }
 
 pub(crate) fn awaited_by_files(conn: &Connection) -> Result<HashSet<String>, CoreError> {
-    let mut statement = match conn.prepare(
-        "SELECT writes FROM main.folder_files
+    let mut named = named_by_writes(conn, "folder_files")?;
+    if crate::folder::state::keeps_carried(conn)? {
+        named.extend(named_by_writes(conn, "folder_carried")?);
+    }
+    let mut held = HashSet::new();
+    for id in named {
+        if queued_in_main(conn, &id)? {
+            held.insert(id);
+        }
+    }
+    Ok(held)
+}
+
+fn named_by_writes(conn: &Connection, table: &str) -> Result<HashSet<String>, CoreError> {
+    let mut statement = match conn.prepare(&format!(
+        "SELECT writes FROM main.{table}
           WHERE NOT json_valid(writes)
              OR json_array_length(writes, '$.queued') > 0
-             OR json_array_length(writes, '$.landing.before.writes.queued') > 0",
-    ) {
+             OR json_array_length(writes, '$.landing.before.writes.queued') > 0"
+    )) {
         Ok(statement) => statement,
         Err(error) => {
             let recorded = conn
                 .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM main.folder_files)",
+                    &format!("SELECT EXISTS (SELECT 1 FROM main.{table})"),
                     [],
                     |row| row.get::<_, bool>(0),
                 )
@@ -228,13 +248,7 @@ pub(crate) fn awaited_by_files(conn: &Connection) -> Result<HashSet<String>, Cor
             }
         }
     }
-    let mut held = HashSet::new();
-    for id in named {
-        if queued_in_main(conn, &id)? {
-            held.insert(id);
-        }
-    }
-    Ok(held)
+    Ok(named)
 }
 
 fn queued_in_main(conn: &Connection, id: &str) -> Result<bool, CoreError> {

@@ -229,7 +229,10 @@ impl Folder {
                 .collect(),
             items: Items::default(),
         };
-        let journaled = state::journaled(&*self.core.conn()?)?;
+        let (journaled, records) = {
+            let conn = self.core.conn()?;
+            (state::journaled(&conn)?, state::every_carried(&conn)?)
+        };
         let unsure: HashMap<&str, &str> = journaled
             .iter()
             .filter_map(|row| match &row.kept {
@@ -239,20 +242,6 @@ impl Folder {
                         .is_some_and(|bound| bound.item_id == row.item_id) =>
                 {
                     Some((row.path.as_str(), reason.as_str()))
-                }
-                _ => None,
-            })
-            .collect();
-        let carried: HashMap<String, (String, String)> = journaled
-            .iter()
-            .cloned()
-            .filter_map(|row| match row.kept {
-                Some(state::Kept::Carried(carrier))
-                    if by_path
-                        .get(row.path.as_str())
-                        .is_some_and(|bound| bound.item_id == row.item_id) =>
-                {
-                    Some((row.path, (row.item_id, carrier)))
                 }
                 _ => None,
             })
@@ -303,10 +292,6 @@ impl Folder {
                     &catalog,
                 )?;
             let mut entry = match by_path.get(key.as_str()) {
-                Some(_) if let Some((_, carrier)) = carried.get(key) => {
-                    FileStatus::new(key, None, "held")
-                        .because("waiting", super::scan::carried_path_waits(carrier))
-                }
                 Some(bound) => self.bound_status(
                     bound,
                     found.hash().map(str::to_string),
@@ -347,9 +332,9 @@ impl Folder {
             .map(|flagged| flagged.reason);
             files.push(entry);
         }
-        let named = name_carriers(&carried, &mut files);
+        name_carriers(&records, &mut files);
         for bound in &snapshot {
-            if seen.contains(&bound.path) || named.contains(bound.path.as_str()) {
+            if seen.contains(&bound.path) {
                 continue;
             }
             let at = Some(bound.item_id.as_str());
@@ -754,21 +739,25 @@ fn display_dir(path: &str) -> String {
     }
 }
 
-fn name_carriers<'a>(
-    carried: &'a HashMap<String, (String, String)>,
-    files: &mut [FileStatus],
-) -> HashSet<&'a str> {
-    let mut named = HashSet::new();
-    for (path, (item_id, carrier)) in carried {
-        if let Some(file) = files
+fn name_carriers(records: &[state::Carried], files: &mut Vec<FileStatus>) {
+    for record in records {
+        let item_id = record.item_id();
+        match files
             .iter_mut()
-            .find(|file| file.path == *carrier && file.item_id.is_none())
+            .find(|file| file.path == record.carrier() && file.item_id.is_none())
         {
-            file.item_id = Some(item_id.clone());
-            named.insert(path.as_str());
+            Some(file) => file.item_id = Some(item_id.to_string()),
+            None => files.push(
+                FileStatus::new(record.carrier(), Some(item_id), "held").because(
+                    "carried",
+                    format!(
+                        "it held the item whose file was at {} when the folder was last scanned, and it is not read there now; the next scan tells where it went",
+                        record.home
+                    ),
+                ),
+            ),
         }
     }
-    named
 }
 
 #[cfg(test)]

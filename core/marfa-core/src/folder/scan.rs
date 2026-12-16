@@ -63,6 +63,38 @@ pub(super) fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static s
 struct Claim {
     item_id: String,
     bound: Option<state::Bound>,
+    /// The path a carried item leaves as its file takes a name the folder sends. `bound` then has the path of the file that carried it, so no step binds the item at a path another item's file can hold.
+    left: Option<String>,
+}
+
+impl Claim {
+    fn of(item_id: &str, bound: Option<state::Bound>) -> Claim {
+        Claim {
+            item_id: item_id.to_string(),
+            bound,
+            left: None,
+        }
+    }
+
+    /// The binding as a rename reads it: at the path its item leaves.
+    fn leaving(&self) -> Option<state::Bound> {
+        let bound = self.bound.clone()?;
+        Some(match &self.left {
+            Some(left) => state::Bound {
+                path: left.clone(),
+                ..bound
+            },
+            None => bound,
+        })
+    }
+}
+
+/// A binding whose file may stand under another name while another file stands at its path, and that cannot be moved to a record this pass.
+struct Undecided {
+    item_id: String,
+    reason: String,
+    /// A file that carries the item was found.
+    carried: bool,
 }
 
 enum Arrival {
@@ -131,14 +163,13 @@ struct ScanState {
     only_embedded: HashSet<String>,
     files: Vec<Scanned>,
     stale: HashMap<String, String>,
-    held_carried: HashMap<String, HeldCarried>,
+    /// Every carried item, as the pass last recorded it.
+    records: Vec<state::Carried>,
+    /// Carried items whose file this pass found.
+    found: HashSet<String>,
+    /// Carried items whose file a complete walk did not find.
+    gone: HashSet<String>,
     removing: super::pull::Removing<String>,
-}
-
-struct HeldCarried {
-    item_id: String,
-    carrier: String,
-    identity: Option<String>,
 }
 
 struct Scoping {
@@ -192,6 +223,7 @@ pub(super) enum Missing {
     Deleted,
     Gone,
     Carried,
+    BoundAt(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,10 +233,25 @@ pub(super) enum Letting {
     Trash,
 }
 
-pub(super) fn carried_path_waits(carrier: &str) -> String {
+enum Carry {
+    Moved,
+    /// Another file of the item stands at another path it is bound at.
+    Elsewhere,
+    /// A write or a removal at one of its paths is not settled, or one of its paths cannot be reached.
+    Unsettled,
+}
+
+fn unsettled_path(carrier: &str) -> String {
     format!(
-        "Marfa still holds this path for an item that {carrier} carries. Move {carrier} to a name the folder sends, or delete it, and this file is sent"
+        "Marfa has not finished with the item whose file was here, which {carrier} carries now, so this file waits for a scan that can move that item"
     )
+}
+
+/// Whether a file this pass read is the item's by its identity or its ID line.
+fn is_read(files: &[Scanned], item_id: &str, identity: Option<&str>) -> bool {
+    files.iter().any(|file| {
+        file.id.as_deref() == Some(item_id) || identity.is_some() && file.mark.as_deref() == identity
+    })
 }
 
 const DECIDE_ATTEMPTS: usize = 3;
@@ -251,9 +298,7 @@ impl Folder {
         let now = crate::store::millis_at(at);
         let grace = RENAME_GRACE.as_millis() as i64;
         Ok(state::journaled(&*self.core.conn()?)?.iter().any(|row| {
-            !row.carried()
-                && millis_of(&row.missing_since)
-                    .is_some_and(|since| now.saturating_sub(since) < grace)
+            millis_of(&row.missing_since).is_some_and(|since| now.saturating_sub(since) < grace)
         }))
     }
 
@@ -342,8 +387,16 @@ impl Folder {
             self.fold_stale_saves(&mut scan.files, &scan.snapshot, &mut scan.seen, scan.mode)?;
         self.refresh_catalog(&mut scan)?;
         let peers = Peers::of(self, scan.doubt.take());
-        let (claims, waiting) = self.claim_scanned(&mut scan, &peers)?;
+        let (mut claims, mut waiting, mut replaced) = self.claim_scanned(&mut scan, &peers)?;
+        if scan.scope.is_some() && Self::walks_first(&scan, &claims, &waiting, &replaced) {
+            // Nothing has been queued yet, so a walk can take over.
+            self.forget_inventory();
+            return self.scan_as(full, settle, mode, Reading::Keeping, journal);
+        }
         self.follow_embeds_of_documents(&mut scan, &claims)?;
+        // Before any item is given a file beside or any file is bound, either of which would end the binding a carried item is recorded from.
+        self.carry_left_out(&mut scan, &mut claims, &mut waiting, &mut replaced)?;
+        self.give_replaced_beside(&scan, &replaced)?;
         #[cfg(debug_assertions)]
         crate::fault::gate("gate-folder-scan-read");
         let work = match self.queue_scanned(&mut scan, claims, waiting)? {
@@ -599,10 +652,7 @@ impl Folder {
                 )
             }
             None => {
-                let snapshot = {
-                    let conn = self.core.conn()?;
-                    state::every_bound(&conn)?
-                };
+                let snapshot = state::every_bound(&*self.core.conn()?)?;
                 let found = walked
                     .files
                     .iter()
@@ -613,6 +663,7 @@ impl Folder {
                 (snapshot, seen, paths, keys, None)
             }
         };
+        let records = state::every_carried(&*self.core.conn()?)?;
         Ok(ControlFlow::Continue(ScanState {
             began,
             full: reads.every,
@@ -645,7 +696,9 @@ impl Folder {
             only_embedded: HashSet::new(),
             files: Vec::new(),
             stale: HashMap::new(),
-            held_carried: HashMap::new(),
+            records,
+            found: HashSet::new(),
+            gone: HashSet::new(),
             removing,
         }))
     }
@@ -858,15 +911,21 @@ impl Folder {
             .map(|row| row.path.as_str())
             .filter(|path| !is_document(Path::new(path)))
             .collect();
-        let by_mark: HashMap<&str, &state::Bound> = snapshot
+        let by_mark: HashMap<&str, (&str, &str)> = snapshot
             .iter()
-            .filter_map(|row| Some((row.identity.as_deref()?, row)))
+            .map(|row| (row.identity.as_deref(), &row.path, row.item_id.as_str()))
+            .chain(
+                scan.records
+                    .iter()
+                    .map(|row| (row.identity(), &row.home, row.item_id())),
+            )
+            .filter_map(|(identity, path, item)| Some((identity?, (path.as_str(), item))))
             .collect();
         let bound = |path: &Path, key: &str| -> Result<bool> {
             if bound_paths.contains(key) {
                 return Ok(true);
             }
-            let Some(row) = walked
+            let Some((was, item)) = walked
                 .opened
                 .get(path)
                 .map(|captured| captured.metadata.borrow().clone())
@@ -876,7 +935,7 @@ impl Folder {
             else {
                 return Ok(false);
             };
-            Ok(!is_document(Path::new(&row.path)) || self.file_item(&row.item_id, catalog)?)
+            Ok(!is_document(Path::new(was)) || self.file_item(item, catalog)?)
         };
         let mut held: Vec<PathBuf> = Vec::new();
         for (path, key) in paths.iter().zip(keys) {
@@ -1020,92 +1079,240 @@ impl Folder {
         &self,
         scan: &mut ScanState,
         peers: &Peers<'_>,
-    ) -> Result<(Vec<Option<Claim>>, Waiting)> {
-        let carried = self.still_carried(scan)?;
-        let (mut claims, mut waiting, replaced) = self.claim(scan, peers, &carried)?;
-        for bound in replaced
-            .iter()
-            .filter(|bound| !scan.stale.contains_key(&bound.path))
-        {
-            self.give_file_beside(&bound.item_id, &bound.path)?;
-        }
-        let (files, stale) = (&scan.files, &scan.stale);
-        for (at, file) in files.iter().enumerate() {
-            if let Some(reason) = stale.get(&file.key) {
+    ) -> Result<(Vec<Option<Claim>>, Waiting, Vec<state::Bound>)> {
+        let undecided = self.carry_before_claim(scan)?;
+        let (mut claims, mut waiting, mut replaced) = self.claim(scan, peers, &undecided)?;
+        replaced.retain(|bound| !scan.stale.contains_key(&bound.path));
+        for (at, file) in scan.files.iter().enumerate() {
+            if let Some(reason) = scan.stale.get(&file.key) {
                 claims[at] = None;
                 waiting.insert(at, reason.clone());
             }
         }
-        scan.held_carried = carried
-            .into_iter()
-            .filter(|(path, held)| {
-                files.iter().zip(&claims).any(|(file, claim)| {
-                    file.key == *path
-                        && claim
-                            .as_ref()
-                            .is_none_or(|claim| claim.item_id != held.item_id)
-                })
-            })
-            .collect();
-        Ok((claims, waiting))
+        Ok((claims, waiting, replaced))
     }
 
-    fn still_carried(&self, scan: &ScanState) -> Result<HashMap<String, HeldCarried>> {
-        let recorded: HashMap<(String, String), String> = state::journaled(&*self.core.conn()?)?
-            .into_iter()
-            .filter_map(|row| match row.kept {
-                Some(state::Kept::Carried(carrier)) => Some(((row.path, row.item_id), carrier)),
-                _ => None,
-            })
-            .collect();
-        let read: HashMap<&str, &Scanned> = scan
-            .files
-            .iter()
-            .map(|file| (file.key.as_str(), file))
-            .collect();
-        let recorded_for = |bound: &state::Bound| {
-            recorded
-                .get(&(bound.path.clone(), bound.item_id.clone()))
-                .map(String::as_str)
-        };
-        let candidates: Vec<&state::Bound> = scan
-            .snapshot
-            .iter()
-            .filter(|bound| {
-                read.get(bound.path.as_str()).is_some_and(|file| {
-                    file.mark != bound.identity || recorded_for(bound).is_some()
+    /// Moves each binding whose path another file stands at, and whose own file the scan holds or does not send, to a record by item, so whichever item the file at the path is can be bound there. Follows the file of each item already carried.
+    fn carry_before_claim(&self, scan: &mut ScanState) -> Result<HashMap<String, Undecided>> {
+        let mut undecided = HashMap::new();
+        let displaced: Vec<state::Bound> = {
+            let read: HashMap<&str, &Scanned> = scan
+                .files
+                .iter()
+                .map(|file| (file.key.as_str(), file))
+                .collect();
+            scan.snapshot
+                .iter()
+                .filter(|bound| {
+                    read.get(bound.path.as_str())
+                        .is_some_and(|file| file.mark != bound.identity)
+                        && !is_read(&scan.files, &bound.item_id, bound.identity.as_deref())
                 })
-            })
-            .collect();
-        let mut carried = HashMap::new();
-        if candidates.is_empty() {
-            return Ok(carried);
+                .cloned()
+                .collect()
+        };
+        if displaced.is_empty() && scan.records.is_empty() {
+            return Ok(undecided);
         }
-        let carriers = self
-            .carriers(&scan.walked, &scan.paths, &scan.skipped_keys)?
-            .ok();
-        let unsure = scan.scope.is_some() || carriers.is_none();
-        for bound in candidates {
-            let recorded = recorded_for(bound);
-            let held = match carriers
-                .as_ref()
-                .and_then(|carriers| carriers.carrying(bound, recorded))
-            {
-                Some(found) => HeldCarried {
-                    item_id: bound.item_id.clone(),
-                    carrier: found.key.to_string(),
-                    identity: found.identity.map(str::to_string),
-                },
-                None if unsure && let Some(carrier) = recorded => HeldCarried {
-                    item_id: bound.item_id.clone(),
-                    carrier: carrier.to_string(),
-                    identity: None,
-                },
-                None => continue,
+        let carriers = match self.carriers(&scan.walked, &scan.paths, &scan.skipped_keys)? {
+            Ok(carriers) => carriers,
+            Err((key, error)) => {
+                let reason = format!(
+                    "{key} cannot be read ({error}), and it may be the file of the item whose path this file took, so this file waits for a scan that reads it"
+                );
+                for bound in displaced {
+                    undecided.insert(
+                        bound.path,
+                        Undecided {
+                            item_id: bound.item_id,
+                            reason: reason.clone(),
+                            carried: false,
+                        },
+                    );
+                }
+                return Ok(undecided);
+            }
+        };
+        for bound in displaced {
+            let Some(found) = carriers.carrying(&bound) else {
+                continue;
             };
-            carried.insert(bound.path.clone(), held);
+            match self.carry_to(scan, &bound.item_id, &bound.path, found.key, found.identity)? {
+                Carry::Elsewhere | Carry::Moved => {}
+                Carry::Unsettled => {
+                    undecided.insert(
+                        bound.path,
+                        Undecided {
+                            item_id: bound.item_id,
+                            reason: unsettled_path(found.key),
+                            carried: true,
+                        },
+                    );
+                }
+            }
         }
-        Ok(carried)
+        for at in 0..scan.records.len() {
+            let record = &scan.records[at];
+            let item_id = record.item_id().to_string();
+            if scan.found.contains(&item_id)
+                || is_read(&scan.files, &item_id, record.identity())
+            {
+                continue;
+            }
+            if let Some(found) = carriers.carrying(record) {
+                let followed = state::follow_carrier(
+                    &*self.core.conn()?,
+                    record,
+                    found.key,
+                    found.identity,
+                )?;
+                scan.records[at] = followed;
+                scan.found.insert(item_id);
+            } else if self.carrier_gone(scan, record) {
+                scan.gone.insert(item_id);
+            }
+        }
+        Ok(undecided)
+    }
+
+    /// Records the item as carried by the file at `carrier`, in place of its binding at `path`.
+    fn carry_to(
+        &self,
+        scan: &mut ScanState,
+        item_id: &str,
+        path: &str,
+        carrier: &str,
+        identity: Option<&str>,
+    ) -> Result<Carry> {
+        let conn = self.core.conn()?;
+        for other in state::every_bound_to_item(&conn, item_id)? {
+            if other.path == path {
+                continue;
+            }
+            if scan.seen.contains(&other.path) {
+                return Ok(Carry::Elsewhere);
+            }
+            if self.unreached(scan, &other.path) {
+                return Ok(Carry::Unsettled);
+            }
+        }
+        let Some(carried) = state::carry(&conn, item_id, carrier, identity)? else {
+            return Ok(Carry::Unsettled);
+        };
+        scan.snapshot.retain(|bound| bound.item_id != item_id);
+        scan.found.insert(item_id.to_string());
+        scan.records.push(carried);
+        Ok(Carry::Moved)
+    }
+
+    /// Not reached is not gone.
+    fn unreached(&self, scan: &ScanState, path: &str) -> bool {
+        !self.reaches(&scan.lists, path) || scan.walked.passed_over(path)
+    }
+
+    /// Whether a complete walk proves the file last found carrying the item is not there, for a record no file found carries.
+    fn carrier_gone(&self, scan: &ScanState, record: &state::Carried) -> bool {
+        if scan.scope.is_some() || scan.incomplete {
+            return false;
+        }
+        let carrier = record.carrier();
+        if !state::in_folder(carrier) || scan.seen.contains(carrier) {
+            return true;
+        }
+        !self.unreached(scan, carrier)
+            && matches!(self.file_at(&self.root.join(carrier)), Ok(false))
+    }
+
+    // A quick pass looks only at files events named, so it cannot tell a file that is gone from one renamed to a name the folder holds or does not send.
+    fn walks_first(
+        scan: &ScanState,
+        claims: &[Option<Claim>],
+        waiting: &Waiting,
+        replaced: &[state::Bound],
+    ) -> bool {
+        if !replaced.is_empty() {
+            return true;
+        }
+        let claimed: HashSet<&str> = claims
+            .iter()
+            .flatten()
+            .map(|claim| claim.item_id.as_str())
+            .collect();
+        let by_path = bound_by_path(&scan.snapshot);
+        scan.files.iter().enumerate().any(|(at, file)| {
+            if waiting.contains_key(&at) {
+                return false;
+            }
+            let new = claims[at].is_none() && !file.deferred && file.unreadable.is_none();
+            let takes_the_path = (new || claims[at].is_some())
+                && by_path
+                    .get(file.key.as_str())
+                    .is_some_and(|bound| !claimed.contains(bound.item_id.as_str()));
+            takes_the_path
+                || new
+                    && scan.records.iter().any(|record| {
+                        !scan.found.contains(record.item_id())
+                            && marfa_rules::names::same(&record.home, &file.key)
+                    })
+        })
+    }
+
+    /// Records as carried each item whose file was read only for an embed that no document shows now, where another file took the path the item is bound at. The queue passes such a file over as one the folder does not send.
+    fn carry_left_out(
+        &self,
+        scan: &mut ScanState,
+        claims: &mut [Option<Claim>],
+        waiting: &mut Waiting,
+        replaced: &mut Vec<state::Bound>,
+    ) -> Result<()> {
+        for at in 0..scan.files.len() {
+            let file = &scan.files[at];
+            if !scan.only_embedded.contains(&file.key) || scan.embedded.contains(&file.key) {
+                continue;
+            }
+            let Some(Claim {
+                item_id,
+                bound: Some(bound),
+                left: None,
+            }) = &claims[at]
+            else {
+                continue;
+            };
+            let (item_id, path) = (item_id.clone(), bound.path.clone());
+            let Some(standing) = scan
+                .files
+                .iter()
+                .position(|other| other.key == path)
+                .filter(|standing| *standing != at)
+            else {
+                continue;
+            };
+            let (carrier, identity) = (file.key.clone(), file.mark.clone());
+            match self.carry_to(scan, &item_id, &path, &carrier, identity.as_deref())? {
+                Carry::Elsewhere => continue,
+                Carry::Moved => claims[at] = None,
+                Carry::Unsettled => {
+                    claims[standing] = None;
+                    waiting.insert(standing, unsettled_path(&carrier));
+                }
+            }
+            replaced.retain(|bound| bound.item_id != item_id);
+        }
+        Ok(())
+    }
+
+    fn give_replaced_beside(&self, scan: &ScanState, replaced: &[state::Bound]) -> Result<()> {
+        for bound in replaced {
+            // A carried item has its file, and no binding.
+            if !scan
+                .records
+                .iter()
+                .any(|record| record.item_id() == bound.item_id)
+            {
+                self.give_file_beside(&bound.item_id, &bound.path)?;
+            }
+        }
+        Ok(())
     }
 
     fn follow_embeds_of_documents(
@@ -1265,6 +1472,7 @@ impl Folder {
                 Some(Claim {
                     item_id,
                     bound: Some(bound),
+                    ..
                 }) if self.core.get(&item_id)?.is_none() => {
                     if bound.bases.copy_of.is_some() {
                         self.hold_withdrawn_copy(
@@ -1302,6 +1510,15 @@ impl Folder {
                                 || crate::store::item_held(&conn, &item_id)?
                         };
                         report.lost += usize::from(!pulls);
+                        if !by_path.contains_key(file.key.as_str()) {
+                            state::bind(
+                                &*self.core.conn()?,
+                                &state::Bound {
+                                    identity: file.recorded_mark(),
+                                    ..bound
+                                },
+                            )?;
+                        }
                         continue;
                     }
                     // Checked and unbound under one lock, so a hold cannot begin between.
@@ -1313,6 +1530,7 @@ impl Folder {
                             continue;
                         }
                         Self::unbind_item_at(&conn, &bound.path, &bound.item_id)?;
+                        state::end_carried(&conn, &bound.item_id)?;
                     }
                     report.requeued += 1;
                     None
@@ -1322,6 +1540,7 @@ impl Folder {
             if let Some(Claim {
                 item_id,
                 bound: Some(bound),
+                ..
             }) = &mut claim
                 && bound.writes.placement_refused()
             {
@@ -1331,7 +1550,12 @@ impl Folder {
                     None => self.form_for(item_id, &file.document(), edge_types)?,
                 };
                 self.place_created(item_id, &file.key, form, &withheld, &mut bound.writes)?;
-                state::bind(&*self.core.conn()?, bound)?;
+                // Kept by item: the path the claim names is the one the file left, which another item's file can have now.
+                let conn = self.core.conn()?;
+                for mut record in state::records_of(&conn, item_id)? {
+                    record.bound.writes = bound.writes.clone();
+                    record.keep_writes(&conn)?;
+                }
             }
             match claim {
                 None if held_outside.contains(&at) || held_back.contains(&at) => {
@@ -1363,6 +1587,7 @@ impl Folder {
                 Some(Claim {
                     item_id,
                     bound: None,
+                    ..
                 }) => {
                     // folder-files/unproven-copy-moved: a file moved here while its copy is still asked for keeps it.
                     if let Some(moved) = peers.get_or_init(|| self.peers()).copy_moved(
@@ -1475,7 +1700,10 @@ impl Folder {
                 Some(Claim {
                     item_id,
                     bound: Some(bound),
-                }) if bound.path == file.key => {
+                    left,
+                }) if bound.path == file.key
+                    && left.as_ref().is_none_or(|left| *left == file.key) =>
+                {
                     if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
                         let waiting = unanswered.contains(&item_id);
                         let mut bound = bound;
@@ -1573,10 +1801,11 @@ impl Folder {
                     self.follow_unproven(&bound, file)?;
                     report.renamed += 1;
                 }
-                Some(Claim {
-                    item_id,
-                    bound: Some(bound),
-                }) => {
+                Some(claim) => {
+                    let Some(bound) = claim.leaving() else {
+                        continue;
+                    };
+                    let item_id = claim.item_id;
                     let before = bound.clone();
                     if let Err(error) = self.core.refuse_removing(&item_id) {
                         self.keep_renamed_while_held(&before, file)?;
@@ -1907,11 +2136,10 @@ impl Folder {
 
     fn sweep(&self, scan: &mut ScanState, peers: &Peers<'_>) -> Result<ControlFlow<()>> {
         let removing = std::mem::take(&mut scan.removing);
-        let (seen, lists, walked, settings) =
-            (&scan.seen, &scan.lists, &scan.walked, &scan.settings);
-        let (mut incomplete, report) = (scan.incomplete, &mut scan.report);
         let quick = scan.scope.is_some();
+        let mut incomplete = scan.incomplete;
         let mut carriers: Option<Carriers> = None;
+        let mut uncarried = 0;
         // Journaled rather than deleted: the first half of a rename looks exactly like a delete.
         let bound = state::bound_paths(&*self.core.conn()?)?;
         let journaled: HashMap<(String, String), Option<state::Kept>> = {
@@ -1923,33 +2151,25 @@ impl Folder {
         };
         let present: HashSet<String> = bound
             .iter()
-            .filter(|(path, _)| seen.contains(path))
+            .filter(|(path, _)| scan.seen.contains(path))
             .map(|(_, item_id)| item_id.clone())
             .collect();
-        for ((path, item_id), kept) in &journaled {
-            if matches!(kept, Some(state::Kept::Carried(_)))
-                && !bound.contains(&(path.clone(), item_id.clone()))
-            {
-                state::journal_clear(&*self.core.conn()?, path, item_id)?;
-            }
-        }
         for (path, item_id) in bound {
             let row = journaled.get(&(path.clone(), item_id.clone()));
             let held = row.is_some();
-            let was_carried = matches!(row, Some(Some(state::Kept::Carried(_))));
-            let stands = seen.contains(&path);
-            if stands && !held && !scan.held_carried.contains_key(&path) {
+            let stands = scan.seen.contains(&path);
+            if stands && !held {
                 continue;
             }
             if let Some(gone) = self.root_gone() {
-                report.root_gone = Some(gone);
+                scan.report.root_gone = Some(gone);
                 return Ok(ControlFlow::Break(()));
             }
             if let Some(why) = removing.get(&path) {
                 if held {
                     state::journal_clear(&*self.core.conn()?, &path, &item_id)?;
                 }
-                report.flagged.push(Flagged {
+                scan.report.flagged.push(Flagged {
                     path: path.clone(),
                     flag: super::pull::REMOVING,
                     reason: why.clone(),
@@ -1959,18 +2179,11 @@ impl Folder {
                 continue;
             }
             if stands {
-                let conn = self.core.conn()?;
-                if let Some(carried) = scan.held_carried.get(&path) {
-                    let identity = carried.identity.as_deref();
-                    state::journal_carried(&conn, &path, &item_id, &carried.carrier, identity)?;
-                    report.carried += 1;
-                    continue;
-                }
-                state::journal_clear(&conn, &path, &item_id)?;
+                state::journal_clear(&*self.core.conn()?, &path, &item_id)?;
                 continue;
             }
             // Not reached is not gone: the item of an unreadable or passed-over file is not trashed.
-            if !self.reaches(lists, &path) || walked.passed_over(&path) {
+            if self.unreached(scan, &path) {
                 if held && !matches!(row, Some(Some(state::Kept::Unsure(_)))) {
                     let conn = self.core.conn()?;
                     state::journal_clear(&conn, &path, &item_id)?;
@@ -1983,7 +2196,7 @@ impl Folder {
                 {
                     self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
                 }
-                report.unreached += 1;
+                scan.report.unreached += 1;
                 continue;
             }
             if present.contains(&item_id) {
@@ -1996,12 +2209,22 @@ impl Folder {
             if incomplete {
                 continue;
             }
+            let Some(bound) = state::bound_at(&*self.core.conn()?, &path)?
+                .filter(|bound| bound.item_id == item_id)
+            else {
+                continue;
+            };
+            // Its file is here under another name, and waits there to be taken.
+            if self.waits_elsewhere(scan, &item_id, bound.identity.as_deref()) {
+                state::journal_clear(&*self.core.conn()?, &path, &item_id)?;
+                continue;
+            }
             let carriers = match carriers {
                 Some(ref carriers) => carriers,
-                None => match self.carriers(walked, &scan.paths, &scan.skipped_keys)? {
+                None => match self.carriers(&scan.walked, &scan.paths, &scan.skipped_keys)? {
                     Ok(found) => carriers.insert(found),
                     Err((key, error)) => {
-                        report.flagged.push(Flagged {
+                        scan.report.flagged.push(Flagged {
                             path: key,
                             flag: "unreadable",
                             reason: format!(
@@ -2015,37 +2238,23 @@ impl Folder {
                     }
                 },
             };
-            let conn = self.core.conn()?;
-            let recorded = match row {
-                Some(Some(state::Kept::Carried(carrier))) => Some(carrier.as_str()),
-                _ => None,
-            };
-            let carrier = state::bound_at(&conn, &path)?
-                .filter(|row| row.item_id == item_id)
-                .and_then(|row| {
-                    carriers
-                        .carrying(&row, recorded)
-                        .map(|found| (found.key.to_string(), found.identity.map(str::to_string)))
-                });
-            if let Some((carrier, identity)) = carrier {
-                state::journal_carried(&conn, &path, &item_id, &carrier, identity.as_deref())?;
-                report.carried += 1;
-                continue;
-            }
-            if quick && was_carried {
-                report.carried += 1;
+            if let Some(found) = carriers.carrying(&bound) {
+                let (carrier, identity) = (found.key.to_string(), found.identity);
+                if !matches!(
+                    self.carry_to(scan, &item_id, &path, &carrier, identity)?,
+                    Carry::Moved
+                ) {
+                    // No row, so nothing lets the item go while its file is in the folder.
+                    state::journal_clear(&*self.core.conn()?, &path, &item_id)?;
+                    uncarried += 1;
+                }
                 continue;
             }
             if quick && !held {
                 scan.walk_again = true;
                 continue;
             }
-            if was_carried {
-                state::journal_uncarried(&conn, &path, &item_id)?;
-            } else {
-                state::journal_missing(&conn, &path, &item_id)?;
-            }
-            drop(conn);
+            state::journal_missing(&*self.core.conn()?, &path, &item_id)?;
             if !held && let Err(why) = peers.remember() {
                 let kept = state::Kept::Unsure(state::Unsure::why(why));
                 state::journal_keep(&*self.core.conn()?, &path, &item_id, Some(&kept))?;
@@ -2063,20 +2272,121 @@ impl Folder {
                     _ => {}
                 }
             }
-            report.missing += 1;
+            scan.report.missing += 1;
         }
         if scan.walk_again {
             return Ok(ControlFlow::Continue(()));
         }
+        if !incomplete && !quick && self.root_gone().is_none() {
+            scan.report.missing += self.settle_records(scan, carriers)?;
+        }
+        scan.report.carried = state::every_carried(&*self.core.conn()?)?.len() + uncarried;
         if !incomplete && self.root_gone().is_none() {
-            report.swept = true;
+            scan.report.swept = true;
             if scan.journal == Journal::Sweep {
-                self.sweep_journal(settings, peers, scan.full, report)?;
+                self.sweep_journal(&scan.settings, peers, scan.full, &mut scan.report)?;
             }
         } else {
             self.note_kept_look_passed()?;
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    /// Whether the file at `key` is one this pass read and left for a later one.
+    fn waits(scan: &ScanState, key: &str) -> bool {
+        scan.report.flagged.iter().any(|flagged| {
+            flagged.path == key && matches!(flagged.flag, "waiting" | super::pull::REMOVING)
+        })
+    }
+
+    fn waits_elsewhere(&self, scan: &ScanState, item_id: &str, identity: Option<&str>) -> bool {
+        scan.files.iter().any(|file| {
+            (file.id.as_deref() == Some(item_id)
+                || file.id.is_none() && identity.is_some() && file.mark.as_deref() == identity)
+                && Self::waits(scan, &file.key)
+        })
+    }
+
+    /// Settles each carried item whose file a complete walk no longer found, once every file of the pass is bound. Latest first: of two items carried from one path, the last one bound there is missing there.
+    fn settle_records(&self, scan: &ScanState, carriers: Option<Carriers>) -> Result<usize> {
+        let mut missing = 0;
+        let mut records: Vec<state::Carried> = state::every_carried(&*self.core.conn()?)?
+            .into_iter()
+            .filter(|record| !scan.found.contains(record.item_id()))
+            .collect();
+        if records.is_empty() {
+            return Ok(missing);
+        }
+        // Read again: the queue passed over files an earlier look counted as read.
+        let carriers = match carriers {
+            Some(carriers) => carriers,
+            None => match self.carriers(&scan.walked, &scan.paths, &scan.skipped_keys)? {
+                Ok(carriers) => carriers,
+                Err(_) => return Ok(missing),
+            },
+        };
+        records.sort_by(|a, b| (&b.since, b.item_id()).cmp(&(&a.since, a.item_id())));
+        for record in records {
+            let item_id = record.item_id();
+            if let Some(found) = carriers.carrying(&record) {
+                state::follow_carrier(
+                    &*self.core.conn()?,
+                    &record,
+                    found.key,
+                    found.identity,
+                )?;
+                continue;
+            }
+            if !self.carrier_gone(scan, &record)
+                || self.waits_elsewhere(scan, item_id, record.identity())
+            {
+                continue;
+            }
+            let standing = scan
+                .seen
+                .iter()
+                .find(|key| marfa_rules::names::same(key, &record.home));
+            // The item's file holds another item's text now: nobody deleted this one.
+            let replaced = is_read(&scan.files, item_id, record.identity());
+            let conn = self.core.conn()?;
+            let tx = conn.unchecked_transaction()?;
+            if state::carried(&tx, item_id)?.as_ref() != Some(&record) {
+                continue;
+            }
+            let taken = state::bound_paths(&tx)?
+                .iter()
+                .any(|(path, _)| marfa_rules::names::same(path, &record.home));
+            let undecided = !taken
+                && standing.is_some_and(|key| {
+                    Self::waits(scan, key)
+                        || scan.files.iter().any(|file| {
+                            file.key == *key && (file.deferred || file.unreadable.is_some())
+                        })
+                });
+            if undecided {
+                continue;
+            }
+            if taken || replaced || standing.is_some() {
+                state::release_unsure(
+                    &tx,
+                    &record,
+                    &format!(
+                        "its file was last at {}, which is gone, and {}, so Marfa cannot tell whether it was deleted",
+                        record.carrier(),
+                        if replaced && !taken && standing.is_none() {
+                            "the file that carried it holds another item now"
+                        } else {
+                            "another file is at its path"
+                        }
+                    ),
+                )?;
+            } else {
+                state::release_home(&tx, &record)?;
+                missing += 1;
+            }
+            tx.commit()?;
+        }
+        Ok(missing)
     }
 
     fn carriers(
@@ -2335,21 +2645,43 @@ impl Folder {
         &self,
         scan: &ScanState,
         peers: &Peers<'_>,
-        carried: &HashMap<String, HeldCarried>,
+        undecided: &HashMap<String, Undecided>,
     ) -> Result<(Vec<Option<Claim>>, Waiting, Vec<state::Bound>)> {
         let (files, snapshot, shown) = (&scan.files, &scan.snapshot, &scan.shown);
         let (settings, catalog) = (&scan.settings, &scan.catalog);
+        let carried: Vec<state::Bound> = scan
+            .records
+            .iter()
+            .map(|record| record.at(record.carrier()))
+            .collect();
+        let left: HashMap<&str, &str> = scan
+            .records
+            .iter()
+            .map(|record| (record.item_id(), record.left()))
+            .collect();
+        let claimed = |item_id: &str, bound: Option<&state::Bound>| Claim {
+            left: left.get(item_id).map(|left| left.to_string()),
+            ..Claim::of(item_id, bound.cloned())
+        };
         let by_mark: HashMap<&str, &state::Bound> = snapshot
             .iter()
+            .chain(&carried)
             .filter_map(|row| row.identity.as_deref().map(|mark| (mark, row)))
             .collect();
+        let released = Self::released(scan, |mark| by_mark.contains_key(mark));
         let by_path: HashMap<&str, &state::Bound> = snapshot
             .iter()
-            .filter(|row| !carried.contains_key(&row.path))
+            .filter(|row| {
+                undecided
+                    .get(&row.path)
+                    .is_none_or(|undecided| !undecided.carried)
+            })
+            .chain(&released)
             .map(|row| (row.path.as_str(), row))
             .collect();
         let by_item: HashMap<&str, &state::Bound> = snapshot
             .iter()
+            .chain(&carried)
             .map(|row| (row.item_id.as_str(), row))
             .collect();
         let has_own_file = |row: &state::Bound, here: &str| {
@@ -2533,10 +2865,7 @@ impl Folder {
                     })
                 });
             if let Some(at) = keeper {
-                claims[*at] = Some(Claim {
-                    item_id: (*id).to_string(),
-                    bound: bound.cloned(),
-                });
+                claims[*at] = Some(claimed(id, bound));
                 taken.insert((*id).to_string());
             }
         }
@@ -2548,10 +2877,7 @@ impl Folder {
                 && !refuses(at, bound)
                 && taken.insert(bound.item_id.clone())
             {
-                claims[at] = Some(Claim {
-                    item_id: bound.item_id.clone(),
-                    bound: Some((*bound).clone()),
-                });
+                claims[at] = Some(claimed(&bound.item_id, Some(bound)));
             }
         }
         for (at, file) in files.iter().enumerate() {
@@ -2562,18 +2888,17 @@ impl Folder {
                 && !refuses(at, bound)
                 && taken.insert(bound.item_id.clone())
             {
-                claims[at] = Some(Claim {
-                    item_id: bound.item_id.clone(),
-                    bound: Some((*bound).clone()),
-                });
+                claims[at] = Some(Claim::of(&bound.item_id, Some((*bound).clone())));
             }
         }
         for (at, file) in files.iter().enumerate() {
-            if claims[at].is_some() || waiting.contains_key(&at) {
-                continue;
-            }
-            if let Some(held) = carried.get(&file.key) {
-                waiting.insert(at, carried_path_waits(&held.carrier));
+            if let Some(undecided) = undecided.get(&file.key)
+                && !taken.contains(&undecided.item_id)
+            {
+                claims[at] = None;
+                waiting
+                    .entry(at)
+                    .or_insert_with(|| undecided.reason.clone());
             }
         }
         let mut placed: Option<HashMap<String, Vec<crate::model::Edge>>> = None;
@@ -2629,6 +2954,7 @@ impl Folder {
                 if !self.holds_bytes(&item, file, catalog) {
                     taken.insert(item.id.clone());
                     claims[at] = Some(Claim {
+                        left: None,
                         item_id: item.id.clone(),
                         bound: Some(state::Bound {
                             path: file.key.clone(),
@@ -2662,6 +2988,7 @@ impl Folder {
                     )
                 };
                 claims[at] = Some(Claim {
+                    left: None,
                     item_id: item.id.clone(),
                     bound: Some(state::Bound {
                         path: file.key.clone(),
@@ -2739,6 +3066,7 @@ impl Folder {
                 None if self.core.get(&theirs.item_id)?.is_some() => {
                     taken.insert(theirs.item_id.clone());
                     claims[at] = Some(Claim {
+                        left: None,
                         item_id: theirs.item_id.clone(),
                         bound: Some(state::Bound {
                             edit_line: None,
@@ -2752,7 +3080,10 @@ impl Folder {
             }
         }
         let mut replaced: Vec<state::Bound> = Vec::new();
-        for ((file, claim), aside) in files.iter().zip(&claims).zip(&aside) {
+        for (at, ((file, claim), aside)) in files.iter().zip(&claims).zip(&aside).enumerate() {
+            if undecided.contains_key(&file.key) && waiting.contains_key(&at) {
+                continue;
+            }
             // folder-files/unproven-copy-moved-over: the item a moved copy replaced keeps its path; folder-files/replaced-file-written-again: one a held file replaced waits for its judging.
             if claim.as_ref().is_some_and(|claim| {
                 file.id.as_deref() != Some(claim.item_id.as_str())
@@ -2776,6 +3107,37 @@ impl Folder {
         Ok((claims, waiting, replaced))
     }
 
+    /// The binding of each carried item whose file is gone, at the path of the file that now stands where the item was bound and names no item: the file is that item's, saved anew.
+    fn released(scan: &ScanState, known: impl Fn(&str) -> bool) -> Vec<state::Bound> {
+        let same = marfa_rules::names::same;
+        let latest = |record: &state::Carried| {
+            scan.records.iter().all(|other| {
+                !same(&other.home, &record.home)
+                    || (&other.since, other.item_id()) <= (&record.since, record.item_id())
+            })
+        };
+        scan.records
+            .iter()
+            .filter(|record| {
+                scan.gone.contains(record.item_id())
+                    && latest(record)
+                    && !scan.snapshot.iter().any(|row| same(&row.path, &record.home))
+            })
+            .filter_map(|record| {
+                let file = scan
+                    .files
+                    .iter()
+                    .find(|file| same(&file.key, &record.home))?;
+                (file.id.is_none()
+                    && !file.deferred
+                    && file.unreadable.is_none()
+                    && !scan.stale.contains_key(&file.key)
+                    && !file.mark.as_deref().is_some_and(&known))
+                .then(|| record.at(&file.key))
+            })
+            .collect()
+    }
+
     fn follow_unread(
         &self,
         file: &Scanned,
@@ -2784,10 +3146,10 @@ impl Folder {
         withheld: &placement::Withheld,
         report: &mut ScanReport,
     ) -> Result<()> {
-        let Some(Claim {
-            bound: Some(bound), ..
-        }) = claim
-        else {
+        let Some(claim) = claim else {
+            return Ok(());
+        };
+        let Some(bound) = claim.leaving() else {
             return Ok(());
         };
         let mut writes = bound.writes.clone();
@@ -2836,7 +3198,7 @@ impl Folder {
             report.renamed += 1;
         }
         let recorded = file.recorded_mark();
-        if bound.path != file.key || bound.identity != recorded {
+        if bound.path != file.key || bound.identity != recorded || claim.left.is_some() {
             let conn = self.core.conn()?;
             let item_id = bound.item_id.clone();
             state::bind(
@@ -3215,10 +3577,7 @@ impl Folder {
         reason: &str,
         withheld: &placement::Withheld,
     ) -> Result<()> {
-        let Some(Claim {
-            bound: Some(bound), ..
-        }) = claim
-        else {
+        let Some(bound) = &claim.and_then(Claim::leaving) else {
             return Ok(());
         };
         if bound.path != file.key {
@@ -3298,6 +3657,7 @@ impl Folder {
         let Some(Claim {
             item_id,
             bound: Some(mut bound),
+            left,
         }) = claim
         else {
             return Ok(Ok(claim));
@@ -3316,11 +3676,16 @@ impl Folder {
         Ok(Ok(Some(Claim {
             item_id,
             bound: Some(bound),
+            left,
         })))
     }
 
     fn follow_refused_state(&self, mut bound: state::Bound, file: &Scanned) -> Result<()> {
-        if bound.path == file.key && bound.identity == file.mark && bound.content_hash == file.hash
+        if bound.path == file.key
+            && bound.identity == file.mark
+            && bound.content_hash == file.hash
+            && state::bound_at(&*self.core.conn()?, &file.key)?
+                .is_some_and(|now| now.item_id == bound.item_id)
         {
             return Ok(());
         }
@@ -3382,7 +3747,7 @@ impl Folder {
                 placement::path_of(&edge)
                     .is_some_and(|path| placement::same_path(path, &bound.path))
             });
-            if at_path && state::bound_to_item(&*self.core.conn()?, &other)?.is_none() {
+            if at_path && !state::item_in_folder(&*self.core.conn()?, &other)? {
                 self.place_beside_file_at(&other, &bound.path)?;
                 placed = true;
             }
@@ -3446,7 +3811,6 @@ impl Folder {
         };
         let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) = journaled
             .into_iter()
-            .filter(|row| !row.carried())
             .partition(state::Journaled::held);
         if settings.removal_threshold.exceeded(journaled.len(), of) {
             let mut paths: Vec<String> = journaled.into_iter().map(|row| row.path).collect();
@@ -3486,7 +3850,6 @@ impl Folder {
             }
             match row.kept {
                 Some(state::Kept::Arriving) if !look => continue,
-                Some(state::Kept::Carried(_)) => continue,
                 _ => {}
             }
             due.push((row.path, row.item_id));
@@ -3506,7 +3869,7 @@ impl Folder {
                     report.deleted += 1;
                     report.trashed.push(path);
                 }
-                Missing::Gone | Missing::Carried => {}
+                Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
             }
         }
         if kept && look {
@@ -3612,8 +3975,19 @@ impl Folder {
     ) -> Result<Missing> {
         let (held, bound, journaled) = {
             let conn = self.core.conn()?;
-            if state::journal_is_carried(&conn, path, item_id)? {
+            if state::is_carried(&conn, item_id)? {
                 return Ok(Missing::Carried);
+            }
+            // The item has its file at another path, or misses it there too: either way this path is no question of its own.
+            if let Some(other) = state::every_bound_to_item(&conn, item_id)?
+                .into_iter()
+                .find(|bound| bound.path != path)
+            {
+                let tx = conn.unchecked_transaction()?;
+                state::journal_clear(&tx, path, item_id)?;
+                Self::unbind_item_at(&tx, path, item_id)?;
+                tx.commit()?;
+                return Ok(Missing::BoundAt(other.path));
             }
             (
                 crate::store::items_by_ids(&conn, &[item_id.to_string()])?.pop(),

@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -33,7 +33,77 @@ pub(super) const UPGRADES: &[&str] = &[
     EVENTS_TAKEN,
     FOLDER_HOLD_KINDS,
     REFUSAL_HEADS,
+    CARRIED_RECORDS,
 ];
+
+// A `carried` row whose binding cannot move loses its row and keeps its binding: with no row, only a walk that finds no carrying file starts a grace.
+const CARRIED_RECORDS: &str = "
+CREATE TABLE folder_carried (
+  item_id TEXT PRIMARY KEY,
+  home TEXT NOT NULL,
+  carrier TEXT NOT NULL,
+  since TEXT NOT NULL,
+  identity TEXT,
+  content_hash TEXT NOT NULL,
+  presentation TEXT,
+  blob TEXT,
+  written_hash TEXT,
+  links TEXT NOT NULL,
+  edge_lines TEXT NOT NULL,
+  edit_line INTEGER,
+  writes TEXT NOT NULL DEFAULT '{}',
+  embeds TEXT,
+  bases TEXT,
+  hold TEXT CHECK (hold IN ('refused', 'refused_locally', 'over_limit', 'base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'copy_refused', 'not_utf8', 'holds_nul', 'unreadable', 'edges', 'edges_waiting', 'edges_removing')),
+  hold_detail TEXT CHECK ((hold_detail IS NULL) = (hold IS NULL OR hold IN ('base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'not_utf8', 'holds_nul')))
+) WITHOUT ROWID;
+INSERT INTO folder_carried (item_id, home, carrier, since, identity, content_hash, presentation, blob,
+    written_hash, links, edge_lines, edit_line, writes, embeds, bases, hold, hold_detail)
+  SELECT f.item_id, f.path, j.reason, j.missing_since, f.identity, f.content_hash, f.presentation, f.blob,
+    f.written_hash, f.links, f.edge_lines, f.edit_line, f.writes, f.embeds, f.bases, f.hold, f.hold_detail
+  FROM folder_journal j JOIN folder_files f ON f.path = j.path AND f.item_id = j.item_id
+  WHERE j.kept = 'carried' AND ifnull(j.reason, '') <> ''
+    AND (SELECT COUNT(*) FROM folder_files o WHERE o.item_id = f.item_id) = 1
+    AND CASE WHEN json_valid(f.writes)
+      THEN ifnull(json_type(f.writes, '$.landing'), 'null') = 'null' ELSE 1 END
+    AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'folder_taken:' || f.path);
+DELETE FROM folder_files WHERE item_id IN (SELECT item_id FROM folder_carried);
+ALTER TABLE folder_journal RENAME TO folder_journal_before;
+CREATE TABLE folder_journal (
+  path TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  missing_since TEXT NOT NULL,
+  kept TEXT CHECK (kept IN ('arriving', 'unsure')),
+  reason TEXT,
+  identity TEXT,
+  content_hash TEXT,
+  waits_on TEXT,
+  PRIMARY KEY (path, item_id)
+) WITHOUT ROWID;
+INSERT INTO folder_journal
+  SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on
+  FROM folder_journal_before WHERE kept IS NULL OR kept <> 'carried';
+DROP TABLE folder_journal_before;
+CREATE INDEX folder_journal_unsure ON folder_journal (item_id) WHERE kept = 'unsure';
+CREATE TRIGGER folder_files_not_carried BEFORE INSERT ON folder_files
+  WHEN EXISTS (SELECT 1 FROM folder_carried WHERE item_id = NEW.item_id) BEGIN
+  SELECT RAISE(ABORT, 'a carried item is bound at a path');
+END;
+CREATE TRIGGER folder_files_not_carried_update BEFORE UPDATE OF item_id ON folder_files
+  WHEN EXISTS (SELECT 1 FROM folder_carried WHERE item_id = NEW.item_id) BEGIN
+  SELECT RAISE(ABORT, 'a carried item is bound at a path');
+END;
+CREATE TRIGGER folder_carried_unbound BEFORE INSERT ON folder_carried
+  WHEN EXISTS (SELECT 1 FROM folder_files WHERE item_id = NEW.item_id) BEGIN
+  SELECT RAISE(ABORT, 'a bound item is carried');
+END;
+CREATE TRIGGER folder_carried_unbound_update BEFORE UPDATE OF item_id ON folder_carried
+  WHEN NEW.item_id <> OLD.item_id
+    AND (EXISTS (SELECT 1 FROM folder_files WHERE item_id = NEW.item_id)
+      OR EXISTS (SELECT 1 FROM folder_carried WHERE item_id = NEW.item_id)) BEGIN
+  SELECT RAISE(ABORT, 'an item the folder holds is carried');
+END;
+";
 
 const REFUSAL_HEADS: &str = "
 ALTER TABLE body_names ADD COLUMN refused_head INTEGER;
@@ -521,8 +591,9 @@ fn in_folder(error: CoreError, label: &Path, conn: &Connection) -> CoreError {
 }
 
 #[cfg(unix)]
-pub(crate) const FOLDER_TABLES: [&str; 5] = [
+pub(crate) const FOLDER_TABLES: [&str; 6] = [
     "folder_files",
+    "folder_carried",
     "folder_journal",
     "folder_stats",
     "pins",

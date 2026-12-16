@@ -276,11 +276,45 @@ pub fn untaken(content_hash: &str) -> bool {
     content_hash == UNTAKEN
 }
 
+/// Marks each file of the item as holding a save the server did not take, so its bytes are sent again.
+pub(crate) fn untake(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
+    for sql in [
+        "UPDATE folder_files SET content_hash = ?2 WHERE item_id = ?1",
+        "UPDATE folder_carried SET content_hash = ?2 WHERE item_id = ?1",
+    ] {
+        conn.execute_cached(sql, [item_id, UNTAKEN])?;
+    }
+    Ok(())
+}
+
 /// Also pins the item's row, so the copy keeps it whatever the query says
 /// of it, and ends a removal record at the path unless the same item was bound there.
+/// Ends the item's carried record and any question held for it at another path: it has a file again.
 pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
+    // One step: a stop between the record's end and the binding would leave the item with neither.
+    conn.execute_batch("SAVEPOINT folder_bind")?;
+    let bind = bind_in_step(conn, bound);
+    if bind.is_err() {
+        let _ = conn.execute_batch("ROLLBACK TO folder_bind");
+    }
+    conn.execute_batch("RELEASE folder_bind")?;
+    bind
+}
+
+fn bind_in_step(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let before = bound_at(conn, &bound.path)?;
     crate::store::pin(conn, &bound.item_id)?;
+    conn.execute_cached(
+        "DELETE FROM folder_carried WHERE item_id = ?1",
+        [&bound.item_id],
+    )?;
+    conn.execute_cached(
+        "DELETE FROM folder_journal
+          WHERE kept = 'unsure' AND item_id = ?1 AND path <> ?2
+            AND NOT EXISTS (SELECT 1 FROM folder_files f
+                             WHERE f.path = folder_journal.path AND f.item_id = ?1)",
+        [&bound.item_id, &bound.path],
+    )?;
     conn.execute_cached(
         "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, seen_at, embeds, bases, hold, hold_detail)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
@@ -332,13 +366,6 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(crate) fn set_writes(conn: &Connection, path: &str, writes: &Writes) -> Result<(), CoreError> {
-    conn.execute_cached(
-        "UPDATE folder_files SET writes = ?2 WHERE path = ?1",
-        params![path, serde_json::to_string(writes)?],
-    )?;
-    Ok(())
-}
 
 /// Also ends any removal record at `path`, which belongs to the binding.
 pub fn unbind(conn: &Connection, path: &str) -> Result<(), CoreError> {
@@ -352,7 +379,7 @@ pub fn unbind(conn: &Connection, path: &str) -> Result<(), CoreError> {
 }
 
 pub fn unpin_if_unheld(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
-    if bound_to_item(conn, item_id)?.is_some() {
+    if item_in_folder(conn, item_id)? {
         return Ok(());
     }
     crate::store::forget_purged(conn, item_id)?;
@@ -775,7 +802,7 @@ pub fn disown_edge_end(conn: &Connection, id: &str) -> Result<(), CoreError> {
 
 pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), CoreError> {
     crate::store::meta_delete(conn, &format!("{EDGE_END}{id}"))?;
-    if made && bound_to_item(conn, id)?.is_none() {
+    if made && !item_in_folder(conn, id)? {
         crate::store::unpin(conn, id)?;
     }
     Ok(())
@@ -783,6 +810,358 @@ pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), C
 
 /// In the order `read_bound` reads and `bindings` digests; `seen_at` is left out because every scan rewrites it.
 const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail";
+
+/// As `BOUND_COLUMNS`, with the carrying file's path for the binding's.
+const CARRIED_COLUMNS: &str = "carrier, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail, home, since";
+
+/// An item whose only file in the folder is one the scan holds for its name or does not send.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carried {
+    /// The path the item was bound at when the file was found. Another item's file can stand there.
+    pub home: String,
+    pub since: String,
+    record: Bound,
+}
+
+impl Carried {
+    pub fn item_id(&self) -> &str {
+        &self.record.item_id
+    }
+
+    pub fn carrier(&self) -> &str {
+        &self.record.path
+    }
+
+    pub fn identity(&self) -> Option<&str> {
+        self.record.identity.as_deref()
+    }
+
+    /// What the folder records of the item, at the path of the file that carries it.
+    pub fn record(&self) -> &Bound {
+        &self.record
+    }
+
+    /// The path the item leaves once its file has a name the folder sends.
+    pub fn left(&self) -> &str {
+        self.record
+            .writes
+            .renamed_from
+            .as_deref()
+            .unwrap_or(&self.home)
+    }
+
+    /// The item's binding for a claim: at the carrying file's path, or at the path of the file that stands where the item was bound.
+    pub fn at(&self, path: &str) -> Bound {
+        let mut bound = Bound {
+            path: path.to_string(),
+            ..self.record.clone()
+        };
+        if !marfa_rules::names::same(path, &self.home) {
+            bound.writes.renamed_from = None;
+        }
+        bound
+    }
+}
+
+fn read_carried(row: &rusqlite::Row<'_>) -> rusqlite::Result<Carried> {
+    Ok(Carried {
+        home: row.get(15)?,
+        since: row.get(16)?,
+        record: read_bound(row)?,
+    })
+}
+
+pub fn every_carried(conn: &Connection) -> Result<Vec<Carried>, CoreError> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {CARRIED_COLUMNS} FROM folder_carried ORDER BY item_id"
+    ))?;
+    let rows = statement.query_map([], read_carried)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn carried(conn: &Connection, item_id: &str) -> Result<Option<Carried>, CoreError> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {CARRIED_COLUMNS} FROM folder_carried WHERE item_id = ?1"
+        ))?
+        .query_row([item_id], read_carried)
+        .optional()?)
+}
+
+pub fn is_carried(conn: &Connection, item_id: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM folder_carried WHERE item_id = ?1")?
+        .exists([item_id])?)
+}
+
+/// Whether a file here is the item's: one the folder sends, one it misses, or one that carries it.
+pub fn item_in_folder(conn: &Connection, item_id: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT 1 FROM folder_files WHERE item_id = ?1
+             UNION ALL SELECT 1 FROM folder_carried WHERE item_id = ?1",
+        )?
+        .exists([item_id])?)
+}
+
+/// Moves the item's binding to a record of the file that carries it. `None` where a write or a removal at one of its paths is not settled, which needs the binding.
+/// An item bound at several paths, none of them its file's, keeps the binding of the file's identity, else the one last seen.
+pub(crate) fn carry(
+    conn: &Connection,
+    item_id: &str,
+    carrier: &str,
+    identity: Option<&str>,
+) -> Result<Option<Carried>, CoreError> {
+    let tx = conn.unchecked_transaction()?;
+    let mut bound = bound_where(&tx, "WHERE item_id = ?1", [item_id])?;
+    for row in &bound {
+        if row.writes.landing.is_some() || taken_at(&tx, &row.path)?.is_some() {
+            return Ok(None);
+        }
+    }
+    let last: Option<String> = tx
+        .query_row_cached(
+            "SELECT path FROM folder_files WHERE item_id = ?1 ORDER BY seen_at DESC, path LIMIT 1",
+            [item_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(at) = bound
+        .iter()
+        .position(|row| identity.is_some() && row.identity.as_deref() == identity)
+        .or_else(|| bound.iter().position(|row| Some(&row.path) == last.as_ref()))
+    else {
+        return Ok(None);
+    };
+    for row in &bound {
+        journal_clear(&tx, &row.path, item_id)?;
+    }
+    tx.execute_cached("DELETE FROM folder_files WHERE item_id = ?1", [item_id])?;
+    let mut record = bound.swap_remove(at);
+    let home = std::mem::replace(&mut record.path, carrier.to_string());
+    if let Some(identity) = identity {
+        record.identity = Some(identity.to_string());
+    }
+    let carried = Carried {
+        home,
+        since: crate::store::iso_at(crate::clock::system_time()),
+        record,
+    };
+    tx.execute_cached(
+        "INSERT INTO folder_carried (item_id, home, carrier, since, content_hash, links, edge_lines)
+         VALUES (?1, ?2, ?3, ?4, '', '[]', '[]')",
+        params![item_id, carried.home, carrier, carried.since],
+    )?;
+    keep_carried(&tx, &carried.record)?;
+    tx.commit()?;
+    Ok(Some(carried))
+}
+
+pub(crate) fn follow_carrier(
+    conn: &Connection,
+    carried: &Carried,
+    carrier: &str,
+    identity: Option<&str>,
+) -> Result<Carried, CoreError> {
+    let mut now = carried.clone();
+    now.record.path = carrier.to_string();
+    if let Some(identity) = identity {
+        now.record.identity = Some(identity.to_string());
+    }
+    if now != *carried {
+        conn.execute_cached(
+            "UPDATE folder_carried SET carrier = ?2, identity = ?3 WHERE item_id = ?1",
+            params![now.item_id(), now.carrier(), now.record.identity],
+        )?;
+    }
+    Ok(now)
+}
+
+// Everything of the record but where its file is.
+fn keep_carried(conn: &Connection, record: &Bound) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE folder_carried SET
+           identity = ?2, content_hash = ?3, written_hash = ?4, links = ?5, edge_lines = ?6,
+           edit_line = ?7, writes = ?8, presentation = ?9, blob = ?10, embeds = ?11, bases = ?12,
+           hold = ?13, hold_detail = ?14
+         WHERE item_id = ?1",
+        params![
+            record.item_id,
+            record.identity,
+            record.content_hash,
+            record.written_hash,
+            serde_json::to_string(&record.links)?,
+            serde_json::to_string(&record.lines)?,
+            record.edit_line,
+            serde_json::to_string(&record.writes)?,
+            record
+                .presentation
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            record.blob,
+            serde_json::to_string(&record.embeds)?,
+            bases_column(&record.bases),
+            record.held.as_ref().map(super::Hold::kind),
+            record.held.as_ref().and_then(super::Hold::detail)
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn end_carried(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
+    if conn.execute_cached("DELETE FROM folder_carried WHERE item_id = ?1", [item_id])? > 0 {
+        unpin_if_unheld(conn, item_id)?;
+    }
+    Ok(())
+}
+
+/// Moves a record to the id the server answered its create with, before the bindings move. An item the folder holds by that id already keeps the file it has.
+pub(crate) fn adopt_record(
+    conn: &Connection,
+    local: &str,
+    answered: &str,
+) -> Result<(), CoreError> {
+    let ended = if is_carried(conn, local)? {
+        item_in_folder(conn, answered)?.then_some(local)
+    } else {
+        bound_to_item(conn, local)?.map(|_| answered)
+    };
+    if let Some(ended) = ended {
+        conn.execute_cached("DELETE FROM folder_carried WHERE item_id = ?1", [ended])?;
+    }
+    conn.execute_cached(
+        "UPDATE folder_carried SET item_id = ?2 WHERE item_id = ?1",
+        [local, answered],
+    )?;
+    Ok(())
+}
+
+/// The item's file is gone under every name: it is missing at the path it was bound at, its grace starting now.
+pub(crate) fn release_home(conn: &Connection, carried: &Carried) -> Result<(), CoreError> {
+    bind(conn, &carried.at(&carried.home))?;
+    journal_clear(conn, &carried.home, carried.item_id())?;
+    journal_missing(conn, &carried.home, carried.item_id())
+}
+
+/// The item's file is gone under every name and another file has its path: the person settles it.
+pub(crate) fn release_unsure(
+    conn: &Connection,
+    carried: &Carried,
+    reason: &str,
+) -> Result<(), CoreError> {
+    let item_id = carried.item_id();
+    end_carried(conn, item_id)?;
+    conn.execute_cached(
+        "INSERT INTO folder_journal (path, item_id, missing_since, identity, content_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (path, item_id) DO UPDATE SET
+           missing_since = excluded.missing_since, identity = excluded.identity,
+           content_hash = excluded.content_hash",
+        params![
+            carried.home,
+            item_id,
+            crate::store::iso_at(crate::clock::system_time()),
+            carried.record.identity,
+            carried.record.content_hash
+        ],
+    )?;
+    journal_keep(
+        conn,
+        &carried.home,
+        item_id,
+        Some(&Kept::Unsure(Unsure::why(reason))),
+    )
+}
+
+/// What the folder records of an item, at whichever file is the item's: read and kept by item, never by path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemRecord {
+    pub bound: Bound,
+    home: Option<String>,
+}
+
+impl ItemRecord {
+    /// The path whose name and directory the item's file was written for.
+    pub fn written_at(&self) -> &str {
+        self.home.as_deref().unwrap_or(&self.bound.path)
+    }
+
+    pub fn keep(&self, conn: &Connection) -> Result<(), CoreError> {
+        if self.home.is_some() {
+            keep_carried(conn, &self.bound)
+        } else {
+            bind(conn, &self.bound)
+        }
+    }
+
+    /// Keeps the writes alone, and binds nothing.
+    pub(crate) fn keep_writes(&self, conn: &Connection) -> Result<(), CoreError> {
+        let writes = serde_json::to_string(&self.bound.writes)?;
+        let (sql, key) = if self.home.is_some() {
+            (
+                "UPDATE folder_carried SET writes = ?2 WHERE item_id = ?1",
+                &self.bound.item_id,
+            )
+        } else {
+            (
+                "UPDATE folder_files SET writes = ?2 WHERE path = ?1",
+                &self.bound.path,
+            )
+        };
+        conn.execute_cached(sql, params![key, writes])?;
+        Ok(())
+    }
+}
+
+fn records_where<P: rusqlite::Params + Copy>(
+    conn: &Connection,
+    clause: &str,
+    params: P,
+) -> Result<Vec<ItemRecord>, CoreError> {
+    let mut records: Vec<ItemRecord> = bound_where(conn, clause, params)?
+        .into_iter()
+        .map(|bound| ItemRecord { bound, home: None })
+        .collect();
+    let mut statement = conn.prepare(&format!(
+        "SELECT {CARRIED_COLUMNS} FROM folder_carried {clause} ORDER BY item_id"
+    ))?;
+    for carried in statement.query_map(params, read_carried)? {
+        let Carried { home, record, .. } = carried?;
+        records.push(ItemRecord {
+            bound: record,
+            home: Some(home),
+        });
+    }
+    Ok(records)
+}
+
+pub fn records_of(conn: &Connection, item_id: &str) -> Result<Vec<ItemRecord>, CoreError> {
+    records_where(conn, "WHERE item_id = ?1", [item_id])
+}
+
+pub fn records_with_identity(
+    conn: &Connection,
+    identity: &str,
+) -> Result<Vec<Bound>, CoreError> {
+    Ok(bounds(records_where(conn, "WHERE identity = ?1", [identity])?))
+}
+
+pub fn records_with_hash(conn: &Connection, content_hash: &str) -> Result<Vec<Bound>, CoreError> {
+    Ok(bounds(records_where(
+        conn,
+        "WHERE content_hash = ?1",
+        [content_hash],
+    )?))
+}
+
+pub fn every_record(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    Ok(bounds(records_where(conn, "", [])?))
+}
+
+fn bounds(records: Vec<ItemRecord>) -> Vec<Bound> {
+    records.into_iter().map(|record| record.bound).collect()
+}
 
 pub fn bound_at(conn: &Connection, path: &str) -> Result<Option<Bound>, CoreError> {
     Ok(conn
@@ -831,11 +1210,15 @@ pub fn every_bound(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "", [])
 }
 
-// Every binding whose record can be read, and the item of each one that cannot.
-pub(crate) fn every_bound_readable(
+// Every item record that can be read, at the path its file was written for, and the item of each one that cannot.
+pub(crate) fn every_record_readable(
     conn: &Connection,
 ) -> Result<(Vec<Bound>, Vec<String>), CoreError> {
-    let mut statement = conn.prepare(&format!("SELECT {BOUND_COLUMNS} FROM folder_files"))?;
+    let carried = BOUND_COLUMNS.replacen("path", "home", 1);
+    let mut statement = conn.prepare(&format!(
+        "SELECT {BOUND_COLUMNS} FROM folder_files
+         UNION ALL SELECT {carried} FROM folder_carried"
+    ))?;
     let mut rows = statement.query([])?;
     let (mut readable, mut unreadable) = (Vec::new(), Vec::new());
     while let Some(row) = rows.next()? {
@@ -879,12 +1262,14 @@ pub fn bound_judging(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
 
 /// Bindings of files bound to a conflicted copy of the item they name.
 pub fn bound_to_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(
-        conn,
-        "WHERE json_valid(bases) AND json_type(bases, '$.copy_of') = 'text'",
-        [],
-    )
+    bound_where(conn, COPIES, [])
 }
+
+pub fn records_of_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    Ok(bounds(records_where(conn, COPIES, [])?))
+}
+
+const COPIES: &str = "WHERE json_valid(bases) AND json_type(bases, '$.copy_of') = 'text'";
 
 pub fn bound_giving_beside(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE instr(writes, '\"beside\"') > 0", [])
@@ -899,8 +1284,8 @@ pub fn bound_placement_due(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     )
 }
 
-pub fn bound_refused(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(
+pub fn records_refused(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
+    records_where(
         conn,
         "WHERE json_valid(writes) AND json_array_length(writes, '$.refused') > 0",
         [],
@@ -915,17 +1300,17 @@ pub fn bound_to_lost_items(conn: &Connection) -> Result<Vec<String>, CoreError> 
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub fn bound_awaiting(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(
+pub fn records_awaiting(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
+    records_where(
         conn,
         "WHERE json_valid(writes) AND json_array_length(writes, '$.queued') > 0",
         [],
     )
 }
 
-/// Bindings with a send not yet answered, or a write queued from their file. The text test only skips rows that cannot match; the generations decide.
-pub fn bound_sending(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(
+/// Records with a send not yet answered, or a write queued from their file. The text test only skips rows that cannot match; the generations decide.
+pub fn records_sending(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
+    records_where(
         conn,
         "WHERE (instr(bases, '\"sent\"') > 0 AND json_valid(bases)
               AND EXISTS (SELECT 1 FROM json_each(bases, '$.held')
@@ -939,16 +1324,8 @@ pub fn bound_unseeded(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE bases IS NULL", [])
 }
 
-pub fn bound_with_identity(conn: &Connection, identity: &str) -> Result<Vec<Bound>, CoreError> {
-    bound_where(conn, "WHERE identity = ?1", [identity])
-}
-
 pub fn every_bound_to_item(conn: &Connection, item_id: &str) -> Result<Vec<Bound>, CoreError> {
     bound_where(conn, "WHERE item_id = ?1", [item_id])
-}
-
-pub fn bound_with_hash(conn: &Connection, content_hash: &str) -> Result<Vec<Bound>, CoreError> {
-    bound_where(conn, "WHERE content_hash = ?1", [content_hash])
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -988,8 +1365,9 @@ pub fn bindings(conn: &Connection) -> Result<HashMap<String, Binding>, CoreError
     Ok(found)
 }
 
-pub fn bound_item_ids(conn: &Connection) -> Result<std::collections::HashSet<String>, CoreError> {
-    let mut statement = conn.prepare("SELECT item_id FROM folder_files")?;
+pub fn item_ids(conn: &Connection) -> Result<std::collections::HashSet<String>, CoreError> {
+    let mut statement = conn
+        .prepare("SELECT item_id FROM folder_files UNION ALL SELECT item_id FROM folder_carried")?;
     let ids = statement.query_map([], |row| row.get(0))?;
     Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
@@ -1083,14 +1461,30 @@ fn recorded<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// A store another build made can lack the table of carried items.
+pub(crate) fn keeps_carried(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'folder_carried')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub(crate) fn unreadable_record(conn: &Connection) -> Result<Option<String>, CoreError> {
-    let mut statement = conn.prepare("SELECT path, edge_lines, writes FROM main.folder_files")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let lines = serde_json::from_str::<Vec<Line>>(&row.get::<_, String>(1)?);
-        let writes = serde_json::from_str::<Writes>(&row.get::<_, String>(2)?);
-        if lines.is_err() || writes.is_err() {
-            return Ok(Some(row.get(0)?));
+    let tables = [("path", "folder_files")]
+        .into_iter()
+        .chain(keeps_carried(conn)?.then_some(("carrier", "folder_carried")));
+    for (path, table) in tables {
+        let mut statement = conn.prepare(&format!(
+            "SELECT {path}, edge_lines, writes FROM main.{table}"
+        ))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let lines = serde_json::from_str::<Vec<Line>>(&row.get::<_, String>(1)?);
+            let writes = serde_json::from_str::<Writes>(&row.get::<_, String>(2)?);
+            if lines.is_err() || writes.is_err() {
+                return Ok(Some(row.get(0)?));
+            }
         }
     }
     Ok(None)
@@ -1128,59 +1522,10 @@ pub fn journal_clear(conn: &Connection, path: &str, item_id: &str) -> Result<(),
     Ok(())
 }
 
-pub fn journal_is_carried(conn: &Connection, path: &str, item_id: &str) -> Result<bool, CoreError> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT 1 FROM folder_journal WHERE path = ?1 AND item_id = ?2 AND kept = 'carried'",
-        )?
-        .exists([path, item_id])?)
-}
-
-pub fn journal_carried(
-    conn: &Connection,
-    path: &str,
-    item_id: &str,
-    carrier: &str,
-    identity: Option<&str>,
-) -> Result<(), CoreError> {
-    if let Some(identity) = identity {
-        conn.execute_cached(
-            "UPDATE folder_files SET identity = ?3 WHERE path = ?1 AND item_id = ?2",
-            params![path, item_id, identity],
-        )?;
-    }
-    conn.execute_cached(
-        "INSERT INTO folder_journal
-           (path, item_id, missing_since, kept, reason, identity, content_hash)
-         SELECT ?1, ?2, ?3, 'carried', ?4, f.identity, f.content_hash
-         FROM (SELECT 1) LEFT JOIN folder_files f ON f.path = ?1 AND f.item_id = ?2
-         WHERE true
-         ON CONFLICT (path, item_id) DO UPDATE SET
-           kept = 'carried', reason = excluded.reason,
-           identity = coalesce(excluded.identity, identity)",
-        params![
-            path,
-            item_id,
-            crate::store::iso_at(crate::clock::system_time()),
-            carrier
-        ],
-    )?;
-    Ok(())
-}
-
-pub fn journal_uncarried(conn: &Connection, path: &str, item_id: &str) -> Result<(), CoreError> {
-    conn.execute_cached(
-        "DELETE FROM folder_journal WHERE path = ?1 AND item_id = ?2 AND kept = 'carried'",
-        [path, item_id],
-    )?;
-    journal_missing(conn, path, item_id)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kept {
     Arriving,
     Unsure(Unsure),
-    Carried(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1222,10 +1567,6 @@ pub struct Journaled {
 }
 
 impl Journaled {
-    pub fn carried(&self) -> bool {
-        matches!(self.kept, Some(Kept::Carried(_)))
-    }
-
     pub fn looked_for(&self) -> bool {
         matches!(self.kept, Some(Kept::Arriving))
     }
@@ -1281,7 +1622,6 @@ pub fn journal_keep(
                 .transpose()
                 .map_err(|error| CoreError::Store(error.to_string()))?,
         ),
-        Some(Kept::Carried(carrier)) => (Some("carried"), Some(carrier.as_str()), None),
         None => (None, None, None),
     };
     conn.execute_cached(
@@ -1316,7 +1656,6 @@ fn journaled_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Journaled> {
         missing_since: row.get(2)?,
         kept: match row.get::<_, Option<String>>(3)?.as_deref() {
             Some("arriving") => Some(Kept::Arriving),
-            Some("carried") => Some(Kept::Carried(reason.unwrap_or_default())),
             Some(_) => Some(Kept::Unsure(Unsure {
                 reason: reason.unwrap_or_default(),
                 // Unreadable, it waits on nothing a forget can name.
@@ -1372,6 +1711,10 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
     };
     take(
         "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, writes, bases, hold, hold_detail FROM folder_files ORDER BY path",
+        &[],
+    )?;
+    take(
+        &format!("SELECT {CARRIED_COLUMNS} FROM folder_carried ORDER BY item_id"),
         &[],
     )?;
     take(

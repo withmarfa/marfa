@@ -26,7 +26,9 @@ pub(crate) fn refusals_met(
             end,
             other: other.clone(),
         };
-        for mut bound in state::every_bound_to_item(tx, item)? {
+        for mut record in state::records_of(tx, item)? {
+            let path = record.written_at().to_string();
+            let bound = &mut record.bound;
             let mut met = false;
             let mut kept = Vec::with_capacity(bound.writes.refused.len());
             for refused in std::mem::take(&mut bound.writes.refused) {
@@ -35,7 +37,7 @@ pub(crate) fn refusals_met(
                         .after
                         .as_ref()
                         .is_some_and(|after| after.instance == instance && after.head < position);
-                if stamped && !left_out_by_pull(tx, catalog, &bound, &line)? {
+                if stamped && !left_out_by_pull(tx, catalog, (item, &path), &line)? {
                     met = true;
                 } else {
                     kept.push(refused);
@@ -43,7 +45,7 @@ pub(crate) fn refusals_met(
             }
             if met {
                 bound.writes.refused = kept;
-                state::set_writes(tx, &bound.path, &bound.writes)?;
+                record.keep_writes(tx)?;
             }
         }
     }
@@ -55,7 +57,7 @@ pub(crate) fn refusals_met(
 fn left_out_by_pull(
     tx: &Connection,
     catalog: &Catalog,
-    bound: &state::Bound,
+    (item_id, path): (&str, &str),
     line: &Line,
 ) -> Result<bool> {
     if !matches!(
@@ -64,7 +66,7 @@ fn left_out_by_pull(
     ) {
         return Ok(false);
     }
-    let Some(item) = crate::store::item_by_id(tx, &bound.item_id)? else {
+    let Some(item) = crate::store::item_by_id(tx, item_id)? else {
         return Ok(true);
     };
     let body = item
@@ -72,7 +74,7 @@ fn left_out_by_pull(
         .get(fields::body_field(catalog, &item.r#type))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let embeds = render::embedded_items(tx, &item, &bound.path, body, catalog)?;
+    let embeds = render::embedded_items(tx, &item, path, body, catalog)?;
     if line.edge_type == LINK_EDGE {
         if embeds.contains(&line.other) {
             return Ok(true);

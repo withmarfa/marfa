@@ -26,12 +26,15 @@ fn rename(dir: &Path, from: &str, to: &str) {
 
 /// Each carried item: its id, the path it was bound at and the file that carries it.
 fn records(folder: &Folder) -> Vec<(String, String, String)> {
-    state::journaled(&folder.core.conn().unwrap())
+    state::every_carried(&folder.core.conn().unwrap())
         .unwrap()
         .into_iter()
-        .filter_map(|row| match row.kept {
-            Some(state::Kept::Carried(carrier)) => Some((row.item_id, row.path, carrier)),
-            _ => None,
+        .map(|record| {
+            (
+                record.item_id().to_string(),
+                record.home.clone(),
+                record.carrier().to_string(),
+            )
         })
         .collect()
 }
@@ -40,7 +43,6 @@ fn journaled(folder: &Folder) -> Vec<(String, String, Option<state::Kept>)> {
     state::journaled(&folder.core.conn().unwrap())
         .unwrap()
         .into_iter()
-        .filter(|row| !matches!(row.kept, Some(state::Kept::Carried(_))))
         .map(|row| (row.path, row.item_id, row.kept))
         .collect()
 }

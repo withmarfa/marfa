@@ -487,15 +487,21 @@ impl Folder {
         }
         #[cfg(test)]
         super::test_support::READ_ITEMS.with(|read| read.set(read.get() + items.len()));
-        let bound_items: HashSet<String> = {
+        let (bound_items, carried): (HashSet<String>, HashMap<String, state::Carried>) = {
             let conn = self.core.conn()?;
-            state::bound_item_ids(&conn)?
+            let carried = state::every_carried(&conn)?
+                .into_iter()
+                .map(|record| (record.item_id().to_string(), record))
+                .collect();
+            (state::item_ids(&conn)?, carried)
         };
         // Before any file is written: one disproven file stops the whole folder.
         for item in items.iter().filter(|item| bound_items.contains(&item.id)) {
-            let bound = state::bound_to_item(&*self.core.conn()?, &item.id)?;
-            if let Some(bound) = bound
-                && self.disproven(&bound, item)?
+            let record = state::records_of(&*self.core.conn()?, &item.id)?
+                .into_iter()
+                .next();
+            if let Some(record) = record
+                && self.disproven(&record.bound, item)?
                 && let Some(stopped) = crate::store::restored::rolled_back(&*self.core.conn()?)?
             {
                 return Err(stopped);
@@ -576,7 +582,8 @@ impl Folder {
             Some(_) => {
                 let unbound: i64 = self.core.conn()?.query_row(
                     "SELECT COUNT(*) FROM items WHERE type != ?1
-                      AND id NOT IN (SELECT item_id FROM folder_files)",
+                      AND id NOT IN (SELECT item_id FROM folder_files)
+                      AND id NOT IN (SELECT item_id FROM folder_carried)",
                     [FOLDER_TYPE],
                     |row| row.get(0),
                 )?;
@@ -606,7 +613,7 @@ impl Folder {
         let mut placing: Vec<Placing> = Vec::new();
         let mut unmatched_ids: Vec<String> = work
             .iter()
-            .filter(|(_, unmatched)| *unmatched)
+            .filter(|(item, unmatched)| *unmatched && !carried.contains_key(&item.id))
             .map(|(item, _)| item.id.clone())
             .collect();
         let new_outside = self.new_outside_state()?;
@@ -641,6 +648,19 @@ impl Folder {
             if self.new_outside_waits(&item.id)? {
                 continue;
             }
+            if let Some(record) = carried.get(&item.id) {
+                report.flagged.push(Flagged {
+                    path: record.home.clone(),
+                    flag: "carried",
+                    reason: format!(
+                        "its file is now {}, which the folder holds for its name or does not send, so the pull writes no second file",
+                        record.carrier()
+                    ),
+                    item: Some(item.id.clone()),
+                    over_limit: false,
+                });
+                continue;
+            }
             let bound = {
                 let conn = self.core.conn()?;
                 state::bound_to_item(&conn, &item.id)?
@@ -672,20 +692,10 @@ impl Folder {
             // Recreating the file before the receiving scan can turn a move into a copy.
             if let Some(bound) = &bound
                 && let Some(why) = kept.get(&(bound.path.clone(), item.id.clone()))
-                && (matches!(why, state::Kept::Carried(_))
-                    || !self.exists(self.root.join(&bound.path)))
+                && !self.exists(self.root.join(&bound.path))
             {
                 match why {
                     state::Kept::Arriving => report.elsewhere += 1,
-                    state::Kept::Carried(carrier) => report.flagged.push(Flagged {
-                        path: bound.path.clone(),
-                        flag: "carried",
-                        reason: format!(
-                            "its file is now {carrier}, which the folder holds for its name or does not send, so the pull writes no second file"
-                        ),
-                        item: Some(item.id.clone()),
-                        over_limit: false,
-                    }),
                     state::Kept::Unsure(_) => {}
                 }
                 continue;
@@ -1704,7 +1714,18 @@ impl Folder {
             if item.version == 0 || bytes_of(item, catalog).is_some() {
                 continue;
             }
-            let bound = state::bound_to_item(&*self.core.conn()?, &item.id)?;
+            let (bound, carried) = {
+                let conn = self.core.conn()?;
+                (
+                    state::bound_to_item(&conn, &item.id)?,
+                    state::carried(&conn, &item.id)?,
+                )
+            };
+            // Its attachments stay where its file showed them.
+            if let Some(record) = carried {
+                hosts.push((item, record.home));
+                continue;
+            }
             let placed = self.placement(&item.id)?;
             if let Some(path) = self.path_for(
                 item,
@@ -1838,6 +1859,15 @@ impl Folder {
             return Ok(());
         }
         state::set_paused(&*self.core.conn()?, state::Removal::Pull, &[])?;
+        for record in state::every_carried(&*self.core.conn()?)? {
+            if rendering
+                .pick
+                .is_some_and(|pick| pick.leaves(record.item_id()))
+            {
+                continue;
+            }
+            self.end_departed(&record, members, settings, &mut context, report)?;
+        }
         for row in going {
             context.check(&*self.core.conn()?)?;
             let purged = crate::store::purged(&*self.core.conn()?, &row.item_id)?;
@@ -1865,6 +1895,68 @@ impl Folder {
         Ok(())
     }
 
+    /// Lets go of a carried item that left the folder. The file that carries it is the person's, and stays.
+    fn end_departed(
+        &self,
+        record: &state::Carried,
+        members: &HashSet<String>,
+        settings: &Settings,
+        context: &mut crate::reach::Context,
+        report: &mut PullReport,
+    ) -> Result<()> {
+        let item_id = record.item_id();
+        let departing = || self.departing_from(record.record(), record.carrier(), members, settings);
+        let unanswered = || -> Result<bool> {
+            let conn = self.core.conn()?;
+            Ok(crate::store::waiting_writes_for_item(&conn, item_id)?
+                .iter()
+                .any(|write| {
+                    !(write.kind == crate::model::WriteKind::DeleteEdge
+                        && write.to_id.as_deref() == Some(self.folder.as_str()))
+                }))
+        };
+        match departing()? {
+            Departing::No => return Ok(()),
+            Departing::Kept => {
+                report.kept += 1;
+                return Ok(());
+            }
+            Departing::Unread(reason) => {
+                report.not_written(
+                    NotWritten::Unwritten,
+                    item_id,
+                    &record.home,
+                    format!(
+                        "its file, now {}, could not be read to tell whether it changed: {reason}",
+                        record.carrier()
+                    ),
+                );
+                return Ok(());
+            }
+            Departing::Yes => {}
+        }
+        report.kept += 1;
+        if unanswered()? {
+            return Ok(());
+        }
+        context.check(&*self.core.conn()?)?;
+        // Before the record goes, so a failure leaves it for the next pull.
+        let ended = self.end_placement(item_id, &record.home)?;
+        if !matches!(departing()?, Departing::Yes) || unanswered()? {
+            return Ok(());
+        }
+        let conn = self.core.conn()?;
+        context.check(&conn)?;
+        let tx = conn.unchecked_transaction()?;
+        if state::carried(&tx, item_id)?.as_ref() != Some(record) {
+            return Ok(());
+        }
+        context.change_pins(&tx, || state::end_carried(&tx, item_id))?;
+        tx.commit()?;
+        report.ended += ended;
+        Ok(())
+    }
+
     fn new_outside_state(&self) -> Result<Vec<String>> {
         let settings = self.settings()?;
         let conn = self.core.conn()?;
@@ -1883,7 +1975,7 @@ impl Folder {
                 }
                 None => !crate::store::purged(&conn, id)?,
             };
-            if stays && state::bound_to_item(&conn, id)?.is_some() {
+            if stays && state::item_in_folder(&conn, id)? {
                 kept.push(id.clone());
             }
         }
@@ -1908,7 +2000,21 @@ impl Folder {
         settings: &Settings,
         lists: &Lists,
     ) -> Result<Departing> {
-        if members.contains(&row.item_id) || !self.writes_at(lists, &row.path) {
+        if !self.writes_at(lists, &row.path) {
+            return Ok(Departing::No);
+        }
+        self.departing_from(row, &row.path, members, settings)
+    }
+
+    /// As `departing`, of an item whose file is the one at `path`.
+    fn departing_from(
+        &self,
+        row: &state::Bound,
+        path: &str,
+        members: &HashSet<String>,
+        settings: &Settings,
+    ) -> Result<Departing> {
+        if members.contains(&row.item_id) {
             return Ok(Departing::No);
         }
         let held = {
@@ -1934,7 +2040,7 @@ impl Folder {
             }
             _ => {}
         }
-        Ok(match self.read(self.root.join(&row.path)) {
+        Ok(match self.read(self.root.join(path)) {
             Ok(found) if row.written_hash.as_deref() != Some(state::hash(&found).as_str()) => {
                 Departing::Kept
             }
@@ -2766,8 +2872,10 @@ impl Folder {
         let mut wanted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for (item, _) in work {
             if bytes_of(item, catalog).is_none() {
-                let recorded = state::bound_to_item(&*self.core.conn()?, &item.id)?
-                    .map(|bound| bound.lines)
+                let recorded = state::records_of(&*self.core.conn()?, &item.id)?
+                    .into_iter()
+                    .next()
+                    .map(|record| record.bound.lines)
                     .unwrap_or_default();
                 wanted.extend(self.written_ends(item, edge_types, catalog, &recorded)?);
                 wanted.extend(

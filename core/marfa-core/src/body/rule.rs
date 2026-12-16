@@ -1564,9 +1564,9 @@ pub(crate) fn refusals_met(
         end: marfa_rules::catalog::End::From,
         other: edge.to_id.clone(),
     };
-    if crate::folder::state::every_bound_to_item(tx, &edge.from_id)?
+    if crate::folder::state::records_of(tx, &edge.from_id)?
         .iter()
-        .any(|bound| bound.lines.contains(&typed_line))
+        .any(|record| record.bound.lines.contains(&typed_line))
     {
         return Ok(());
     }

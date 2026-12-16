@@ -150,7 +150,6 @@ impl Folder {
         let journaled: HashMap<(String, String), (String, Option<state::Unsure>)> =
             state::journaled(&*self.core.conn()?)?
                 .into_iter()
-                .filter(|row| !row.carried())
                 .map(|row| {
                     let held = match row.kept {
                         Some(state::Kept::Unsure(reason)) => Some(reason),
@@ -250,7 +249,7 @@ impl Folder {
                     reason,
                 }),
                 Missing::Deleted => confirmed.deleted += 1,
-                Missing::Gone | Missing::Carried => {}
+                Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
             }
         }
         Ok(waiting)

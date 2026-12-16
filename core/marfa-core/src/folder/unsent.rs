@@ -45,9 +45,13 @@ pub struct UnsentFile {
 
 impl Folder {
     pub(super) fn unsent_files(&self, waiting: &[QueuedWrite]) -> Result<Vec<UnsentFile>> {
-        let (bound, left) = {
+        let (bound, carried, left) = {
             let conn = self.core.conn()?;
-            (state::every_bound(&conn)?, state::left_at(&conn)?)
+            (
+                state::every_bound(&conn)?,
+                state::every_carried(&conn)?,
+                state::left_at(&conn)?,
+            )
         };
         let mut kinds: HashMap<&str, Vec<WriteKind>> = HashMap::new();
         let mut leaving = HashSet::new();
@@ -133,6 +137,33 @@ impl Folder {
                 }
             } else if writes.is_some() || differs() {
                 files.push(file(UnsentChange::Changed, &row.path, None));
+            }
+        }
+        for record in &carried {
+            let item = record.item_id();
+            bound_paths.insert(record.carrier());
+            bound_items.insert(item);
+            let file = |change, path: &str| UnsentFile {
+                change,
+                path: Some(path.to_string()),
+                from: None,
+                item: Some(item.to_string()),
+            };
+            let Some(path) = on_disk.get(record.carrier()) else {
+                if !created(item) && !unreached(record.carrier()) {
+                    files.push(file(UnsentChange::Deleted, &record.home));
+                }
+                continue;
+            };
+            let differs = walked
+                .opened
+                .get(*path)
+                .and_then(|captured| captured.read().ok())
+                .is_none_or(|bytes| state::hash(&bytes) != record.record().content_hash);
+            if created(item) {
+                files.push(file(UnsentChange::New, record.carrier()));
+            } else if kinds.contains_key(item) || differs {
+                files.push(file(UnsentChange::Changed, record.carrier()));
             }
         }
         for (item, writes) in &kinds {

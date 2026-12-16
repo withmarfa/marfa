@@ -2829,8 +2829,7 @@ pub(crate) fn mark_part_way(conn: &Connection) -> Result<(), CoreError> {
         if write.kind.carries_content()
             && let Some(item) = write.item_id.as_deref()
         {
-            conn.prepare_cached("UPDATE folder_files SET content_hash = ?2 WHERE item_id = ?1")?
-                .execute(params![item, crate::folder::state::UNTAKEN])?;
+            crate::folder::state::untake(conn, item)?;
         }
         super::verdicts::stop_waiting_on(conn, id)?;
         super::withdraw(conn, &write, &[])?;
