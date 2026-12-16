@@ -358,6 +358,13 @@ pub(super) fn kept(folder: &Folder, path: &str) -> Option<state::Kept> {
         .and_then(|row| row.kept)
 }
 
+/// The path the item was bound at and the file that carries it, where it has a record.
+pub(super) fn carried_by(folder: &Folder, item: &str) -> Option<(String, String)> {
+    state::carried(&folder.core.conn().unwrap(), item)
+        .unwrap()
+        .map(|record| (record.home.clone(), record.carrier().to_string()))
+}
+
 pub(super) fn deletes_queued(folder: &Folder) -> Vec<Option<i64>> {
     folder
         .core

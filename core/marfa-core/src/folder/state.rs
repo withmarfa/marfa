@@ -366,7 +366,6 @@ fn bind_in_step(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     Ok(())
 }
 
-
 /// Also ends any removal record at `path`, which belongs to the binding.
 pub fn unbind(conn: &Connection, path: &str) -> Result<(), CoreError> {
     let before = bound_at(conn, path)?;
@@ -929,7 +928,11 @@ pub(crate) fn carry(
     let Some(at) = bound
         .iter()
         .position(|row| identity.is_some() && row.identity.as_deref() == identity)
-        .or_else(|| bound.iter().position(|row| Some(&row.path) == last.as_ref()))
+        .or_else(|| {
+            bound
+                .iter()
+                .position(|row| Some(&row.path) == last.as_ref())
+        })
     else {
         return Ok(None);
     };
@@ -1140,11 +1143,12 @@ pub fn records_of(conn: &Connection, item_id: &str) -> Result<Vec<ItemRecord>, C
     records_where(conn, "WHERE item_id = ?1", [item_id])
 }
 
-pub fn records_with_identity(
-    conn: &Connection,
-    identity: &str,
-) -> Result<Vec<Bound>, CoreError> {
-    Ok(bounds(records_where(conn, "WHERE identity = ?1", [identity])?))
+pub fn records_with_identity(conn: &Connection, identity: &str) -> Result<Vec<Bound>, CoreError> {
+    Ok(bounds(records_where(
+        conn,
+        "WHERE identity = ?1",
+        [identity],
+    )?))
 }
 
 pub fn records_with_hash(conn: &Connection, content_hash: &str) -> Result<Vec<Bound>, CoreError> {
@@ -2210,7 +2214,12 @@ mod tests {
     fn only_a_send_not_yet_answered_makes_a_binding_sending() {
         let conn = crate::store::open_in_memory().unwrap();
         bound_with_marks_and_names(&conn);
-        assert_eq!(marked(&conn, super::bound_sending), ["sending.md"]);
+        let sending: Vec<String> = super::records_sending(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.bound.path)
+            .collect();
+        assert_eq!(sending, ["sending.md"]);
     }
 
     #[test]

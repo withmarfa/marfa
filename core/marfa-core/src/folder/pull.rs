@@ -1905,7 +1905,8 @@ impl Folder {
         report: &mut PullReport,
     ) -> Result<()> {
         let item_id = record.item_id();
-        let departing = || self.departing_from(record.record(), record.carrier(), members, settings);
+        let departing =
+            || self.departing_from(record.record(), record.carrier(), members, settings);
         let unanswered = || -> Result<bool> {
             let conn = self.core.conn()?;
             Ok(crate::store::waiting_writes_for_item(&conn, item_id)?

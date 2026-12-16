@@ -250,7 +250,8 @@ fn unsettled_path(carrier: &str) -> String {
 /// Whether a file this pass read is the item's by its identity or its ID line.
 fn is_read(files: &[Scanned], item_id: &str, identity: Option<&str>) -> bool {
     files.iter().any(|file| {
-        file.id.as_deref() == Some(item_id) || identity.is_some() && file.mark.as_deref() == identity
+        file.id.as_deref() == Some(item_id)
+            || identity.is_some() && file.mark.as_deref() == identity
     })
 }
 
@@ -1154,18 +1155,12 @@ impl Folder {
         for at in 0..scan.records.len() {
             let record = &scan.records[at];
             let item_id = record.item_id().to_string();
-            if scan.found.contains(&item_id)
-                || is_read(&scan.files, &item_id, record.identity())
-            {
+            if scan.found.contains(&item_id) || is_read(&scan.files, &item_id, record.identity()) {
                 continue;
             }
             if let Some(found) = carriers.carrying(record) {
-                let followed = state::follow_carrier(
-                    &*self.core.conn()?,
-                    record,
-                    found.key,
-                    found.identity,
-                )?;
+                let followed =
+                    state::follow_carrier(&*self.core.conn()?, record, found.key, found.identity)?;
                 scan.records[at] = followed;
                 scan.found.insert(item_id);
             } else if self.carrier_gone(scan, record) {
@@ -2329,12 +2324,7 @@ impl Folder {
         for record in records {
             let item_id = record.item_id();
             if let Some(found) = carriers.carrying(&record) {
-                state::follow_carrier(
-                    &*self.core.conn()?,
-                    &record,
-                    found.key,
-                    found.identity,
-                )?;
+                state::follow_carrier(&*self.core.conn()?, &record, found.key, found.identity)?;
                 continue;
             }
             if !self.carrier_gone(scan, &record)
@@ -3121,7 +3111,10 @@ impl Folder {
             .filter(|record| {
                 scan.gone.contains(record.item_id())
                     && latest(record)
-                    && !scan.snapshot.iter().any(|row| same(&row.path, &record.home))
+                    && !scan
+                        .snapshot
+                        .iter()
+                        .any(|row| same(&row.path, &record.home))
             })
             .filter_map(|record| {
                 let file = scan
@@ -3809,9 +3802,8 @@ impl Folder {
             let conn = self.core.conn()?;
             (state::journaled(&conn)?, state::bound_count(&conn)?)
         };
-        let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) = journaled
-            .into_iter()
-            .partition(state::Journaled::held);
+        let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
+            journaled.into_iter().partition(state::Journaled::held);
         if settings.removal_threshold.exceeded(journaled.len(), of) {
             let mut paths: Vec<String> = journaled.into_iter().map(|row| row.path).collect();
             paths.dedup();

@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 26] = [
+const SHAPES: [&str; 27] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -882,6 +882,7 @@ const SHAPES: [&str; 26] = [
     "d22ac08407229055",
     "136c538d81802dfb",
     "3e621663d1bf9cc6",
+    "855c9e23c705550d",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -991,6 +992,7 @@ fn a_store_at_the_oldest_upgraded_version_keeps_every_missing_file_it_journaled(
     let path = dir.path().join("core.sqlite");
     drop(open(&path).unwrap());
     let made = shape_of(&Connection::open(&path).unwrap());
+    as_schema_13(&path);
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -1004,7 +1006,8 @@ fn a_store_at_the_oldest_upgraded_version_keeps_every_missing_file_it_journaled(
              ) WITHOUT ROWID;
              INSERT INTO folder_files (path, item_id, identity, content_hash, links, edge_lines, seen_at)
                VALUES ('a.md', 'a', 'id-a', 'hash-a', '[]', '[]', '2026-01-01T00:00:00Z'),
-                      ('b.bin', 'other', 'id-other', 'hash-other', '[]', '[]', '2026-01-01T00:00:00Z');
+                      ('b.bin', 'other', 'id-other', 'hash-other', '[]', '[]', '2026-01-01T00:00:00Z'),
+                      ('c.md', 'c', 'id-c', 'hash-c', '[]', '[]', '2026-01-01T00:00:00Z');
              INSERT INTO folder_journal (path, item_id, missing_since, kept, reason)
                VALUES ('a.md', 'a', '2026-01-01T00:00:00Z', NULL, NULL),
                       ('b.bin', 'b', '2026-01-02T00:00:00Z', 'unsure', 'offline'),
@@ -1012,7 +1015,6 @@ fn a_store_at_the_oldest_upgraded_version_keeps_every_missing_file_it_journaled(
         )
         .unwrap();
     }
-    as_schema_13(&path);
     at_version(&path, OLDEST_UPGRADED);
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
@@ -1035,8 +1037,18 @@ fn a_store_at_the_oldest_upgraded_version_keeps_every_missing_file_it_journaled(
             "a.md a 2026-01-01T00:00:00Z - - id-a hash-a",
             // Another item's binding at the path says nothing of this one.
             "b.bin b 2026-01-02T00:00:00Z unsure offline - -",
-            "c.md c 2026-01-03T00:00:00Z carried d.md - -",
         ]
+    );
+    let carried = crate::folder::state::every_carried(&conn).unwrap();
+    assert_eq!(carried.len(), 1);
+    assert_eq!(
+        (
+            carried[0].item_id(),
+            carried[0].home.as_str(),
+            carried[0].carrier(),
+            carried[0].since.as_str()
+        ),
+        ("c", "c.md", "d.md", "2026-01-03T00:00:00Z")
     );
 }
 
@@ -1048,6 +1060,7 @@ fn a_hold_saved_at_schema_12_keeps_its_reason_waits_on_nothing_and_names_the_for
     let made = shape_of(&Connection::open(&path).unwrap());
     let remembered = "the folder /Volumes/Gone cannot be reached, and the registry no longer lists it; if its volume is not mounted, mount it";
     let listed = "the folder /Volumes/Away cannot be reached; if it is gone, `folders remove` it";
+    as_schema_13(&path);
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -1080,7 +1093,6 @@ fn a_hold_saved_at_schema_12_keeps_its_reason_waits_on_nothing_and_names_the_for
             .unwrap();
         }
     }
-    as_schema_13(&path);
     at_version(&path, 12);
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);

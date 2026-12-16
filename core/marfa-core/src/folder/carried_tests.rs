@@ -1,5 +1,5 @@
 use super::test_support::{
-    bound_item, changed_elsewhere, deletes_queued, folder_with, landed, past_the_grace, watched_notes_in,
+    bound_item, deletes_queued, folder_with, landed, past_the_grace, watched_notes_in,
 };
 use super::*;
 use crate::model::WriteKind;
@@ -98,9 +98,9 @@ fn another_note_moved_onto_a_carried_path_keeps_the_carried_item() {
     rename(dir.path(), "note.md", "note.bin");
     assert_eq!(folder.scan().unwrap().carried, 1);
     rename(dir.path(), "other.md", "note.md");
-    let theirs = read(dir.path(), "note.md");
     for _ in 0..2 {
         let scanned = folder.scan().unwrap();
+        let theirs = read(dir.path(), "note.md");
         assert_eq!((scanned.created, scanned.carried), (0, 1), "{scanned:?}");
         assert_eq!(bindings(&folder), [("note.md".into(), b.clone())]);
         assert_eq!(
@@ -148,18 +148,15 @@ fn a_rename_and_a_move_onto_its_path_in_one_pass_carry_before_the_claim() {
         }
         rename(dir.path(), "other.md", "note.md");
         let scanned = folder.scan().unwrap();
-        folder.pull().unwrap();
-        assert_eq!(bound_item(&folder, "note.md"), Some(b));
+        let pulled = folder.pull().unwrap();
         if carried {
+            assert_eq!(bindings(&folder), [("note.md".into(), b)]);
             assert_eq!(scanned.carried, 1, "{scanned:?}");
-            assert_eq!(
-                records(&folder),
-                [(a, "note.md".into(), "note.bin".into())]
-            );
+            assert_eq!(records(&folder), [(a, "note.md".into(), "note.bin".into())]);
             assert_eq!(names(dir.path()), ["note.bin", "note.md"]);
         } else {
-            // The witness: with the first file's bytes gone, its item is written beside.
-            assert_eq!(bound_item(&folder, "note (2).md"), Some(a));
+            // The witness: with the first file's bytes gone, the pull writes its item a file again.
+            assert_eq!(pulled.written, 1, "{pulled:?}");
             assert_eq!(names(dir.path()), ["note (2).md", "note.md"]);
         }
     }
@@ -205,16 +202,17 @@ fn a_quick_pass_that_would_set_a_bound_item_aside_walks_first() {
                 )],
             )
             .unwrap();
-        assert_eq!(bound_item(&folder, "note.md"), Some(b));
         if carried {
-            assert_eq!(
-                records(&folder),
-                [(a, "note.md".into(), "note.bin".into())]
-            );
+            assert_eq!(bound_item(&folder, "note.md"), Some(b));
+            assert_eq!(records(&folder), [(a, "note.md".into(), "note.bin".into())]);
             assert_eq!(names(dir.path()), ["note.bin", "note.md", "third.md"]);
         } else {
-            // The witness: with the first file's bytes gone, its item is written beside.
-            assert_eq!(bound_item(&folder, "note (2).md"), Some(a));
+            // The witness: with the first file's bytes gone, the pull writes its item a file again.
+            assert_eq!(
+                names(dir.path()),
+                ["note (2).md", "note.md", "third.md"],
+                "{a} {b}"
+            );
         }
     }
 }
@@ -266,10 +264,14 @@ fn two_items_carried_from_one_path_are_released_one_at_a_time() {
                 && matches!(kept, Some(state::Kept::Unsure(_)))),
             "{kept:?}"
         );
+        let bound = state::bound_at(&folder.core.conn().unwrap(), "note.md").unwrap();
         assert_eq!(
-            queued(&folder, WriteKind::UpdateItem, &b),
-            usize::from(nameless)
+            bound.unwrap().content_hash == state::hash(b"saved again\n"),
+            nameless,
+            "the file at the path is the save of the item last bound there"
         );
+        let missing = kept.iter().any(|(_, item, _)| *item == b);
+        assert_eq!(missing, !nameless, "{kept:?}");
         assert!(folder.core.get(&a).unwrap().is_some());
         assert!(deletes_queued(&folder).is_empty());
         past_the_grace(&folder, "note.md");
@@ -329,5 +331,84 @@ fn a_missing_file_that_cannot_be_carried_yet_is_not_let_go_while_its_carrier_sta
     }
 }
 
-#[allow(unused_imports)]
-use changed_elsewhere as _;
+#[test]
+fn a_new_file_at_a_carried_items_old_path_is_a_new_item() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d015");
+    let a = note(dir.path(), &folder, "note.md", "the first words\n");
+    rename(dir.path(), "note.md", "note.bin");
+    folder.scan().unwrap();
+    std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
+    let scanned = folder.scan().unwrap();
+    assert_eq!((scanned.created, scanned.updated), (1, 0), "{scanned:?}");
+    assert!(
+        !scanned.flagged.iter().any(|file| file.flag == "waiting"),
+        "{scanned:?}"
+    );
+    let new = landed(&folder, "note.md");
+    assert_ne!(new, a);
+    let carried = [(a.clone(), "note.md".to_string(), "note.bin".to_string())];
+    assert_eq!(records(&folder), carried);
+    assert_eq!(queued(&folder, WriteKind::UpdateItem, &a), 0);
+    assert!(pinned(&folder, &a));
+    let pulled = folder.pull().unwrap();
+    assert_eq!((pulled.written, pulled.unwritten), (0, 0), "{pulled:?}");
+    rename(dir.path(), "note.bin", "moved.md");
+    let back = folder.scan().unwrap();
+    assert_eq!((back.renamed, back.created), (1, 0), "{back:?}");
+    assert_eq!(
+        bindings(&folder),
+        [("moved.md".into(), a), ("note.md".into(), new)]
+    );
+}
+
+#[test]
+fn a_carried_item_follows_its_file_while_a_new_file_takes_its_path_in_the_same_scan() {
+    for how in ["renamed", "saved over", "carried now"] {
+        let (_, _registry) = registry::tests::own_registry();
+        let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d004");
+        let a = note(dir.path(), &folder, "note.md", "the first words\n");
+        let mut carrier = "note.bin";
+        if how != "carried now" {
+            rename(dir.path(), "note.md", "note.bin");
+            folder.scan().unwrap();
+        }
+        let before = state::carried(&folder.core.conn().unwrap(), &a).unwrap();
+        match how {
+            "renamed" => {
+                carrier = "note.dat";
+                rename(dir.path(), "note.bin", carrier);
+            }
+            "saved over" => {
+                std::fs::write(dir.path().join("save.tmp"), "saved again\n").unwrap();
+                rename(dir.path(), "save.tmp", "note.bin");
+            }
+            _ => rename(dir.path(), "note.md", "note.bin"),
+        }
+        std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
+        let scanned = folder.scan().unwrap();
+        assert_eq!(
+            (scanned.created, scanned.updated, scanned.missing),
+            (1, 0, 0),
+            "{how}: {scanned:?}"
+        );
+        assert_eq!(
+            records(&folder),
+            [(a.clone(), "note.md".into(), carrier.into())],
+            "{how}"
+        );
+        if how == "saved over" {
+            let after = state::carried(&folder.core.conn().unwrap(), &a).unwrap();
+            assert_ne!(
+                before.unwrap().identity(),
+                after.unwrap().identity(),
+                "the record kept the old file's identity"
+            );
+        }
+        assert!(deletes_queued(&folder).is_empty());
+        rename(dir.path(), carrier, "back.md");
+        let back = folder.scan().unwrap();
+        assert_eq!((back.renamed, back.created), (1, 0), "{how}: {back:?}");
+        assert_eq!(bound_item(&folder, "back.md"), Some(a));
+    }
+}

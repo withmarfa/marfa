@@ -754,7 +754,7 @@ fn past_every_grace(folder: &Folder) {
 }
 
 #[test]
-fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_the_folder_does_not_send()
+fn a_quick_pass_sends_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_the_folder_does_not_send()
  {
     let all = names(12);
     let refs: Vec<&str> = all.iter().map(String::as_str).collect();
@@ -779,6 +779,10 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
         .unwrap()
         .unwrap()
         .item_id;
+    server.on(
+        "/items",
+        (0..8).map(|_| refusal(429, "rate_limited")).collect(),
+    );
     std::fs::rename(dir.path().join("n001.md"), dir.path().join("n001.bin")).unwrap();
     std::fs::write(dir.path().join("n001.md"), "a different note altogether\n").unwrap();
     // The witness: a file saved anew at a path whose file went is its edit.
@@ -802,17 +806,25 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
     let (captured, _) = counted();
     assert!(captured < 10, "took the metadata of {captured} files");
     assert_eq!(queued(&folder, "n002.md"), 1);
-    assert_eq!(queued(&folder, "n001.md"), 0, "the carried item was edited");
-    let bound = state::bound_at(&folder.core.conn().unwrap(), "n001.md")
-        .unwrap()
-        .unwrap();
-    assert_eq!(bound.item_id, item);
-    assert_eq!(
-        super::test_support::kept(&folder, "n001.md"),
-        Some(state::Kept::Carried("n001.bin".into()))
-    );
+    let carried = Some(("n001.md".to_string(), "n001.bin".to_string()));
+    let edits = || {
+        folder
+            .core
+            .queue()
+            .unwrap()
+            .iter()
+            .filter(|write| {
+                write.kind == crate::model::WriteKind::UpdateItem
+                    && write.item_id.as_deref() == Some(item.as_str())
+            })
+            .count()
+    };
+    assert_eq!(edits(), 0, "the carried item was edited");
+    assert_ne!(super::test_support::id_at(&folder, "n001.md"), item);
+    assert_eq!(super::test_support::carried_by(&folder, &item), carried);
     passes.run(&folder, true).unwrap();
-    assert_eq!(queued(&folder, "n001.md"), 0, "the carried item was edited");
+    assert_eq!(edits(), 0, "the carried item was edited");
+    assert_eq!(super::test_support::carried_by(&folder, &item), carried);
     assert!(deletes_queued(&folder).is_empty());
 }
 
@@ -845,7 +857,10 @@ fn a_quick_pass_keeps_the_item_of_a_file_moved_to_a_name_the_folder_does_not_sen
     // The witness: the file gone under every name is let go by a quick pass.
     assert_eq!(item("b.md"), None);
     assert_eq!(deletes_queued(&folder).len(), 1);
-    assert_eq!(item("a.md").as_ref(), Some(&kept_item));
+    assert_eq!(
+        super::test_support::carried_by(&folder, &kept_item),
+        Some(("a.md".into(), "a.bin".into()))
+    );
     std::fs::remove_file(dir.path().join("a.bin")).unwrap();
     passes
         .touching(&folder, &[&dir.path().join("a.bin")])
