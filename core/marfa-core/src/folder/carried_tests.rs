@@ -578,7 +578,7 @@ fn unmatched_never_reaches_a_carried_item() {
 #[test]
 fn a_third_items_placement_at_the_other_notes_old_path_leaves_both_alone() {
     let (_, _registry) = registry::tests::own_registry();
-    let (dir, folder, a, b) = carried_beneath_another("01a00000-0000-7000-8000-00000000d009");
+    let (_dir, folder, a, b) = carried_beneath_another("01a00000-0000-7000-8000-00000000d009");
     let c = "01a00000-0000-7000-8000-00000000c0c0";
     crate::store::upsert_item(
         &folder.core.conn().unwrap(),
@@ -636,7 +636,10 @@ fn a_carried_items_answers_land_on_its_record() {
                 .unwrap()
                 .unwrap()
         };
-        assert_eq!(record().record().bases.sent_writes(), [edit.id.clone()]);
+        assert_eq!(
+            record().record().bases.sent_writes(),
+            std::slice::from_ref(&edit.id)
+        );
         match answer {
             "refused" => {
                 let conn = folder.core.conn().unwrap();
