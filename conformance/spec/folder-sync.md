@@ -718,7 +718,31 @@ While a file in the directory that the scan holds for a clash with another file'
 
 **Reason:** the pull writes no second file for the item, and a flag such as `unwritten` would count it as a pending download (`folder-sync/report-pending-downloads`) and as a held file.
 
-**Tests:** `device/folders-contract-b.test.ts › flags a pull's item with the file that carries it, as no download`, `› holds a new file at the path of a file the folder does not send, and sends it once that file has a name the folder sends`.
+**Tests:** `device/folders-contract-b.test.ts › flags a pull's item with the file that carries it, as no download`, `› keeps a note bound to the file that carries it when another note is moved onto its old name`.
+
+### `folder-sync/pull-carried-unwritten`
+
+While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, as the last scan found, a device MUST NOT write a file for the missing file's item in a pull.
+
+**Reason:** the item has a file in the folder. A second one would read as a copy, and at the path of another note it would move that note's file aside.
+
+**Tests:** `device/folders-contract-b.test.ts › flags a pull's item with the file that carries it, as no download`, `› keeps a note bound to the file that carries it when another note is moved onto its old name`, `› keeps a note whose file and another note's file are renamed in one scan, and writes a file again for one whose file is gone`, `› keeps both notes while a watch hears a note renamed to a name the folder does not send and another moved onto its path`.
+
+### `folder-sync/pull-carried-departed`
+
+When an item whose missing file another file carries leaves the folder by its state or is purged, the carrying file holds the bytes a pull last wrote for the item, and no write of the item waits for its answer other than its place in the folder, a device MUST let go of the item in its next pull, unless the pull holds its removals for a confirmation.
+
+**Reason:** the person has no change there to lose, and an item kept for a file the folder does not send would stay in the directory's record for as long as that file does. A file edited since keeps its item, as `folder-files/departed-edited-file-kept` keeps a file the folder sends.
+
+**Tests:** `device/folders-contract-b.test.ts › lets go of a carried note that leaves the folder and leaves the file that carried it, and keeps one whose file was edited`.
+
+### `folder-sync/pull-carried-departed-file`
+
+When a pull lets go of an item under `folder-sync/pull-carried-departed`, a device MUST leave the carrying file as it is, at its path.
+
+**Reason:** the person gave the file a name the folder does not send, so the file is theirs and no longer the folder's to remove.
+
+**Tests:** `device/folders-contract-b.test.ts › lets go of a carried note that leaves the folder and leaves the file that carried it, and keeps one whose file was edited`.
 
 ### `folder-sync/report-distinct-items`
 

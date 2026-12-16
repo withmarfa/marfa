@@ -1141,6 +1141,44 @@ it("follows a file the folder does not send through a save and a rename while an
   expect(writes.map(([kind]) => kind)).toEqual(["create_item"]);
 });
 
+it("leaves a note moved onto another's path unsent while a file that may carry the other cannot be read", async () => {
+  harness = await folderHarness("contract-b-carried-path-unread", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
+  });
+  await onCaseSensitiveVolume(harness);
+  expect((await harness.folder.pull()).ok).toBe(true);
+  // `Note 3.md` holds the name, so the renamed file is held, not read.
+  const carrier = join(harness.dir, "note 3.md");
+  renameSync(join(harness.dir, "Note 0.md"), carrier);
+  renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.md"));
+  chmodSync(carrier, 0o000);
+  try {
+    const scanned = await harness.folder.scan();
+    const waits = (scanned.ok ? scanned.value.flagged : []).find(
+      (file) => file.path === "Note 0.md",
+    );
+    expect(waits?.flag, JSON.stringify(scanned)).toBe("waiting");
+    expect(waits?.reason).toContain("note 3.md");
+    const pulled = await harness.folder.pull();
+    expect(pulled.ok && pulled.value.written, JSON.stringify(pulled)).toBe(0);
+  } finally {
+    chmodSync(carrier, 0o600);
+  }
+  // The witness: read again, the file is the first note's, and the other takes the path.
+  const again = await harness.folder.scan();
+  expect(
+    again.ok && [again.value.carried, again.value.renamed],
+    JSON.stringify(again),
+  ).toEqual([1, 1]);
+  expect((await carried(harness, "note 3.md"))?.item_id).toBe(row(0).item.id);
+  expect((await carried(harness, "Note 0.md"))?.item_id).toBe(row(1).item.id);
+  expect(await itemWrites(harness)).not.toContainEqual([
+    "delete_item",
+    row(0).item.id,
+  ]);
+});
+
 it("holds the delete of a carried note whose file is gone while another note has its old path", async () => {
   harness = await folderHarness("contract-b-carried-path-taken", {
     items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },

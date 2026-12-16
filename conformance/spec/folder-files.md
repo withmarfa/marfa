@@ -2796,7 +2796,7 @@ While a file in the directory that the scan holds for a clash with another file'
 
 While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a folder watch runs a pass that looks only at the paths its events named, a device MUST NOT queue deletion of the missing file's item.
 
-**Reason:** a quick pass reads only the files its events named, so it cannot see that a file it did not look at carries the item. It keeps what the last full look found, and walks the directory before it journals a missing file that no journal entry covers.
+**Reason:** a quick pass reads only the files its events named, so it cannot see that a file it did not look at carries the item. It keeps what the last full look found, and walks the directory before it journals a missing file that no journal entry covers, before it binds a file at the path of another item that no file it looked at carries, and before it sends a new file at a carried item's path as a new item.
 
 **Tests:** `device/folders-contract-b.test.ts › trashes no item a watch's quick passes meet while a file the folder does not send carries it`.
 
@@ -2808,37 +2808,53 @@ A device MUST NOT treat a file whose name is a bound file's name followed by a s
 
 **Tests:** `device/folders-contract-b.test.ts › sends each save that keeps a backup by renaming the file as the item's edit`.
 
-### `folder-files/carried-path-new-file-held`
+### `folder-files/carried-path-other-file`
 
-While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a new file that carries neither appears at the missing file's path, a device MUST NOT send the new file.
+While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a file bound to another item is moved to the missing file's path, a device MUST bind the moved file to its own item at that path, unless the device has not settled a write to the missing file or its removal, cannot reach another path the missing file's item is bound at, or leaves the moved file unsent under `folder-files/carried-path-unread-waits`.
 
-**Reason:** sent as a new item, the new file would take the path, and the carried item would lose its binding, its identity and what the device last agreed with the server, so the device could no longer follow the carrying file or tell a change made elsewhere. Sent as an edit, it would replace the carried item's words.
+**Reason:** the missing file's item has its file, under another name, so the path is free for another note. A write or a removal the device stopped in the middle of still needs the path, and the moved file is bound at the first scan after it settles.
 
-**Tests:** `device/folders-contract-b.test.ts › holds a new file at the path of a file the folder does not send, and sends it once that file has a name the folder sends`, `› holds a new file at the path of a file the folder does not send while that file is renamed again, and trashes nothing`, `› holds a new file a watch finds at the path of a file the folder does not send, and sends it as that file's edit once the other file is deleted`, `› holds a new file written in the same scan as its path's file moved to a name the folder does not send`, `› holds a new file at the path of a file the folder does not send while that file is saved by a rename over it`.
+**Tests:** `device/folders-contract-b.test.ts › keeps a note bound to the file that carries it when another note is moved onto its old name`, `› keeps a note whose file and another note's file are renamed in one scan, and writes a file again for one whose file is gone`, `› keeps both notes while a watch hears a note renamed to a name the folder does not send and another moved onto its path`.
 
-### `folder-files/carried-path-new-file-flagged`
+### `folder-files/carried-path-new-file`
 
-While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a new file that carries neither stands at the missing file's path, a device MUST include the new file's path, the flag `waiting` and a reason that names the carrying file in the scan report's `flagged` entries.
+While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a new file that carries neither appears at the missing file's path, a device MUST read the new file as it reads a new file at any other path, unless the device has not settled a write to the missing file or its removal, cannot reach another path the missing file's item is bound at, or cannot read a file that the scan holds for a clash with another file's name.
 
-**Reason:** the person sees why the file is not sent and what to change: give the carrying file a name the folder sends, or delete it.
+**Reason:** the new file is another note. Sent as the missing file's edit, it would replace that item's words.
 
-**Tests:** `device/folders-contract-b.test.ts › holds a new file at the path of a file the folder does not send, and sends it once that file has a name the folder sends`, `› holds a new file at the path of a file the folder does not send while that file is renamed again, and trashes nothing`, `› holds a new file written in the same scan as its path's file moved to a name the folder does not send`.
+**Tests:** `device/folders-contract-b.test.ts › sends a new file at the path of a file the folder does not send as a new item, and keeps that file's item`, `› follows a file the folder does not send through a save and a rename while another file has its old path, and trashes nothing`, `› sends a new file a watch finds at the path of a file the folder does not send, and holds that file's item once the file is deleted`.
 
-### `folder-files/carried-path-carrier-named`
+### `folder-files/carried-item-follows-file`
 
-When a file that carries a missing file's identity or the ID of its item takes a name the scan reads while a new file waits at the missing file's path, a device MUST send the waiting file as a new item.
+When a file that carries a missing file's identity takes a name the scan reads, the file names no other item in its ID line, and the missing file's item is neither in the bin nor purged, a device MUST bind the missing file's item to it as the file's new name, whatever file stands at the missing file's path.
 
-**Reason:** the item's binding follows its file to the new name, so the path is free and the waiting file is another note.
+**Reason:** the device keeps what it last agreed with the server by item while another file carries it, so a file at the path the item had takes nothing from it, and the returning file is a rename and no new item.
 
-**Tests:** `device/folders-contract-b.test.ts › holds a new file at the path of a file the folder does not send, and sends it once that file has a name the folder sends`.
+**Tests:** `device/folders-contract-b.test.ts › keeps a note bound to the file that carries it when another note is moved onto its old name`, `› sends a new file at the path of a file the folder does not send as a new item, and keeps that file's item`, `› keeps both notes while a watch hears a note renamed to a name the folder does not send and another moved onto its path`.
+
+### `folder-files/carried-path-unread-waits`
+
+If a file that the scan holds for a clash with another file's name cannot be read, and a file bound to another item is moved to the path of a file that no file the scan read carries, then a device MUST include the moved file's path, the flag `waiting` and a reason that names the file it cannot read in the scan report's `flagged` entries, and bind the moved file only at a later scan.
+
+**Reason:** the file that cannot be read may be the one that stood at the path. Bound at once, the moved file would take the path from an item whose file is still in the folder, and a pull would write that item a second file.
+
+**Tests:** `device/folders-contract-b.test.ts › leaves a note moved onto another's path unsent while a file that may carry the other cannot be read`.
 
 ### `folder-files/carried-path-carrier-gone`
 
-When no file in the directory carries a missing file's identity or the ID of its item any longer, and no file that the scan holds for a clash with another file's name, or does not send, stands at the path where the device last found the item carried, a device MUST treat the changed content of a new file at the missing file's path as an edit of the missing file's item.
+When a scan that read the whole directory finds that no file carries a missing file's identity or the ID of its item any longer, and that no file the scan holds for a clash with another file's name, or does not send, stands at the path where the device last found the item carried, a device MUST treat the changed content of a new file at the missing file's path as an edit of the missing file's item, unless the new file names another item in its ID line or cannot be read, another item is bound at that path, or the device found another item that was bound at that path carried later.
 
-**Reason:** with no other file left for the item, a file at its path is the item's file saved anew, as `folder-files/atomic-editor-save` says. A save that replaces the carrying file gives it a new identity, so a file still at the path the device last found carrying the item carries it until it moves or goes. With no file at the path, the item's grace starts again, and `folder-files/missing-file-changed-revives` still writes a changed item back.
+**Reason:** with no other file left for the item, a file at its path is the item's file saved anew, as `folder-files/atomic-editor-save` says. A save that replaces the carrying file gives it a new identity, so a file still at the path the device last found carrying the item carries it until it moves or goes. With no file at the path, the item's grace starts again, and `folder-files/missing-file-changed-revives` still writes a changed item back. Of two items carried from one path, the later one had the path last.
 
-**Tests:** `device/folders-contract-b.test.ts › takes a new file at the path of a file the folder does not send as that file's edit once the other file is gone too`, `› holds a new file a watch finds at the path of a file the folder does not send, and sends it as that file's edit once the other file is deleted`, `› holds a new file at the path of a file the folder does not send while that file is saved by a rename over it`.
+**Tests:** `device/folders-contract-b.test.ts › takes a new file at the path of a file the folder does not send as that file's edit once the other file is gone too`.
+
+### `folder-files/carried-path-carrier-gone-taken`
+
+When a scan that read the whole directory finds that no file carries a missing file's identity or the ID of its item any longer, after one did, while another item is bound at the missing file's path and the missing file's item is not in the bin, a device MUST list the missing file in `folders held` and queue no deletion of its item until the person settles it.
+
+**Reason:** the path belongs to another note, so the device can neither start the item's grace there nor write its file back, and it cannot tell a deleted file from one moved out of the folder for a while.
+
+**Tests:** `device/folders-contract-b.test.ts › holds the delete of a carried note whose file is gone while another note has its old path`, `› sends a new file a watch finds at the path of a file the folder does not send, and holds that file's item once the file is deleted`.
 
 ### `folder-files/missing-file-changed-revives`
 
