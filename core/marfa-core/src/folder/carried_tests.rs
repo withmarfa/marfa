@@ -1463,6 +1463,38 @@ fn a_carrier_the_folder_holds_for_its_name_is_followed_once_the_name_is_free() {
     assert_eq!(names(dir.path()), ["a.md", "b.md", "free.md"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_item_whose_held_carrier_is_replaced_by_another_items_file_is_held_for_the_person() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d152");
+    if !super::test_support::keeps_case_apart(dir.path()) {
+        eprintln!("skipped: the temporary folder reads names in either case as one");
+        return;
+    }
+    let a = note(dir.path(), &folder, "a.md", "the first words\n");
+    note(dir.path(), &folder, "B.md", "other words\n");
+    let gone = note(dir.path(), &folder, "gone.md", "third words\n");
+    rename(dir.path(), "a.md", "b.md");
+    assert_eq!(folder.scan().unwrap().carried, 1);
+    std::fs::copy(dir.path().join("B.md"), dir.path().join("copy.tmp")).unwrap();
+    rename(dir.path(), "copy.tmp", "b.md");
+    // The witness: an item whose file is gone from a path with no carrier is trashed past the grace.
+    std::fs::remove_file(dir.path().join("gone.md")).unwrap();
+    folder.scan().unwrap();
+    let (path, reason) = unsure(&folder, &a).expect("the item is held");
+    assert_eq!(path, "a.md");
+    assert!(
+        reason.contains("b.md, where another file is now"),
+        "{reason}"
+    );
+    past_the_grace(&folder, "a.md");
+    past_the_grace(&folder, "gone.md");
+    folder.scan().unwrap();
+    assert_eq!(queued(&folder, WriteKind::DeleteItem, &gone), 1);
+    assert_eq!(queued(&folder, WriteKind::DeleteItem, &a), 0);
+}
+
 #[test]
 fn a_carried_copy_going_back_to_its_original_ends_its_record_in_the_same_step() {
     let (_, _registry) = registry::tests::own_registry();

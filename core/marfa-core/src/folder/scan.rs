@@ -2332,8 +2332,8 @@ impl Folder {
                 .seen
                 .iter()
                 .find(|key| marfa_rules::names::same(key, &record.home));
-            // The item's file holds another item's text now: nobody deleted this one.
-            let replaced = is_read(&scan.files, item_id, record.identity());
+            let overwritten = scan.seen.contains(record.carrier());
+            let replaced = overwritten || is_read(&scan.files, item_id, record.identity());
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
             if state::carried(&tx, item_id)?.as_ref() != Some(&record) {
@@ -2357,12 +2357,19 @@ impl Folder {
                     &tx,
                     &record,
                     &format!(
-                        "its file was last at {}, which is gone, and {}, so Marfa cannot tell whether it was deleted",
+                        "its file was last at {}, {}, and {}, so Marfa cannot tell whether it was deleted",
                         record.carrier(),
-                        if replaced && !taken && standing.is_none() {
-                            "the file that carried it holds another item now"
+                        if overwritten {
+                            "where another file is now"
                         } else {
+                            "which is gone"
+                        },
+                        if taken || standing.is_some() {
                             "another file is at its path"
+                        } else if overwritten {
+                            "no file is at its path"
+                        } else {
+                            "the file that carried it holds another item now"
                         }
                     ),
                 )?;

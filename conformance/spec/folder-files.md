@@ -2856,6 +2856,14 @@ When a scan that read the whole directory finds that no file carries a missing f
 
 **Tests:** `device/folders-contract-b.test.ts › holds the delete of a carried note whose file is gone while another note has its old path`, `› sends a new file a watch finds at the path of a file the folder does not send, and holds that file's item once the file is deleted`.
 
+### `folder-files/carried-path-carrier-replaced`
+
+When a scan that read the whole directory finds, at the path where the device last found an item carried by a file it holds for a clash with another file's name, a file that names another item in its ID line, while no file carries the carried item's identity or ID, no file is at the path the item was bound at, and the item is not in the bin, a device MUST list the item in `folders held` and queue no deletion of it until the person settles it.
+
+**Reason:** the person put another note's file over the one that carried the item. That is not a deletion, and the directory still shows a file under the name they gave it.
+
+**Tests:** `device/folders-contract-b.test.ts › holds the delete of a carried note whose file another note's file replaced`.
+
 ### `folder-files/missing-file-changed-revives`
 
 When a sweep past a missing file's rename grace, or the confirm of its paused removal, would queue deletion of its item under `folder-files/missing-file-trashed`, and another device has changed the file's item in content the file showed while the folder's query still holds the item, a device MUST restore the file from the changed item.
