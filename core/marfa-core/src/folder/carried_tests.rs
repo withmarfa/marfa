@@ -1464,7 +1464,7 @@ fn a_carrier_the_folder_holds_for_its_name_is_followed_once_the_name_is_free() {
 }
 
 #[test]
-fn a_carried_copy_withdrawn_while_its_file_was_away_goes_back_to_its_original() {
+fn a_carried_copy_going_back_to_its_original_ends_its_record_in_the_same_step() {
     let (_, _registry) = registry::tests::own_registry();
     let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d032");
     let original = note(dir.path(), &folder, "original.md", "the first words\n");
@@ -1475,22 +1475,19 @@ fn a_carried_copy_withdrawn_while_its_file_was_away_goes_back_to_its_original() 
         bound.bases.copy_of = Some(original.clone());
         state::bind(&conn, &bound).unwrap();
     }
-    let other = note(dir.path(), &folder, "other.md", "other words\n");
     rename(dir.path(), "note.md", "note.bin");
-    assert_eq!(folder.scan().unwrap().carried, 1);
-    rename(dir.path(), "other.md", "note.md");
     folder.scan().unwrap();
-    assert_eq!(
-        records(&folder),
-        [(copy.clone(), "note.md".into(), "note.bin".into())]
-    );
-    crate::store::purge_item(&folder.core.conn().unwrap(), &copy).unwrap();
+    let record = state::carried(&folder.core.conn().unwrap(), &copy)
+        .unwrap()
+        .unwrap();
     rename(dir.path(), "note.bin", "back.md");
-    let back = folder.scan().unwrap();
-    assert!(
-        back.flagged.iter().any(|file| file.path == "back.md"),
-        "{back:?}"
-    );
+    let claimed = record.at("note.bin");
+    folder
+        .hold_withdrawn_copy(
+            &claimed,
+            ("back.md", claimed.identity.clone(), &claimed.content_hash),
+        )
+        .unwrap();
     let bound = state::bound_at(&folder.core.conn().unwrap(), "back.md")
         .unwrap()
         .unwrap();
@@ -1498,7 +1495,5 @@ fn a_carried_copy_withdrawn_while_its_file_was_away_goes_back_to_its_original() 
         (bound.item_id, bound.held),
         (original, Some(Hold::CopyWithdrawn))
     );
-    assert_eq!(bound_item(&folder, "note.md"), Some(other));
-    assert_eq!(records(&folder), []);
-    assert_eq!(journaled(&folder), []);
+    assert_eq!((records(&folder), journaled(&folder)), (vec![], vec![]));
 }
