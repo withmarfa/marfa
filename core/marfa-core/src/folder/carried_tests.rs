@@ -1029,3 +1029,274 @@ fn an_item_missing_at_two_paths_with_a_carrier_is_carried_from_the_one_its_file_
     assert_eq!(records(&folder), [(a, "note.md".into(), "note.bin".into())]);
     assert_eq!((bindings(&folder), journaled(&folder)), (vec![], vec![]));
 }
+
+fn store_of(dir: &Path) -> PathBuf {
+    dir.join(STATE_DIR).join(crate::store::FOLDER_STORE)
+}
+
+#[test]
+fn the_store_upgrade_moves_every_carried_row_it_can_and_leaves_none_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(crate::store::open(&path).unwrap());
+    crate::store::testing::as_schema_26(&path);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let landing = r#"{"save":0,"queued":[],"refused":[],"landing":{"before":null}}"#;
+        for (name, writes, links, kept, reason) in [
+            ("plain", "{}", "[]", Some("carried"), Some("plain.bin")),
+            (
+                "links",
+                "{}",
+                "not json",
+                Some("carried"),
+                Some("links.bin"),
+            ),
+            (
+                "writes",
+                "not json",
+                "[]",
+                Some("carried"),
+                Some("writes.bin"),
+            ),
+            ("outside", "{}", "[]", Some("carried"), Some("/elsewhere/x")),
+            (
+                "landing",
+                landing,
+                "[]",
+                Some("carried"),
+                Some("landing.bin"),
+            ),
+            ("taken", "{}", "[]", Some("carried"), Some("taken.bin")),
+            ("twice", "{}", "[]", Some("carried"), Some("twice.bin")),
+            ("unnamed", "{}", "[]", Some("carried"), None),
+            ("empty", "{}", "[]", Some("carried"), Some("")),
+            // The witness: a row that names no carrying file stays as it is.
+            ("missing", "{}", "[]", None, None),
+            ("held", "{}", "[]", Some("unsure"), Some("held.bin")),
+        ] {
+            conn.execute(
+                "INSERT INTO folder_files (path, item_id, identity, content_hash, links, edge_lines, writes, seen_at)
+                 VALUES (?1 || '.md', ?1, ?1 || '-mark', ?1 || '-hash', ?2, '[]', ?3, '')",
+                [name, links, writes],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO folder_journal (path, item_id, missing_since, kept, reason)
+                 VALUES (?1 || '.md', ?1, '2026-01-01T00:00:00Z', ?2, ?3)",
+                rusqlite::params![name, kept, reason],
+            )
+            .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at)
+               VALUES ('half.md', 'twice', '', '[]', '[]', '');
+             INSERT INTO folder_journal (path, item_id, missing_since, kept, reason)
+               VALUES ('nobody.md', 'nobody', '2026-01-01T00:00:00Z', 'carried', 'nobody.bin');
+             INSERT INTO meta (key, value) VALUES ('folder_taken:taken.md', '{}');",
+        )
+        .unwrap();
+    }
+    let conn = crate::store::open(&path).unwrap();
+    let listed = |sql: &str| -> Vec<String> {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(
+        listed(
+            "SELECT item_id || ' ' || home || ' ' || carrier || ' ' || identity || ' ' || content_hash
+                    || ' ' || links || ' ' || writes || ' ' || since
+               FROM folder_carried ORDER BY item_id"
+        ),
+        [
+            "links links.md links.bin links-mark links-hash not json {} 2026-01-01T00:00:00Z",
+            "outside outside.md /elsewhere/x outside-mark outside-hash [] {} 2026-01-01T00:00:00Z",
+            "plain plain.md plain.bin plain-mark plain-hash [] {} 2026-01-01T00:00:00Z",
+            "writes writes.md writes.bin writes-mark writes-hash [] not json 2026-01-01T00:00:00Z",
+        ]
+    );
+    assert_eq!(
+        listed("SELECT path || ' ' || item_id FROM folder_files ORDER BY path"),
+        [
+            "empty.md empty",
+            "half.md twice",
+            "held.md held",
+            "landing.md landing",
+            "missing.md missing",
+            "taken.md taken",
+            "twice.md twice",
+            "unnamed.md unnamed",
+        ]
+    );
+    assert_eq!(
+        listed("SELECT path || ' ' || ifnull(kept, '-') FROM folder_journal ORDER BY path"),
+        ["held.md unsure", "missing.md -"],
+        "a row with no carrying file would start a grace no walk gave it"
+    );
+    assert_eq!(
+        state::unreadable_record(&conn).unwrap().as_deref(),
+        Some("writes.bin")
+    );
+    let refused = conn.execute(
+        "INSERT INTO folder_journal (path, item_id, missing_since, kept) VALUES ('x', 'x', '', 'carried')",
+        [],
+    );
+    assert!(refused.is_err(), "the journal took a carried row");
+}
+
+#[test]
+fn a_carried_row_whose_writes_cannot_be_read_stays_carried_through_the_upgrade() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder, a, b) = carried_beneath_another("01a00000-0000-7000-8000-00000000d020");
+    rename(dir.path(), "note.md", "other.md");
+    folder.scan().unwrap();
+    drop(folder);
+    let store = store_of(dir.path());
+    crate::store::testing::as_schema_26(&store);
+    let write = |text: &str| {
+        let conn = rusqlite::Connection::open(&store).unwrap();
+        let table = match conn.prepare("SELECT 1 FROM folder_carried") {
+            Ok(_) => "folder_carried",
+            Err(_) => "folder_files",
+        };
+        let sql = format!("UPDATE {table} SET writes = ?2 WHERE item_id = ?1");
+        assert_eq!(conn.execute(&sql, [a.as_str(), text]).unwrap(), 1);
+    };
+    write("not json");
+    let folder = Folder::open(dir.path(), None).unwrap();
+    let refused = folder.scan().unwrap_err().to_string();
+    assert!(
+        refused.contains("note.bin") && refused.contains("cannot be read"),
+        "{refused}"
+    );
+    drop(folder);
+    write("{}");
+    let folder = Folder::open(dir.path(), None).unwrap();
+    let scanned = folder.scan().unwrap();
+    assert_eq!((scanned.carried, scanned.missing), (1, 0), "{scanned:?}");
+    assert_eq!(records(&folder), [(a, "note.md".into(), "note.bin".into())]);
+    assert_eq!(bindings(&folder), [("other.md".into(), b)]);
+    assert!(deletes_queued(&folder).is_empty());
+}
+
+#[test]
+fn a_row_the_upgrade_could_not_move_is_not_let_go_while_its_carrier_stands() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d028");
+    let a = note(dir.path(), &folder, "note.md", "the first words\n");
+    rename(dir.path(), "note.md", "note.bin");
+    folder.scan().unwrap();
+    drop(folder);
+    crate::store::testing::as_schema_26(&store_of(dir.path()));
+    rusqlite::Connection::open(store_of(dir.path()))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at)
+               SELECT 'half.md', item_id, content_hash, '[]', '[]', '' FROM folder_files;
+             UPDATE folder_journal SET missing_since = '2026-01-01T00:00:00.000Z';",
+        )
+        .unwrap();
+    let folder = Folder::open(dir.path(), None).unwrap();
+    assert_eq!((records(&folder), journaled(&folder)), (vec![], vec![]));
+    assert_eq!(bindings(&folder).len(), 2);
+    // Before any scan: the pull writes no second file for it.
+    let pulled = folder.pull().unwrap();
+    assert_eq!((pulled.written, pulled.revived), (0, 0), "{pulled:?}");
+    assert_eq!(names(dir.path()), ["note.bin"]);
+    state::set_paused(
+        &folder.core.conn().unwrap(),
+        state::Removal::Disk,
+        &["note.md".into(), "half.md".into()],
+    )
+    .unwrap();
+    let confirmed = folder.confirm().unwrap();
+    assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
+    assert!(deletes_queued(&folder).is_empty());
+    assert_eq!(records(&folder), [(a, "note.md".into(), "note.bin".into())]);
+    assert_eq!(bindings(&folder), []);
+}
+
+#[test]
+fn a_refused_line_of_a_carried_item_clears_when_its_edge_is_made_later() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (_dir, folder, a, b) = carried_beneath_another("01a00000-0000-7000-8000-00000000d024");
+    let conn = folder.core.conn().unwrap();
+    let line = state::Line {
+        edge_type: "supersedes".into(),
+        end: marfa_rules::catalog::End::From,
+        other: b.clone(),
+    };
+    let mut record = state::records_of(&conn, &a).unwrap().remove(0);
+    record.bound.writes.refused.push(state::Refused {
+        change: state::Change::Edge { line, shown: true },
+        save: 1,
+        reason: "refused".into(),
+        after: Some(state::After {
+            instance: "instance".into(),
+            head: 10,
+        }),
+    });
+    record.keep(&conn).unwrap();
+    let catalog = crate::catalog::load(&conn).unwrap();
+    let edge = crate::store::testing::wire_edge("edge", &a, &b, "supersedes");
+    let refused = || {
+        let record = state::carried(&conn, &a).unwrap().unwrap();
+        record.record().writes.refused.len()
+    };
+    // The witness: an edge made before the refusal leaves the mark.
+    refusals_met(&conn, &catalog, &edge, "instance", 9).unwrap();
+    assert_eq!(refused(), 1);
+    refusals_met(&conn, &catalog, &edge, "instance", 11).unwrap();
+    assert_eq!(refused(), 0);
+}
+
+#[test]
+fn an_item_whose_carrier_was_renamed_takes_the_name_its_file_comes_back_with() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d130");
+    let a = note(dir.path(), &folder, "note.md", "the first words\n");
+    for carrier in ["archive.bin", "archive.dat"] {
+        let from = names(dir.path()).remove(0);
+        rename(dir.path(), &from, carrier);
+        folder.scan().unwrap();
+    }
+    rename(dir.path(), "archive.dat", "back.md");
+    folder.scan().unwrap();
+    let title = || {
+        let item = folder.core.get(&a).unwrap().unwrap();
+        item.properties["title"].as_str().unwrap().to_string()
+    };
+    assert_eq!(title(), "back");
+    let edge = folder.placement(&a).unwrap().unwrap();
+    assert_eq!(super::placement::path_of(&edge), Some("back.md"));
+    // Back at the name it left, nothing is renamed.
+    rename(dir.path(), "back.md", "archive.bin");
+    folder.scan().unwrap();
+    rename(dir.path(), "archive.bin", "back.md");
+    folder.scan().unwrap();
+    assert_eq!(title(), "back");
+    assert_eq!(bindings(&folder), [("back.md".into(), a)]);
+}
+
+#[test]
+fn a_carried_file_moved_to_another_directory_takes_its_item_there() {
+    let (_, _registry) = registry::tests::own_registry();
+    let query = serde_json::json!({ "query": { "types": ["core.note"] } });
+    let (from, left) = folder_with("01a00000-0000-7000-8000-00000000d140", query.clone(), None);
+    let (to, joined) = folder_with("01a00000-0000-7000-8000-00000000d141", query, None);
+    joined.scan().unwrap();
+    let a = note(from.path(), &left, "note.md", "the first words\n");
+    rename(from.path(), "note.md", "note.bin");
+    left.scan().unwrap();
+    std::fs::rename(from.path().join("note.bin"), to.path().join("moved.md")).unwrap();
+    let scanned = left.scan().unwrap();
+    assert_eq!(scanned.missing, 1, "{scanned:?}");
+    past_the_grace(&left, "note.md");
+    let swept = left.scan().unwrap();
+    assert!(deletes_queued(&left).is_empty(), "{swept:?}");
+    assert!(left.core.get(&a).unwrap().is_some());
+}
