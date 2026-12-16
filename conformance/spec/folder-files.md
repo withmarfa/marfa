@@ -2858,11 +2858,11 @@ When a scan that read the whole directory finds that no file carries a missing f
 
 ### `folder-files/carried-path-carrier-replaced`
 
-When a scan that read the whole directory finds, at the path where the device last found an item carried by a file it holds for a clash with another file's name, a file that names another item in its ID line, while no file carries the carried item's identity or ID, no file is at the path the item was bound at, and the item is not in the bin, a device MUST list the item in `folders held` and queue no deletion of it until the person settles it.
+When a scan that read the whole directory finds that no file carries a carried item's identity or ID any longer, that no file is at the path the item was bound at, and that the item is not in the bin, a device MUST list the item in `folders held` and queue no deletion of it until the person settles it, if the file at the path where the device last found the item carried is one the scan reads, is one it holds for a clash with another file's name and names another item in its ID line, or carries the identity of another item's file.
 
-**Reason:** the person put another note's file over the one that carried the item. That is not a deletion, and the directory still shows a file under the name they gave it.
+**Reason:** the person put another file over the one that carried the item. That is not a deletion, and the directory still shows a file under the name they gave it.
 
-**Tests:** `device/folders-contract-b.test.ts › holds the delete of a carried note whose file another note's file replaced`.
+**Tests:** `device/folders-contract-b.test.ts › holds the delete of a carried note whose file another note's file replaced`, `› holds the delete of a note whose file the folder does not send, once another note's file is moved over it`.
 
 ### `folder-files/missing-file-changed-revives`
 

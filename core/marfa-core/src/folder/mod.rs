@@ -1305,6 +1305,8 @@ struct Carriers {
     by_mark: HashMap<String, String>,
     by_id: HashMap<String, Vec<String>>,
     at: HashMap<String, (Option<String>, Option<String>)>,
+    /// The item each recorded identity is of.
+    owners: HashMap<String, String>,
 }
 
 struct Carrying<'a> {
@@ -1344,9 +1346,13 @@ impl<'a> From<&'a state::Carried> for Wanted<'a> {
 impl Carriers {
     fn of<'a>(
         walked: &Walked,
+        owners: HashMap<String, String>,
         files: impl IntoIterator<Item = (&'a Path, &'a str, bool)>,
     ) -> std::result::Result<Carriers, (String, std::io::Error)> {
-        let mut carriers = Carriers::default();
+        let mut carriers = Carriers {
+            owners,
+            ..Carriers::default()
+        };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| "folder-sweep-carriers");
         for (path, key, read_id) in files {
@@ -1393,8 +1399,14 @@ impl Carriers {
         let key = match found {
             Some(key) => key,
             None => {
-                let (key, (_, id)) = self.at.get_key_value(wanted.carrier?)?;
-                if !carries(&key) || id.as_ref().is_some_and(|id| *id != wanted.item_id) {
+                let (key, (mark, id)) = self.at.get_key_value(wanted.carrier?)?;
+                let owner = mark.as_ref().and_then(|mark| self.owners.get(mark));
+                if !carries(&key)
+                    || id
+                        .iter()
+                        .chain(owner)
+                        .any(|item_id| item_id != wanted.item_id)
+                {
                     return None;
                 }
                 key

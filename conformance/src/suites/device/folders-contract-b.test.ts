@@ -1244,6 +1244,32 @@ it("holds the delete of a carried note whose file another note's file replaced",
   ).toEqual([["Note 0.md", row(0).item.id]]);
 });
 
+it("holds the delete of a note whose file the folder does not send, once another note's file is moved over it", async () => {
+  harness = await folderHarness("contract-b-carrier-moved-over", {
+    items: { "core.note": Array.from({ length: 6 }, (_, n) => row(n)) },
+    settings: unsent,
+  });
+  expect((await harness.folder.pull()).ok).toBe(true);
+  renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
+  const moved = await harness.folder.scan();
+  expect(moved.ok && moved.value.carried, JSON.stringify(moved)).toBe(1);
+  renameSync(join(harness.dir, "Note 1.md"), join(harness.dir, "Note 0.bin"));
+  // The witness: a file gone from a path, with no file that carried it, is trashed past the grace.
+  rmSync(join(harness.dir, "Note 2.md"));
+  expect((await harness.folder.scan()).ok).toBe(true);
+  await pastTheGrace();
+  const swept = await harness.folder.scan();
+  expect(
+    swept.ok && [swept.value.trashed, swept.value.carried],
+    JSON.stringify(swept),
+  ).toEqual([["Note 2.md"], 1]);
+  const held = await harness.folder.held();
+  expect(
+    held.ok && held.value.held.map((file) => [file.path, file.item]),
+    JSON.stringify(held),
+  ).toEqual([["Note 0.md", row(0).item.id]]);
+});
+
 it("lets go of a carried note that leaves the folder and leaves the file that carried it, and keeps one whose file was edited", async () => {
   harness = await departing("contract-b-carried-departed");
   for (const n of [0, 1])

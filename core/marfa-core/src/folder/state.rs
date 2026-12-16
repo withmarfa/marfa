@@ -888,6 +888,15 @@ pub fn carried(conn: &Connection, item_id: &str) -> Result<Option<Carried>, Core
         .optional()?)
 }
 
+pub fn identity_owners(conn: &Connection) -> Result<HashMap<String, String>, CoreError> {
+    let mut statement = conn.prepare(
+        "SELECT identity, item_id FROM folder_files WHERE identity IS NOT NULL
+         UNION ALL SELECT identity, item_id FROM folder_carried WHERE identity IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn is_carried(conn: &Connection, item_id: &str) -> Result<bool, CoreError> {
     Ok(conn
         .prepare_cached("SELECT 1 FROM folder_carried WHERE item_id = ?1")?

@@ -2398,8 +2398,10 @@ impl Folder {
                 .iter()
                 .map(|key| (self.root.join(key), key.clone(), false)),
         );
+        let owners = state::identity_owners(&*self.core.conn()?)?;
         Ok(Carriers::of(
             walked,
+            owners,
             files
                 .iter()
                 .map(|(path, key, read_id)| (path.as_path(), key.as_str(), *read_id)),
