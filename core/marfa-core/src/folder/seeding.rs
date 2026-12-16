@@ -10,7 +10,7 @@ use crate::model::Verdict;
 impl Folder {
     /// folder-documents/version-record-seeded: gives each binding the store upgraded without a record one, from the binding and the copy alone.
     pub(super) fn seed_unseeded(&self) -> Result<()> {
-        let unseeded = state::bound_unseeded(&*self.core.conn()?)?;
+        let unseeded = state::records_unseeded(&*self.core.conn()?)?;
         if unseeded.is_empty() {
             return Ok(());
         }
@@ -18,11 +18,16 @@ impl Folder {
             let conn = self.core.conn()?;
             (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?)
         };
-        for bound in unseeded {
-            let bases = self.seeded(&bound, &catalog, &edge_types)?;
+        for mut record in unseeded {
+            let written = state::Bound {
+                path: record.written_at().to_string(),
+                ..record.bound.clone()
+            };
+            let bases = self.seeded(&written, &catalog, &edge_types)?;
             let conn = self.core.conn()?;
-            if state::bound_at(&conn, &bound.path)?.is_some_and(|now| now == bound) {
-                state::bind(&conn, &state::Bound { bases, ..bound })?;
+            if state::records_of(&conn, &record.bound.item_id)?.contains(&record) {
+                record.bound.bases = bases;
+                record.keep(&conn)?;
             }
             #[cfg(debug_assertions)]
             if crate::fault::fails(|| "folder-seeded-one") {

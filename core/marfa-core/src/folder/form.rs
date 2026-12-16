@@ -252,7 +252,14 @@ impl Folder {
             )?;
         }
         for item in was.difference(&judged) {
-            let Some(bound) = state::bound_to_item(&*self.core.conn()?, item)? else {
+            let bound = {
+                let conn = self.core.conn()?;
+                if state::is_carried(&conn, item)? {
+                    continue;
+                }
+                state::bound_to_item(&conn, item)?
+            };
+            let Some(bound) = bound else {
                 owed.remove(item);
                 continue;
             };

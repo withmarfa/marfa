@@ -216,6 +216,11 @@ impl Selection {
             let conn = folder.core.conn()?;
             read.extend(state::unmatched(&conn)?);
             read.extend(state::journaled(&conn)?.into_iter().map(|row| row.item_id));
+            read.extend(
+                state::every_carried(&conn)?
+                    .iter()
+                    .map(|record| record.item_id().to_string()),
+            );
             let paused: HashSet<String> = state::paused(&conn, state::Removal::Pull)?
                 .into_iter()
                 .collect();

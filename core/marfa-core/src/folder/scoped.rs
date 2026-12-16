@@ -195,7 +195,7 @@ impl Folder {
             return Ok(None);
         };
         let began = std::time::SystemTime::now();
-        let (snapshot, journaled, lost) = {
+        let (snapshot, carriers, journaled, lost) = {
             let conn = self.core.conn()?;
             if !state::moved_from(&conn)?.is_empty() || !state::stale_waits(&conn)?.is_empty() {
                 return Ok(None);
@@ -210,18 +210,15 @@ impl Folder {
             }
             (
                 state::every_bound(&conn)?,
+                // Only a walk sees every file that may carry a binding instead.
+                state::every_carried(&conn)?
+                    .iter()
+                    .map(|record| record.carrier().to_string())
+                    .collect::<HashSet<String>>(),
                 state::journaled(&conn)?,
                 state::bound_to_lost_items(&conn)?,
             )
         };
-        // Only a walk sees every file that may carry a binding instead.
-        let carriers: HashSet<String> = journaled
-            .iter()
-            .filter_map(|row| match &row.kept {
-                Some(state::Kept::Carried(carrier)) => Some(carrier.clone()),
-                _ => None,
-            })
-            .collect();
         let (named, mut gone) = self.spelled(&inventory, scope);
         let mut active: BTreeSet<String> = named;
         active.extend(inventory.dirty.iter().cloned());

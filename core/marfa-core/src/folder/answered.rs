@@ -81,8 +81,8 @@ fn shown_by_a_file(conn: &Connection, edge: &EdgeDraft) -> Result<bool> {
             end,
             other: other.clone(),
         };
-        let bound = state::every_bound_to_item(conn, item)?;
-        if bound.iter().any(|bound| shows(bound, &line)) {
+        let records = state::records_of(conn, item)?;
+        if records.iter().any(|record| shows(&record.bound, &line)) {
             return Ok(true);
         }
     }

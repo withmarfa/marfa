@@ -515,7 +515,8 @@ fn fold_schema_21_tags(conn: &Connection) -> Result<(), CoreError> {
         .collect::<Result<_, _>>()?;
     let mut bindings = conn.prepare(
         "SELECT COUNT(*), COALESCE(SUM(json_valid(bases) AND json_type(bases, '$.copy_of') = 'text'), 0)
-           FROM folder_files WHERE item_id = ?1",
+           FROM (SELECT item_id, bases FROM folder_files
+                 UNION ALL SELECT item_id, bases FROM folder_carried) WHERE item_id = ?1",
     )?;
     for (item_id, owns) in stashed {
         let owns: Vec<Schema21> = serde_json::from_str::<Vec<serde_json::Value>>(&owns)
@@ -576,6 +577,7 @@ fn floor_every_unbound_item(conn: &Connection) -> Result<(), CoreError> {
         .prepare(
             "SELECT id FROM items
               WHERE id NOT IN (SELECT item_id FROM folder_files)
+                AND id NOT IN (SELECT item_id FROM folder_carried)
                 AND id NOT IN (SELECT item_id FROM folder_shown
                                 WHERE json_type(record, '$.edges') IS NOT NULL)",
         )?
@@ -636,7 +638,7 @@ fn floor_every_unbound_item(conn: &Connection) -> Result<(), CoreError> {
 // folder-documents/upgraded-lines-proven: an item's one binding proves the line it carried, with the lines it recorded.
 // Two bindings, or one that cannot be read, may show different lines, so they prove nothing.
 fn record_every_binding(conn: &Connection) -> Result<(), CoreError> {
-    let (mut bindings, unreadable) = super::state::every_bound_readable(conn)?;
+    let (mut bindings, unreadable) = super::state::every_record_readable(conn)?;
     let mut held: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for item_id in bindings
         .iter()

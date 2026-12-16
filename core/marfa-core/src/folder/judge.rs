@@ -516,14 +516,12 @@ impl Folder {
             if !self.shows(&copy, file, catalog, edge_types, names)? {
                 continue;
             }
-            let bound = state::bound_to_item(&*self.core.conn()?, &copy.id)?;
-            return Ok(Some(match bound {
-                Some(other) if other.path != file.key => Err(()),
-                _ => Ok(copy),
-            }));
+            let records = state::records_of(&*self.core.conn()?, &copy.id)?;
+            let elsewhere = records.iter().any(|record| record.bound.path != file.key);
+            return Ok(Some(if elsewhere { Err(()) } else { Ok(copy) }));
         }
         // A copy asked for and not yet landed has no derived-from link in the copy, only its file's binding.
-        let pending = state::bound_to_copies(&*self.core.conn()?)?;
+        let pending = state::records_of_copies(&*self.core.conn()?)?;
         for other in pending {
             if other.path == file.key || other.bases.copy_of.as_deref() != Some(original) {
                 continue;
@@ -1114,9 +1112,8 @@ impl Folder {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         state::journal_clear(&tx, &bound.path, &bound.item_id)?;
-        if bound.path != path {
-            state::unbind(&tx, &bound.path)?;
-        }
+        Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        state::end_carried(&tx, &bound.item_id)?;
         state::bind(
             &tx,
             &state::Bound {

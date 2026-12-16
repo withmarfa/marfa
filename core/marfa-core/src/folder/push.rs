@@ -609,8 +609,9 @@ impl Folder {
         let conn = self.core.conn()?;
         let mut paths = state::removal_waits(&conn)?;
         paths.extend(
-            state::bound_refused(&conn)?
+            state::records_refused(&conn)?
                 .into_iter()
+                .map(|record| record.bound)
                 .filter(|bound| bound.writes.refused.iter().any(super::held_by_removal))
                 .map(|bound| bound.path),
         );
@@ -621,8 +622,9 @@ impl Folder {
 
     /// Sends a state a hold refused once it ends, or drops it where the item is there already or gone.
     pub(super) fn settle_held_states(&self) -> Result<()> {
-        let bounds = state::bound_refused(&*self.core.conn()?)?;
-        for mut bound in bounds {
+        let records = state::records_refused(&*self.core.conn()?)?;
+        for mut record in records {
+            let bound = &mut record.bound;
             let Some(refused) = bound
                 .writes
                 .refused
@@ -670,7 +672,7 @@ impl Folder {
                 }),
                 None => {}
             }
-            state::bind(&*self.core.conn()?, &bound)?;
+            record.keep(&*self.core.conn()?)?;
         }
         Ok(())
     }

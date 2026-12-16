@@ -12,7 +12,7 @@ fn unseeded(folder: &Folder) {
     let conn = folder.core.conn().unwrap();
     conn.execute("UPDATE folder_files SET bases = NULL", [])
         .unwrap();
-    assert!(!state::bound_unseeded(&conn).unwrap().is_empty());
+    assert!(!state::records_unseeded(&conn).unwrap().is_empty());
 }
 
 fn fingerprint(folder: &Folder, item_id: &str) -> Option<String> {
@@ -283,7 +283,7 @@ fn seeding_stopped_part_way_is_finished_by_the_next_pass_and_seeds_the_same() {
         assert!(folder.scan().is_err());
     }
     assert_eq!(
-        state::bound_unseeded(&folder.core.conn().unwrap())
+        state::records_unseeded(&folder.core.conn().unwrap())
             .unwrap()
             .len(),
         1
@@ -291,7 +291,7 @@ fn seeding_stopped_part_way_is_finished_by_the_next_pass_and_seeds_the_same() {
 
     folder.scan().unwrap();
     assert!(
-        state::bound_unseeded(&folder.core.conn().unwrap())
+        state::records_unseeded(&folder.core.conn().unwrap())
             .unwrap()
             .is_empty()
     );

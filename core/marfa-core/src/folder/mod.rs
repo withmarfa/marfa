@@ -1305,6 +1305,8 @@ struct Carriers {
     by_mark: HashMap<String, String>,
     by_id: HashMap<String, Vec<String>>,
     at: HashMap<String, (Option<String>, Option<String>)>,
+    /// The item each recorded identity is of.
+    owners: HashMap<String, String>,
 }
 
 struct Carrying<'a> {
@@ -1312,12 +1314,45 @@ struct Carrying<'a> {
     identity: Option<&'a str>,
 }
 
+struct Wanted<'a> {
+    item_id: &'a str,
+    identity: Option<&'a str>,
+    home: &'a str,
+    carrier: Option<&'a str>,
+}
+
+impl<'a> From<&'a state::Bound> for Wanted<'a> {
+    fn from(bound: &'a state::Bound) -> Wanted<'a> {
+        Wanted {
+            item_id: &bound.item_id,
+            identity: bound.identity.as_deref(),
+            home: &bound.path,
+            carrier: None,
+        }
+    }
+}
+
+impl<'a> From<&'a state::Carried> for Wanted<'a> {
+    fn from(carried: &'a state::Carried) -> Wanted<'a> {
+        Wanted {
+            item_id: carried.item_id(),
+            identity: carried.identity(),
+            home: &carried.home,
+            carrier: Some(carried.carrier()),
+        }
+    }
+}
+
 impl Carriers {
     fn of<'a>(
         walked: &Walked,
+        owners: HashMap<String, String>,
         files: impl IntoIterator<Item = (&'a Path, &'a str, bool)>,
     ) -> std::result::Result<Carriers, (String, std::io::Error)> {
-        let mut carriers = Carriers::default();
+        let mut carriers = Carriers {
+            owners,
+            ..Carriers::default()
+        };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| "folder-sweep-carriers");
         for (path, key, read_id) in files {
@@ -1349,33 +1384,37 @@ impl Carriers {
         Ok(carriers)
     }
 
-    fn carrying(&self, bound: &state::Bound, recorded: Option<&str>) -> Option<Carrying<'_>> {
-        let carries = |key: &&String| !backup_of(&bound.path, key);
-        let found = bound
+    fn carrying<'a>(&self, wanted: impl Into<Wanted<'a>>) -> Option<Carrying<'_>> {
+        let wanted = wanted.into();
+        let carries = |key: &&String| !backup_of(wanted.home, key);
+        let found = wanted
             .identity
-            .as_deref()
             .and_then(|mark| self.by_mark.get(mark))
             .filter(carries)
             .or_else(|| {
                 self.by_id
-                    .get(&bound.item_id)
+                    .get(wanted.item_id)
                     .and_then(|keys| keys.iter().find(carries))
             });
-        if let Some(key) = found {
-            return Some(Carrying {
-                key,
-                identity: None,
-            });
-        }
-        let (key, (mark, id)) = self.at.get_key_value(recorded?)?;
-        if !carries(&key) || id.as_ref().is_some_and(|id| *id != bound.item_id) {
-            return None;
-        }
+        let key = match found {
+            Some(key) => key,
+            None => {
+                let (key, (mark, id)) = self.at.get_key_value(wanted.carrier?)?;
+                let owner = mark.as_ref().and_then(|mark| self.owners.get(mark));
+                if !carries(&key)
+                    || id
+                        .iter()
+                        .chain(owner)
+                        .any(|item_id| item_id != wanted.item_id)
+                {
+                    return None;
+                }
+                key
+            }
+        };
         Some(Carrying {
             key,
-            identity: mark
-                .as_deref()
-                .filter(|mark| bound.identity.as_deref() != Some(*mark)),
+            identity: self.at.get(key).and_then(|(mark, _)| mark.as_deref()),
         })
     }
 }
@@ -1784,6 +1823,8 @@ fn typed_title(
 mod addition_tests;
 #[cfg(test)]
 mod answered_tests;
+#[cfg(test)]
+mod carried_tests;
 #[cfg(all(test, unix))]
 mod displaced_tests;
 #[cfg(test)]

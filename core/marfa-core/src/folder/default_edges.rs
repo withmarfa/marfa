@@ -185,8 +185,9 @@ impl Folder {
     }
 
     pub(super) fn settle_default_edges(&self, settings: &Settings) -> Result<()> {
-        let bounds = state::bound_refused(&*self.core.conn()?)?;
-        for mut bound in bounds {
+        let records = state::records_refused(&*self.core.conn()?)?;
+        for mut record in records {
+            let bound = &mut record.bound;
             if !bound.writes.refused.iter().any(is_default) {
                 continue;
             }
@@ -236,7 +237,7 @@ impl Folder {
                 }
             }
             if bound.writes != was {
-                state::bind(&*self.core.conn()?, &bound)?;
+                record.keep(&*self.core.conn()?)?;
             }
         }
         Ok(())

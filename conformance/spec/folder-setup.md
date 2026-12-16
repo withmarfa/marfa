@@ -464,6 +464,14 @@ When a device upgrades a folder's store, a device MUST keep each file the folder
 
 **Tests:** `device/folders-refused-store-live.test.ts › upgrades a folder's store at schema 11 in place, keeping each held file, and only says so to a command that reads it`.
 
+### `folder-setup/older-store-carried-kept`
+
+When a device upgrades a folder's store whose record names a file that carries a missing file's item, a device MUST queue no deletion of the item while that file carries it.
+
+**Reason:** the earlier build kept the item by the path its file left, and this one keeps it by item. A row the upgrade cannot move keeps its binding and starts no grace, so the first scan finds the file again.
+
+**Tests:** `device/folders-contract-b.test.ts › upgrades a store whose record of missing files names the file that carries a note, and keeps the note carried`.
+
 ### `folder-setup/older-store-watched`
 
 When a device watches every folder on the machine and a folder's store is one `folder-setup/older-store-upgraded` upgrades, a device MUST upgrade the store and watch the folder rather than report it not watched.

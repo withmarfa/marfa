@@ -15,12 +15,17 @@ pub(crate) fn hold_unproven_edit(
     let Some(item) = row.item_id.as_deref() else {
         return Ok(Vec::new());
     };
-    let Some(mut bound) = state::every_bound_to_item(conn, item)?
-        .into_iter()
-        .find(|bound| bound.writes.queued.iter().any(|queued| queued.id == row.id))
-    else {
+    let Some(mut record) = state::records_of(conn, item)?.into_iter().find(|record| {
+        record
+            .bound
+            .writes
+            .queued
+            .iter()
+            .any(|queued| queued.id == row.id)
+    }) else {
         return Ok(Vec::new());
     };
+    let bound = &mut record.bound;
     let save = bound
         .writes
         .queued
@@ -55,7 +60,7 @@ pub(crate) fn hold_unproven_edit(
         bound.bases.remove_sent(id);
     }
     bound.held = Some(Hold::BaseGone);
-    state::bind(conn, &bound)?;
+    record.keep(conn)?;
     Ok(withdrawn)
 }
 
@@ -65,21 +70,17 @@ pub(crate) fn untake_latest_save(
     edit: &crate::model::QueuedWrite,
     item_id: &str,
 ) -> Result<()> {
-    conn.execute(
-        "UPDATE folder_files SET content_hash = ?2
-          WHERE item_id = ?1
-            AND NOT EXISTS (
-              SELECT 1 FROM queue
-               WHERE kind = ?3 AND item_id = ?1
-                 AND seq > (SELECT seq FROM queue WHERE id = ?4)
-            )",
-        rusqlite::params![
-            item_id,
-            state::UNTAKEN,
-            WriteKind::UpdateItem.as_str(),
-            edit.id
-        ],
+    let later: bool = conn.query_row(
+        "SELECT EXISTS (
+           SELECT 1 FROM queue
+            WHERE kind = ?2 AND item_id = ?1
+              AND seq > (SELECT seq FROM queue WHERE id = ?3))",
+        rusqlite::params![item_id, WriteKind::UpdateItem.as_str(), edit.id],
+        |row| row.get(0),
     )?;
+    if !later {
+        state::untake(conn, item_id)?;
+    }
     Ok(())
 }
 
@@ -363,7 +364,8 @@ impl Folder {
     pub(super) fn settle_generations(&self) -> Result<()> {
         use crate::model::Verdict;
         let conn = self.core.conn()?;
-        for mut bound in state::bound_sending(&conn)? {
+        for mut record in state::records_sending(&conn)? {
+            let bound = &mut record.bound;
             let before = bound.bases.clone();
             let settled = bound.bases.sent_writes();
             for write in settled.clone() {
@@ -412,7 +414,7 @@ impl Folder {
                 }
             }
             if bound.bases != before {
-                state::bind(&conn, &bound)?;
+                record.keep(&conn)?;
             }
         }
         Ok(())
@@ -420,14 +422,15 @@ impl Folder {
 
     pub(super) fn hold_refused(&self) -> Result<()> {
         let conn = self.core.conn()?;
-        for mut bound in state::bound_awaiting(&conn)? {
+        for mut record in state::records_awaiting(&conn)? {
+            let bound = &mut record.bound;
             let was = (
                 bound.writes.clone(),
                 bound.lines.clone(),
                 bound.edit_line,
                 bound.held.clone(),
             );
-            let queue = crate::store::queued_writes_named(&conn, &waited_on(&bound))?;
+            let queue = crate::store::queued_writes_named(&conn, &waited_on(bound))?;
             for verdict in &queue {
                 let Some(at) = bound.writes.queued.iter().position(|q| q.id == verdict.id) else {
                     continue;
@@ -455,7 +458,7 @@ impl Folder {
                             None => continue,
                         }
                     }
-                    WriteKind::UpdateEdge => match moved_line(&conn, row, &bound)? {
+                    WriteKind::UpdateEdge => match moved_line(&conn, row, bound)? {
                         Some(line) => {
                             let change = state::Change::Edge {
                                 line: line.to.clone(),
@@ -468,7 +471,7 @@ impl Folder {
                     },
                     _ => continue,
                 };
-                let change = default_edges::as_default(change, &bound, at);
+                let change = default_edges::as_default(change, bound, at);
                 if moved.is_some() && gone_before_its_move(row) {
                     continue;
                 }
@@ -551,7 +554,7 @@ impl Folder {
             if (&bound.writes, &bound.lines, bound.edit_line, &bound.held)
                 != (&was.0, &was.1, was.2, &was.3)
             {
-                state::bind(&conn, &bound)?;
+                record.keep(&conn)?;
             }
         }
         Ok(())
@@ -559,9 +562,10 @@ impl Folder {
 
     pub(super) fn make_edges_gone_before_their_move(&self) -> Result<usize> {
         let mut made = 0;
-        let bounds = state::bound_awaiting(&*self.core.conn()?)?;
-        for mut bound in bounds {
-            let queue = crate::store::queued_writes_named(&*self.core.conn()?, &waited_on(&bound))?;
+        let records = state::records_awaiting(&*self.core.conn()?)?;
+        for mut record in records {
+            let bound = &mut record.bound;
+            let queue = crate::store::queued_writes_named(&*self.core.conn()?, &waited_on(bound))?;
             let mut changed = false;
             let mut at = 0;
             while at < bound.writes.queued.len() {
@@ -576,7 +580,7 @@ impl Folder {
                     at += 1;
                     continue;
                 }
-                let Some(moved) = moved_line(&*self.core.conn()?, row, &bound)? else {
+                let Some(moved) = moved_line(&*self.core.conn()?, row, bound)? else {
                     at += 1;
                     continue;
                 };
@@ -631,7 +635,7 @@ impl Folder {
                 }
             }
             if changed {
-                state::bind(&*self.core.conn()?, &bound)?;
+                record.keep(&*self.core.conn()?)?;
             }
         }
         Ok(made)

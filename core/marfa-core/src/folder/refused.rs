@@ -204,7 +204,7 @@ mod tests {
           path TEXT NOT NULL,
           item_id TEXT NOT NULL,
           missing_since TEXT NOT NULL,
-          kept TEXT CHECK (kept IN ('arriving', 'unsure')),
+          kept TEXT CHECK (kept IN ('arriving', 'unsure', 'carried')),
           reason TEXT,
           identity TEXT,
           content_hash TEXT,

@@ -226,7 +226,7 @@ impl Peer {
                 let Some(folder) = &self.folder else {
                     return Some(HashMap::new());
                 };
-                let rows = state::every_bound(&*folder.core.conn().ok()?).ok()?;
+                let rows = state::every_record(&*folder.core.conn().ok()?).ok()?;
                 Some(
                     rows.into_iter()
                         .map(|bound| {
@@ -756,13 +756,13 @@ impl<'a> Peers<'a> {
                     || !(markdown || by_bytes && carries_frontmatter(Path::new(&bound.path)))
             };
             if let Some(found) = mark
-                .and_then(|mark| read(state::bound_with_identity, mark))
+                .and_then(|mark| read(state::records_with_identity, mark))
                 .and_then(|rows| rows.into_iter().find(|bound| !peer.present(&bound.path)))
             {
                 return takes(&found, false).then(|| whole(found));
             }
             same_bytes.extend(
-                read(state::bound_with_hash, hash)
+                read(state::records_with_hash, hash)
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|bound| !peer.present(&bound.path) && takes(bound, true))
@@ -782,7 +782,7 @@ impl<'a> Peers<'a> {
         let moved = mark.and_then(|mark| {
             self.all().iter().find_map(|peer| {
                 let folder = peer.folder.as_ref()?;
-                let rows = state::bound_with_identity(&*folder.core.conn().ok()?, mark).ok()?;
+                let rows = state::records_with_identity(&*folder.core.conn().ok()?, mark).ok()?;
                 rows.into_iter()
                     .find(|bound| bound.item_id == item_id && !peer.present(&bound.path))
             })
@@ -794,9 +794,11 @@ impl<'a> Peers<'a> {
                     .as_ref()
                     .filter(|folder| folder.folder == same)?;
                 // folder-files/id-checkout: only that directory's own file is based on what it recorded; any other is judged.
-                state::bound_to_item(&*folder.core.conn().ok()?, item_id)
-                    .ok()
-                    .flatten()
+                state::records_of(&*folder.core.conn().ok()?, item_id)
+                    .ok()?
+                    .into_iter()
+                    .map(|record| record.bound)
+                    .next()
                     .filter(|bound| !bound.unproven() && bound.content_hash == hash)
             })
         })
@@ -818,7 +820,7 @@ impl<'a> Peers<'a> {
             let conn = folder.core.conn().ok()?;
             // One read, so the record and the queue it names agree.
             let read = conn.unchecked_transaction().ok()?;
-            let record = state::bound_with_identity(&read, mark)
+            let record = state::records_with_identity(&read, mark)
                 .ok()?
                 .into_iter()
                 .find(|bound| {
@@ -1101,7 +1103,7 @@ impl<'a> Peers<'a> {
                     .of
                     .core
                     .conn()
-                    .and_then(|conn| state::bound_with_hash(&conn, lost_hash))
+                    .and_then(|conn| state::records_with_hash(&conn, lost_hash))
                 {
                     Ok(sources) => match sources
                         .iter()

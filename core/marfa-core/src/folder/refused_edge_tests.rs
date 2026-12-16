@@ -1155,7 +1155,7 @@ fn a_refused_line_stamped_on_another_instance_stays() {
         let conn = folder.core.conn().unwrap();
         let mut bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
         bound.writes.refused[0].after.as_mut().unwrap().instance = "another".into();
-        state::set_writes(&conn, "a.md", &bound.writes).unwrap();
+        state::bind(&conn, &bound).unwrap();
     }
     caught_up(
         &fixture,

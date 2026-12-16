@@ -358,6 +358,12 @@ pub(super) fn kept(folder: &Folder, path: &str) -> Option<state::Kept> {
         .and_then(|row| row.kept)
 }
 
+pub(super) fn carried_by(folder: &Folder, item: &str) -> Option<(String, String)> {
+    state::carried(&folder.core.conn().unwrap(), item)
+        .unwrap()
+        .map(|record| (record.home.clone(), record.carrier().to_string()))
+}
+
 pub(super) fn deletes_queued(folder: &Folder) -> Vec<Option<i64>> {
     folder
         .core
@@ -516,4 +522,11 @@ pub(super) fn queued_edge_writes(folder: &Folder) -> Vec<(&'static str, String, 
     found.retain(|(_, _, edge_type, _)| edge_type != PLACEMENT_EDGE);
     found.sort();
     found
+}
+
+pub(super) fn keeps_case_apart(dir: &std::path::Path) -> bool {
+    std::fs::write(dir.join("case.probe"), b"").unwrap();
+    let apart = !dir.join("CASE.probe").exists();
+    std::fs::remove_file(dir.join("case.probe")).unwrap();
+    apart
 }

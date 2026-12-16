@@ -138,6 +138,9 @@ impl Folder {
                 Missing::Carried => {
                     not_settled("another file carries its identity or item ID".into())
                 }
+                Missing::BoundAt(at) => {
+                    not_settled(format!("its item's file is at {at}, so it is not deleted"))
+                }
                 Missing::Unsure(reason) => not_settled(reason),
             }
         }

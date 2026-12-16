@@ -195,6 +195,7 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
         return Ok(());
     }
     let before = attachments_before(conn, &[local, answered])?;
+    crate::folder::state::adopt_record(conn, local, answered)?;
     rename_shown_edges(conn, local, answered)?;
     crate::folder::shown::adopt(conn, local, answered)?;
     conn.execute_cached(

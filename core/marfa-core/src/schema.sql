@@ -665,6 +665,48 @@ CREATE TABLE IF NOT EXISTS folder_files (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS folder_files_item ON folder_files (item_id);
 
+-- A binding whose only file in the folder is one the scan holds for its name or
+-- does not send. Kept by item, so another item's file can be bound at `home`,
+-- the path it had; `home` and `carrier` are looked up, never written or removed.
+CREATE TABLE IF NOT EXISTS folder_carried (
+  item_id TEXT PRIMARY KEY,
+  home TEXT NOT NULL,
+  carrier TEXT NOT NULL,
+  since TEXT NOT NULL,
+  identity TEXT,
+  content_hash TEXT NOT NULL,
+  presentation TEXT,
+  blob TEXT,
+  written_hash TEXT,
+  links TEXT NOT NULL,
+  edge_lines TEXT NOT NULL,
+  edit_line INTEGER,
+  writes TEXT NOT NULL DEFAULT '{}',
+  embeds TEXT,
+  bases TEXT,
+  hold TEXT CHECK (hold IN ('refused', 'refused_locally', 'over_limit', 'base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'copy_refused', 'not_utf8', 'holds_nul', 'unreadable', 'edges', 'edges_waiting', 'edges_removing')),
+  hold_detail TEXT CHECK ((hold_detail IS NULL) = (hold IS NULL OR hold IN ('base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'not_utf8', 'holds_nul')))
+) WITHOUT ROWID;
+-- An item is bound at a path or carried, never both. A writer that breaks this fails.
+CREATE TRIGGER IF NOT EXISTS folder_files_not_carried BEFORE INSERT ON folder_files
+  WHEN EXISTS (SELECT 1 FROM folder_carried WHERE item_id = NEW.item_id) BEGIN
+  SELECT RAISE(ABORT, 'a carried item is bound at a path');
+END;
+CREATE TRIGGER IF NOT EXISTS folder_files_not_carried_update BEFORE UPDATE OF item_id ON folder_files
+  WHEN EXISTS (SELECT 1 FROM folder_carried WHERE item_id = NEW.item_id) BEGIN
+  SELECT RAISE(ABORT, 'a carried item is bound at a path');
+END;
+CREATE TRIGGER IF NOT EXISTS folder_carried_unbound BEFORE INSERT ON folder_carried
+  WHEN EXISTS (SELECT 1 FROM folder_files WHERE item_id = NEW.item_id) BEGIN
+  SELECT RAISE(ABORT, 'a bound item is carried');
+END;
+CREATE TRIGGER IF NOT EXISTS folder_carried_unbound_update BEFORE UPDATE OF item_id ON folder_carried
+  WHEN NEW.item_id <> OLD.item_id
+    AND (EXISTS (SELECT 1 FROM folder_files WHERE item_id = NEW.item_id)
+      OR EXISTS (SELECT 1 FROM folder_carried WHERE item_id = NEW.item_id)) BEGIN
+  SELECT RAISE(ABORT, 'an item the folder holds is carried');
+END;
+
 -- What a buffer of each item read from the folder could show: the edge and
 -- tag lines written under each version line. Kept apart from any binding and
 -- removed only with the item's purge.
@@ -692,8 +734,8 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   path TEXT NOT NULL,
   item_id TEXT NOT NULL,
   missing_since TEXT NOT NULL,
-  -- Why a sweep kept the binding: `arriving` until the file's new folder takes it, `unsure` until the person settles it, `carried` while the file at `reason` carries its identity. A pull writes no file over any.
-  kept TEXT CHECK (kept IN ('arriving', 'unsure', 'carried')),
+  -- Why a sweep kept the binding: `arriving` until the file's new folder takes it, `unsure` until the person settles it. A pull writes no file over either.
+  kept TEXT CHECK (kept IN ('arriving', 'unsure')),
   reason TEXT,
   identity TEXT,
   content_hash TEXT,
@@ -701,6 +743,7 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   waits_on TEXT,
   PRIMARY KEY (path, item_id)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS folder_journal_unsure ON folder_journal (item_id) WHERE kept = 'unsure';
 
 CREATE TABLE IF NOT EXISTS body_names (
   item_id TEXT NOT NULL,

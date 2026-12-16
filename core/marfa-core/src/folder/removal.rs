@@ -150,7 +150,6 @@ impl Folder {
         let journaled: HashMap<(String, String), (String, Option<state::Unsure>)> =
             state::journaled(&*self.core.conn()?)?
                 .into_iter()
-                .filter(|row| !row.carried())
                 .map(|row| {
                     let held = match row.kept {
                         Some(state::Kept::Unsure(reason)) => Some(reason),
@@ -250,7 +249,7 @@ impl Folder {
                     reason,
                 }),
                 Missing::Deleted => confirmed.deleted += 1,
-                Missing::Gone | Missing::Carried => {}
+                Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
             }
         }
         Ok(waiting)
@@ -425,7 +424,7 @@ pub(super) fn flagged_for(flagged: &[Flagged], item_id: &str, path: &str) -> Opt
 mod tests {
     use super::super::registry;
     use super::super::test_support::{
-        deletes_queued, folder_with, landed, past_the_grace, settled_under,
+        carried_by, deletes_queued, folder_with, landed, past_the_grace, settled_under,
     };
     #[cfg(debug_assertions)]
     use super::super::test_support::{state_held, transitions_queued, trashed_elsewhere};
@@ -728,13 +727,6 @@ mod tests {
         assert_eq!(deletes_queued(folder).len(), 1);
     }
 
-    fn keeps_case_apart(dir: &std::path::Path) -> bool {
-        std::fs::write(dir.join("case.probe"), b"").unwrap();
-        let apart = !dir.join("CASE.probe").exists();
-        std::fs::remove_file(dir.join("case.probe")).unwrap();
-        apart
-    }
-
     #[test]
     fn a_confirmed_removal_keeps_the_item_of_a_file_back_under_a_name_another_file_holds() {
         let (_, _registry) = registry::tests::own_registry();
@@ -742,7 +734,7 @@ mod tests {
             "01a00000-0000-7000-8000-00000000c607",
             &["original.md", "gone.md"],
         );
-        if !keeps_case_apart(paused.dir.path()) {
+        if !super::super::test_support::keeps_case_apart(paused.dir.path()) {
             eprintln!("skipped: the temporary folder reads names in either case as one");
             return;
         }
@@ -754,7 +746,10 @@ mod tests {
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "gone.md"), None);
-        assert_eq!(bound_item(folder, "original.md").as_ref(), Some(&items[0]));
+        assert_eq!(
+            carried_by(folder, &items[0]),
+            Some(("original.md".into(), "q.md".into()))
+        );
         let status = folder.status().unwrap();
         let held = status.files.iter().find(|file| file.path == "q.md");
         assert_eq!(
@@ -783,7 +778,10 @@ mod tests {
         let confirmed = folder.confirm().unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
-        assert_eq!(bound_item(folder, "original.md").as_ref(), Some(&items[0]));
+        assert_eq!(
+            carried_by(folder, &items[0]),
+            Some(("original.md".into(), "original.bin".into()))
+        );
         let status = folder.status().unwrap();
         let skipped = status.files.iter().find(|file| file.path == "original.bin");
         assert_eq!(
@@ -834,7 +832,10 @@ mod tests {
         // The witness: the file gone under every name is let go.
         assert_eq!(swept.trashed, ["gone.md"], "{swept:?}");
         assert_eq!(deletes_queued(&folder).len(), 1);
-        assert_eq!(bound_item(&folder, "note.md"), Some(item));
+        assert_eq!(
+            carried_by(&folder, &item),
+            Some(("note.md".into(), "note.bin".into()))
+        );
     }
 
     #[cfg(all(unix, debug_assertions))]
@@ -939,191 +940,6 @@ mod tests {
             .collect()
     }
 
-    fn waits_for(scanned: &super::super::ScanReport, path: &str, carrier: &str) -> bool {
-        scanned.flagged.iter().any(|file| {
-            file.path == path
-                && file.flag == "waiting"
-                && file.item.is_none()
-                && file.reason
-                    == format!("Marfa still holds this path for an item that {carrier} carries. Move {carrier} to a name the folder sends, or delete it, and this file is sent")
-        })
-    }
-
-    fn held_at_carried_path(id: &str) -> (tempfile::TempDir, Folder, String) {
-        let (dir, folder, item) = carried_note(id);
-        std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
-        let scanned = folder.scan().unwrap();
-        assert_eq!((scanned.created, scanned.updated), (0, 0), "{scanned:?}");
-        assert!(waits_for(&scanned, "note.md", "note.bin"), "{scanned:?}");
-        (dir, folder, item)
-    }
-
-    #[test]
-    fn a_new_file_at_a_carried_path_waits_and_is_sent_once_its_carrier_has_a_name_the_folder_sends()
-    {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c615");
-        assert_eq!(updates_queued(&folder, &item), 0);
-        assert_eq!(bound_item(&folder, "note.md"), Some(item.clone()));
-        assert_eq!(
-            super::super::test_support::kept(&folder, "note.md"),
-            Some(state::Kept::Carried("note.bin".into()))
-        );
-        let again = folder.scan().unwrap();
-        assert_eq!((again.created, again.updated, again.missing), (0, 0, 0));
-        assert!(waits_for(&again, "note.md", "note.bin"), "{again:?}");
-        let pulled = folder.pull().unwrap();
-        assert!(
-            pulled
-                .flagged
-                .iter()
-                .any(|file| file.item.as_deref() == Some(item.as_str()) && file.flag == "carried"),
-            "{pulled:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("note.md")).unwrap(),
-            "a different note altogether\n"
-        );
-        let status = folder.status().unwrap();
-        assert!(
-            status.files.iter().any(|file| file.path == "note.md"
-                && file.item_id.is_none()
-                && file.flag == Some("waiting")),
-            "{status:?}"
-        );
-        assert!(
-            status
-                .files
-                .iter()
-                .any(|file| file.path == "note.bin"
-                    && file.item_id.as_deref() == Some(item.as_str())),
-            "{status:?}"
-        );
-
-        std::fs::rename(dir.path().join("note.bin"), dir.path().join("moved.md")).unwrap();
-        let sent = folder.scan().unwrap();
-        assert_eq!((sent.created, sent.renamed), (1, 1), "{sent:?}");
-        assert_eq!(bound_item(&folder, "moved.md"), Some(item.clone()));
-        assert!(bound_item(&folder, "note.md").is_some_and(|other| other != item));
-        assert!(
-            state::journaled(&folder.core.conn().unwrap())
-                .unwrap()
-                .is_empty()
-        );
-        assert!(items_deleted(&folder).is_empty());
-    }
-
-    #[test]
-    fn a_new_file_at_a_carried_path_is_the_items_edit_once_its_carrier_is_deleted() {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c616");
-        std::fs::remove_file(dir.path().join("note.bin")).unwrap();
-        let sent = folder.scan().unwrap();
-        assert_eq!((sent.created, sent.updated), (0, 1), "{sent:?}");
-        assert_eq!(updates_queued(&folder, &item), 1);
-        assert_eq!(bound_item(&folder, "note.md"), Some(item));
-        assert!(
-            state::journaled(&folder.core.conn().unwrap())
-                .unwrap()
-                .is_empty()
-        );
-        assert!(items_deleted(&folder).is_empty());
-    }
-
-    #[test]
-    fn a_new_file_at_a_carried_path_whose_carrier_went_in_the_same_scan_is_the_items_edit() {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c617");
-        // The witness: with no carrier, a file saved anew at another note's path is its edit.
-        std::fs::write(dir.path().join("other.md"), "other words\n").unwrap();
-        assert_eq!(folder.scan().unwrap().created, 1);
-        let other = landed(&folder, "other.md");
-        folder.pull().unwrap();
-        std::fs::remove_file(dir.path().join("other.md")).unwrap();
-        std::fs::write(dir.path().join("other.md"), "other words, edited\n").unwrap();
-        std::fs::remove_file(dir.path().join("note.bin")).unwrap();
-        std::fs::write(dir.path().join("note.md"), "the words, saved again\n").unwrap();
-        let scanned = folder.scan().unwrap();
-        assert_eq!((scanned.created, scanned.updated), (0, 2), "{scanned:?}");
-        assert_eq!(updates_queued(&folder, &other), 1);
-        assert_eq!(updates_queued(&folder, &item), 1);
-        assert_eq!(bound_item(&folder, "note.md"), Some(item.clone()));
-        assert!(
-            state::journaled(&folder.core.conn().unwrap())
-                .unwrap()
-                .is_empty()
-        );
-        let pulled = folder.pull().unwrap();
-        assert!(
-            !pulled
-                .flagged
-                .iter()
-                .any(|file| file.item.as_deref() == Some(item.as_str())),
-            "{pulled:?}"
-        );
-        assert!(items_deleted(&folder).is_empty());
-    }
-
-    #[test]
-    fn a_new_file_at_a_carried_path_waits_while_its_carrier_is_renamed_in_the_same_scan() {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c618");
-        std::fs::rename(dir.path().join("note.bin"), dir.path().join("note.dat")).unwrap();
-        std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
-        let scanned = folder.scan().unwrap();
-        assert_eq!((scanned.created, scanned.updated), (0, 0), "{scanned:?}");
-        assert_eq!(
-            updates_queued(&folder, &item),
-            0,
-            "the carried item's words were replaced"
-        );
-        assert!(waits_for(&scanned, "note.md", "note.dat"), "{scanned:?}");
-        assert_eq!(
-            super::super::test_support::kept(&folder, "note.md"),
-            Some(state::Kept::Carried("note.dat".into()))
-        );
-    }
-
-    #[test]
-    fn a_new_file_at_a_path_whose_file_moved_to_a_name_the_folder_does_not_send_in_the_same_scan_waits()
-     {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder) = folder_with(
-            "01a00000-0000-7000-8000-00000000c61d",
-            serde_json::json!({ "query": { "types": ["core.note"] } }),
-            None,
-        );
-        std::fs::write(dir.path().join("note.md"), "the original words\n").unwrap();
-        std::fs::write(dir.path().join("other.md"), "other words\n").unwrap();
-        assert_eq!(folder.scan().unwrap().created, 2);
-        let item = landed(&folder, "note.md");
-        let other = landed(&folder, "other.md");
-        folder.pull().unwrap();
-        std::fs::rename(dir.path().join("note.md"), dir.path().join("note.bin")).unwrap();
-        std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
-        // The witness: a file saved anew at a path whose file went is its edit.
-        std::fs::remove_file(dir.path().join("other.md")).unwrap();
-        std::fs::write(dir.path().join("other.md"), "other words, edited\n").unwrap();
-        let scanned = folder.scan().unwrap();
-        assert_eq!((scanned.created, scanned.updated), (0, 1), "{scanned:?}");
-        assert_eq!(updates_queued(&folder, &other), 1);
-        assert_eq!(
-            updates_queued(&folder, &item),
-            0,
-            "the carried item's words were replaced"
-        );
-        assert!(waits_for(&scanned, "note.md", "note.bin"), "{scanned:?}");
-        assert_eq!(
-            super::super::test_support::kept(&folder, "note.md"),
-            Some(state::Kept::Carried("note.bin".into()))
-        );
-        assert_eq!(bound_item(&folder, "note.md"), Some(item.clone()));
-        let again = folder.scan().unwrap();
-        assert_eq!((again.created, again.updated, again.missing), (0, 0, 0));
-        assert!(waits_for(&again, "note.md", "note.bin"), "{again:?}");
-        assert!(items_deleted(&folder).is_empty());
-    }
-
     fn bound_note(id: &str) -> (tempfile::TempDir, Folder, String) {
         let (dir, folder) = folder_with(
             id,
@@ -1170,12 +986,15 @@ mod tests {
                 && file.flag.is_none()),
             "{status:?}"
         );
-        // The witness: a file of another name that carries the item still holds a new file at its path.
+        // The witness: a file of another name carries the item, and a new file at its path is another note.
         std::fs::rename(dir.path().join("note.md"), dir.path().join("note.bin")).unwrap();
         std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
-        let held = folder.scan().unwrap();
-        assert_eq!((held.created, held.updated), (0, 0), "{held:?}");
-        assert!(waits_for(&held, "note.md", "note.bin"), "{held:?}");
+        let carried = folder.scan().unwrap();
+        assert_eq!((carried.created, carried.updated), (1, 0), "{carried:?}");
+        assert_eq!(
+            carried_by(&folder, &item),
+            Some(("note.md".into(), "note.bin".into()))
+        );
         assert!(items_deleted(&folder).is_empty());
     }
 
@@ -1227,38 +1046,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_at_a_carried_path_waits_while_its_carrier_is_saved_atomically() {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61e");
-        let before = folder
-            .core
-            .conn()
-            .map(|conn| state::bound_at(&conn, "note.md").unwrap().unwrap().identity)
-            .unwrap();
-        saved_atomically(dir.path(), "note.bin", "the original words, saved again\n");
-        let scanned = folder.scan().unwrap();
-        assert_eq!((scanned.created, scanned.updated), (0, 0), "{scanned:?}");
-        assert_eq!(
-            updates_queued(&folder, &item),
-            0,
-            "the carried item's words were replaced"
-        );
-        assert!(waits_for(&scanned, "note.md", "note.bin"), "{scanned:?}");
-        let after = folder
-            .core
-            .conn()
-            .map(|conn| state::bound_at(&conn, "note.md").unwrap().unwrap().identity)
-            .unwrap();
-        assert_ne!(before, after, "the binding kept the old carrier's identity");
-        std::fs::rename(dir.path().join("note.bin"), dir.path().join("note.dat")).unwrap();
-        let renamed = folder.scan().unwrap();
-        assert_eq!((renamed.updated, renamed.missing), (0, 0), "{renamed:?}");
-        assert!(waits_for(&renamed, "note.md", "note.dat"), "{renamed:?}");
-        assert_eq!(bound_item(&folder, "note.md"), Some(item));
-        assert!(items_deleted(&folder).is_empty());
-    }
-
-    #[test]
     fn a_carried_item_is_kept_while_its_carrier_is_saved_atomically() {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c61f");
@@ -1266,47 +1053,23 @@ mod tests {
         let scanned = folder.scan().unwrap();
         assert_eq!(scanned.missing, 0, "{scanned:?}");
         assert_eq!(
-            super::super::test_support::kept(&folder, "note.md"),
-            Some(state::Kept::Carried("note.bin".into()))
+            carried_by(&folder, &item),
+            Some(("note.md".into(), "note.bin".into()))
         );
-        past_the_grace(&folder, "note.md");
         let swept = folder.scan().unwrap();
         assert_eq!((swept.missing, swept.deleted), (0, 0), "{swept:?}");
         assert!(
             items_deleted(&folder).is_empty(),
             "the carried item was trashed"
         );
-        assert_eq!(bound_item(&folder, "note.md"), Some(item));
+        assert!(folder.core.get(&item).unwrap().is_some());
     }
 
     #[test]
-    fn a_carried_item_follows_its_carrier_renamed_again_while_a_new_file_waits_at_its_path() {
+    fn a_carried_item_changed_elsewhere_is_written_back_once_its_file_is_gone() {
         let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c619");
-        std::fs::rename(dir.path().join("note.bin"), dir.path().join("note.dat")).unwrap();
-        let scanned = folder.scan().unwrap();
-        assert_eq!(scanned.missing, 0, "{scanned:?}");
-        assert!(waits_for(&scanned, "note.md", "note.dat"), "{scanned:?}");
-        assert_eq!(
-            super::super::test_support::kept(&folder, "note.md"),
-            Some(state::Kept::Carried("note.dat".into()))
-        );
-        past_the_grace(&folder, "note.md");
-        let swept = folder.scan().unwrap();
-        assert_eq!((swept.missing, swept.deleted), (0, 0), "{swept:?}");
-        assert!(
-            items_deleted(&folder).is_empty(),
-            "the carried item was trashed"
-        );
-        assert_eq!(bound_item(&folder, "note.md"), Some(item));
-    }
-
-    #[test]
-    fn a_carried_item_changed_elsewhere_is_written_back_once_its_files_are_gone() {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61a");
+        let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c61a");
         super::super::test_support::changed_elsewhere(&folder, &item, "changed elsewhere");
-        std::fs::remove_file(dir.path().join("note.md")).unwrap();
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         folder.scan().unwrap();
         past_the_grace(&folder, "note.md");
@@ -1324,41 +1087,13 @@ mod tests {
         );
         // The witness: unchanged, the same item goes once its grace has run, on a computer with no other folder.
         let (_, _alone) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61b");
-        std::fs::remove_file(dir.path().join("note.md")).unwrap();
+        let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c61b");
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         assert_eq!(folder.scan().unwrap().missing, 1);
+        assert!(items_deleted(&folder).is_empty(), "inside the grace");
         past_the_grace(&folder, "note.md");
         folder.scan().unwrap();
         assert_eq!(items_deleted(&folder), [item]);
-    }
-
-    #[test]
-    fn a_new_file_deleted_while_it_waits_at_a_carried_path_leaves_nothing_to_send() {
-        let (_, _registry) = registry::tests::own_registry();
-        let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61c");
-        std::fs::remove_file(dir.path().join("note.md")).unwrap();
-        for _ in 0..2 {
-            let scanned = folder.scan().unwrap();
-            assert_eq!(scanned.missing, 0, "{scanned:?}");
-        }
-        assert_eq!(
-            super::super::test_support::kept(&folder, "note.md"),
-            Some(state::Kept::Carried("note.bin".into()))
-        );
-        let pulled = folder.pull().unwrap();
-        assert_eq!(pulled.unwritten, 0, "{pulled:?}");
-        assert!(
-            pulled
-                .flagged
-                .iter()
-                .all(|file| file.item.as_deref() == Some(item.as_str()) && file.flag == "carried"),
-            "{pulled:?}"
-        );
-        folder.health_observe(true, true, Some(&pulled), None, false);
-        let observed = folder.observed_health().unwrap();
-        assert_eq!(observed.pending_downloads, 0, "{observed:?}");
-        assert!(items_deleted(&folder).is_empty());
     }
 
     #[test]
@@ -1420,6 +1155,14 @@ mod tests {
         );
         // The witness: gone under every name, the file waits for its delete.
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
+        let unscanned = folder.status().unwrap();
+        assert!(
+            unscanned.files.iter().any(|file| file.path == "note.bin"
+                && file.item_id.as_ref() == Some(&item)
+                && file.flag == Some("carried")),
+            "{unscanned:?}"
+        );
+        folder.scan().unwrap();
         let status = folder.status().unwrap();
         assert!(
             status.files.iter().any(|file| file.path == "note.md"
@@ -1438,7 +1181,7 @@ mod tests {
             serde_json::json!({ "query": {} }),
             None,
         );
-        if !keeps_case_apart(dir.path()) {
+        if !super::super::test_support::keeps_case_apart(dir.path()) {
             eprintln!("skipped: the temporary folder reads names in either case as one");
             return;
         }

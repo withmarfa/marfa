@@ -644,17 +644,23 @@ impl Folder {
     fn current_conflicts(&self) -> Result<u64> {
         let conn = self.core.conn()?;
         let read = conn.unchecked_transaction()?;
-        let bound: i64 =
-            read.query_row("SELECT COUNT(*) FROM folder_files", [], |row| row.get(0))?;
-        if bound == 0 {
+        let empty: bool = read.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM folder_files)
+               AND NOT EXISTS (SELECT 1 FROM folder_carried)",
+            [],
+            |row| row.get(0),
+        )?;
+        if empty {
             return Ok(0);
         }
         store::refuse_unless_usable(&read)?;
         let sources = {
             let mut statement = read.prepare(
-                "SELECT DISTINCT from_id FROM edges WHERE edge_type = ?1
-                 AND (from_id IN (SELECT item_id FROM folder_files)
-                      OR to_id IN (SELECT item_id FROM folder_files))",
+                "WITH held AS (SELECT item_id FROM folder_files
+                               UNION ALL SELECT item_id FROM folder_carried)
+                 SELECT DISTINCT from_id FROM edges WHERE edge_type = ?1
+                 AND (from_id IN (SELECT item_id FROM held)
+                      OR to_id IN (SELECT item_id FROM held))",
             )?;
             statement
                 .query_map([crate::CONFLICTED_COPY_EDGE], |row| row.get::<_, String>(0))?
