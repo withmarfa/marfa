@@ -104,6 +104,14 @@ If `POST /edges` names a triple of `from_id`, `to_id` and `edge_type` that an ed
 
 **Tests:** `compliance/edge-refusals.test.ts › refuses a second edge naming a triple one already holds as a duplicate`, `device/fidelity.test.ts › matches the refusal of a second placement of one item in one folder`.
 
+### `edges/create-refused-log-head`
+
+When the server refuses `POST /edges` with `edge_constraint_violation` or `edge_cycle`, the server MUST name in `details.log_head`, as a string, the ID of the newest event in its event log as the transaction that judged the edge read it.
+
+**Reason:** a client following the copy stream can then tell an edge event made after the refusal from one made before it, so it can stop showing a refusal that a later edge met (`folder-sync/refused-edge-line-met`). The number is the head a copy stream's `stream_cursor` already names.
+
+**Tests:** `compliance/edge-refusals.test.ts › names the log head it judged a refused create at, below every event made after the refusal`, `correctness/edges/edges-cardinality.test.ts › refuses a second edge at a one-to-one or one-to-many end on POST /edges, and a many-to-many type takes it`, `correctness/edges/edges-parts.test.ts › is refused across attached-to and comments-on`.
+
 ### `edges/create-end-missing`
 
 If `POST /edges` names a `from_id` or a `to_id` that no item holds, then the server MUST answer `404 item_not_found`.
@@ -1230,9 +1238,9 @@ If `POST /items` names inline edges that give an end a second edge of a `one-to-
 
 ### `edges/card-hidden`
 
-If `POST /edges` names a to item of a `one-to-many` or `one-to-one` type that already holds an inbound edge from a from item the key may not read, then the server MUST refuse it `400 edge_constraint_violation` with `details` naming only the edge type, the to item the key named and the constraint.
+If `POST /edges` names a to item of a `one-to-many` or `one-to-one` type that already holds an inbound edge from a from item the key may not read, then the server MUST refuse it `400 edge_constraint_violation` with `details` naming only the edge type, the to item the key named, the constraint and the `log_head` of `edges/create-refused-log-head`.
 
-**Reason:** a limit accepted: every cardinality check counts the edges the key cannot see, so the one-parent rule stays whole. The refusal can reveal that something hidden exists, never its id or type.
+**Reason:** a limit accepted: every cardinality check counts the edges the key cannot see, so the one-parent rule stays whole. The refusal can reveal that something hidden exists, never its id or type; its log head is no more than the head the key's own copy stream names.
 
 **Tests:** `compliance/edge-hidden-limits.test.ts › refuses a second parent the key cannot see, naming only the child`, `› refuses a successor the key cannot see on a one-to-one type, naming only the to item`.
 
@@ -1266,9 +1274,9 @@ If a `POST /edges/bulk` page under `atomic: true` proposes a `parent-of` or `sup
 
 ### `edges/cycle-hidden`
 
-If `POST /edges` names a `parent-of` edge that closes a cycle only through an edge from a from item the key may not read, then the server MUST refuse it `400 edge_cycle` with `details` naming only the edge type and the two ends the key named.
+If `POST /edges` names a `parent-of` edge that closes a cycle only through an edge from a from item the key may not read, then the server MUST refuse it `400 edge_cycle` with `details` naming only the edge type, the two ends the key named and the `log_head` of `edges/create-refused-log-head`.
 
-**Reason:** a limit accepted: the cycle check reads every edge, so an acyclic graph stays whole. The refusal can reveal that something hidden exists, never its id or type.
+**Reason:** a limit accepted: the cycle check reads every edge, so an acyclic graph stays whole. The refusal can reveal that something hidden exists, never its id or type; its log head is no more than the head the key's own copy stream names.
 
 **Tests:** `compliance/edge-hidden-limits.test.ts › refuses an edge that closes a cycle only through an edge the key cannot see, naming only its own ends`.
 

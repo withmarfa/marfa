@@ -351,11 +351,14 @@ export class EdgeDoor {
         edge.edge_type === body.edge_type,
     );
     if (held) {
-      return answers.edgeDuplicate({
-        from_id: body.from_id,
-        to_id: body.to_id,
-        edge_type: body.edge_type ?? "references",
-      });
+      return answers.edgeDuplicate(
+        {
+          from_id: body.from_id,
+          to_id: body.to_id,
+          edge_type: body.edge_type ?? "references",
+        },
+        this.head(),
+      );
     }
     if (
       body.edge_type === "parent-of" &&
@@ -363,10 +366,10 @@ export class EdgeDoor {
         (edge) => edge.edge_type === "parent-of" && edge.to_id === body.to_id,
       )
     ) {
-      return answers.edgeCardinality({
-        to_id: body.to_id,
-        edge_type: "parent-of",
-      });
+      return answers.edgeCardinality(
+        { to_id: body.to_id, edge_type: "parent-of" },
+        this.head(),
+      );
     }
     const edge = { ...body, version: 1, created_at: this.stamp() };
     this.edges.set(edge.id, edge);
@@ -517,10 +520,15 @@ export class EdgeDoor {
     );
   }
 
+  /** The id of the newest event the door's stream names. */
+  head(): string {
+    return String(this.events.length + 1);
+  }
+
   stream(): (request: RecordedRequest) => Answer {
     return (request) => {
       const after = request.headers["last-event-id"];
-      const head = String(this.events.length + 1);
+      const head = this.head();
       if (after === undefined) return copyHeadRead(head);
       return copyLiveReplay(
         head,
@@ -536,9 +544,9 @@ export class EdgeDoor {
         kind: "sse",
         frames: [
           connected,
-          copyStreamCursor(String(this.events.length + 1)),
+          copyStreamCursor(this.head()),
           ...this.events.filter((frame) => Number(frame.id) > after),
-          copyStreamLive(String(this.events.length + 1)),
+          copyStreamLive(this.head()),
         ],
         hold: true,
         feed,

@@ -9,6 +9,7 @@ import {
   cleanup,
 } from "../../../utils/setup.js";
 import { createNote, generateId } from "../../../generators/items.js";
+import { refusedCreate } from "../../../utils/log-head.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -205,7 +206,9 @@ describe("cardinality on every write path", () => {
     });
     expect(outbound.status).toBe(400);
     expect(outbound.error?.error.code).toBe("edge_constraint_violation");
-    expect(outbound.error?.error.details).toEqual(full(oneToOne, "from_id", a));
+    expect(outbound.error?.error.details).toEqual(
+      refusedCreate(full(oneToOne, "from_id", a)),
+    );
     const inbound = await client.createEdge({
       from_id: d,
       to_id: b,
@@ -213,7 +216,9 @@ describe("cardinality on every write path", () => {
     });
     expect(inbound.status).toBe(400);
     expect(inbound.error?.error.code).toBe("edge_constraint_violation");
-    expect(inbound.error?.error.details).toEqual(full(oneToOne, "to_id", b));
+    expect(inbound.error?.error.details).toEqual(
+      refusedCreate(full(oneToOne, "to_id", b)),
+    );
 
     await place(a, b, oneToMany);
     const second = await client.createEdge({
@@ -223,7 +228,9 @@ describe("cardinality on every write path", () => {
     });
     expect(second.status).toBe(400);
     expect(second.error?.error.code).toBe("edge_constraint_violation");
-    expect(second.error?.error.details).toEqual(full(oneToMany, "to_id", b));
+    expect(second.error?.error.details).toEqual(
+      refusedCreate(full(oneToMany, "to_id", b)),
+    );
 
     expect(await targetsOf(a, oneToOne)).toEqual([b]);
     expect(await targetsOf(a, oneToMany)).toEqual([b]);

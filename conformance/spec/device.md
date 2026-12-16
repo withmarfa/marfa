@@ -8770,9 +8770,17 @@ When the server's lookup names more than one item for a name in a body, a device
 
 ### `device/body-name-refused`
 
-If the server refuses a body's edge write, then a device MUST answer the link `refused`.
+If the server refuses a body's edge write, then a device MUST answer the link `refused`, other than as `device/body-link-refused-met` says.
 
 **Tests:** `device/body-edges-live.test.ts › reports a refused edge write against its link, and keeps the body`.
+
+### `device/body-link-refused-met`
+
+When a device takes from the copy stream a `references` edge event whose ID is greater than the `details.log_head` the server named in refusing a body link's edge, from the instance the copy follows, and the link's name answers that edge's to item alone in the copy, a device MUST answer the link with that item, other than an embed or a link whose item a file shows a `references` line to that item.
+
+**Reason:** the edge the link asked for was made after the refusal, so the link names an item it references, as an accepted link does. A file that shows the line as well keeps the refusal, as `folder-sync/refused-edge-line-met` keeps the file's.
+
+**Tests:** `device/folders-refused-met.test.ts › answers its target once the copy takes its edge from an event after the refusal's log head`.
 
 ### `device/body-links-read`
 

@@ -496,6 +496,14 @@ impl Folder {
                             .and_then(|answer| {
                                 answer["error"]["message"].as_str().map(str::to_string)
                             });
+                        let after = match &change {
+                            state::Change::Edge { shown: true, .. }
+                                if row.kind == WriteKind::CreateEdge =>
+                            {
+                                crate::met::refused_at(&conn, &row.id, row.answer.as_deref())?
+                            }
+                            _ => None,
+                        };
                         if let Some(moved) = &moved {
                             for line in &mut bound.lines {
                                 if *line == moved.to {
@@ -513,6 +521,7 @@ impl Folder {
                             ),
                             change,
                             save,
+                            after,
                         };
                         bound.writes.keep_refused(refused);
                     }
@@ -610,6 +619,7 @@ impl Folder {
                             },
                             save,
                             reason: local_refusal_reason(&error),
+                            after: None,
                         };
                         bound.writes.keep_refused(refused);
                     }

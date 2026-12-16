@@ -1065,23 +1065,25 @@ export const answers = {
       current: fingerprinted(current),
     },
   }),
-  edgeDuplicate: (edge: {
-    from_id: string;
-    to_id: string;
-    edge_type: string;
-  }): Answer =>
+  edgeDuplicate: (
+    edge: { from_id: string; to_id: string; edge_type: string },
+    logHead: string,
+  ): Answer =>
     refusal(
       400,
       "edge_constraint_violation",
       `Edge "${edge.edge_type}" already exists between these items`,
-      { ...edge, constraint: "duplicate" },
+      { ...edge, constraint: "duplicate", log_head: logHead },
     ),
-  edgeCardinality: (edge: { to_id: string; edge_type: string }): Answer =>
+  edgeCardinality: (
+    edge: { to_id: string; edge_type: string },
+    logHead: string,
+  ): Answer =>
     refusal(
       400,
       "edge_constraint_violation",
       `Edge "${edge.edge_type}" is one-to-many on the to side; the to item already has an inbound edge of this type`,
-      { ...edge, constraint: "cardinality" },
+      { ...edge, constraint: "cardinality", log_head: logHead },
     ),
   edgePermissionDenied: (edgeType: string): Answer =>
     refusal(

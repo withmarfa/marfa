@@ -533,6 +533,7 @@ fn a_refused_default_edge_does_not_keep_an_unmatched_file_from_removal() {
         change: state::Change::Edit,
         save: 1,
         reason: "validation_error".into(),
+        after: None,
     });
     state::bind(&folder.core.conn().unwrap(), &own).unwrap();
     let kept = folder.unmatched_files().unwrap();

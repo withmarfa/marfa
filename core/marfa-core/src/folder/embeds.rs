@@ -151,6 +151,116 @@ pub(super) fn reported(path: &str, reason: String) -> Flagged {
     }
 }
 
+fn embeddable(
+    conn: &rusqlite::Connection,
+    host: &str,
+    catalog: &Catalog,
+) -> Result<(Vec<Candidate>, Vec<Candidate>)> {
+    crate::store::refuse_unless_usable(conn)?;
+    let attached: Vec<String> = crate::store::edges_to(conn, host)?
+        .into_iter()
+        .filter(|edge| edge.edge_type == ATTACHMENT_EDGE)
+        .map(|edge| edge.from_id)
+        .collect();
+    let referenced: Vec<String> = crate::store::edges_from(conn, host)?
+        .into_iter()
+        .filter(|edge| edge.edge_type == LINK_EDGE && !attached.contains(&edge.to_id))
+        .map(|edge| edge.to_id)
+        .collect();
+    Ok((
+        candidates(conn, attached, catalog)?,
+        candidates(conn, referenced, catalog)?,
+    ))
+}
+
+fn candidates(
+    conn: &rusqlite::Connection,
+    ids: Vec<String>,
+    catalog: &Catalog,
+) -> Result<Vec<Candidate>> {
+    let mut found: Vec<Candidate> = Vec::new();
+    for id in ids {
+        if found.iter().any(|held| held.id == id) {
+            continue;
+        }
+        let Some(item) = super::lines::held_item(conn, &id)? else {
+            continue;
+        };
+        if bytes_of(&item, catalog).is_none() {
+            continue;
+        }
+        let paths: Vec<String> = state::bound_to_item(conn, &item.id)?
+            .map(|bound| bound.path)
+            .into_iter()
+            .collect();
+        let title = item
+            .properties
+            .get(fields::title_field(catalog, &item.r#type))
+            .and_then(Value::as_str);
+        found.push(Candidate::new(&item.id, title, paths));
+    }
+    Ok(found)
+}
+
+pub(super) fn shown_in(
+    conn: &rusqlite::Connection,
+    host: &Item,
+    host_path: &str,
+    body: &str,
+    catalog: &Catalog,
+) -> Result<Vec<Shown>> {
+    if !carries_frontmatter(Path::new(host_path)) {
+        return Ok(Vec::new());
+    }
+    let embeds = text::embeds(body);
+    if embeds.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (attached, referenced) = embeddable(conn, &host.id, catalog)?;
+    let host_paths = [host_path.to_string()];
+    let read = |name: &str, by_name: bool| match held(
+        &attached,
+        &referenced,
+        &host_paths,
+        name,
+        by_name,
+    ) {
+        Pick::One(id) => Some(id),
+        Pick::Many | Pick::None => None,
+    };
+    let mut shown = Vec::new();
+    for embed in &embeds {
+        let raw = embed.raw().to_string();
+        let Some((name, named)) = read_as(embed) else {
+            if let Embed::Spaced { path, .. } = embed
+                && file_like(path)
+            {
+                shown.push(Shown {
+                    raw,
+                    item: None,
+                    target: Target::Spaced,
+                });
+            }
+            continue;
+        };
+        if is_note(name) {
+            continue;
+        }
+        let (item, target) = if named {
+            (read(name, true), Target::Named(name.to_string()))
+        } else {
+            match joined(host_path, name) {
+                None => (None, Target::Outside),
+                Some(at) => (read(name, false), Target::At(at)),
+            }
+        };
+        if item.is_some() || target == Target::Outside || file_like(name) {
+            shown.push(Shown { raw, item, target });
+        }
+    }
+    Ok(shown)
+}
+
 impl Folder {
     fn placed_at(&self, id: &str) -> Result<Option<String>> {
         Ok(self
@@ -162,115 +272,6 @@ impl Folder {
         let mut paths: Vec<String> = self.placed_at(id)?.into_iter().collect();
         paths.extend(state::bound_to_item(&*self.core.conn()?, id)?.map(|bound| bound.path));
         Ok(paths)
-    }
-
-    fn embeddable(
-        &self,
-        host: &str,
-        catalog: &Catalog,
-    ) -> Result<(Vec<Candidate>, Vec<Candidate>)> {
-        let attached: Vec<String> = self
-            .core
-            .edges_to(host)?
-            .into_iter()
-            .filter(|edge| edge.edge_type == ATTACHMENT_EDGE)
-            .map(|edge| edge.from_id)
-            .collect();
-        let referenced: Vec<String> = self
-            .core
-            .edges_from(host)?
-            .into_iter()
-            .filter(|edge| edge.edge_type == LINK_EDGE && !attached.contains(&edge.to_id))
-            .map(|edge| edge.to_id)
-            .collect();
-        Ok((
-            self.candidates(attached, catalog)?,
-            self.candidates(referenced, catalog)?,
-        ))
-    }
-
-    fn candidates(&self, ids: Vec<String>, catalog: &Catalog) -> Result<Vec<Candidate>> {
-        let mut found: Vec<Candidate> = Vec::new();
-        for id in ids {
-            if found.iter().any(|held| held.id == id) {
-                continue;
-            }
-            let Some(item) = self.core.get(&id)? else {
-                continue;
-            };
-            if bytes_of(&item, catalog).is_none() {
-                continue;
-            }
-            let paths: Vec<String> = state::bound_to_item(&*self.core.conn()?, &item.id)?
-                .map(|bound| bound.path)
-                .into_iter()
-                .collect();
-            let title = item
-                .properties
-                .get(fields::title_field(catalog, &item.r#type))
-                .and_then(Value::as_str);
-            found.push(Candidate::new(&item.id, title, paths));
-        }
-        Ok(found)
-    }
-
-    pub(super) fn shown_in(
-        &self,
-        host: &Item,
-        host_path: &str,
-        body: &str,
-        catalog: &Catalog,
-    ) -> Result<Vec<Shown>> {
-        if !carries_frontmatter(Path::new(host_path)) {
-            return Ok(Vec::new());
-        }
-        let embeds = text::embeds(body);
-        if embeds.is_empty() {
-            return Ok(Vec::new());
-        }
-        let (attached, referenced) = self.embeddable(&host.id, catalog)?;
-        let host_paths = [host_path.to_string()];
-        let read = |name: &str, by_name: bool| match held(
-            &attached,
-            &referenced,
-            &host_paths,
-            name,
-            by_name,
-        ) {
-            Pick::One(id) => Some(id),
-            Pick::Many | Pick::None => None,
-        };
-        let mut shown = Vec::new();
-        for embed in &embeds {
-            let raw = embed.raw().to_string();
-            let Some((name, named)) = read_as(embed) else {
-                if let Embed::Spaced { path, .. } = embed
-                    && file_like(path)
-                {
-                    shown.push(Shown {
-                        raw,
-                        item: None,
-                        target: Target::Spaced,
-                    });
-                }
-                continue;
-            };
-            if is_note(name) {
-                continue;
-            }
-            let (item, target) = if named {
-                (read(name, true), Target::Named(name.to_string()))
-            } else {
-                match joined(host_path, name) {
-                    None => (None, Target::Outside),
-                    Some(at) => (read(name, false), Target::At(at)),
-                }
-            };
-            if item.is_some() || target == Target::Outside || file_like(name) {
-                shown.push(Shown { raw, item, target });
-            }
-        }
-        Ok(shown)
     }
 
     pub(super) fn embedded(
@@ -294,7 +295,8 @@ impl Folder {
                 .get(fields::body_field(catalog, &host.r#type))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            for shown in self.shown_in(host, host_path, body, catalog)? {
+            let shown_here = shown_in(&*self.core.conn()?, host, host_path, body, catalog)?;
+            for shown in shown_here {
                 match (shown.item, shown.target) {
                     (Some(id), Target::At(path)) => {
                         let path = self

@@ -203,6 +203,7 @@ fn a_move_between_the_tiers_of_a_slice_of_both_keeps_the_row() {
             "item.created",
             &event(1, "feed"),
             None,
+            None,
         )
         .unwrap();
         assert_eq!(held(&tx), at_feed, "a slice at {tier} before the move");
@@ -212,6 +213,7 @@ fn a_move_between_the_tiers_of_a_slice_of_both_keeps_the_row() {
             &slice,
             "item.updated",
             &event(2, "library"),
+            None,
             None,
         )
         .unwrap();

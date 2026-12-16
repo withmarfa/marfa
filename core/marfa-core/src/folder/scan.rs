@@ -1850,6 +1850,7 @@ impl Folder {
                     change,
                     save,
                     reason,
+                    after: None,
                 });
             }
             let tx = conn.unchecked_transaction()?;

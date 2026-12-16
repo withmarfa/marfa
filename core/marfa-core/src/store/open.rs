@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 25;
+pub const SCHEMA_VERSION: i64 = 26;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -32,7 +32,13 @@ pub(super) const UPGRADES: &[&str] = &[
     ITEM_READ_ONLY_MARK,
     EVENTS_TAKEN,
     FOLDER_HOLD_KINDS,
+    REFUSAL_HEADS,
 ];
+
+const REFUSAL_HEADS: &str = "
+ALTER TABLE body_names ADD COLUMN refused_head INTEGER;
+ALTER TABLE body_names ADD COLUMN refused_instance TEXT CHECK ((refused_instance IS NULL) = (refused_head IS NULL));
+";
 
 const FOLDER_HOLD_KINDS: &str = "
 ALTER TABLE folder_files ADD COLUMN hold TEXT CHECK (hold IN ('refused', 'refused_locally', 'over_limit', 'base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'copy_refused', 'not_utf8', 'holds_nul', 'unreadable', 'edges', 'edges_waiting', 'edges_removing'));

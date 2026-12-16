@@ -130,7 +130,7 @@ pub(super) fn take(
         let mut conn = core.conn()?;
         let tx = conn.transaction()?;
         operation.check(&tx)?;
-        reach::cursor(id).ok_or_else(reach::invalid)?;
+        let position = reach::cursor(id).ok_or_else(reach::invalid)?;
         if let Some(rows) = &payload.rows {
             let moved = store::move_last_activity(&tx, &rows.item.id, &rows.last_activity_at)?;
             let applied = crate::tables::apply(&tx, rows, read_rows.as_ref())?;
@@ -174,8 +174,20 @@ pub(super) fn take(
         if !outside {
             store::restored::hold_before_taking(&tx, payload)?;
         }
-        let applied =
-            !outside && apply(&tx, catalog, slice, kind, payload, entering.tags.as_deref())?;
+        let at = At {
+            instance: &operation.instance,
+            position,
+        };
+        let applied = !outside
+            && apply(
+                &tx,
+                catalog,
+                slice,
+                kind,
+                payload,
+                entering.tags.as_deref(),
+                Some(&at),
+            )?;
         if applied {
             for edge in &entering.edges {
                 store::take_server_edge(&tx, edge)?;
@@ -386,6 +398,11 @@ fn query_takes(
     Ok(takes == Some(true))
 }
 
+pub(super) struct At<'a> {
+    pub(super) instance: &'a str,
+    pub(super) position: u64,
+}
+
 pub(super) fn apply(
     tx: &rusqlite::Connection,
     catalog: &Catalog,
@@ -393,6 +410,7 @@ pub(super) fn apply(
     kind: &str,
     payload: &EventPayload,
     read_tags: Option<&[String]>,
+    at: Option<&At<'_>>,
 ) -> Result<bool> {
     match kind {
         "item.purged" => {
@@ -451,7 +469,11 @@ pub(super) fn apply(
                 || slice.whole.contains(&edge.edge_type)
                 || store::edge_write_waits(tx, &edge.id)?
             {
-                store::take_server_edge(tx, edge)?;
+                if store::take_server_edge(tx, edge)?
+                    && let Some(at) = at
+                {
+                    crate::met::edge_stored(tx, catalog, edge, at.instance, at.position)?;
+                }
                 Ok(true)
             } else {
                 // An edge moved to a source the copy does not hold leaves it.

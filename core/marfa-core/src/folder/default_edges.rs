@@ -54,6 +54,7 @@ fn refuse(writes: &mut state::Writes, line: &state::Line, file: bool, reason: St
         change,
         save: writes.save,
         reason: default_reason(line, file, &reason),
+        after: None,
     });
 }
 

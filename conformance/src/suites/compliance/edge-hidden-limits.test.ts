@@ -21,6 +21,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
 } from "../../utils/fresh-server.js";
+import { refusedCreate } from "../../utils/log-head.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -40,6 +41,7 @@ afterAll(async () => {
 
 describe("a graph refusal owed to an edge the key cannot see", () => {
   let writer: MarfaClient;
+  let writerKey: string;
 
   async function note(): Promise<string> {
     const r = await writer.createItem(createNote());
@@ -80,6 +82,15 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
     return r;
   }
 
+  /** A refusal's log head is no more than the head the refused key's own copy stream names. */
+  async function headTheKeyReads(
+    details: Record<string, unknown> | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const head = await baselineEventId(apiUrl, writerKey, signal);
+    expect(BigInt(String(details?.log_head)) <= BigInt(head)).toBe(true);
+  }
+
   beforeAll(async () => {
     const minted = await client.createKey({
       label: "edge-hidden-limits",
@@ -90,10 +101,13 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
     });
     expect(minted.ok).toBe(true);
     trackKey(ctx, minted.data.id);
-    writer = new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
+    writerKey = minted.data.key;
+    writer = new MarfaClient({ baseUrl: apiUrl, apiKey: writerKey });
   });
 
-  it("refuses a second parent the key cannot see, naming only the child", async () => {
+  it("refuses a second parent the key cannot see, naming only the child", async ({
+    signal,
+  }) => {
     const child = await note();
     const secret = await hidden();
     await parentOf(secret, child);
@@ -107,12 +121,13 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
       code: "edge_constraint_violation",
       message:
         'Edge "parent-of" is one-to-many on the to side; the to item already has an inbound edge of this type',
-      details: {
+      details: refusedCreate({
         edge_type: "parent-of",
         to_id: child,
         constraint: "cardinality",
-      },
+      }),
     });
+    await headTheKeyReads(refused.error?.error.details, signal);
     expect(JSON.stringify(refused.error)).not.toContain(secret);
     expect(JSON.stringify(refused.error)).not.toContain("core.bookmark");
 
@@ -120,7 +135,9 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
     expect((await give(await note(), await note())).status).toBe(201);
   });
 
-  it("refuses an edge that closes a cycle only through an edge the key cannot see, naming only its own ends", async () => {
+  it("refuses an edge that closes a cycle only through an edge the key cannot see, naming only its own ends", async ({
+    signal,
+  }) => {
     // a parent-of b is written over b -> secret -> a, whose second edge
     // has a source the key cannot read.
     const a = await note();
@@ -137,8 +154,9 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
     expect(refused.error?.error).toEqual({
       code: "edge_cycle",
       message: 'Edge "parent-of" would close a cycle',
-      details: { edge_type: "parent-of", from_id: a, to_id: b },
+      details: refusedCreate({ edge_type: "parent-of", from_id: a, to_id: b }),
     });
+    await headTheKeyReads(refused.error?.error.details, signal);
     expect(JSON.stringify(refused.error)).not.toContain(secret);
     expect(JSON.stringify(refused.error)).not.toContain("core.bookmark");
 
@@ -149,7 +167,9 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
     expect((await give(c, d)).status).toBe(201);
   });
 
-  it("refuses a successor the key cannot see on a one-to-one type, naming only the to item", async () => {
+  it("refuses a successor the key cannot see on a one-to-one type, naming only the to item", async ({
+    signal,
+  }) => {
     const older = await note();
     const secret = await hidden();
     await parentOf(secret, older, "supersedes");
@@ -163,12 +183,13 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
       code: "edge_constraint_violation",
       message:
         'Edge "supersedes" is one-to-one; the to item already has one inbound edge of this type',
-      details: {
+      details: refusedCreate({
         edge_type: "supersedes",
         to_id: older,
         constraint: "cardinality",
-      },
+      }),
     });
+    await headTheKeyReads(refused.error?.error.details, signal);
     expect(JSON.stringify(refused.error)).not.toContain(secret);
     expect(JSON.stringify(refused.error)).not.toContain("core.bookmark");
 

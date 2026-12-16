@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 25] = [
+const SHAPES: [&str; 26] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -881,6 +881,7 @@ const SHAPES: [&str; 25] = [
     "7e9cbaad9d678f29",
     "d22ac08407229055",
     "136c538d81802dfb",
+    "3e621663d1bf9cc6",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2063,6 +2064,48 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         crate::folder::shown::shown(&fresh, "n").unwrap(),
         None,
         "a store made at this schema keeps no record of an item no pull wrote"
+    );
+}
+
+#[test]
+fn a_store_given_schema_25_has_its_shape_and_keeps_a_refused_body_name_unstamped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+    built_copy(&path);
+    crate::store::testing::as_schema_25(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            crate::folder::state::hash(shape_of(&conn).as_bytes()),
+            SHAPES[24]
+        );
+        conn.execute(
+            "INSERT INTO body_names (item_id, kind, text, state, reason)
+             VALUES ('host', 'link', 'Plan', 'refused', 'edge_constraint_violation')",
+            [],
+        )
+        .unwrap();
+    }
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    let kept: (String, Option<String>, Option<i64>, Option<String>) = conn
+        .query_row(
+            "SELECT state, reason, refused_head, refused_instance FROM body_names
+              WHERE item_id = 'host'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            "refused".into(),
+            Some("edge_constraint_violation".into()),
+            None,
+            None
+        )
     );
 }
 

@@ -11,6 +11,7 @@ use super::embed::{blob_ref_of, bytes_of};
 use super::resolve::{Names, Others, Paths, Resolver};
 use crate::error::CoreError;
 use crate::folder::fields;
+use crate::folder::state::After;
 use crate::model::{Edge, EdgeDraft, Item, Verdict, WriteKind};
 use crate::wire::{WireEdge, WireItem};
 use crate::{Core, Result, store};
@@ -363,9 +364,11 @@ struct Row {
     reason: Option<String>,
     held: Option<i64>,
     write_id: Option<String>,
+    refused_after: Option<After>,
 }
 
-const ROW_COLUMNS: &str = "item_id, kind, text, state, other_id, reason, held, write_id";
+const ROW_COLUMNS: &str =
+    "item_id, kind, text, state, other_id, reason, held, write_id, refused_instance, refused_head";
 
 fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -377,6 +380,15 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         reason: row.get(5)?,
         held: row.get(6)?,
         write_id: row.get(7)?,
+        refused_after: match (
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<i64>>(9)?,
+        ) {
+            (Some(instance), Some(head)) => u64::try_from(head)
+                .ok()
+                .map(|head| After { instance, head }),
+            _ => None,
+        },
     })
 }
 
@@ -391,7 +403,7 @@ fn rows_of(conn: &Connection, host: &str) -> Result<Vec<Row>> {
 fn put_row(conn: &Connection, row: &Row) -> Result<()> {
     conn.execute(
         &format!(
-            "INSERT OR REPLACE INTO body_names ({ROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+            "INSERT OR REPLACE INTO body_names ({ROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         ),
         params![
             row.item_id,
@@ -401,7 +413,11 @@ fn put_row(conn: &Connection, row: &Row) -> Result<()> {
             row.other_id,
             row.reason,
             row.held,
-            row.write_id
+            row.write_id,
+            row.refused_after.as_ref().map(|after| &after.instance),
+            row.refused_after
+                .as_ref()
+                .and_then(|after| i64::try_from(after.head).ok())
         ],
     )?;
     Ok(())
@@ -659,6 +675,7 @@ pub(crate) fn derive(
                 reason: None,
                 held: None,
                 write_id: Some(write.to_string()),
+                refused_after: None,
             },
         )?;
     }
@@ -669,6 +686,7 @@ pub(crate) fn derive(
                 "missing" | "ambiguous" | "unanswered" | "refused"
             )
         });
+        let refused = kept.filter(|row| row.state == "refused");
         let (state, reason, held) = match kept {
             Some(row) => (row.state.clone(), row.reason.clone(), row.held),
             None => {
@@ -683,10 +701,11 @@ pub(crate) fn derive(
                 kind: *kind,
                 text: text.clone(),
                 state,
-                other_id: None,
+                other_id: refused.and_then(|row| row.other_id.clone()),
                 reason,
                 held,
                 write_id: Some(write.to_string()),
+                refused_after: refused.and_then(|row| row.refused_after.clone()),
             },
         )?;
     }
@@ -781,6 +800,7 @@ fn record_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()> {
                 reason: None,
                 held: None,
                 write_id,
+                refused_after: None,
             },
         )?;
     }
@@ -1236,6 +1256,7 @@ fn settle_one(core: &Core, row: &Row, resolved: Resolved, held: i64) -> Result<(
                 other_id: Some(found),
                 reason: None,
                 held: None,
+                refused_after: None,
                 ..row.clone()
             },
         )?;
@@ -1426,7 +1447,8 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
                         .and_then(|refusal| refusal.message.clone())
                         .or_else(|| row.reason.clone())
                         .unwrap_or_else(|| "refused".into());
-                    refuse_names_of(tx, &host, &other, &reason)?;
+                    let after = crate::met::refused_at(tx, &write, row.answer.as_deref())?;
+                    refuse_names_of(tx, &host, &other, &reason, after.as_ref())?;
                     true
                 }
             }
@@ -1483,15 +1505,101 @@ fn latest_body_write(conn: &Connection, host: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-fn refuse_names_of(conn: &Connection, host: &str, other: &str, reason: &str) -> Result<()> {
+fn refuse_names_of(
+    conn: &Connection,
+    host: &str,
+    other: &str,
+    reason: &str,
+    after: Option<&After>,
+) -> Result<()> {
     for row in rows_of(conn, host)? {
         if row.other_id.as_deref() == Some(other) {
             put_row(
                 conn,
                 &Row {
                     state: "refused".into(),
-                    other_id: None,
                     reason: Some(reason.to_string()),
+                    refused_after: after.cloned(),
+                    ..row
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `device/body-link-refused-met`, in the transaction that stores `edge` from the event at `position`.
+pub(crate) fn refusals_met(
+    tx: &Connection,
+    catalog: &Catalog,
+    edge: &WireEdge,
+    instance: &str,
+    position: u64,
+) -> Result<()> {
+    if edge.edge_type != LINK_EDGE {
+        return Ok(());
+    }
+    let met: Vec<Row> = {
+        let mut statement = tx.prepare_cached(&format!(
+            "SELECT {ROW_COLUMNS} FROM body_names
+              WHERE item_id = ?1 AND kind = 'link' AND state = 'refused' AND other_id = ?2
+                AND refused_instance = ?3 AND refused_head < ?4"
+        ))?;
+        let rows = statement.query_map(
+            params![
+                edge.from_id,
+                edge.to_id,
+                instance,
+                i64::try_from(position).unwrap_or(i64::MAX)
+            ],
+            row_of,
+        )?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if met.is_empty() {
+        return Ok(());
+    }
+    let typed_line = crate::folder::state::Line {
+        edge_type: LINK_EDGE.into(),
+        end: marfa_rules::catalog::End::From,
+        other: edge.to_id.clone(),
+    };
+    if crate::folder::state::every_bound_to_item(tx, &edge.from_id)?
+        .iter()
+        .any(|bound| bound.lines.contains(&typed_line))
+    {
+        return Ok(());
+    }
+    let names = Names::load(tx, catalog, &Placements)?;
+    for row in met {
+        let named = resolve_reference(&Typed::new(&row.text), |text| -> Result<Resolved> {
+            if is_id(text) {
+                return Ok(if text == edge.to_id {
+                    Resolved::Found {
+                        id: text.to_string(),
+                        r#type: None,
+                    }
+                } else {
+                    Resolved::Unmatched
+                });
+            }
+            Ok(match names.of(text) {
+                Some(ids) if ids.len() == 1 => Resolved::Found {
+                    id: ids.iter().next().cloned().unwrap_or_default(),
+                    r#type: None,
+                },
+                Some(_) => Resolved::Ambiguous,
+                None => Resolved::Unmatched,
+            })
+        })?;
+        if matches!(named, Resolved::Found { ref id, .. } if *id == edge.to_id) {
+            put_row(
+                tx,
+                &Row {
+                    state: "resolved".into(),
+                    reason: None,
+                    held: None,
+                    refused_after: None,
                     ..row
                 },
             )?;
@@ -2882,6 +2990,7 @@ mod tests {
                 reason: None,
                 held: None,
                 write_id: None,
+                refused_after: None,
             },
         )
         .unwrap();
@@ -3695,5 +3804,205 @@ mod tests {
             core.link_candidates(Some("not-held"), &["Plan".into()]),
             Err(CoreError::NotFound { .. })
         ));
+    }
+
+    const REFUSED_ON: &str = "instance-a";
+
+    // A host whose link to Plan made a references edge the server refused, naming `head` as its log head.
+    fn refused_plan(core: &Core, head: Option<&str>) -> (String, String) {
+        let plan = note(core, "Plan", "");
+        let host = note(core, "Host", &format!("[[{plan}]]"));
+        let conn = core.conn().unwrap();
+        store::meta_set(&conn, store::META_INSTANCE_ID, REFUSED_ON).unwrap();
+        let create = store::read_writes(&conn, "WHERE kind = 'create_edge'", [])
+            .unwrap()
+            .into_iter()
+            .find(|row| row.item_id.as_deref() == Some(host.as_str()))
+            .expect("the body's link queued its edge");
+        conn.execute(
+            "UPDATE queue SET verdict = 'accepted' WHERE kind <> 'create_edge'",
+            [],
+        )
+        .unwrap();
+        store::mark_sent(&conn, &create.id).unwrap();
+        let mut answer = serde_json::json!({
+            "error": { "code": "edge_constraint_violation", "message": "not allowed" }
+        });
+        if let Some(head) = head {
+            answer["error"]["details"] = serde_json::json!({ "log_head": head });
+        }
+        store::record_refusal(
+            &conn,
+            &create,
+            "edge_constraint_violation",
+            Some(&answer.to_string()),
+            false,
+        )
+        .unwrap();
+        drop(conn);
+        after_answers(&mut core.conn().unwrap()).unwrap();
+        (host, plan)
+    }
+
+    fn made_at(core: &Core, host: &str, plan: &str, position: u64) {
+        let edge = link_edge(host, plan);
+        land_remote_edge(core, edge.clone());
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        crate::met::edge_stored(&conn, &catalog, &edge, REFUSED_ON, position).unwrap();
+    }
+
+    fn refused_link(core: &Core, host: &str) -> Vec<BodyTarget> {
+        targets(&core.body_links(host).unwrap().links)
+    }
+
+    fn not_allowed() -> Vec<BodyTarget> {
+        vec![BodyTarget::Refused {
+            reason: "not allowed".into(),
+        }]
+    }
+
+    #[test]
+    fn a_refused_link_keeps_its_target_and_the_log_head_its_refusal_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        let rows = rows_of(&core.conn().unwrap(), &host).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].state.as_str(),
+                rows[0].other_id.as_deref(),
+                rows[0].refused_after.clone()
+            ),
+            (
+                "refused",
+                Some(plan.as_str()),
+                Some(After {
+                    instance: REFUSED_ON.into(),
+                    head: 10
+                })
+            )
+        );
+        assert_eq!(refused_link(&core, &host), not_allowed());
+    }
+
+    #[test]
+    fn a_refused_link_resolves_once_its_edge_is_stored_from_an_event_after_the_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        made_at(&core, &host, &plan, 11);
+        assert_eq!(
+            refused_link(&core, &host),
+            vec![BodyTarget::Item { id: plan }]
+        );
+    }
+
+    #[test]
+    fn a_refused_link_stays_for_an_event_at_its_log_head_or_with_no_head_named() {
+        // The witness is the test above, where an event at 11 resolves a link refused at 10.
+        for (head, position) in [(Some("11"), 11), (None, 11)] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = copy(&dir);
+            let (host, plan) = refused_plan(&core, head);
+            made_at(&core, &host, &plan, position);
+            assert_eq!(refused_link(&core, &host), not_allowed(), "head {head:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_link_by_name_resolves_only_while_its_name_answers_its_target_alone() {
+        for renamed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = copy(&dir);
+            let (host, plan) = refused_plan(&core, Some("10"));
+            core.conn()
+                .unwrap()
+                .execute("UPDATE body_names SET text = 'Plan'", [])
+                .unwrap();
+            land_remote_body(&core, &host, "[[Plan]]");
+            if renamed {
+                land_remote(&core, &plan, serde_json::json!({ "title": "Plan v2" }));
+                remote_note(&core, "plan-b", "Plan");
+            }
+            made_at(&core, &host, &plan, 11);
+            // The witness is the first round, where the name still answers the target.
+            let expected = if renamed {
+                not_allowed()
+            } else {
+                vec![BodyTarget::Item { id: plan }]
+            };
+            assert_eq!(refused_link(&core, &host), expected, "renamed {renamed}");
+        }
+    }
+
+    #[test]
+    fn a_refused_embed_stays_when_its_edge_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        core.conn()
+            .unwrap()
+            .execute("UPDATE body_names SET kind = 'embed'", [])
+            .unwrap();
+        made_at(&core, &host, &plan, 11);
+        let rows = rows_of(&core.conn().unwrap(), &host).unwrap();
+        assert_eq!(
+            (rows[0].kind, rows[0].state.as_str()),
+            (Kind::Embed, "refused")
+        );
+    }
+
+    #[test]
+    fn a_refused_link_stays_while_a_file_of_its_host_shows_the_typed_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        let line = crate::folder::state::Line {
+            edge_type: LINK_EDGE.into(),
+            end: marfa_rules::catalog::End::From,
+            other: plan.clone(),
+        };
+        core.conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at)
+                 VALUES ('host.md', ?1, 'hash', '[]', ?2, '2026-01-01T00:00:00Z')",
+                params![host, serde_json::to_string(&[line]).unwrap()],
+            )
+            .unwrap();
+        made_at(&core, &host, &plan, 11);
+        assert_eq!(refused_link(&core, &host), not_allowed());
+    }
+
+    #[test]
+    fn a_body_write_that_keeps_a_refused_link_keeps_its_target_and_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(&dir);
+        let (host, plan) = refused_plan(&core, Some("10"));
+        core.conn()
+            .unwrap()
+            .execute("UPDATE body_names SET text = 'Plan'", [])
+            .unwrap();
+        land_remote_body(&core, &host, "[[Plan]]");
+        let before = rows_of(&core.conn().unwrap(), &host).unwrap();
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let mut item = store::item_by_id(&conn, &host).unwrap().unwrap();
+        item.properties
+            .insert("body".into(), Value::from("[[Plan]] and more"));
+        derive(&conn, &catalog, "[[Plan]]", &item, "later-write").unwrap();
+        let after = rows_of(&conn, &host).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(
+            (&after[0].state, &after[0].other_id, &after[0].refused_after),
+            (
+                &before[0].state,
+                &before[0].other_id,
+                &before[0].refused_after
+            )
+        );
+        assert_eq!(after[0].other_id.as_deref(), Some(plan.as_str()));
     }
 }

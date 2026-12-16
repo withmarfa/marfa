@@ -212,21 +212,7 @@ impl Core {
         settings: &Settings,
         ids: &[String],
     ) -> Result<std::collections::HashSet<String>> {
-        if ids.is_empty() {
-            return Ok(Default::default());
-        }
-        let conn = self.conn()?;
-        let catalog = crate::catalog::load(&conn)?;
-        let (mut clauses, mut values) = (Vec::new(), Vec::new());
-        settings.narrow(&catalog, &[], &mut clauses, &mut values)?;
-        clauses.push(format!("items.id IN ({})", vec!["?"; ids.len()].join(", ")));
-        values.extend(ids.iter().cloned().map(Value::String));
-        Ok(
-            query::list_where(&conn, &clauses, &values, Sort::default(), None, None)?
-                .into_iter()
-                .map(|item| item.id)
-                .collect(),
-        )
+        held_among(&*self.conn()?, settings, ids)
     }
 
     /// Settings no folder could follow are refused before anything is sent. The same `idempotency_key` sent again is answered with the first folder.
@@ -402,6 +388,27 @@ fn folder_scope(
     let (mut clauses, mut values) = (vec![query::LISTED.to_string()], Vec::new());
     settings.narrow(&catalog, &[], &mut clauses, &mut values)?;
     Ok((catalog, clauses, values))
+}
+
+pub(crate) fn held_among(
+    conn: &rusqlite::Connection,
+    settings: &Settings,
+    ids: &[String],
+) -> Result<std::collections::HashSet<String>> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let catalog = crate::catalog::load(conn)?;
+    let (mut clauses, mut values) = (Vec::new(), Vec::new());
+    settings.narrow(&catalog, &[], &mut clauses, &mut values)?;
+    clauses.push(format!("items.id IN ({})", vec!["?"; ids.len()].join(", ")));
+    values.extend(ids.iter().cloned().map(Value::String));
+    Ok(
+        query::list_where(conn, &clauses, &values, Sort::default(), None, None)?
+            .into_iter()
+            .map(|item| item.id)
+            .collect(),
+    )
 }
 
 #[cfg(test)]

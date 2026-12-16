@@ -1827,11 +1827,10 @@ describe("the scripted answers match the server's", () => {
     expectFidelity(
       "a second placement",
       { status: again.status, body: again.error },
-      answers.edgeDuplicate({
-        from_id: placed.id,
-        to_id: folderId,
-        edge_type: "in-folder",
-      }),
+      answers.edgeDuplicate(
+        { from_id: placed.id, to_id: folderId, edge_type: "in-folder" },
+        "1",
+      ),
       {
         same: [
           "error.code",
@@ -1840,7 +1839,7 @@ describe("the scripted answers match the server's", () => {
           "error.details.to_id",
           "error.details.edge_type",
         ],
-        shape: ["error.message"],
+        shape: ["error.message", "error.details.log_head"],
       },
     );
   });
@@ -2035,7 +2034,7 @@ describe("the scripted answers match the server's", () => {
     expectFidelity(
       "a second parent",
       { status: again.status, body: again.error },
-      answers.edgeCardinality({ to_id: child.id, edge_type: "parent-of" }),
+      answers.edgeCardinality({ to_id: child.id, edge_type: "parent-of" }, "1"),
       {
         same: [
           "error.code",
@@ -2043,7 +2042,7 @@ describe("the scripted answers match the server's", () => {
           "error.details.to_id",
           "error.details.edge_type",
         ],
-        shape: ["error.message"],
+        shape: ["error.message", "error.details.log_head"],
       },
     );
 

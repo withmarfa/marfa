@@ -39,6 +39,7 @@ fn record_refused_state(
         change: state::Change::State(state),
         save: writes.save,
         reason,
+        after: None,
     });
 }
 
@@ -592,6 +593,7 @@ impl Folder {
                     change: state::Change::InitialPlacement,
                     reason: local_refusal_reason(&error),
                     save: writes.save,
+                    after: None,
                 });
             }
             Ok(_) => writes

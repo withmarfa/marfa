@@ -118,7 +118,10 @@ describe("a folder's refused edge creates", () => {
     const target = idIn(made, "Target.md") ?? "";
     edges.placing = (edge) =>
       edge.edge_type === "about"
-        ? answers.edgeCardinality({ to_id: target, edge_type: "about" })
+        ? answers.edgeCardinality(
+            { to_id: target, edge_type: "about" },
+            edges.head(),
+          )
         : undefined;
     return { made, edges, source: idIn(made, "Source.md") ?? "", target };
   }

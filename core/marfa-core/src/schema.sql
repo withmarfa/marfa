@@ -713,6 +713,9 @@ CREATE TABLE IF NOT EXISTS body_names (
   reason TEXT,
   held INTEGER,
   write_id TEXT,
+  -- A refused row's stamp: the server's log head when it refused the edge, on which instance.
+  refused_head INTEGER,
+  refused_instance TEXT CHECK ((refused_instance IS NULL) = (refused_head IS NULL)),
   PRIMARY KEY (item_id, kind, text)
 ) WITHOUT ROWID;
 

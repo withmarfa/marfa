@@ -280,7 +280,7 @@ When a refused folder document is corrected or its type becomes available in the
 
 When a folder scan finds an unchanged frontmatter line whose edge the device refused before and the device would now take that edge, a device MUST queue the edge and clear the refusal.
 
-**Reason:** what the device refused the edge for, such as an edge type's endpoint constraints or the other item's type, can change on another machine while the file stays as it was. A refusal the server gave stands until the file changes.
+**Reason:** what the device refused the edge for, such as an edge type's endpoint constraints or the other item's type, can change on another machine while the file stays as it was. A refusal the server gave stands until the file changes or its edge is made after it (`folder-sync/refused-edge-line-met`).
 
 **Tests:** `device/folders-frontmatter.test.ts › queues a line the copy refused once the edge type admits it, the file unchanged`.
 

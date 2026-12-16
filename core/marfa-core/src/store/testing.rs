@@ -62,8 +62,20 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_25(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE body_names DROP COLUMN refused_instance;
+             ALTER TABLE body_names DROP COLUMN refused_head;
+             PRAGMA user_version = 25;",
+        )
+        .unwrap();
+}
+
 // Each binding's hold back to the words schema 24 kept for it.
 pub fn as_schema_24(path: &std::path::Path) {
+    as_schema_25(path);
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(
         "DROP INDEX folder_files_item;

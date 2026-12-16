@@ -1860,11 +1860,14 @@ describe("where a file sits", () => {
             "edge_type_not_permitted",
             "Write access to edge type denied",
           )
-        : answers.edgeDuplicate({
-            from_id: edge.from_id,
-            to_id: edge.to_id,
-            edge_type: "references",
-          });
+        : answers.edgeDuplicate(
+            {
+              from_id: edge.from_id,
+              to_id: edge.to_id,
+              edge_type: "references",
+            },
+            edges.head(),
+          );
     };
     harness = await folderHarness("placement-other-edges", {
       hydrate: false,

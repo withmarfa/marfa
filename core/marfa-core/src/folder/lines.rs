@@ -579,7 +579,8 @@ impl Folder {
         let standing: Vec<String> = references.iter().map(|edge| edge.to_id.clone()).collect();
         for raw in links {
             let typed = Typed::new(raw);
-            let resolved = match self.recorded_link(item_id, raw, &standing)? {
+            let recorded = recorded_link(&*self.core.conn()?, item_id, raw, &standing)?;
+            let resolved = match recorded {
                 Some(id) => Resolved::Found { id, r#type: None },
                 None => resolve_reference(&typed, |text| {
                     self.resolve_typed(
@@ -1094,93 +1095,6 @@ impl Folder {
         Ok(Some(found.into_iter().map(|(id, _)| id).collect()))
     }
 
-    /// Rendering is also used to detect unsaved edits, so it must resolve
-    /// names from the copy alone, without a network-dependent answer.
-    pub(super) fn body_links(
-        &self,
-        item: &Item,
-        body: &str,
-        catalog: &Catalog,
-        names: &Names,
-    ) -> Result<Vec<String>> {
-        let references: Vec<String> = self
-            .core
-            .edges_from(&item.id)?
-            .into_iter()
-            .filter(|edge| edge.edge_type == LINK_EDGE)
-            .map(|edge| edge.to_id)
-            .collect();
-        let mut found = Vec::new();
-        for raw in text::links(body) {
-            if let Some(id) = self.recorded_link(&item.id, &raw, &references)? {
-                if id != item.id && !found.contains(&id) {
-                    found.push(id);
-                }
-                continue;
-            }
-            let resolved = resolve_reference(&Typed::new(&raw), |text| -> Result<Resolved> {
-                if let Some(resolved) =
-                    resolve::existing(&*self.core.conn()?, catalog, &BoundFiles, text, &references)?
-                {
-                    return Ok(resolved);
-                }
-                if is_id(text) {
-                    return Ok(match self.core.get(text)? {
-                        Some(item) => Resolved::Found {
-                            id: item.id,
-                            r#type: Some(item.r#type),
-                        },
-                        None => Resolved::Unmatched,
-                    });
-                }
-                Ok(match names.of(text) {
-                    Some(ids) if ids.len() == 1 => Resolved::Found {
-                        id: ids.iter().next().expect("one").clone(),
-                        r#type: None,
-                    },
-                    Some(_) => Resolved::Ambiguous,
-                    None => Resolved::Unmatched,
-                })
-            })?;
-            if let Resolved::Found { id, .. } = resolved
-                && id != item.id
-                && !found.contains(&id)
-            {
-                found.push(id);
-            }
-        }
-        Ok(found)
-    }
-
-    fn recorded_link(
-        &self,
-        item_id: &str,
-        raw: &str,
-        standing: &[String],
-    ) -> Result<Option<String>> {
-        let conn = self.core.conn()?;
-        let other: Option<String> = conn
-            .query_row(
-                "SELECT other_id FROM body_names
-                  WHERE item_id = ?1 AND kind = 'link' AND text = ?2 AND state = 'resolved'",
-                [item_id, raw],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        let Some(other) = other.filter(|other| standing.contains(other)) else {
-            return Ok(None);
-        };
-        Ok(crate::store::item_by_id(&conn, &other)?
-            .filter(|held| {
-                matches!(
-                    held.state,
-                    crate::model::ItemState::Active | crate::model::ItemState::Archived
-                )
-            })
-            .map(|held| held.id))
-    }
-
     fn resolve_typed(
         &self,
         text: &str,
@@ -1206,6 +1120,97 @@ impl Folder {
         }
         Ok(resolved)
     }
+}
+
+/// Rendering is also used to detect unsaved edits, so it must resolve
+/// names from the copy alone, without a network-dependent answer.
+pub(super) fn body_links(
+    conn: &Connection,
+    item: &Item,
+    body: &str,
+    catalog: &Catalog,
+    names: &Names,
+) -> Result<Vec<String>> {
+    crate::store::refuse_unless_usable(conn)?;
+    let references: Vec<String> = crate::store::edges_from(conn, &item.id)?
+        .into_iter()
+        .filter(|edge| edge.edge_type == LINK_EDGE)
+        .map(|edge| edge.to_id)
+        .collect();
+    let mut found = Vec::new();
+    for raw in text::links(body) {
+        if let Some(id) = recorded_link(conn, &item.id, &raw, &references)? {
+            if id != item.id && !found.contains(&id) {
+                found.push(id);
+            }
+            continue;
+        }
+        let resolved = resolve_reference(&Typed::new(&raw), |text| -> Result<Resolved> {
+            if let Some(resolved) =
+                resolve::existing(conn, catalog, &BoundFiles, text, &references)?
+            {
+                return Ok(resolved);
+            }
+            if is_id(text) {
+                return Ok(match held_item(conn, text)? {
+                    Some(item) => Resolved::Found {
+                        id: item.id,
+                        r#type: Some(item.r#type),
+                    },
+                    None => Resolved::Unmatched,
+                });
+            }
+            Ok(match names.of(text) {
+                Some(ids) if ids.len() == 1 => Resolved::Found {
+                    id: ids.iter().next().expect("one").clone(),
+                    r#type: None,
+                },
+                Some(_) => Resolved::Ambiguous,
+                None => Resolved::Unmatched,
+            })
+        })?;
+        if let Resolved::Found { id, .. } = resolved
+            && id != item.id
+            && !found.contains(&id)
+        {
+            found.push(id);
+        }
+    }
+    Ok(found)
+}
+
+// The mark first: a row missing under a mark already read as complete is truly not held.
+pub(super) fn held_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
+    let completeness = crate::store::read_completeness(conn)?;
+    crate::store::held_or_refused(crate::store::item_by_id(conn, id)?, completeness)
+}
+
+fn recorded_link(
+    conn: &Connection,
+    item_id: &str,
+    raw: &str,
+    standing: &[String],
+) -> Result<Option<String>> {
+    let other: Option<String> = conn
+        .query_row(
+            "SELECT other_id FROM body_names
+              WHERE item_id = ?1 AND kind = 'link' AND text = ?2 AND state = 'resolved'",
+            [item_id, raw],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(other) = other.filter(|other| standing.contains(other)) else {
+        return Ok(None);
+    };
+    Ok(crate::store::item_by_id(conn, &other)?
+        .filter(|held| {
+            matches!(
+                held.state,
+                crate::model::ItemState::Active | crate::model::ItemState::Archived
+            )
+        })
+        .map(|held| held.id))
 }
 
 #[cfg(test)]

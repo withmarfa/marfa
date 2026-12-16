@@ -17,7 +17,7 @@ use crate::app::access::{Caller, Level};
 use crate::app::base::Base;
 use crate::app::blobs::references::{self, Naming, Row as Referencing};
 use crate::app::catalog::{self, Catalog, Snapshot as Reading};
-use crate::app::events::Event;
+use crate::app::events::{self, Event};
 use crate::app::idempotency::{self, Claim, Need};
 use crate::app::instance;
 use crate::app::items::write::{Done, ruled, unknown_type};
@@ -1072,10 +1072,24 @@ pub async fn run(app: &App, caller: &Caller, claim: Option<Claim>, op: Op) -> Re
         Op::Link(_) => "edge.create",
         Op::Unlink(_) => "edge.delete",
     };
+    let creating = matches!(op, Op::Create(_));
     app.write(caller, action, move |unit| {
         let catalog = catalog::current(&cache, unit.tx(), Reading::Pending)?;
         let writing = Writing::of(unit, &catalog, claim.as_ref());
-        let done = match write(&writing, op, By::Caller)? {
+        let wrote = match write(&writing, op, By::Caller) {
+            Err(refusal)
+                if creating
+                    && matches!(
+                        refusal.code,
+                        Code::EdgeConstraintViolation | Code::EdgeCycle
+                    ) =>
+            {
+                let head = events::fanout::newest(unit.tx())?;
+                return Err(refusal.with_detail("log_head", head.to_string()));
+            }
+            wrote => wrote?,
+        };
+        let done = match wrote {
             Wrote::Created(edge) => Done {
                 status: 201,
                 body: format!("{{\"edge\":{}}}", edge.answered()?),
