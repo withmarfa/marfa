@@ -37,17 +37,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          query="head_sha=$GITHUB_SHA&status=success"
-          filter='.workflow_runs | length'
+          # GitHub's `status=success` filter can miss a run that passed on a re-run.
+          filter='[.workflow_runs[] | select(.conclusion == "success")]'
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            filter='[.workflow_runs[] | select(.head_branch == "main" and .display_title != "Nightly run" and (.event == "push" or .event == "workflow_dispatch"))] | length'
+            filter="$filter"' | map(select(.head_branch == "main" and .display_title != "Nightly run" and (.event == "push" or .event == "workflow_dispatch")))'
           fi
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$query&per_page=100" --jq "$filter")
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq "$filter | length")
           if [ "${runs:-0}" -lt 1 ]; then
-            echo "::error::No successful ci.yml run for $GITHUB_SHA ($query). A release refuses a commit that has not passed CI."
+            echo "::error::No successful ci.yml run for $GITHUB_SHA. A release refuses a commit that has not passed CI."
             exit 1
           fi
-          echo "ci.yml is green for $GITHUB_SHA ($query)"
+          echo "ci.yml is green for $GITHUB_SHA"
 
   require-green-core:
     name: Require green Core
