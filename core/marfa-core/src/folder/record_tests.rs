@@ -12,7 +12,7 @@ fn unseeded(folder: &Folder) {
     let conn = folder.core.conn().unwrap();
     conn.execute("UPDATE folder_files SET bases = NULL", [])
         .unwrap();
-    assert!(!state::bound_unseeded(&conn).unwrap().is_empty());
+    assert!(!state::records_unseeded(&conn).unwrap().is_empty());
 }
 
 fn fingerprint(folder: &Folder, item_id: &str) -> Option<String> {
@@ -283,7 +283,7 @@ fn seeding_stopped_part_way_is_finished_by_the_next_pass_and_seeds_the_same() {
         assert!(folder.scan().is_err());
     }
     assert_eq!(
-        state::bound_unseeded(&folder.core.conn().unwrap())
+        state::records_unseeded(&folder.core.conn().unwrap())
             .unwrap()
             .len(),
         1
@@ -291,7 +291,7 @@ fn seeding_stopped_part_way_is_finished_by_the_next_pass_and_seeds_the_same() {
 
     folder.scan().unwrap();
     assert!(
-        state::bound_unseeded(&folder.core.conn().unwrap())
+        state::records_unseeded(&folder.core.conn().unwrap())
             .unwrap()
             .is_empty()
     );
@@ -337,6 +337,32 @@ fn an_upgraded_note_an_older_release_marked_read_at_a_version_is_seeded_from_the
     let seeded = bound(&folder, "a.md").bases;
     assert_eq!(seeded.for_line(1), Mapped::Unknown, "{seeded:?}");
     // The witness: the copy's own version is seeded.
+    let Mapped::Identified(generation) = seeded.for_line(2) else {
+        panic!("{seeded:?}");
+    };
+    assert_eq!((generation.version, &generation.fingerprint), (2, &at_2));
+}
+
+#[test]
+fn an_upgraded_note_another_file_carries_is_seeded_as_a_note_with_its_own_file_is() {
+    let (dir, folder, item_id) = pulled_note();
+    let at_2 = fingerprint(&folder, &item_id);
+    std::fs::rename(dir.path().join("a.md"), dir.path().join("a.bin")).unwrap();
+    assert_eq!(folder.scan().unwrap().carried, 1);
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("UPDATE folder_carried SET bases = NULL", [])
+        .unwrap();
+
+    folder.seed_unseeded().unwrap();
+    let seeded = state::carried(&folder.core.conn().unwrap(), &item_id)
+        .unwrap()
+        .unwrap()
+        .record()
+        .bases
+        .clone();
     let Mapped::Identified(generation) = seeded.for_line(2) else {
         panic!("{seeded:?}");
     };

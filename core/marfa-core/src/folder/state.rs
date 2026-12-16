@@ -1324,8 +1324,8 @@ pub fn records_sending(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> 
     )
 }
 
-pub fn bound_unseeded(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
-    bound_where(conn, "WHERE bases IS NULL", [])
+pub fn records_unseeded(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
+    records_where(conn, "WHERE bases IS NULL", [])
 }
 
 pub fn every_bound_to_item(conn: &Connection, item_id: &str) -> Result<Vec<Bound>, CoreError> {
