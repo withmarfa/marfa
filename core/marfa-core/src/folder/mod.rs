@@ -1784,6 +1784,8 @@ fn typed_title(
 mod addition_tests;
 #[cfg(test)]
 mod answered_tests;
+#[cfg(test)]
+mod carried_tests;
 #[cfg(all(test, unix))]
 mod displaced_tests;
 #[cfg(test)]
