@@ -344,32 +344,6 @@ fn an_upgraded_note_an_older_release_marked_read_at_a_version_is_seeded_from_the
 }
 
 #[test]
-fn an_upgraded_note_another_file_carries_is_seeded_as_a_note_with_its_own_file_is() {
-    let (dir, folder, item_id) = pulled_note();
-    let at_2 = fingerprint(&folder, &item_id);
-    std::fs::rename(dir.path().join("a.md"), dir.path().join("a.bin")).unwrap();
-    assert_eq!(folder.scan().unwrap().carried, 1);
-    folder
-        .core
-        .conn()
-        .unwrap()
-        .execute("UPDATE folder_carried SET bases = NULL", [])
-        .unwrap();
-
-    folder.seed_unseeded().unwrap();
-    let seeded = state::carried(&folder.core.conn().unwrap(), &item_id)
-        .unwrap()
-        .unwrap()
-        .record()
-        .bases
-        .clone();
-    let Mapped::Identified(generation) = seeded.for_line(2) else {
-        panic!("{seeded:?}");
-    };
-    assert_eq!((generation.version, &generation.fingerprint), (2, &at_2));
-}
-
-#[test]
 fn an_upgraded_file_item_is_seeded_where_its_blob_is_the_copys() {
     for agreed in [true, false] {
         let (dir, folder) = super::test_support::scanned_folder();

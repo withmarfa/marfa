@@ -1497,3 +1497,42 @@ fn a_carried_copy_going_back_to_its_original_ends_its_record_in_the_same_step() 
     );
     assert_eq!((records(&folder), journaled(&folder)), (vec![], vec![]));
 }
+
+#[test]
+fn an_upgraded_note_another_file_carries_is_seeded_as_one_with_its_own_file_is() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = notes_folder("01a00000-0000-7000-8000-00000000d033");
+    let a = note(dir.path(), &folder, "note.md", "the first words\n");
+    let of = |sql: &str| {
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .query_row(sql, [], |row| row.get::<_, Option<String>>(0))
+            .unwrap()
+    };
+    let unseeded = |table: &str| {
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .execute(&format!("UPDATE {table} SET bases = NULL"), [])
+            .unwrap();
+    };
+    unseeded("folder_files");
+    folder.seed_unseeded().unwrap();
+    let in_place = of("SELECT bases FROM folder_files");
+    rename(dir.path(), "note.md", "note.bin");
+    folder.scan().unwrap();
+    assert_eq!(records(&folder)[0].0, a);
+    unseeded("folder_carried");
+    folder.seed_unseeded().unwrap();
+    let carried = of("SELECT bases FROM folder_carried");
+    assert!(
+        carried
+            .as_ref()
+            .is_some_and(|bases| bases.contains("version")),
+        "{carried:?}"
+    );
+    assert_eq!(carried, in_place);
+}
