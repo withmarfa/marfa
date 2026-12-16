@@ -2233,7 +2233,9 @@ impl Folder {
                     }
                 },
             };
-            if let Some(found) = carriers.carrying(&bound) {
+            // Any of its bindings can hold the identity its file kept.
+            let halves = state::every_bound_to_item(&*self.core.conn()?, &item_id)?;
+            if let Some(found) = halves.iter().find_map(|half| carriers.carrying(half)) {
                 let (carrier, identity) = (found.key.to_string(), found.identity);
                 if !matches!(
                     self.carry_to(scan, &item_id, &path, &carrier, identity)?,

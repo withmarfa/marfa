@@ -1859,7 +1859,8 @@ impl Folder {
             return Ok(());
         }
         state::set_paused(&*self.core.conn()?, state::Removal::Pull, &[])?;
-        for record in state::every_carried(&*self.core.conn()?)? {
+        let carried = state::every_carried(&*self.core.conn()?)?;
+        for record in carried {
             if rendering
                 .pick
                 .is_some_and(|pick| pick.leaves(record.item_id()))
