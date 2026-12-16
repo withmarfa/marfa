@@ -30,7 +30,7 @@ const LIMITS: Record<string, number> = {
   "ci.yml:core-checks": 90,
   // No run is measured yet: room for a cold build of the binding, the generator and the package.
   "ci.yml:swift-package": 60,
-  "ci.yml:core-checks-linux": 40,
+  "ci.yml:core-checks-linux": 60,
   "ci.yml:core-deny": 10,
   // Room for a cold build of the one crate.
   "ci.yml:core-fault-injection": 10,

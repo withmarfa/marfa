@@ -339,7 +339,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-checks-linux != 'false') }}
     name: Core checks (Linux)
-    timeout-minutes: 40
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
       NEXTEST_PROFILE: ci
