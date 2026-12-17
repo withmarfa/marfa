@@ -58,7 +58,7 @@ Guidance, not rules:
 ## Writing
 
 - Public prose (a README, an issue, a pull request) follows the Google developer documentation style guide. Docs are organized by Diátaxis: tutorials, how-to guides, reference and explanation kept apart.
-- A change that a reader of the docs at docs.marfa.so would notice, or a fault found in them, opens an issue on `withmarfa/docs` saying what changed or is wrong, why and for whom, and which release carries it. Do not edit the docs: they are rewritten from those issues after each release.
+- A change that a reader of the docs at docs.marfa.so would notice, or a fault found in them, opens an issue on `withmarfa/docs` saying what changed or is wrong, why and for whom, and which release carries it. Pages are rewritten from those issues after each release. Something new, such as a feature or a concept with no page yet, is the exception: whoever builds it writes its page in `withmarfa/docs`, merged once it is released.
 - Code comments follow `## Comments`.
 - An instruction file such as this one holds only what an agent cannot work out from the code. A procedure is a skill, and reference sits beside the code it describes.
 - `GLOSSARY.md` fixes the vocabulary and the fifteen permission names. A pull request is checked against it.
