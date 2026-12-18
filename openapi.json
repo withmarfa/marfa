@@ -8412,7 +8412,7 @@
           },
           "reference": {
             "type": "string",
-            "description": "A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret setting's key, a webhook's signing secret as `webhooks/{id}/secret`, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`."
+            "description": "A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`."
           },
           "title": {
             "type": "string",
@@ -60053,7 +60053,7 @@
           "Webhooks"
         ],
         "summary": "Replace a webhook's secret",
-        "description": "Replaces your webhook's signing secret and returns the webhook with it. Marfa signs what it sends afterwards with the new one, retries included, so update your receiver. If the webhook is on, Marfa also sends again each delivery that failed because it couldn't read the old secret, unless it's older than the audit retention or the webhook's backlog is full. If you lose the answer, replace it again.",
+        "description": "Replaces your webhook's signing secret and returns the webhook with it. Marfa signs what it sends afterwards with the new one, retries included, so update your receiver. If you lose the answer, replace it again.",
         "security": [
           {
             "bearerAuth": []
@@ -60106,7 +60106,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the webhook with its whole new `secret`, which no later response shows.",
+            "description": "Returns the webhook with its whole new `secret`, which no later response shows. If the webhook is on, Marfa sends again the deliveries that failed because it couldn't read the old secret, as far as the audit retention and the webhook's backlog allow.",
             "content": {
               "application/json": {
                 "schema": {
