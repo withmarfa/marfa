@@ -54,7 +54,7 @@ impl UserAgent {
 }
 
 pub fn agent(policy: Policy) -> Agent {
-    assemble(policy, None, DefaultConnector::default())
+    assemble(policy, marfa_tls::for_ureq(), DefaultConnector::default())
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -75,12 +75,12 @@ pub fn agent_trusting(policy: Policy, trust: Trust) -> Result<Agent, ureq::Error
                 .root_certs(ureq::tls::RootCerts::new_with_certs(&[root]))
                 .unversioned_rustls_crypto_provider(marfa_tls::provider())
                 .build();
-            Ok(assemble(policy, Some(tls), DefaultConnector::default()))
+            Ok(assemble(policy, tls, DefaultConnector::default()))
         }
         #[cfg(feature = "test-hooks")]
         Trust::Exactly(certificate) => Ok(assemble(
             policy,
-            None,
+            marfa_tls::for_ureq(),
             super::trust::connector(certificate)?,
         )),
     }
@@ -90,12 +90,9 @@ pub fn agent_trusting(policy: Policy, trust: Trust) -> Result<Agent, ureq::Error
     clippy::disallowed_methods,
     reason = "app::outbound builds every outbound client"
 )]
-fn assemble(policy: Policy, roots: Option<TlsConfig>, connector: impl Connector) -> Agent {
-    let config = match roots {
-        Some(tls) => marfa_tls::agent_config().tls_config(tls),
-        None => marfa_tls::agent_config(),
-    };
-    let config = config
+fn assemble(policy: Policy, tls: TlsConfig, connector: impl Connector) -> Agent {
+    let config = Agent::config_builder()
+        .tls_config(tls)
         .https_only(policy.https_only)
         .max_redirects(0)
         .http_status_as_error(false)

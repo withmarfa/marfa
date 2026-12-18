@@ -30,12 +30,15 @@ pub fn client_config(alpn: &[&[u8]]) -> Result<ClientConfig, rustls::Error> {
     Ok(config)
 }
 
-/// Where every `ureq` agent starts: the provider and the platform's verifier, and otherwise
-/// `ureq`'s defaults.
-pub fn agent_config() -> ConfigBuilder<AgentScope> {
-    let tls = TlsConfig::builder()
+/// The provider and the platform's verifier, for a `ureq` agent.
+pub fn for_ureq() -> TlsConfig {
+    TlsConfig::builder()
         .root_certs(RootCerts::PlatformVerifier)
         .unversioned_rustls_crypto_provider(provider())
-        .build();
-    ureq::Agent::config_builder().tls_config(tls)
+        .build()
+}
+
+/// Where every `ureq` agent starts: [`for_ureq`], and otherwise `ureq`'s defaults.
+pub fn agent_config() -> ConfigBuilder<AgentScope> {
+    ureq::Agent::config_builder().tls_config(for_ureq())
 }
