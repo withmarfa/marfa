@@ -2,7 +2,7 @@
 
 use crate::app::faults::Faults;
 use crate::app::outbound::address::is_public;
-use crate::app::outbound::{self, Asker, Pinned, Reach};
+use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -12,15 +12,10 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 use ureq::Agent;
 use ureq::http::header;
-use ureq::tls::TlsConfig;
-use ureq::unversioned::transport::DefaultConnector;
 use url::{Host, Url};
 
 use super::client::{self, Registration, RegistrationError, Source};
 use super::redirect;
-
-#[cfg(feature = "test-hooks")]
-mod trust;
 
 /// The draft's recommended limit.
 const MAX_DOCUMENT_BYTES: u64 = 5 * 1024;
@@ -119,8 +114,9 @@ pub struct Fetcher {
     faults: Arc<Faults>,
     asker: Asker<'static>,
     runtime: Handle,
-    tls: TlsConfig,
     limit: Duration,
+    #[cfg(test)]
+    root: Option<Vec<u8>>,
 }
 
 impl Fetcher {
@@ -129,35 +125,38 @@ impl Fetcher {
             faults,
             asker,
             runtime: Handle::current(),
-            tls: TlsConfig::default(),
             limit: TIME_LIMIT,
+            #[cfg(test)]
+            root: None,
         }
     }
 
     pub fn fetch(&self, client_id: &str) -> Result<Vec<u8>, Failure> {
         let url = check_url(client_id)?;
-        let addresses = self.checked_addresses(&url)?;
-        let config = Agent::config_builder()
-            .https_only(true)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(self.limit))
-            .max_response_header_size(MAX_HEADER_BYTES)
-            .tls_config(self.tls.clone())
-            .user_agent("marfa-server")
-            .build();
+        let policy = Policy {
+            to: To::Pinned(self.checked_addresses(&url)?),
+            https_only: true,
+            time: self.limit,
+            connect_time: None,
+            most_header_bytes: MAX_HEADER_BYTES,
+            user_agent: UserAgent::Plain,
+        };
         #[cfg(feature = "test-hooks")]
         if let Some(certificate) = url
             .host_str()
             .and_then(|host| self.faults.trusted_certificate(host))
         {
-            let connector = trust::connector(certificate).map_err(failed_transport)?;
-            let agent = Agent::with_parts(config, connector, Pinned(addresses));
+            let trusting = outbound::Trust::Exactly(certificate);
+            let agent = outbound::agent_trusting(policy, trusting).map_err(failed_transport)?;
             return Self::read(&agent, &url);
         }
-        let agent = Agent::with_parts(config, DefaultConnector::default(), Pinned(addresses));
-        Self::read(&agent, &url)
+        #[cfg(test)]
+        if let Some(root) = &self.root {
+            let trusting = outbound::Trust::Root(root.clone());
+            let agent = outbound::agent_trusting(policy, trusting).map_err(failed_transport)?;
+            return Self::read(&agent, &url);
+        }
+        Self::read(&outbound::agent(policy), &url)
     }
 
     fn read(agent: &Agent, url: &Url) -> Result<Vec<u8>, Failure> {
@@ -343,7 +342,6 @@ mod tests {
     use proptest::prelude::*;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use serde_json::json;
-    use ureq::tls::{Certificate, RootCerts};
 
     use super::super::client::{GrantType, ResponseType};
     use super::super::redirect::AppKind;
@@ -459,12 +457,8 @@ mod tests {
             faults,
             asker: Asker::ClientDocument,
             runtime: RUNTIME.handle().clone(),
-            tls: TlsConfig::builder()
-                .root_certs(RootCerts::new_with_certs(&[
-                    Certificate::from_der(trusted).to_owned()
-                ]))
-                .build(),
             limit: TIME_LIMIT,
+            root: Some(trusted.to_vec()),
         }
     }
 
@@ -569,7 +563,7 @@ mod tests {
             .set(&format!("trust:{host}"), Some(pem))
             .expect("a trust fault");
         Fetcher {
-            tls: TlsConfig::default(),
+            root: None,
             ..fetcher(faults, &[])
         }
     }

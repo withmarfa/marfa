@@ -3,14 +3,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use serde_json::Value;
-use ureq::Agent;
 use ureq::http::header;
-use ureq::tls::{RootCerts, TlsConfig};
-use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
 use crate::app::App;
-use crate::app::outbound::{self, Asker, Pinned, Reach};
+use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use crate::settings::sealed::Secret;
 
 const TIME: Duration = Duration::from_secs(10);
@@ -79,20 +76,14 @@ fn ask(
     method: &Method,
     bearer: Option<&str>,
 ) -> Result<Answer, Failed> {
-    let tls = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    let config = Agent::config_builder()
-        .https_only(url.scheme() == "https")
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(TIME))
-        .max_response_header_size(MAX_HEADER_BYTES)
-        .tls_config(tls)
-        .user_agent("marfa-server")
-        .build();
-    let agent = Agent::with_parts(config, DefaultConnector::default(), Pinned(pinned));
+    let agent = outbound::agent(Policy {
+        to: To::Pinned(pinned),
+        https_only: false,
+        time: TIME,
+        connect_time: None,
+        most_header_bytes: MAX_HEADER_BYTES,
+        user_agent: UserAgent::Plain,
+    });
     let failed = |error: ureq::Error| match error {
         ureq::Error::Timeout(_) => Failed::TimedOut,
         _ => Failed::Unreachable,

@@ -115,9 +115,9 @@ impl HttpConnector for PublicOnly {
             self.connect_timeout,
             Arc::new(PublicNames(self.faults.clone())),
         )
-        .map_err(|error| object_store::Error::Generic {
+        .map_err(|source| object_store::Error::Generic {
             store: "S3",
-            source: Box::new(error),
+            source,
         })?;
         Ok(HttpClient::new(RequestsJudged {
             client,
@@ -127,9 +127,18 @@ impl HttpConnector for PublicOnly {
 }
 
 /// A redirect would reach its address unjudged, so a `3xx` is answered to the store as it came.
-fn client(connect_timeout: Duration, names: Arc<dyn Resolve>) -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(concat!("marfa-server/", env!("CARGO_PKG_VERSION")))
+#[allow(
+    clippy::disallowed_methods,
+    reason = "app::outbound builds every outbound client"
+)]
+fn client(
+    connect_timeout: Duration,
+    names: Arc<dyn Resolve>,
+) -> Result<reqwest::Client, Box<dyn Error + Send + Sync>> {
+    let tls = super::tls::client_config(&[b"h2", b"http/1.1"])?;
+    let client = reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .user_agent(super::UserAgent::Versioned.text())
         .connect_timeout(connect_timeout)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -139,7 +148,8 @@ fn client(connect_timeout: Duration, names: Arc<dyn Resolve>) -> reqwest::Result
         .no_zstd()
         .no_deflate()
         .dns_resolver(names)
-        .build()
+        .build()?;
+    Ok(client)
 }
 
 #[derive(Debug)]

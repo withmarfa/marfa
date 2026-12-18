@@ -29,10 +29,14 @@ pub(super) fn connector(
     )
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "app::outbound builds every outbound client"
+)]
 fn handshake(certificate: CertificateDer<'static>) -> Result<Handshake, ureq::Error> {
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = super::tls::provider();
     let algorithms = provider.signature_verification_algorithms;
-    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+    let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Exactly {
@@ -224,8 +228,8 @@ mod tests {
 
     use ureq::Agent;
 
+    use super::super::agent::Pinned;
     use super::*;
-    use crate::app::outbound::Pinned;
 
     #[test]
     fn a_pinned_certificate_production_would_refuse_does_not_serve() {

@@ -1,10 +1,17 @@
 //! Every outbound request goes through here, to public addresses judged once.
 
 pub mod address;
+mod agent;
 mod fair;
 mod slots;
 pub mod store;
+mod tls;
+#[cfg(feature = "test-hooks")]
+mod trust;
 
+pub use agent::{Policy, To, UserAgent, agent, notice_agent};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use agent::{Trust, agent_trusting};
 pub use slots::{Asker, deliveries_released, delivery_share_is_free};
 use slots::{BOUND, Lane};
 
@@ -22,14 +29,9 @@ use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
-use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
-use ureq::config::Config;
-use ureq::http::Uri;
-use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::NextTimeout;
 use url::{Host, Url};
 
 use super::faults::{Faults, Resolved};
@@ -195,88 +197,14 @@ fn literal(ip: IpAddr) -> Target {
     }
 }
 
-/// `ureq` 3.5 holds at most 16 resolved addresses and its `push` panics past them.
-const MOST_PINNED: usize = 16;
-
-/// So nothing between the check and the connection can look the name up again.
-#[derive(Debug)]
-pub struct Pinned(pub Vec<SocketAddr>);
-
-impl Resolver for Pinned {
-    fn resolve(
-        &self,
-        _uri: &Uri,
-        _config: &Config,
-        _timeout: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let mut answers = self.empty();
-        for address in self.0.iter().take(MOST_PINNED) {
-            answers.push(*address);
-        }
-        Ok(answers)
-    }
-}
-
-/// `None` where private addresses are not allowed and `url` leads to one. Where they are, the
-/// client looks the name up itself, through a proxy where one is set. It blocks.
-pub fn notice_agent(
-    faults: &Faults,
-    url: &str,
-    total: Duration,
-    connect: Duration,
-    private_allowed: bool,
-) -> Option<ureq::Agent> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let config = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .timeout_global(Some(total))
-        .timeout_connect(Some(connect))
-        .user_agent(concat!("marfa-server/", env!("CARGO_PKG_VERSION")));
-    if private_allowed {
-        let config = if marfa_telemetry::host::may_use_proxy(url) {
-            config
-        } else {
-            config.proxy(None)
-        };
-        return Some(config.build().into());
-    }
-    let url = Url::parse(url).ok()?;
-    let port = url.port_or_known_default()?;
-    let addresses = Lookup::of(faults, url.host()?, port)
-        .addresses(false)
-        .ok()?
-        .into_iter()
-        .map(|target| SocketAddr::new(target.connected, port))
-        .collect();
-    Some(ureq::Agent::with_parts(
-        config.proxy(None).build(),
-        ureq::unversioned::transport::DefaultConnector::default(),
-        Pinned(addresses),
-    ))
-}
-
-static TLS: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| {
-    let built =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .and_then(|builder| builder.with_platform_verifier());
-    match built {
-        Ok(builder) => {
-            let mut config = builder.with_no_client_auth();
-            config.alpn_protocols = vec![b"http/1.1".to_vec()];
-            Some(Arc::new(config))
-        }
+static TLS: LazyLock<Option<Arc<ClientConfig>>> =
+    LazyLock::new(|| match tls::client_config(&[b"http/1.1"]) {
+        Ok(config) => Some(Arc::new(config)),
         Err(error) => {
             tracing::error!(error = %error, "The system's certificate store could not be read");
             None
         }
-    }
-});
+    });
 
 /// Connects, then runs `check`, then sends the request only if `check` passes. The bound covers
 /// connecting, the TLS handshake, `check` and the answer. Redirects are never followed.
@@ -337,6 +265,10 @@ struct Connected {
     connection: Connection<TokioIo<Box<dyn Io>>, Full<Bytes>>,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "app::outbound builds every outbound client"
+)]
 async fn connect(
     tls: Option<&Arc<ClientConfig>>,
     url: &Url,
@@ -920,26 +852,6 @@ mod tests {
             Reach::NoSlot
         );
         assert_eq!(holding.await.unwrap(), Reach::Unresolved);
-    }
-
-    #[test]
-    fn more_addresses_than_the_client_holds_are_cut_to_what_it_holds() {
-        let many: Vec<SocketAddr> = (1..=20)
-            .map(|last| SocketAddr::from(([93, 184, 216, last], 443)))
-            .collect();
-        let answers = Pinned(many.clone())
-            .resolve(
-                &Uri::from_static("https://many.test/"),
-                &Config::default(),
-                NextTimeout {
-                    after: ureq::unversioned::transport::time::Duration::NotHappening,
-                    reason: ureq::Timeout::Global,
-                    per_read: None,
-                    per_write: None,
-                },
-            )
-            .unwrap();
-        assert_eq!(answers[..], many[..16]);
     }
 
     async fn bytes_until_closed<S: AsyncRead + Unpin>(stream: &mut S) -> (Vec<u8>, bool) {
