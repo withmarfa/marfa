@@ -15,6 +15,7 @@ The contract says what each part does: `conformance/spec/device.md`, `queue-and-
 | `marfa-enrichment` | Reads text and media facts from files, each in a sandboxed child process |
 | `marfa-telemetry`  | The exception event the command line and the server send                 |
 | `marfa-acl`        | Checks the folders on the way to a private path                          |
+| `marfa-tls`        | The TLS of every connection the engine, command line and server make     |
 | `marfa-allocator`  | The memory allocator of `marfa` and `marfa-server`                       |
 | `bindings/swift`   | The Swift binding, which `withmarfa/marfa-swift` packages                |
 | `bindings/node`    | The Node module the contract's device fixtures drive, not published      |
