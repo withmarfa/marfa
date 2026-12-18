@@ -81,7 +81,6 @@ fn accept(listener: &TcpListener) -> io::Result<std::net::TcpStream> {
     }
 }
 
-/// Reads the records that carry the first handshake message, which must be a ClientHello.
 fn client_hello(stream: &mut impl Read) -> Result<Offered, String> {
     let mut handshake = Vec::new();
     loop {

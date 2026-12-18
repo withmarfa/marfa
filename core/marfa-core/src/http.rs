@@ -364,7 +364,7 @@ enum Budget {
     Working,
 }
 
-/// ureq 3.5.2 fixes `timeout_recv_body` in its config before the status is known and has no way to set it afterwards. A stream gets its own transport so only a refusal can activate a whole-body deadline, with no blocked reader thread or shared connection left behind.
+/// ureq 3.6.0 fixes `timeout_recv_body` in its config before the status is known and has no way to set it afterwards. A stream gets its own transport so only a refusal can activate a whole-body deadline, with no blocked reader thread or shared connection left behind.
 #[derive(Debug)]
 struct RefusalDeadline(Arc<RwLock<Option<std::time::Instant>>>);
 
@@ -2560,7 +2560,7 @@ impl Http {
 }
 
 impl Http {
-    /// Read whole past the 10 MiB ureq 3.5.2 limits `read_to_string` to by default. Non-UTF-8 text such as a proxy's page is read with bad bytes replaced so its status still reaches the caller; JSON is read strictly.
+    /// Read whole past the 10 MiB ureq 3.6.0 limits `read_to_string` to by default. Non-UTF-8 text such as a proxy's page is read with bad bytes replaced so its status still reaches the caller; JSON is read strictly.
     fn whole(&self, body: ureq::Body) -> Result<String, CoreError> {
         body.into_with_config()
             .limit(u64::MAX)

@@ -1,6 +1,6 @@
 //! The TLS of every client Marfa's programs build: one crypto provider, which offers the hybrid
 //! post-quantum key exchange `X25519MLKEM768` first, and the platform's certificate verifier.
-//! It never installs a process-wide provider, so it changes nothing for the app it runs in.
+//! It never installs a process-wide provider, so an app's own choice of one stands.
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
