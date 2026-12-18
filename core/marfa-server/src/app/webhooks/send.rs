@@ -482,6 +482,8 @@ pub(super) mod tests {
     pub const STANDING: &str = "2099-01-01T00:00:00.000Z";
 
     pub async fn seeded(app: &App, expires_at: &'static str, active: bool) {
+        let secret = Secret::new("secret".into());
+        let sealed = super::super::secret::seal(app.settings.sealer(), "hook", &secret).unwrap();
         app.db
             .write(Write::own(), move |tx| {
                 tx.execute(
@@ -493,11 +495,11 @@ pub(super) mod tests {
                     [expires_at],
                 )?;
                 tx.execute(
-                    "INSERT INTO webhooks (id, url, events, secret, active, key_id, starts_after, \
-                     created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', \
-                     '[\"item.created\"]', 'secret', ?1, 'maker', 0, \
+                    "INSERT INTO webhooks (id, url, events, secret, secret_tail, active, key_id, \
+                     starts_after, created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', \
+                     '[\"item.created\"]', ?1, ?2, ?3, 'maker', 0, \
                      '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
-                    [active],
+                    params![sealed.text, sealed.tail, active],
                 )?;
                 for seq in 1..=2 {
                     tx.execute(

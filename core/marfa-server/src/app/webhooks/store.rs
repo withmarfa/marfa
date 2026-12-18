@@ -1025,6 +1025,8 @@ mod tests {
         let mut db = baseline();
         let tx = db.transaction().unwrap();
         tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
+        tx.execute("UPDATE webhooks SET secret_tail = 'cret'", [])
+            .unwrap();
         tx.execute_batch(&deliveries(&[
             (1, "a", "pending", 0),
             (2, "a", "pending", 0),
@@ -1095,6 +1097,8 @@ mod tests {
         let mut db = baseline();
         let tx = db.transaction().unwrap();
         tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
+        tx.execute("UPDATE webhooks SET secret_tail = 'cret'", [])
+            .unwrap();
         tx.execute_batch(&deliveries(&[(1, "a", "pending", 0)]))
             .unwrap();
         let held = |tx: &Transaction<'_>| by_id(tx, "a", None).unwrap().unwrap();

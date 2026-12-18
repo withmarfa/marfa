@@ -320,9 +320,9 @@ mod tests {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO webhooks (id, url, events, secret, active, key_id, starts_after, \
-             created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', '[\"item.created\"]', \
-             'secret', 1, 'maker', 0, ?1, ?1)",
+            "INSERT INTO webhooks (id, url, events, secret, secret_tail, active, key_id, \
+             starts_after, created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', \
+             '[\"item.created\"]', 'secret', 'cret', 1, 'maker', 0, ?1, ?1)",
             [AT],
         )
         .unwrap();

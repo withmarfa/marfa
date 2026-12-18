@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { controlRequest } from "../../utils/control-request.js";
@@ -467,5 +469,60 @@ describe("replacing a webhook's signing secret", () => {
     const gone = await as(makerKey).replaceWebhookSecret(hook.id);
     expect(gone.status).toBe(404);
     expect(gone.error?.error.code).toBe("webhook_not_found");
+  });
+});
+
+describe("a signing secret that does not read", () => {
+  it("fails each delivery unsent while the signing secret does not read, and signs a redelivery and the next event with the secret that replaces it", async ({
+    signal,
+  }) => {
+    const receiver = await startReceiver();
+    const hook = await subscribe(receiver.hookUrl("unread"));
+    try {
+      // The witness: while the secret reads, an event is sent.
+      const before = await note("sent while the secret reads");
+      expectSignedBy(
+        await receiver.waitFor((r) => r.body.includes(before), signal),
+        hook.secret,
+      );
+
+      await server.restart(() =>
+        rmSync(join(dirname(server.sqlitePath), "marfa.settings.key")),
+      );
+      expect((await held(hook.id)).secret).toBe(`****${hook.secret.slice(-4)}`);
+      const unsent = await note("not sent while the secret does not read");
+      const failed = await pollUntil(
+        "the delivery to fail",
+        async () =>
+          (await rows(hook.id)).find((row) => row.status === "failed"),
+        signal,
+      );
+      expect(failed.error).toBe(
+        "The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.",
+      );
+      expect(failed.attempt).toBe(0);
+      expect(receiver.received.some((r) => r.body.includes(unsent))).toBe(
+        false,
+      );
+
+      const replaced = await replace(hook.id);
+      const redelivered = await as(makerKey).rawRequest(
+        `/webhooks/${hook.id}/deliveries/${failed.id}/redeliver`,
+        { method: "POST" },
+      );
+      expect(redelivered.status).toBe(202);
+      expectSignedBy(
+        await receiver.waitFor((r) => r.body.includes(unsent), signal),
+        replaced.secret,
+      );
+      const after = await note("sent once the secret is replaced");
+      expectSignedBy(
+        await receiver.waitFor((r) => r.body.includes(after), signal),
+        replaced.secret,
+      );
+    } finally {
+      await remove(hook.id);
+      await receiver.close();
+    }
   });
 });

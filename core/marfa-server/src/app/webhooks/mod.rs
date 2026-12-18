@@ -31,21 +31,27 @@ use request::invalid;
 use store::{Delivery, Status};
 
 pub(crate) use held::fill_held;
-pub(crate) use secret::{fill_sealed, open as open_secret};
 pub use request::{
     Address, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
 };
 pub use roster::{Handed, tell as tell_from_memory};
+pub(crate) use secret::{fill_sealed, open as open_secret};
 pub use sender::{Webhooks, start};
 pub use store::{Subscription, UNREAD_DELIVERIES, narrow_chain};
 
 #[cfg(test)]
 async fn started() -> (tempfile::TempDir, Arc<App>) {
-    use crate::settings::{Environment, Settings};
     let dir = tempfile::TempDir::new().unwrap();
-    let database = dir.path().join("marfa.db");
-    let blobs = dir.path().join("blobs");
-    let socket = dir.path().join("s.sock");
+    let app = started_in(dir.path()).await;
+    (dir, app)
+}
+
+#[cfg(test)]
+async fn started_in(dir: &std::path::Path) -> Arc<App> {
+    use crate::settings::{Environment, Settings};
+    let database = dir.join("marfa.db");
+    let blobs = dir.join("blobs");
+    let socket = dir.join("s.sock");
     let pairs = [
         ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
         ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
@@ -53,7 +59,7 @@ async fn started() -> (tempfile::TempDir, Arc<App>) {
         ("MARFA_TEST_HOOKS", "true"),
     ];
     let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
-    (dir, App::start(settings).await.unwrap())
+    App::start(settings).await.unwrap()
 }
 
 const CANCEL_URL: &str = "The subscription was pointed at another URL.";
@@ -65,7 +71,7 @@ const CANCEL_CREDENTIAL: &str = "The credential the subscription belongs to no l
 const CANCEL_UNREADABLE: &str = "The event could not be read, so it was not sent.";
 const CREDENTIAL_UNREAD: &str =
     "The credential the subscription belongs to could not be read, so the event was not sent.";
-const SECRET_UNREAD: &str = "The subscription's signing secret could not be read with the settings key, so the event was not sent. Replace the secret to send again.";
+const SECRET_UNREAD: &str = "The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.";
 const CANCEL_BACKLOG: &str =
     "Adding this delivery would exceed the subscription's pending delivery or payload byte limit.";
 

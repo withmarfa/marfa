@@ -1512,6 +1512,14 @@ If the stored record of the key that registered a subscription does not read whe
 
 **Tests:** `compliance/webhook-owner-standing.test.ts › settles each pending delivery as failed when the stored record of its key does not read, and delivers again once the key reads`.
 
+### `events/webhook-secret-unread`
+
+If a subscription's stored signing secret does not read when the server reaches a pending delivery of the subscription, then the server MUST settle the delivery as `failed` with `The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.` as its `error`, without sending it or counting an attempt.
+
+**Reason:** a delivery sent unsigned or signed with another secret would fail its receiver's check. `failed` leaves the delivery's payload for a redelivery once the secret is replaced.
+
+**Tests:** `compliance/webhook-secret.test.ts › fails each delivery unsent while the signing secret does not read, and signs a redelivery and the next event with the secret that replaces it`.
+
 ### `events/webhook-expired-silent`
 
 When the key that registered a subscription passes its `expires_at`, the server MUST deliver nothing more to it, its pending deliveries included.
