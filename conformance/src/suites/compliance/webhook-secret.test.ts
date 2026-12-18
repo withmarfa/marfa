@@ -1,8 +1,9 @@
-import { createHmac } from "node:crypto";
-import { rmSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { attentionOf } from "../../utils/backups.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   approvedApp,
@@ -10,6 +11,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { pollUntil } from "../../utils/wait.js";
@@ -27,6 +29,8 @@ let makerKey: string;
 const SECRET = /^[0-9a-f]{64}$/;
 const CONNECTED = "hold:webhook:connected";
 const RESPONSE = "hold:webhook:response";
+const UNREAD =
+  "The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.";
 
 async function mint(
   label: string,
@@ -121,6 +125,23 @@ async function entries(id: string) {
 
 async function remove(...ids: string[]): Promise<void> {
   for (const id of ids) await as(makerKey).deleteWebhook(id);
+}
+
+async function loseSettingsKey(): Promise<void> {
+  await server.restart(() =>
+    rmSync(join(dirname(server.sqlitePath), "marfa.settings.key")),
+  );
+}
+
+async function failedUnsent(id: string, count: number, signal: AbortSignal) {
+  return pollUntil(
+    `${String(count)} deliveries to fail unsent`,
+    async () => {
+      const failed = (await rows(id)).filter((row) => row.error === UNREAD);
+      return failed.length === count ? failed : undefined;
+    },
+    signal,
+  );
 }
 
 describe("replacing a webhook's signing secret", () => {
@@ -472,8 +493,74 @@ describe("replacing a webhook's signing secret", () => {
   });
 });
 
+describe("a signing secret at rest", () => {
+  it("writes no signing secret made or replaced over HTTP or MCP into the database file but sealed, where the webhook's URL is there as sent", async () => {
+    const marker = randomUUID();
+    const overHttp = await subscribe(`http://receiver.invalid/${marker}/http`);
+    const admin = await connectMcp(
+      server.apiUrl,
+      makerKey,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    let overMcp: { id: string; secret: string } | undefined;
+    try {
+      const make = {
+        action: "make",
+        url: `http://receiver.invalid/${marker}/mcp`,
+        events: ["item.created"],
+      };
+      const preview = toolResult(
+        await callTool(admin, "marfa_manage_webhook", make),
+      );
+      overMcp = toolResult(
+        await callTool(admin, "marfa_manage_webhook", {
+          ...make,
+          confirm: preview.confirm,
+        }),
+      ).webhook as { id: string; secret: string };
+      const supplied = `supplied-${randomUUID()}`;
+      await replace(overHttp.id, { secret: supplied });
+      const replacedOverMcp = toolResult(
+        await callTool(admin, "marfa_manage_webhook", {
+          action: "replace_secret",
+          id: overMcp.id,
+        }),
+      ).webhook as { secret: string };
+
+      const stored = ["marfa.db", "marfa.db-wal"]
+        .map((name) => {
+          try {
+            return readFileSync(
+              join(dirname(server.sqlitePath), name),
+              "latin1",
+            );
+          } catch {
+            return "";
+          }
+        })
+        .join("");
+      // The witness: each webhook's row is in the files the search reads.
+      expect(stored).toContain(`${marker}/http`);
+      expect(stored).toContain(`${marker}/mcp`);
+      const secrets = [
+        overHttp.secret,
+        supplied,
+        overMcp.secret,
+        replacedOverMcp.secret,
+      ];
+      for (const [index, secret] of secrets.entries()) {
+        expect(stored.includes(secret), `secret ${String(index)}`).toBe(false);
+      }
+    } finally {
+      await admin.close();
+      await remove(overHttp.id, ...(overMcp ? [overMcp.id] : []));
+    }
+  });
+});
+
 describe("a signing secret that does not read", () => {
-  it("fails each delivery unsent while the signing secret does not read, and signs a redelivery and the next event with the secret that replaces it", async ({
+  it("fails each delivery unsent while the signing secret does not read, and sends it and the next event signed with the secret that replaces it", async ({
     signal,
   }) => {
     const receiver = await startReceiver();
@@ -486,34 +573,27 @@ describe("a signing secret that does not read", () => {
         hook.secret,
       );
 
-      await server.restart(() =>
-        rmSync(join(dirname(server.sqlitePath), "marfa.settings.key")),
-      );
+      await loseSettingsKey();
       expect((await held(hook.id)).secret).toBe(`****${hook.secret.slice(-4)}`);
       const unsent = await note("not sent while the secret does not read");
-      const failed = await pollUntil(
-        "the delivery to fail",
-        async () =>
-          (await rows(hook.id)).find((row) => row.status === "failed"),
-        signal,
-      );
-      expect(failed.error).toBe(
-        "The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.",
-      );
-      expect(failed.attempt).toBe(0);
+      const [failed] = await failedUnsent(hook.id, 1, signal);
+      expect(failed).toMatchObject({ status: "failed", attempt: 0 });
       expect(receiver.received.some((r) => r.body.includes(unsent))).toBe(
         false,
       );
 
       const replaced = await replace(hook.id);
-      const redelivered = await as(makerKey).rawRequest(
-        `/webhooks/${hook.id}/deliveries/${failed.id}/redeliver`,
-        { method: "POST" },
-      );
-      expect(redelivered.status).toBe(202);
       expectSignedBy(
         await receiver.waitFor((r) => r.body.includes(unsent), signal),
         replaced.secret,
+      );
+      await pollUntil(
+        "the delivery sent again to settle",
+        async () =>
+          (await rows(hook.id)).find(
+            (row) => row.id === failed!.id && row.status === "succeeded",
+          ),
+        signal,
       );
       const after = await note("sent once the secret is replaced");
       expectSignedBy(
@@ -523,6 +603,122 @@ describe("a signing secret that does not read", () => {
     } finally {
       await remove(hook.id);
       await receiver.close();
+    }
+  });
+
+  it("puts back, oldest first, the deliveries an unread secret failed as far as the backlog allows once the secret is replaced, and none of a webhook turned off", async ({
+    signal,
+  }) => {
+    const receiver = await startReceiver();
+    const on = await subscribe(receiver.hookUrl("resent"));
+    const off = await subscribe(receiver.hookUrl("off"));
+    try {
+      await loseSettingsKey();
+      // The restart moves the server to another port.
+      const operator = as(server.managementKey);
+      const notes: string[] = [];
+      for (const n of [1, 2, 3]) notes.push(await note(`unsent ${String(n)}`));
+      // Deliveries are listed newest first.
+      const failed = (await failedUnsent(on.id, 3, signal)).reverse();
+      await failedUnsent(off.id, 3, signal);
+      const turned = await as(makerKey).updateWebhook(off.id, {
+        active: false,
+      });
+      expect(turned.ok, JSON.stringify(turned.error)).toBe(true);
+      const offRows = await rows(off.id);
+
+      const limited = await operator.patchConfig({
+        webhook_backlog_deliveries: 2,
+      });
+      expect(limited.status, JSON.stringify(limited.error)).toBe(200);
+      let replaced;
+      try {
+        replaced = await replace(on.id);
+        await replace(off.id);
+      } finally {
+        const restored = await operator.patchConfig({
+          webhook_backlog_deliveries: 10_000,
+        });
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      }
+
+      // The oldest two fill the backlog, so the newest stays as it was.
+      const now = await rows(on.id);
+      const [first, second, third] = failed.map((row) =>
+        now.find((found) => found.id === row.id)!,
+      );
+      expect(third).toMatchObject({ status: "failed", error: UNREAD });
+      for (const row of [first, second]) {
+        expect(row!.status).not.toBe("failed");
+      }
+      for (const id of notes.slice(0, 2)) {
+        expectSignedBy(
+          await receiver.waitFor((r) => r.body.includes(id), signal),
+          replaced.secret,
+        );
+      }
+      await pollUntil(
+        "the deliveries sent again to settle",
+        async () => {
+          const settled = await rows(on.id);
+          return [first, second].every(
+            (row) =>
+              settled.find((found) => found.id === row!.id)?.status ===
+              "succeeded",
+          )
+            ? true
+            : undefined;
+        },
+        signal,
+      );
+      expect(receiver.received.some((r) => r.body.includes(notes[2]!))).toBe(
+        false,
+      );
+      expect(await rows(off.id)).toEqual(offRows);
+    } finally {
+      await remove(on.id, off.id);
+      await receiver.close();
+    }
+  });
+
+  it("lists each active webhook whose signing secret does not read for its maker to replace, until it is replaced, turned off or deleted", async () => {
+    const hooks = [
+      await subscribe("http://receiver.invalid/listed-replaced"),
+      await subscribe("http://receiver.invalid/listed-off"),
+      await subscribe("http://receiver.invalid/listed-deleted"),
+    ];
+    const references = hooks.map((hook) => `webhooks/${hook.id}/secret`);
+    const listed = async () =>
+      (await attentionOf(server)).filter((concern) =>
+        references.includes(concern.reference),
+      );
+    try {
+      expect(await listed()).toEqual([]);
+      await loseSettingsKey();
+
+      const concerns = await listed();
+      expect(concerns.map((concern) => concern.reference).sort()).toEqual(
+        [...references].sort(),
+      );
+      for (const hook of hooks) {
+        const concern = concerns.find(
+          (found) => found.reference === `webhooks/${hook.id}/secret`,
+        );
+        expect(concern?.kind).toBe("setting");
+        expect(concern?.description).toContain(
+          `POST /webhooks/${hook.id}/secret`,
+        );
+      }
+
+      await replace(hooks[0]!.id);
+      const turned = await as(makerKey).updateWebhook(hooks[1]!.id, {
+        active: false,
+      });
+      expect(turned.ok, JSON.stringify(turned.error)).toBe(true);
+      await remove(hooks[2]!.id);
+      expect(await listed()).toEqual([]);
+    } finally {
+      await remove(...hooks.map((hook) => hook.id));
     }
   });
 });

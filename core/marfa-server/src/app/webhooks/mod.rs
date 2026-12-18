@@ -179,6 +179,14 @@ pub fn failing(tx: &Transaction<'_>, now_ms: i64) -> Result<Vec<(String, Stamp)>
     Ok(found)
 }
 
+pub fn secrets_unread(tx: &Transaction<'_>, sealer: &Sealer) -> Result<Vec<String>> {
+    Ok(store::active(tx)?
+        .into_iter()
+        .filter(|subscription| secret::open(sealer, subscription).is_none())
+        .map(|subscription| subscription.id)
+        .collect())
+}
+
 /// Settled deliveries created before `before`; a pending one is kept whatever its age.
 pub fn expire_deliveries(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
     store::expire(tx, before, limit)
@@ -494,13 +502,14 @@ fn held_change(was: &Owner, now: &Owner) -> Option<Value> {
 
 /// The answer carries the new secret whole, and no later one does.
 pub async fn replace_secret(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     id: String,
     request: ReplaceSecret,
 ) -> Result<Value> {
     caller.webhook_maker()?;
     let sealer = app.settings.shared_sealer();
+    let (live, clock) = (app.clone(), app.clock.clone());
     let (subscription, secret) = app
         .write(caller, "webhook.secret.replace", move |unit| {
             let maker = unit.caller.webhook_maker()?;
@@ -512,6 +521,16 @@ pub async fn replace_secret(
             let secret = chosen_secret(request.secret)?;
             if secret::open(&sealer, &existing).as_ref() != Some(&secret) {
                 store::replace_secret(tx, &id, &sealed(&sealer, &id, &secret)?, &unit.at)?;
+            }
+            if existing.active {
+                let backlog = schedule::Backlog::read(tx, &live.settings.seeds())?;
+                let since = housekeeping::cutoff(tx, &live, AUDIT_RETENTION_DAYS, DAY_MS)?;
+                for (seq, bytes) in store::failed_with(tx, &id, SECRET_UNREAD, since.as_deref())? {
+                    let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
+                    if !backlog.passed(tx, &id, 1, bytes)? {
+                        store::redeliver(tx, seq, clock.now_ms(), &unit.at)?;
+                    }
+                }
             }
             unit.audit("webhook", &id, None)?;
             let replaced = store::by_id(tx, &id, Some(&maker))?.ok_or_else(not_found)?;

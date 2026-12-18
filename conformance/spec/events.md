@@ -1450,6 +1450,14 @@ The server MUST NOT put a subscription's secret in an audit entry or an event.
 
 **Tests:** `compliance/webhook-secret.test.ts › records the replacement in the audit log, with no secret there or in an event`.
 
+### `events/webhook-secret-sealed`
+
+The server MUST NOT write a subscription's signing secret into its database file other than sealed with the settings key it keeps in `marfa.settings.key` beside the database.
+
+**Reason:** a copy of the database, which a backup or a careless copy can make, then holds no secret that would let anyone sign a delivery the subscription's receiver accepts.
+
+**Tests:** `compliance/webhook-secret.test.ts › writes no signing secret made or replaced over HTTP or MCP into the database file but sealed, where the webhook's URL is there as sent`.
+
 ## Who may use a subscription
 
 ### `events/webhook-needs-permission`
@@ -1516,9 +1524,31 @@ If the stored record of the key that registered a subscription does not read whe
 
 If a subscription's stored signing secret does not read when the server reaches a pending delivery of the subscription, then the server MUST settle the delivery as `failed` with `The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.` as its `error`, without sending it or counting an attempt.
 
-**Reason:** a delivery sent unsigned or signed with another secret would fail its receiver's check. `failed` leaves the delivery's payload for a redelivery once the secret is replaced.
+**Reason:** a delivery sent unsigned or signed with another secret would fail its receiver's check. `failed` keeps the delivery's payload, so replacing the secret sends it again (`events/webhook-secret-unread-resent`).
 
-**Tests:** `compliance/webhook-secret.test.ts › fails each delivery unsent while the signing secret does not read, and signs a redelivery and the next event with the secret that replaces it`.
+**Tests:** `compliance/webhook-secret.test.ts › fails each delivery unsent while the signing secret does not read, and sends it and the next event signed with the secret that replaces it`.
+
+### `events/webhook-secret-unread-resent`
+
+When the key or app that registered an active subscription replaces its signing secret, the server MUST put back to `pending`, oldest first, each delivery of the subscription that `events/webhook-secret-unread` settled as `failed`, except one older than the instance's audit retention or one that would take the subscription past `webhook_backlog_deliveries` or `webhook_backlog_bytes`.
+
+**Reason:** those deliveries were never sent, and the `error` each carries says that replacing the secret sends it again. The exceptions are the ones a redelivery refuses (`events/redeliver-conflict-reason`), so one left `failed` for want of room can be redelivered once there is room.
+
+**Tests:** `compliance/webhook-secret.test.ts › fails each delivery unsent while the signing secret does not read, and sends it and the next event signed with the secret that replaces it`, `› puts back, oldest first, the deliveries an unread secret failed as far as the backlog allows once the secret is replaced, and none of a webhook turned off`, `compliance/webhook-history.test.ts › leaves failed a delivery an unread signing secret failed once it is older than the audit retention, when the secret is replaced`.
+
+### `events/webhook-secret-unread-attention`
+
+While the stored signing secret of an active subscription does not read, when `GET /attention` completes its checks, the server MUST include one entry of kind `setting` whose `reference` is `webhooks/`, the subscription's `id` and `/secret`, and whose `description` names `POST /webhooks/{id}/secret` with that `id`.
+
+**Reason:** every delivery to the subscription fails unsent until the key or app that registered it replaces the secret, which the owner cannot do in its place (`events/webhook-owner-no-change`), so the entry says who can and what else mends it.
+
+**Tests:** `compliance/webhook-secret.test.ts › lists each active webhook whose signing secret does not read for its maker to replace, until it is replaced, turned off or deleted`.
+
+### `events/webhook-secret-attention-clears`
+
+When the signing secret of a subscription is replaced, or the subscription is turned off or deleted, the server MUST leave the entry of `events/webhook-secret-unread-attention` for it out of `GET /attention`.
+
+**Tests:** `compliance/webhook-secret.test.ts › lists each active webhook whose signing secret does not read for its maker to replace, until it is replaced, turned off or deleted`.
 
 ### `events/webhook-expired-silent`
 

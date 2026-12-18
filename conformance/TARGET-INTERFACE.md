@@ -138,11 +138,19 @@ stays because that thing is what it checks.
   newer build wrote, one whose tables, columns or indexes differ from the
   server's, and one a crash left holding some of its tables and no rows. Each is
   a state no door reaches, made in the file before the server starts.
-- `compliance/webhook-secret.test.ts`, "fails each delivery unsent while the
-  signing secret does not read, and signs a redelivery and the next event with
-  the secret that replaces it", removes `marfa.settings.key` while the server
-  is stopped, because only a lost or broken disk leaves a stored signing secret
-  that does not open.
+- `compliance/webhook-secret.test.ts`: every test under "a signing secret that
+  does not read" removes `marfa.settings.key` while the server is stopped,
+  because no door or fault leaves a stored signing secret that does not open.
+  Only a lost or broken disk, a database moved or restored without
+  `marfa.settings.key` beside it, or a damaged key the server sets aside at
+  start does. "writes no signing secret made or replaced over HTTP or MCP into
+  the database file but sealed, where the webhook's URL is there as sent"
+  searches the database file for each secret, because the contract is about the
+  bytes at rest.
+- `compliance/webhook-history.test.ts`, "leaves failed a delivery an unread
+  signing secret failed once it is older than the audit retention, when the
+  secret is replaced", removes `marfa.settings.key` while the server is
+  stopped, for the reason `compliance/webhook-secret.test.ts` gives.
 - `compliance/webhook-owner-standing.test.ts`, "settles each pending delivery as
   failed when the stored record of its key does not read, and delivers again
   once the key reads", writes a stored `expires_at` that is not a time into the

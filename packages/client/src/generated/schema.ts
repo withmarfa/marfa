@@ -1839,7 +1839,7 @@ export interface paths {
         put?: never;
         /**
          * Replace a webhook's secret
-         * @description Replaces your webhook's signing secret and returns the webhook with it. Marfa signs what it sends afterwards with the new one, retries included, so update your receiver. If you lose the answer, replace it again.
+         * @description Replaces your webhook's signing secret and returns the webhook with it. Marfa signs what it sends afterwards with the new one, retries included, so update your receiver. If the webhook is on, Marfa also sends again each delivery that failed because it couldn't read the old secret, unless it's older than the audit retention or the webhook's backlog is full. If you lose the answer, replace it again.
          */
         post: operations["replaceWebhookSecret"];
         delete?: never;
@@ -7023,7 +7023,7 @@ export interface components {
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "unavailable";
-            /** @description A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret setting's key, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`. */
+            /** @description A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret setting's key, a webhook's signing secret as `webhooks/{id}/secret`, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`. */
             reference: string;
             /** @description A short name for the concern. */
             title: string;

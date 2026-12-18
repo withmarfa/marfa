@@ -306,7 +306,42 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     found.extend(secrets_to_set(&app.settings.live()));
     found.extend(connector_secrets_to_set(app).await);
     found.extend(connector_sign_ins_to_redo(app).await);
+    found.extend(webhook_secrets_to_set(app).await);
     Ok(found)
+}
+
+// A failed read lists none, so it never hides the other concerns.
+async fn webhook_secrets_to_set(app: &Arc<App>) -> Vec<Concern> {
+    let sealer = app.settings.shared_sealer();
+    let unread = match app
+        .db
+        .read(move |tx| webhooks::secrets_unread(tx, &sealer))
+        .await
+    {
+        Ok(unread) => unread,
+        Err(refused) => {
+            tracing::warn!(error = %refused, "The webhooks' signing secrets were not read");
+            return Vec::new();
+        }
+    };
+    unread
+        .into_iter()
+        .map(|id| Concern {
+            kind: "setting",
+            failed_run: false,
+            reference: format!("webhooks/{id}/secret"),
+            title: format!("Replace the signing secret of webhook {id}"),
+            description: format!(
+                "This server can't read the signing secret of webhook {id}: the database was \
+                 restored or moved without the settings key beside it, or that key was lost or \
+                 replaced. Until the secret is replaced, each delivery to the webhook fails \
+                 without being sent. Only the key or app that registered the webhook can replace \
+                 it, through `POST /webhooks/{id}/secret`, and replacing it sends those \
+                 deliveries again as far as the webhook's backlog allows. If that key or app \
+                 can't, delete the webhook and register it again."
+            ),
+        })
+        .collect()
 }
 
 /// A failed read lists none, so it never hides the other concerns.

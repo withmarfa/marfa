@@ -617,6 +617,23 @@ pub fn record(tx: &Transaction<'_>, id: &str, recorded: &Recorded<'_>, at: &str)
     Ok(())
 }
 
+pub fn failed_with(
+    tx: &Transaction<'_>,
+    webhook_id: &str,
+    error: &str,
+    since: Option<&str>,
+) -> Result<Vec<(i64, i64)>> {
+    let mut statement = tx.prepare(
+        "SELECT seq, COALESCE(octet_length(payload), 0) FROM webhook_deliveries \
+         WHERE webhook_id = ?1 AND status = 'failed' AND error = ?2 \
+         AND (?3 IS NULL OR created_at >= ?3) ORDER BY seq",
+    )?;
+    let rows = statement.query_map(params![webhook_id, error, since], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn redeliver(tx: &Transaction<'_>, seq: i64, due_at: i64, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE webhook_deliveries SET status = 'pending', cycle_attempt = 0, due_at = ?2, \
