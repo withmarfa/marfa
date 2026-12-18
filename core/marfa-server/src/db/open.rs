@@ -13,6 +13,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use super::migrate::{self, Migration, Standing};
 use super::volume;
 use crate::app::faults::{Faults, Volume};
+use crate::app::instance;
 use crate::failure::Failure;
 use crate::server_lock::{self, Untaken};
 use crate::settings::DatabasePath;
@@ -384,6 +385,61 @@ fn reserve_of(conn: &Connection, options: &Options, label: &str) -> Result<u64, 
     })
 }
 
+fn live_bytes(conn: &Connection) -> rusqlite::Result<u64> {
+    let pages = |pragma: &str| {
+        conn.pragma_query_value(None, pragma, |row| row.get::<_, i64>(0))
+            .map(|count| u64::try_from(count).unwrap_or(0))
+    };
+    Ok(pages("page_count")?.saturating_sub(pages("freelist_count")?) * pages("page_size")?)
+}
+
+fn folder_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+// Why `needed` bytes beside the database, then a `VACUUM` of `vacuumed` live bytes, do not fit.
+fn short_of_room(
+    folder: &Path,
+    faults: &Faults,
+    needed: u64,
+    reserve: u64,
+    vacuumed: Option<u64>,
+) -> Option<String> {
+    let mut needed = needed;
+    if let Some(live) = vacuumed {
+        // It builds the live pages in SQLite's temporary folder, then writes each into the log.
+        needed = needed.saturating_add(live);
+        let temporary = volume::sqlite_temporary();
+        if volume::shares_with(&temporary, &[folder]) {
+            needed = needed.saturating_add(live);
+        } else if let Some(free) = volume::free_bytes(&temporary)
+            && free < live
+        {
+            return Some(format!(
+                "its VACUUM needs {live} bytes in {}, and {free} bytes are free there",
+                temporary.display()
+            ));
+        }
+    }
+    let free = match faults.free(Volume::Database) {
+        Some(set) => set,
+        None => volume::free_bytes(folder),
+    }?;
+    let with = if vacuumed.is_some() {
+        ", with its VACUUM,"
+    } else {
+        ""
+    };
+    (free < needed.saturating_add(reserve)).then(|| {
+        format!(
+            "it needs {needed} bytes{with} and must leave the disk reserve of {reserve} bytes, \
+             and {free} bytes are free"
+        )
+    })
+}
+
 fn copy_before_upgrade(
     conn: &Connection,
     path: &Path,
@@ -404,29 +460,12 @@ fn copy_before_upgrade(
             ),
         )
     };
-    let pages = |pragma: &str| {
-        conn.pragma_query_value(None, pragma, |row| row.get::<_, i64>(0))
-            .map(|count| u64::try_from(count).unwrap_or(0))
-            .map_err(|error| refused(error.to_string()))
-    };
-    let needed =
-        pages("page_count")?.saturating_sub(pages("freelist_count")?) * pages("page_size")?;
+    let live = live_bytes(conn).map_err(|error| refused(error.to_string()))?;
     let reserve = reserve_of(conn, options, label)?;
-    let folder = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let free = match faults.free(Volume::Database) {
-        Some(set) => set,
-        None => volume::free_bytes(folder),
-    };
-    if let Some(free) = free
-        && free < needed.saturating_add(reserve)
-    {
-        return Err(refused(format!(
-            "it needs {needed} bytes and must leave the disk reserve of {reserve} bytes, \
-             and {free} bytes are free"
-        )));
+    let folder = folder_of(path);
+    let vacuumed = migrate::vacuums(options.migrations, from).then_some(live);
+    if let Some(why) = short_of_room(folder, faults, live, reserve, vacuumed) {
+        return Err(refused(why));
     }
     let written = (|| -> std::io::Result<()> {
         match std::fs::remove_file(&partial) {
@@ -444,6 +483,36 @@ fn copy_before_upgrade(
         return Err(refused(error.to_string()));
     }
     Ok(copy)
+}
+
+// A `VACUUM` that fails leaves the file whole, so the start goes on and the next one tries again.
+fn vacuum_if_owed(conn: &Connection, path: &Path, options: &Options, faults: &Faults, label: &str) {
+    if !options.migrations.iter().any(|migration| migration.vacuum) {
+        return;
+    }
+    let vacuumed = (|| -> Result<bool, String> {
+        let read = |error: rusqlite::Error| error.to_string();
+        if !instance::vacuum_owed(conn).map_err(read)? {
+            return Ok(false);
+        }
+        let live = live_bytes(conn).map_err(read)?;
+        let reserve = reserve_of(conn, options, label).map_err(|failure| failure.message)?;
+        if let Some(why) = short_of_room(folder_of(path), faults, 0, reserve, Some(live)) {
+            return Err(why);
+        }
+        conn.execute_batch("VACUUM").map_err(read)?;
+        instance::vacuumed(conn).map_err(read)?;
+        Ok(true)
+    })();
+    match vacuumed {
+        Ok(true) => move_schema_into_file(conn),
+        Ok(false) => {}
+        Err(why) => tracing::error!(
+            error = %why,
+            "The database was not vacuumed after its upgrade, so pages it no longer uses may \
+             still hold what it replaced. The next start tries again."
+        ),
+    }
 }
 
 fn mark(options: &Options, upgrade: Upgrade) {
@@ -590,7 +659,11 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
         )?);
     }
     match standing {
-        Standing::Current => {}
+        Standing::Current => {
+            if let Some(path) = &file {
+                vacuum_if_owed(&writer, path, options, faults, &label);
+            }
+        }
         Standing::Unfinished => {
             migrate::complete(&mut writer, options.migrations, &options.sealer)
                 .map_err(|error| unapplied(None, error))?;
@@ -600,6 +673,9 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
             migrate::upgrade(&mut writer, options.migrations, from, &options.sealer)
                 .map_err(|error| unapplied(Some(from), error))?;
             move_schema_into_file(&writer);
+            if let Some(path) = &file {
+                vacuum_if_owed(&writer, path, options, faults, &label);
+            }
             mark(options, Upgrade::Ended);
             tracing::info!(
                 { upgraded::SCHEMA_FROM } = from,

@@ -694,6 +694,7 @@ mod tests {
         sql: "CREATE TABLE housekeeping_jobs (name TEXT PRIMARY KEY, next_run_at TEXT, last_outcome TEXT) STRICT;",
         done: None,
         fill: None,
+        vacuum: false,
     }];
 
     #[tokio::test]

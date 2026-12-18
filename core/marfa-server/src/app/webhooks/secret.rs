@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use rusqlite::types::{Type, Value};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, params};
 
 use super::store::Subscription;
 use crate::settings::sealed::{Sealer, Secret};
@@ -51,48 +50,19 @@ pub fn open(sealer: &Sealer, subscription: &Subscription) -> Option<Secret> {
 }
 
 pub(crate) fn fill_sealed(conn: &Connection, sealer: &Sealer) -> rusqlite::Result<()> {
-    let mut statement = conn.prepare("SELECT * FROM webhooks")?;
-    let columns: Vec<String> = statement.column_names().map(String::from).collect();
-    let rows: Vec<Vec<Value>> = statement
-        .query_map([], |row| (0..columns.len()).map(|at| row.get(at)).collect())?
+    let plain: Vec<(String, String)> = conn
+        .prepare("SELECT id, secret FROM webhooks")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let at = |name: &str| columns.iter().position(|column| column == name);
-    let (Some(id_at), Some(secret_at), Some(tail_at)) = (at("id"), at("secret"), at("secret_tail"))
-    else {
-        return Err(rusqlite::Error::InvalidColumnName("secret_tail".into()));
-    };
-    let insert = format!(
-        "INSERT INTO webhooks ({}) VALUES ({})",
-        columns.join(", "),
-        vec!["?"; columns.len()].join(", ")
-    );
-    // With secure_delete on, deleting every row zeroes each page the table held, and with them
-    // the plain text an earlier release left in their free space, which an UPDATE would keep.
-    let was: i64 = conn.pragma_query_value(None, "secure_delete", |row| row.get(0))?;
-    conn.pragma_update(None, "secure_delete", true)?;
-    conn.execute("DELETE FROM webhooks", [])?;
-    for mut row in rows {
-        let (Some(Value::Text(id)), Some(Value::Text(secret))) =
-            (row.get(id_at), row.get(secret_at))
-        else {
-            return Err(rusqlite::Error::InvalidColumnType(
-                secret_at,
-                "secret".into(),
-                Type::Null,
-            ));
-        };
-        let sealed = seal(sealer, id, &Secret::new(secret.clone())).ok_or_else(|| {
+    let mut sealing =
+        conn.prepare("UPDATE webhooks SET secret = ?2, secret_tail = ?3 WHERE id = ?1")?;
+    for (id, secret) in plain {
+        let sealed = seal(sealer, &id, &Secret::new(secret)).ok_or_else(|| {
             rusqlite::Error::ToSqlConversionFailure("a webhook's secret could not be sealed".into())
         })?;
-        if let Some(cell) = row.get_mut(secret_at) {
-            *cell = Value::Text(sealed.text);
-        }
-        if let Some(cell) = row.get_mut(tail_at) {
-            *cell = Value::Text(sealed.tail);
-        }
-        conn.execute(&insert, params_from_iter(row))?;
+        sealing.execute(params![id, sealed.text, sealed.tail])?;
     }
-    conn.pragma_update(None, "secure_delete", was)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -101,7 +71,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use rusqlite::{Transaction, params};
+    use rusqlite::Transaction;
 
     use super::super::roster::tests::{allowed, answering, signed_with};
     use super::super::send::attempt;
@@ -148,7 +118,7 @@ mod tests {
     // Enough rows, with addresses long enough, that the table spans several pages.
     const HOOKS: usize = 40;
 
-    async fn made_before_sealing(dir: &Path, url: &str) {
+    async fn made_before_sealing(dir: &Path, url: &str) -> Db {
         let options = Options {
             path: DatabasePath::File(dir.join("marfa.db")),
             write_wait: Duration::from_secs(10),
@@ -184,8 +154,12 @@ mod tests {
         })
         .await
         .unwrap();
-        // The release before kept what an owner replaced or deleted in the free space of the
-        // table's pages, which every other deletion leaves half full.
+        db
+    }
+
+    // The release before kept what an owner replaced or deleted in the free space of the table's
+    // pages, which every other deletion leaves half full.
+    async fn halved(db: Db) {
         db.write(Write::own(), |tx| {
             tx.execute(
                 "UPDATE webhooks SET secret = ?1 WHERE id = 'hook-00'",
@@ -204,10 +178,20 @@ mod tests {
         db.close().await;
     }
 
+    fn held_in(dir: &Path, text: &str) -> Vec<&'static str> {
+        ["marfa.db", "marfa.db-wal"]
+            .into_iter()
+            .filter(|name| {
+                let held = std::fs::read(dir.join(name)).unwrap_or_default();
+                held.windows(text.len()).any(|at| at == text.as_bytes())
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn an_upgrade_seals_each_plain_secret_and_leaves_none_in_the_file() {
         let dir = tempfile::TempDir::new().unwrap();
-        made_before_sealing(dir.path(), "http://127.0.0.1:9/hook").await;
+        halved(made_before_sealing(dir.path(), "http://127.0.0.1:9/hook").await).await;
         let file = std::fs::read(dir.path().join("marfa.db")).unwrap();
         assert!(
             file.windows(plain(1).len())
@@ -236,15 +220,42 @@ mod tests {
             assert!(sealed.starts_with("sealed:"), "{id}");
             assert_eq!(tail, &plain(n)[plain(n).len() - 4..]);
         }
-        for name in ["marfa.db", "marfa.db-wal"] {
-            let held = std::fs::read(dir.path().join(name)).unwrap_or_default();
-            for n in 0..=HOOKS {
-                let text = plain(n);
-                assert!(
-                    !held.windows(text.len()).any(|at| at == text.as_bytes()),
-                    "{name} holds secret {n}"
-                );
-            }
+        for n in 0..=HOOKS {
+            let held = held_in(dir.path(), &plain(n));
+            assert!(held.is_empty(), "{held:?} hold secret {n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upgrade_leaves_no_copy_of_a_kept_secret_in_the_pages_a_shrinking_table_let_go() {
+        const KEPT: [usize; 6] = [0, 7, 14, 21, 28, 39];
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = made_before_sealing(dir.path(), "http://127.0.0.1:9/hook").await;
+        for n in (0..HOOKS).filter(|n| !KEPT.contains(n)) {
+            db.write(Write::own(), move |tx| {
+                Ok(tx.execute(
+                    "DELETE FROM webhooks WHERE id = ?1",
+                    [format!("hook-{n:02}")],
+                )?)
+            })
+            .await
+            .unwrap();
+        }
+        db.close().await;
+        // The witness: a kept secret stands in the file twice, in its row and in a page let go.
+        let file = std::fs::read(dir.path().join("marfa.db")).unwrap();
+        assert!(KEPT.iter().any(|&n| {
+            let text = plain(n);
+            file.windows(text.len())
+                .filter(|at| *at == text.as_bytes())
+                .count()
+                > 1
+        }));
+
+        let _app = started_in(dir.path()).await;
+        for n in 0..HOOKS {
+            let held = held_in(dir.path(), &plain(n));
+            assert!(held.is_empty(), "{held:?} hold secret {n}");
         }
     }
 
@@ -253,7 +264,7 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/hook", listener.local_addr().unwrap());
-        made_before_sealing(dir.path(), &url).await;
+        halved(made_before_sealing(dir.path(), &url).await).await;
         let app = started_in(dir.path()).await;
         allowed(&app).await;
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));

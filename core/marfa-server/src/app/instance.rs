@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::App;
 use super::query::{SECRET_KEY, Secret};
@@ -11,6 +11,7 @@ const CLAIMED_AT: &str = "claimed_at";
 const REACH_COUNTER: &str = "reach_counter";
 const OWNER_ID: &str = "owner_id";
 const HEALTH_PROBE: &str = "health_probe";
+const VACUUM_OWED: &str = "vacuum_owed";
 pub const DEFAULT_NAME: &str = "Marfa";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -94,6 +95,27 @@ pub fn note_health_probe(tx: &Transaction<'_>, stamp: &str) -> Result<()> {
         params![HEALTH_PROBE, stamp],
     )?;
     Ok(())
+}
+
+pub fn owe_vacuum(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO instance (key, value) VALUES (?1, '1') ON CONFLICT (key) DO NOTHING",
+        [VACUUM_OWED],
+    )
+    .map(drop)
+}
+
+pub fn vacuum_owed(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM instance WHERE key = ?1)",
+        [VACUUM_OWED],
+        |row| row.get(0),
+    )
+}
+
+pub fn vacuumed(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM instance WHERE key = ?1", [VACUUM_OWED])
+        .map(drop)
 }
 
 pub async fn name(app: &App) -> Result<String> {

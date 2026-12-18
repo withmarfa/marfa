@@ -356,12 +356,14 @@ fn a_migration_without_done_is_caught_when_it_cannot_run_twice() {
         sql: "ALTER TABLE a ADD COLUMN b TEXT;",
         done: None,
         fill: None,
+        vacuum: false,
     };
     let made = Migration {
         version: 98,
         sql: "-- note\nCREATE INDEX a_b ON a (b); /* x */",
         done: None,
         fill: None,
+        vacuum: false,
     };
     let safe = Migration {
         version: 97,
@@ -370,30 +372,35 @@ fn a_migration_without_done_is_caught_when_it_cannot_run_twice() {
               DROP INDEX IF EXISTS c;",
         done: None,
         fill: None,
+        vacuum: false,
     };
     let renamed = Migration {
         version: 96,
         sql: "ALTER TABLE a RENAME TO b;",
         done: None,
         fill: None,
+        vacuum: false,
     };
     let dropped = Migration {
         version: 95,
         sql: "DROP TRIGGER t;",
         done: None,
         fill: None,
+        vacuum: false,
     };
     let quoted = Migration {
         version: 94,
         sql: "UPDATE a SET b = 'https://*.example -- x', renamed_at = 1;\nCREATE TABLE c (d TEXT);",
         done: None,
         fill: None,
+        vacuum: false,
     };
     let named = Migration {
         version: 93,
         sql: "UPDATE a SET renamed_at = '/* ADD COLUMN */';",
         done: None,
         fill: None,
+        vacuum: false,
     };
     assert_eq!(
         missing_done(&[added, made, safe, renamed, dropped, quoted, named]),

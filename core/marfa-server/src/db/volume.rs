@@ -1,7 +1,9 @@
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use rustix::fs::Access;
 
 fn stats_of(path: &Path) -> Option<libc::statvfs> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -49,6 +51,25 @@ fn shared_by(one: Option<Facts>, other: Option<Facts>) -> bool {
 pub fn shares_with(path: &Path, others: &[&Path]) -> bool {
     let one = facts_of(path);
     others.iter().any(|other| shared_by(one, facts_of(other)))
+}
+
+// SQLite 3.54.1 (`unixTempFileDir`) builds a `VACUUM`'s copy in the first of these that is a
+// folder it may write in; the server sets no `sqlite3_temp_directory`.
+pub fn sqlite_temporary() -> PathBuf {
+    let named = ["SQLITE_TMPDIR", "TMPDIR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from);
+    let fixed = ["/var/tmp", "/usr/tmp", "/tmp"]
+        .into_iter()
+        .map(PathBuf::from);
+    named
+        .chain(fixed)
+        .find(|folder| {
+            folder.is_dir()
+                && rustix::fs::access(folder, Access::WRITE_OK | Access::EXEC_OK).is_ok()
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 #[cfg(test)]
