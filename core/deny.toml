@@ -52,6 +52,9 @@ allow = [
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+    { crate = "ring", reason = "aws-lc-rs, through marfa-tls, is the one crypto provider, and ring offers no post-quantum key exchange" },
+]
 skip-tree = [
     { crate = "webauthn-rs", reason = "pins older RustCrypto, rand, thiserror and base64 releases" },
     { crate = "object_store", reason = "pins its own quick-xml and tower-http" },
