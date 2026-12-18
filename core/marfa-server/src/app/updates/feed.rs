@@ -7,15 +7,12 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
-use ureq::Agent;
 use ureq::http::{Response, header};
-use ureq::tls::{RootCerts, TlsConfig};
-use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
 use super::release::DOWNLOADS;
 use crate::app::faults::{Faults, ReleaseFeed, ReleaseProof};
-use crate::app::outbound::{self, Asker, Pinned, Reach};
+use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 
 /// GitHub's address for the latest release.
 pub const LATEST: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
@@ -179,9 +176,6 @@ impl Feed {
         time: Duration,
         hosts: &Hosts,
     ) -> Result<Response<ureq::Body>, Failed> {
-        let tls = TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
         let mut url = start.clone();
         for hop in 0..=MOST_HOPS {
             if hop == 0 {
@@ -190,21 +184,14 @@ impl Feed {
                 self.admit(&url, hosts.then)
                     .map_err(|_| Failed::Redirected)?;
             }
-            let config = Agent::config_builder()
-                .https_only(self.stand_in.is_none())
-                .proxy(None)
-                .max_redirects(0)
-                .http_status_as_error(false)
-                .timeout_global(Some(time))
-                .max_response_header_size(MAX_HEADER_BYTES)
-                .tls_config(tls.clone())
-                .user_agent("marfa-server")
-                .build();
-            let agent = Agent::with_parts(
-                config,
-                DefaultConnector::default(),
-                Pinned(self.resolved(&url)?),
-            );
+            let agent = outbound::agent(Policy {
+                to: To::Pinned(self.resolved(&url)?),
+                https_only: self.stand_in.is_none(),
+                time,
+                connect_time: None,
+                most_header_bytes: MAX_HEADER_BYTES,
+                user_agent: UserAgent::Plain,
+            });
             let request = agent
                 .get(url.as_str())
                 .header(header::ACCEPT, accept)

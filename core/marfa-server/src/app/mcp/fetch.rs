@@ -7,15 +7,13 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
-use ureq::Agent;
-use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::blobs::{Blob, DEFAULT_TYPE};
 use crate::app::limiter::{FILE_FETCHES, Lane, retry_seconds};
-use crate::app::outbound::{self, Asker, Pinned, Reach};
+use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use crate::app::provenance;
 use crate::app::refusal::Refusal;
 use crate::settings::registry::{
@@ -189,15 +187,14 @@ fn stream(
 ) -> Result<Fetched, Failed> {
     let addresses = resolved(app, handle, url).map_err(Failed::Not)?;
     let started = Instant::now();
-    let config = Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(limits.time))
-        .max_response_header_size(MAX_HEADER_BYTES)
-        .user_agent("marfa-server")
-        .build();
-    let agent = Agent::with_parts(config, DefaultConnector::default(), Pinned(addresses));
+    let agent = outbound::agent(Policy {
+        to: To::Pinned(addresses),
+        https_only: false,
+        time: limits.time,
+        connect_time: None,
+        most_header_bytes: MAX_HEADER_BYTES,
+        user_agent: UserAgent::Plain,
+    });
     let mut response = agent
         .get(url.as_str())
         .header(ureq::http::header::ACCEPT_ENCODING, "identity")

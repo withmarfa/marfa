@@ -7,9 +7,6 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig};
-use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
 use super::App;
@@ -21,7 +18,7 @@ use super::connector_settings::{self, ForSignIn};
 use super::connectors;
 use super::faults::SignInProvider;
 use super::oauth;
-use super::outbound::{self, Asker, Pinned, Reach};
+use super::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use crate::settings::sealed::{Sealer, Secret};
@@ -756,20 +753,14 @@ fn post_form(
     local: bool,
     bound: Duration,
 ) -> std::result::Result<Reply, Failure> {
-    let tls = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    let config = Agent::config_builder()
-        .https_only(!local)
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(bound))
-        .max_response_header_size(MAX_HEADER_BYTES)
-        .tls_config(tls)
-        .user_agent(concat!("marfa-server/", env!("CARGO_PKG_VERSION")))
-        .build();
-    let agent = Agent::with_parts(config, DefaultConnector::default(), Pinned(addresses));
+    let agent = outbound::agent(Policy {
+        to: To::Pinned(addresses),
+        https_only: !local,
+        time: bound,
+        connect_time: None,
+        most_header_bytes: MAX_HEADER_BYTES,
+        user_agent: UserAgent::Versioned,
+    });
     let response = agent
         .post(url.as_str())
         .header("content-type", "application/x-www-form-urlencoded")

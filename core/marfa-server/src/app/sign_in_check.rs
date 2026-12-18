@@ -7,15 +7,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, SemaphorePermit};
-use ureq::Agent;
 use ureq::http::header;
-use ureq::tls::{RootCerts, TlsConfig};
-use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
 use super::App;
 use super::addresses::Address;
-use super::outbound::{self, Asker, Pinned, Reach};
+use super::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use super::refusal::{Code, Refusal};
 use crate::settings::registry::ALLOW_PRIVATE_ADDRESSES;
 
@@ -143,19 +140,14 @@ async fn sent(app: &App, asking: Asking) -> Result<(), Failed> {
 }
 
 fn ask(url: &Url, pinned: Vec<SocketAddr>, instance_id: &str) -> Result<(), Failed> {
-    let tls = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    let config = Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(TIME))
-        .max_response_header_size(MAX_HEADER_BYTES)
-        .tls_config(tls)
-        .user_agent("marfa-server")
-        .build();
-    let agent = Agent::with_parts(config, DefaultConnector::default(), Pinned(pinned));
+    let agent = outbound::agent(Policy {
+        to: To::Pinned(pinned),
+        https_only: false,
+        time: TIME,
+        connect_time: None,
+        most_header_bytes: MAX_HEADER_BYTES,
+        user_agent: UserAgent::Plain,
+    });
     let mut response = agent
         .get(url.as_str())
         .header(header::ACCEPT, "application/json")
