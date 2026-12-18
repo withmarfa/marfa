@@ -52,11 +52,7 @@ pub fn open(sealer: &Sealer, subscription: &Subscription) -> Option<Secret> {
 
 pub(crate) fn fill_sealed(conn: &Connection, sealer: &Sealer) -> rusqlite::Result<()> {
     let mut statement = conn.prepare("SELECT * FROM webhooks")?;
-    let columns: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let columns: Vec<String> = statement.column_names().map(String::from).collect();
     let rows: Vec<Vec<Value>> = statement
         .query_map([], |row| (0..columns.len()).map(|at| row.get(at)).collect())?
         .collect::<rusqlite::Result<_>>()?;
