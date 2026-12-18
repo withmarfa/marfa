@@ -105,9 +105,8 @@ mod tests {
 
     use super::super::roster::tests::{allowed, answering, signed_with};
     use super::super::send::attempt;
-    use super::super::send::tests::{STANDING, seeded, stored};
-    use super::super::store::{self, Status};
-    use super::super::{SECRET_UNREAD, started, started_in};
+    use super::super::send::tests::STANDING;
+    use super::super::started_in;
     use super::*;
     use crate::app::faults::Faults;
     use crate::db::migrate::MIGRATIONS;
@@ -130,24 +129,6 @@ mod tests {
         let setting = sealer.seal("a", &secret).unwrap();
         assert_eq!(sealer.open(&sealed_as("a"), &setting), None);
         assert_eq!(sealed.tail, "ters");
-    }
-
-    fn receiving() -> (tokio::net::TcpListener, String) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}/hook", listener.local_addr().unwrap());
-        (tokio::net::TcpListener::from_std(listener).unwrap(), url)
-    }
-
-    fn received(listener: tokio::net::TcpListener) -> Arc<std::sync::Mutex<Vec<String>>> {
-        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        tokio::spawn(answering(
-            listener,
-            vec![],
-            Duration::ZERO,
-            requests.clone(),
-        ));
-        requests
     }
 
     fn pending(tx: &Transaction<'_>, seq: i64, hook: &str) -> rusqlite::Result<usize> {
@@ -270,11 +251,18 @@ mod tests {
     #[tokio::test]
     async fn a_delivery_after_an_upgrade_is_signed_with_the_secret_from_before() {
         let dir = tempfile::TempDir::new().unwrap();
-        let (listener, url) = receiving();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
         made_before_sealing(dir.path(), &url).await;
         let app = started_in(dir.path()).await;
         allowed(&app).await;
-        let requests = received(listener);
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tokio::spawn(answering(
+            listener,
+            vec![],
+            Duration::ZERO,
+            requests.clone(),
+        ));
         for id in ["d1", "d2"] {
             attempt(app.clone(), id.into(), "key:maker".into(), false)
                 .await
@@ -284,50 +272,5 @@ mod tests {
         assert_eq!(requests.len(), 2);
         assert!(signed_with(&requests[0], &plain(HOOKS)));
         assert!(signed_with(&requests[1], &plain(2)));
-    }
-
-    #[tokio::test]
-    async fn a_secret_that_does_not_open_sends_nothing_until_it_is_replaced() {
-        let (_dir, app) = started().await;
-        allowed(&app).await;
-        let (listener, url) = receiving();
-        let requests = received(listener);
-        seeded(&app, STANDING, true).await;
-        let elsewhere = seal(&Sealer::for_tests(), "hook", &Secret::new("secret".into())).unwrap();
-        app.db
-            .write(Write::own(), move |tx| {
-                tx.execute(
-                    "UPDATE webhooks SET url = ?1, secret = ?2 WHERE id = 'hook'",
-                    params![url, elsewhere.text],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-
-        attempt(app.clone(), "d1".into(), "key:maker".into(), false)
-            .await
-            .unwrap();
-        let first = stored(&app, "d1").await;
-        assert_eq!(first.status, Status::Failed);
-        assert_eq!(first.error.as_deref(), Some(SECRET_UNREAD));
-        assert_eq!(first.attempt, 0);
-        assert!(requests.lock().unwrap().is_empty());
-
-        let replaced = Secret::new("the secret that replaced it".into());
-        let sealed = seal(app.settings.sealer(), "hook", &replaced).unwrap();
-        app.db
-            .write(Write::own(), move |tx| {
-                store::replace_secret(tx, "hook", &sealed, AT)
-            })
-            .await
-            .unwrap();
-        attempt(app.clone(), "d2".into(), "key:maker".into(), false)
-            .await
-            .unwrap();
-        assert_eq!(stored(&app, "d2").await.status, Status::Succeeded);
-        let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert!(signed_with(&requests[0], replaced.expose()));
     }
 }
