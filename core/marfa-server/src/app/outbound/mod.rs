@@ -5,7 +5,6 @@ mod agent;
 mod fair;
 mod slots;
 pub mod store;
-mod tls;
 #[cfg(feature = "test-hooks")]
 mod trust;
 
@@ -197,8 +196,12 @@ fn literal(ip: IpAddr) -> Target {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "app::outbound builds every outbound client"
+)]
 static TLS: LazyLock<Option<Arc<ClientConfig>>> =
-    LazyLock::new(|| match tls::client_config(&[b"http/1.1"]) {
+    LazyLock::new(|| match marfa_tls::client_config(&[b"http/1.1"]) {
         Ok(config) => Some(Arc::new(config)),
         Err(error) => {
             tracing::error!(error = %error, "The system's certificate store could not be read");
@@ -655,6 +658,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_delivery_offers_post_quantum_key_exchange_first() {
+        let listener = marfa_tls::testing::Listener::start();
+        let url = format!("https://hook.test:{}/hook", listener.address().port());
+        let headers = [("x-marfa-event-type", "item.created".to_string())];
+        let outgoing = Outgoing {
+            headers: &headers,
+            body: "{}".to_string(),
+        };
+        let outcome = post(
+            &Url::parse(&url).unwrap(),
+            &loopback(),
+            outgoing,
+            Duration::from_secs(5),
+            || async { Ok::<(), ()>(()) },
+        )
+        .await;
+        assert_eq!(outcome, Ok(Outcome::Unreachable));
+        listener.offered().assert_post_quantum_first();
+    }
+
+    #[tokio::test]
     async fn takes_the_status_and_retry_after_and_follows_no_redirect() {
         let (url, served) = receiver(|mut stream| async move {
             let request = head(&mut stream).await;
@@ -1035,7 +1059,7 @@ mod tests {
         let certified = rcgen::generate_simple_self_signed(vec!["hook.test".to_string()]).unwrap();
         let certificate = CertificateDer::from(certified.cert.der().to_vec());
         let key = PrivateKeyDer::try_from(certified.signing_key.serialize_der()).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = marfa_tls::provider();
         let server = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .unwrap()

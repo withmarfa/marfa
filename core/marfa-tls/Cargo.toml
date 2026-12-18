@@ -1,0 +1,20 @@
+[package]
+name = "marfa-tls"
+description = "The TLS of every connection Marfa's programs make: one crypto provider, which prefers post-quantum key exchange, and the platform's certificate verifier."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `testing::Listener`, which reads what a client's ClientHello offers, for the callers' tests.
+testing = []
+
+[dependencies]
+# From 0.23.48 the aws-lc-rs provider offers X25519MLKEM768 first whatever the features.
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+ureq.workspace = true

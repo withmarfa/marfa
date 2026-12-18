@@ -15,7 +15,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{Connector, DefaultConnector, NextTimeout};
 use url::Url;
 
-use super::{Lookup, tls};
+use super::Lookup;
 use crate::app::faults::Faults;
 
 pub struct Policy {
@@ -54,7 +54,7 @@ impl UserAgent {
 }
 
 pub fn agent(policy: Policy) -> Agent {
-    assemble(policy, tls::for_ureq(), DefaultConnector::default())
+    assemble(policy, None, DefaultConnector::default())
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -73,14 +73,14 @@ pub fn agent_trusting(policy: Policy, trust: Trust) -> Result<Agent, ureq::Error
             let root = ureq::tls::Certificate::from_der(&der).to_owned();
             let tls = TlsConfig::builder()
                 .root_certs(ureq::tls::RootCerts::new_with_certs(&[root]))
-                .unversioned_rustls_crypto_provider(tls::provider())
+                .unversioned_rustls_crypto_provider(marfa_tls::provider())
                 .build();
-            Ok(assemble(policy, tls, DefaultConnector::default()))
+            Ok(assemble(policy, Some(tls), DefaultConnector::default()))
         }
         #[cfg(feature = "test-hooks")]
         Trust::Exactly(certificate) => Ok(assemble(
             policy,
-            tls::for_ureq(),
+            None,
             super::trust::connector(certificate)?,
         )),
     }
@@ -90,9 +90,12 @@ pub fn agent_trusting(policy: Policy, trust: Trust) -> Result<Agent, ureq::Error
     clippy::disallowed_methods,
     reason = "app::outbound builds every outbound client"
 )]
-fn assemble(policy: Policy, tls: TlsConfig, connector: impl Connector) -> Agent {
-    let config = Agent::config_builder()
-        .tls_config(tls)
+fn assemble(policy: Policy, roots: Option<TlsConfig>, connector: impl Connector) -> Agent {
+    let config = match roots {
+        Some(tls) => marfa_tls::agent_config().tls_config(tls),
+        None => marfa_tls::agent_config(),
+    };
+    let config = config
         .https_only(policy.https_only)
         .max_redirects(0)
         .http_status_as_error(false)
@@ -177,6 +180,22 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
+
+    #[test]
+    fn an_agent_offers_post_quantum_key_exchange_first() {
+        let listener = marfa_tls::testing::Listener::start();
+        let policy = Policy {
+            to: To::Pinned(vec![listener.address()]),
+            https_only: true,
+            time: Duration::from_secs(5),
+            connect_time: None,
+            most_header_bytes: 16 * 1024,
+            user_agent: UserAgent::Plain,
+        };
+        let url = format!("https://agent.test:{}/", listener.address().port());
+        assert!(agent(policy).get(&url).call().is_err());
+        listener.offered().assert_post_quantum_first();
+    }
 
     #[test]
     fn more_addresses_than_the_client_holds_are_cut_to_what_it_holds() {

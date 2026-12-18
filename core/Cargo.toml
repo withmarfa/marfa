@@ -1,13 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["marfa-acl", "marfa-allocator", "marfa-rules", "marfa-core", "marfa-telemetry", "marfa-cli", "marfa-server", "marfa-enrichment", "marfa-transfer", "bindings/node"]
+members = ["marfa-acl", "marfa-allocator", "marfa-rules", "marfa-core", "marfa-telemetry", "marfa-tls", "marfa-cli", "marfa-server", "marfa-enrichment", "marfa-transfer", "bindings/node"]
 exclude = ["bindings/swift"]
 
 # Every crate inherits these with `[lints] workspace = true`. `unsafe_code` in
-# marfa-rules and `unwrap_used`, `expect_used`, `disallowed_methods` and
-# `disallowed_types` in marfa-server are set in those crates' own roots, because
-# a crate that inherits cannot add lints of its own. `clippy.toml` lists the
-# methods and types the server may not use.
+# marfa-rules, `unwrap_used`, `expect_used` and `disallowed_types` in
+# marfa-server, and `disallowed_methods` in marfa-server, marfa-core and
+# marfa-cli are set in those crates' own roots, because a crate that inherits
+# cannot add lints of its own. `clippy.toml` lists the methods and types the
+# server may not use, and the core's and the command line's own `clippy.toml`
+# the methods they may not call.
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 disallowed_methods = "allow"
@@ -39,6 +41,7 @@ marfa-enrichment = { path = "marfa-enrichment" }
 marfa-rules = { path = "marfa-rules" }
 marfa-transfer = { path = "marfa-transfer" }
 marfa-telemetry = { path = "marfa-telemetry" }
+marfa-tls = { path = "marfa-tls" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 notify = "8"
 rusqlite = { version = "0.43", features = ["bundled"] }
@@ -53,6 +56,7 @@ hex = "0.4"
 base64 = "0.23"
 thiserror = "2"
 yaml-rust2 = "0.13"
-ureq = { version = "3", features = ["json", "platform-verifier"] }
+# No provider of its own: every agent takes TLS from marfa-tls.
+ureq = { version = "3.6", default-features = false, features = ["gzip", "json", "platform-verifier", "rustls-no-provider"] }
 # v7: the server orders ids as time.
 uuid = { version = "1", features = ["v7"] }

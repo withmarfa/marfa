@@ -16,6 +16,7 @@ telemetry = ["dep:tracing"]
 [dependencies]
 marfa-rules.workspace = true
 marfa-telemetry.workspace = true
+marfa-tls.workspace = true
 iana-time-zone = "0.1"
 jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tz-fat", "perf-inline", "tzdb-bundle-always"] }
 regex = "1"
@@ -45,6 +46,7 @@ sha2.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+marfa-tls = { workspace = true, features = ["testing"] }
 rusqlite = { workspace = true, features = ["hooks", "trace"] }
 flate2 = "1"
 

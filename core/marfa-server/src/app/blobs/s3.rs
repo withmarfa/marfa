@@ -913,6 +913,18 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_store_on_a_private_address_offers_post_quantum_key_exchange_first() {
+        let listener = marfa_tls::testing::Listener::start();
+        let settings = ObjectStoreSettings {
+            private_allowed: true,
+            ..settings(&format!("https://{}", listener.address()), true)
+        };
+        let s3 = S3::new(&settings, Uuid::now_v7().to_string(), &Arc::default()).unwrap();
+        assert!(matches!(s3.marker().await, Marker::Silent(_)));
+        listener.offered().assert_post_quantum_first();
+    }
+
     async fn marker_address(settings: &ObjectStoreSettings) -> String {
         let recorded = Recorded::default();
         let client = S3::builder(settings)

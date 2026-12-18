@@ -22,6 +22,7 @@ marfa-acl.workspace = true
 marfa-allocator.workspace = true
 marfa-rules.workspace = true
 marfa-telemetry.workspace = true
+marfa-tls.workspace = true
 sha2.workspace = true
 hex.workspace = true
 ipnet = "2"
@@ -44,5 +45,6 @@ toml = { version = "1.1.8", default-features = false, features = ["std", "parse"
 security-framework = "3"
 
 [dev-dependencies]
+marfa-tls = { workspace = true, features = ["testing"] }
 marfa-acl = { workspace = true, features = ["testing"] }
 tempfile = "3"

@@ -672,14 +672,8 @@ impl Http {
         recv_response: Duration,
         recv_body: Duration,
     ) -> Result<Http, CoreError> {
-        // The platform trust store, as the binary's own client uses, so a
-        // server behind a CA the machine trusts is reachable from both.
-        let tls = ureq::tls::TlsConfig::builder()
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
         let config = direct_when_local(
-            Agent::config_builder()
-                .tls_config(tls)
+            marfa_tls::agent_config()
                 .http_status_as_error(false)
                 .max_redirects(0)
                 .timeout_connect(Some(Duration::from_secs(10)))
@@ -2901,6 +2895,14 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_offers_post_quantum_key_exchange_first() {
+        let listener = marfa_tls::testing::Listener::start();
+        let http = Http::new(&format!("https://{}", listener.address()), "marfa_k1_key").unwrap();
+        assert!(http.instance_id().is_err());
+        listener.offered().assert_post_quantum_first();
+    }
+
+    #[test]
     fn a_call_names_its_contract_except_a_read_of_the_root_or_of_health() {
         for (method, segments) in [
             (Method::Get, vec!["items"]),
@@ -4571,7 +4573,7 @@ mod tests {
             std::env::remove_var("NO_PROXY");
             std::env::remove_var("no_proxy");
         }
-        let agents = Agents::new(Agent::config_builder);
+        let agents = Agents::new(marfa_tls::agent_config);
         let start = "http://redirect.example.test:9/start";
 
         let witness = agents.proxied.get(&local).call();
@@ -4669,7 +4671,7 @@ mod tests {
             std::env::remove_var("ALL_PROXY");
             std::env::remove_var("all_proxy");
         }
-        Agents::new(Agent::config_builder)
+        Agents::new(marfa_tls::agent_config)
     }
 
     #[test]
@@ -4826,7 +4828,7 @@ mod tests {
                 "HTTP/1.1 302 Found\r\nLocation: http://user:secret@127.0.0.1:9/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
             }
         });
-        let agents = Agents::new(Agent::config_builder);
+        let agents = Agents::new(marfa_tls::agent_config);
         // The witness: a redirect with no user info is followed.
         let plain = agents.get(&format!("http://127.0.0.1:{target}/plain"), &[], 2);
         assert_eq!(plain.unwrap().status().as_u16(), 200);
@@ -4847,7 +4849,7 @@ mod tests {
         let (target, _) = recording_listener(|_| {
             "HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
         });
-        let agents = Agents::new(Agent::config_builder);
+        let agents = Agents::new(marfa_tls::agent_config);
         let url = format!("http://127.0.0.1:{target}/");
         assert!(matches!(
             agents.get(&url, &[], 2),

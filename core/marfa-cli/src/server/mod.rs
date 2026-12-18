@@ -781,7 +781,7 @@ fn health_url(port: u16) -> String {
 
 fn http_agent(port: u16) -> ureq::Agent {
     marfa_core::http::direct_when_local(
-        ureq::Agent::config_builder()
+        marfa_tls::agent_config()
             .timeout_global(Some(Duration::from_secs(3)))
             .http_status_as_error(false),
         &health_url(port),

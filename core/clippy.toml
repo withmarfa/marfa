@@ -39,6 +39,8 @@ disallowed-methods = [
     { path = "rustls::ClientConfig::builder_with_protocol_versions", reason = "build it in app::outbound, from one policy" },
     { path = "rustls::ClientConfig::builder_with_details", reason = "build it in app::outbound, from one policy" },
     { path = "rustls_platform_verifier::ConfigVerifierExt::with_platform_verifier", reason = "build it in app::outbound, from one policy" },
+    { path = "marfa_tls::agent_config", reason = "build it in app::outbound, from one policy" },
+    { path = "marfa_tls::client_config", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::RequestExt::with_default_agent", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::RequestExt::with_agent", reason = "a request keeps the policy app::outbound set" },
     { path = "ureq::Agent::configure_request", reason = "a request keeps the policy app::outbound set" },

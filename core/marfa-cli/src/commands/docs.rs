@@ -143,12 +143,8 @@ impl Site {
                 "{SITE_VARIABLE} is {address:?}, which is not an http or https address with a host and no query or fragment"
             )));
         }
-        let tls = ureq::tls::TlsConfig::builder()
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
         let agents = marfa_core::http::Agents::new(|| {
-            ureq::Agent::config_builder()
-                .tls_config(tls.clone())
+            marfa_tls::agent_config()
                 .http_status_as_error(false)
                 .timeout_connect(Some(CONNECT_BUDGET))
                 .timeout_recv_response(Some(recv_response))
