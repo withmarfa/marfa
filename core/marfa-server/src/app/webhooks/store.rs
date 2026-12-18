@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
+use super::secret::Sealed;
 use crate::app::access::{Maker, Owner};
 use crate::app::clock::{Stamp, Unread, readable};
 use crate::app::oauth::scope::{ScopeSet, common};
@@ -14,7 +15,8 @@ pub struct Subscription {
     pub url: String,
     pub events: Vec<String>,
     pub type_filter: Option<String>,
-    pub secret: String,
+    pub sealed_secret: String,
+    pub secret_tail: String,
     pub active: bool,
     pub version: i64,
     pub owner: Owner,
@@ -24,7 +26,7 @@ pub struct Subscription {
 }
 
 const SUBSCRIPTION: &str = "SELECT id, url, events, type_filter, secret, active, key_id, grant_id, \
-     starts_after, created_at, updated_at, version, chain_id, held_scopes FROM webhooks";
+     starts_after, created_at, updated_at, version, chain_id, held_scopes, secret_tail FROM webhooks";
 
 fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     let events: String = row.get(2)?;
@@ -54,7 +56,8 @@ fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
             rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, error.into())
         })?,
         type_filter: row.get(3)?,
-        secret: row.get(4)?,
+        sealed_secret: row.get(4)?,
+        secret_tail: row.get(14)?,
         active: row.get(5)?,
         owner,
         starts_after: row.get(8)?,
@@ -90,14 +93,14 @@ pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
     let (chain_id, held_scopes) = held_columns(&subscription.owner);
     tx.execute(
         "INSERT INTO webhooks (id, url, events, type_filter, secret, active, key_id, grant_id, \
-         starts_after, created_at, updated_at, chain_id, held_scopes) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         starts_after, created_at, updated_at, chain_id, held_scopes, secret_tail) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             subscription.id,
             subscription.url,
             events_text(&subscription.events)?,
             subscription.type_filter,
-            subscription.secret,
+            subscription.sealed_secret,
             subscription.active,
             key_id,
             grant_id,
@@ -106,6 +109,7 @@ pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             subscription.updated_at,
             chain_id,
             held_scopes,
+            subscription.secret_tail,
         ],
     )?;
     turn(tx, &subscription.owner.maker())
@@ -157,12 +161,11 @@ pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> 
     Ok(())
 }
 
-pub fn replace_secret(tx: &Transaction<'_>, id: &str, secret: &str, at: &str) -> Result<()> {
+pub fn replace_secret(tx: &Transaction<'_>, id: &str, sealed: &Sealed, at: &str) -> Result<()> {
     tx.execute(
-        "UPDATE webhooks SET version = version + (secret IS NOT ?2), \
-         updated_at = CASE WHEN secret IS NOT ?2 THEN ?3 ELSE updated_at END, secret = ?2 \
-         WHERE id = ?1",
-        params![id, secret, at],
+        "UPDATE webhooks SET version = version + 1, updated_at = ?3, secret = ?2, \
+         secret_tail = ?4 WHERE id = ?1",
+        params![id, sealed.text, at, sealed.tail],
     )?;
     Ok(())
 }
@@ -931,7 +934,8 @@ mod tests {
     }
 
     fn upgraded(db: &mut rusqlite::Connection) {
-        crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14).unwrap();
+        let sealer = crate::settings::sealed::Sealer::for_tests();
+        crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14, &sealer).unwrap();
     }
 
     fn attempted(db: &rusqlite::Connection, first: i64, rows: &[(&str, &str, i64, &str)]) {

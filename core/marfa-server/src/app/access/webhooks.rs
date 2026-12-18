@@ -6,7 +6,8 @@ use crate::app::clock::Stamp;
 use crate::app::oauth;
 use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::Result;
-use crate::app::webhooks::Subscription;
+use crate::app::webhooks::{Subscription, open_secret};
+use crate::settings::sealed::Sealer;
 
 /// An app's subscriptions are managed by its grant, whichever token saved them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +122,7 @@ pub struct Listener {
 
 pub fn attention_listeners(
     tx: &Transaction<'_>,
+    sealer: &Sealer,
     subscriptions: Vec<Subscription>,
     at: &str,
 ) -> Vec<Listener> {
@@ -131,10 +133,10 @@ pub fn attention_listeners(
         })
         .filter_map(|subscription| match listening(tx, &subscription, at) {
             Ok(Some(expires_at)) => Some(Listener {
+                secret: open_secret(sealer, &subscription)?.expose().to_owned(),
                 webhook_id: subscription.id,
                 maker: subscription.owner.maker(),
                 url: subscription.url,
-                secret: subscription.secret,
                 expires_at,
             }),
             Ok(None) => None,

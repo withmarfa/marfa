@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 
 use crate::app::oauth;
+use crate::settings::sealed::Sealer;
 
 /// Binds each app's subscription to a chain of its grant, at the grant's scopes within that
 /// chain's newest access token while it is live.
@@ -8,7 +9,7 @@ use crate::app::oauth;
     clippy::disallowed_methods,
     reason = "an upgrade runs before the clock starts"
 )]
-pub(crate) fn fill_held(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn fill_held(conn: &Connection, _: &Sealer) -> rusqlite::Result<()> {
     let now = jiff::Timestamp::now().as_millisecond();
     let held: Vec<(String, String)> = conn
         .prepare("SELECT id, grant_id FROM webhooks WHERE grant_id IS NOT NULL")?
@@ -29,6 +30,7 @@ mod tests {
     use rusqlite::Connection;
 
     use crate::db::migrate::{MIGRATIONS, upgrade};
+    use crate::settings::sealed::Sealer;
 
     const PAST: &str = "2026-01-01T00:00:00.000Z";
     const FUTURE: &str = "2999-01-01T00:00:00.000Z";
@@ -224,7 +226,7 @@ mod tests {
         // The grant's own scopes do not read.
         grant(&db, "garbled", "notes:write");
 
-        upgrade(&mut db, MIGRATIONS, 35).unwrap();
+        upgrade(&mut db, MIGRATIONS, 35, &Sealer::for_tests()).unwrap();
 
         let bound = |chain: &str, scopes: &str| (Some(chain.to_string()), Some(scopes.to_string()));
         assert_eq!(held(&db, "refreshed"), bound("c-refreshed", "books:read"));

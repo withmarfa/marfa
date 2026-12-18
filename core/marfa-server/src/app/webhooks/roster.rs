@@ -77,9 +77,10 @@ async fn follow(app: Arc<App>) {
     loop {
         let count = *commits.borrow_and_update();
         let at = app.clock.stamp();
+        let sealer = app.settings.shared_sealer();
         let read = app
             .db
-            .read(move |tx| Ok(attention_listeners(tx, store::active(tx)?, &at)))
+            .read(move |tx| Ok(attention_listeners(tx, &sealer, store::active(tx)?, &at)))
             .await;
         match read {
             Ok(listeners) => {

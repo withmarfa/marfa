@@ -18,6 +18,7 @@ use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::failure::Failure;
 use crate::settings::DatabasePath;
+use crate::settings::sealed::Sealer;
 
 const BASE: Migration = Migration {
     version: 1,
@@ -100,6 +101,7 @@ fn options(file: &Path, migrations: &'static [Migration]) -> Options {
         migrations,
         reserve: 0,
         upgrade_marks: None,
+        sealer: Arc::new(Sealer::for_tests()),
     }
 }
 
@@ -1882,7 +1884,7 @@ async fn an_upgrade_whose_commit_fails_says_it_may_have_committed() {
     unsafe {
         ffi::sqlite3_commit_hook(conn.handle(), Some(refuse_commit), std::ptr::null_mut());
     }
-    let unapplied = super::migrate::upgrade(&mut conn, TWO, 1).unwrap_err();
+    let unapplied = super::migrate::upgrade(&mut conn, TWO, 1, &Sealer::for_tests()).unwrap_err();
     assert!(
         matches!(unapplied, super::migrate::Unapplied::CommitFailed(_)),
         "{unapplied:?}"

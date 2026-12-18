@@ -10,6 +10,7 @@ use crate::app::mcp::webhook::{self, Confirmed, Plan, Request};
 use crate::app::refusal::Refusal;
 use crate::app::webhooks::{self as hooks, ReplaceSecret, Subscription, Update};
 use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list};
+use crate::settings::sealed::Secret;
 
 pub const LIST_NAME: &str = "marfa_webhooks";
 pub const MANAGE_NAME: &str = "marfa_manage_webhook";
@@ -118,9 +119,9 @@ fn body_of(arguments: &Map<String, Value>, names: &[&str]) -> Map<String, Value>
     body
 }
 
-fn view(subscription: &Subscription, secret_shown: bool) -> Value {
-    let mut shown = hooks::answer(subscription, secret_shown);
-    if !secret_shown {
+fn view(subscription: &Subscription, secret: Option<&Secret>) -> Value {
+    let mut shown = hooks::answer(subscription, secret);
+    if secret.is_none() {
         shown.remove("secret");
     }
     Value::Object(shown)
@@ -208,11 +209,11 @@ async fn make_or_change(
         return Ok(Value::Object(preview_body(&shown.plan, &shown.token, made)));
     };
     match webhook::confirmed(app, caller, request, &token).await? {
-        Confirmed::Made(subscription) => Ok(json!({
-            "webhook": view(&subscription, true),
+        Confirmed::Made(subscription, secret) => Ok(json!({
+            "webhook": view(&subscription, Some(&secret)),
             "next": "Give the secret to whoever receives the deliveries now: Marfa never shows it again.",
         })),
-        Confirmed::Changed(subscription) => Ok(json!({ "webhook": view(&subscription, false) })),
+        Confirmed::Changed(subscription) => Ok(json!({ "webhook": view(&subscription, None) })),
         Confirmed::Stale => {
             let expired = confirm::is_expired(&token, app.clock.now_ms());
             let shown =

@@ -2,6 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{self, Differences};
 use crate::failure::Failure;
+use crate::settings::sealed::Sealer;
 
 #[derive(Debug)]
 pub struct Migration {
@@ -10,7 +11,7 @@ pub struct Migration {
     /// A query that returns true when an unfinished file already has this migration's changes.
     pub done: Option<&'static str>,
     // Run after `sql`, in its transaction, for what SQL cannot compute.
-    pub fill: Option<fn(&Connection) -> rusqlite::Result<()>>,
+    pub fill: Option<fn(&Connection, &Sealer) -> rusqlite::Result<()>>,
 }
 
 pub const MIGRATIONS: &[Migration] = &[
@@ -335,6 +336,15 @@ pub const MIGRATIONS: &[Migration] = &[
         done: None,
         fill: None,
     },
+    Migration {
+        version: 42,
+        sql: include_str!("migrations/0042_webhook_secrets_sealed.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') \
+             WHERE name = 'secret_tail')",
+        ),
+        fill: Some(crate::app::webhooks::fill_sealed),
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \
@@ -559,15 +569,20 @@ pub fn upgrade(
     conn: &mut Connection,
     migrations: &[Migration],
     from: u32,
+    sealer: &Sealer,
 ) -> Result<(), Unapplied> {
     let steps = migrations
         .iter()
         .filter(|migration| migration.version > from);
-    apply(conn, steps, latest(migrations), false)
+    apply(conn, steps, latest(migrations), false, sealer)
 }
 
-pub fn complete(conn: &mut Connection, migrations: &[Migration]) -> Result<(), Unapplied> {
-    apply(conn, migrations.iter(), latest(migrations), true)
+pub fn complete(
+    conn: &mut Connection,
+    migrations: &[Migration],
+    sealer: &Sealer,
+) -> Result<(), Unapplied> {
+    apply(conn, migrations.iter(), latest(migrations), true, sealer)
 }
 
 /// Foreign keys are off outside the transaction, so dropping a rebuilt table neither cascades
@@ -577,9 +592,10 @@ fn apply<'a>(
     steps: impl Iterator<Item = &'a Migration>,
     version: u32,
     skip_done: bool,
+    sealer: &Sealer,
 ) -> Result<(), Unapplied> {
     set_foreign_keys(conn, false)?;
-    let applied = in_one_transaction(conn, steps, version, skip_done);
+    let applied = in_one_transaction(conn, steps, version, skip_done, sealer);
     let restored = set_foreign_keys(conn, true);
     applied?;
     restored.map_err(|cause| Unapplied::Committed(Box::new(cause)))
@@ -590,6 +606,7 @@ fn in_one_transaction<'a>(
     steps: impl Iterator<Item = &'a Migration>,
     version: u32,
     skip_done: bool,
+    sealer: &Sealer,
 ) -> Result<(), Unapplied> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for migration in steps {
@@ -600,7 +617,7 @@ fn in_one_transaction<'a>(
         }
         tx.execute_batch(migration.sql)?;
         if let Some(fill) = migration.fill {
-            fill(&tx)?;
+            fill(&tx, sealer)?;
         }
     }
     let dangling: Vec<(String, String, i64)> = tx

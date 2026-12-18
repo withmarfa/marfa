@@ -3,6 +3,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use marfa_rules::server_log::{UpgradeRefusal, upgraded};
@@ -16,6 +17,7 @@ use crate::failure::Failure;
 use crate::server_lock::{self, Untaken};
 use crate::settings::DatabasePath;
 use crate::settings::registry::{DISK_RESERVE_BYTES, Seeds, Snapshot};
+use crate::settings::sealed::Sealer;
 
 const HEADER: &[u8; 16] = b"SQLite format 3\0";
 /// What the log is cut back to once a checkpoint has moved it into the file.
@@ -31,6 +33,7 @@ pub struct Options {
     pub migrations: &'static [Migration],
     pub reserve: u64,
     pub upgrade_marks: Option<UpdateRecord>,
+    pub sealer: Arc<Sealer>,
 }
 
 pub const BEFORE_UPGRADE: &str = ".before-upgrade";
@@ -589,12 +592,12 @@ pub fn open(options: &Options, lock: Lock, faults: &Faults) -> Result<Opened, Fa
     match standing {
         Standing::Current => {}
         Standing::Unfinished => {
-            migrate::complete(&mut writer, options.migrations)
+            migrate::complete(&mut writer, options.migrations, &options.sealer)
                 .map_err(|error| unapplied(None, error))?;
             move_schema_into_file(&writer);
         }
         Standing::Behind(from) => {
-            migrate::upgrade(&mut writer, options.migrations, from)
+            migrate::upgrade(&mut writer, options.migrations, from, &options.sealer)
                 .map_err(|error| unapplied(Some(from), error))?;
             move_schema_into_file(&writer);
             mark(options, Upgrade::Ended);

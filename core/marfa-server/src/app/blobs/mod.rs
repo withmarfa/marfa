@@ -2004,6 +2004,7 @@ mod tests {
             migrations: MIGRATIONS,
             reserve: 0,
             upgrade_marks: None,
+            sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
         };
         let lock = Lock::take(&options.path)
             .map_err(|failure| failure.message)
