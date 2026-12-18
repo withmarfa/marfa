@@ -1,10 +1,13 @@
-//! Every `ureq` agent: it follows no redirect, takes every status as an answer and checks
-//! certificates with the platform's verifier.
+//! Every `ureq` agent the server builds, from one `Policy`.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use ureq::Agent;
+#[allow(
+    clippy::disallowed_types,
+    reason = "app::outbound builds every outbound client"
+)]
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::tls::TlsConfig;
@@ -149,6 +152,10 @@ const MOST_PINNED: usize = 16;
 #[derive(Debug)]
 pub(super) struct Pinned(pub(super) Vec<SocketAddr>);
 
+#[allow(
+    clippy::disallowed_types,
+    reason = "app::outbound builds every outbound client"
+)]
 impl Resolver for Pinned {
     fn resolve(
         &self,

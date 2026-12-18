@@ -11,13 +11,13 @@ use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
 use object_store::aws::{AmazonS3, AmazonS3Builder};
-use object_store::client::{HttpError, HttpErrorKind, ReqwestConnector};
+use object_store::client::{HttpError, HttpErrorKind};
 use object_store::list::{PaginatedListOptions, PaginatedListStore};
 use object_store::path::Path;
 use object_store::signer::Signer;
 use object_store::{
-    Attribute, Attributes, BackoffConfig, ClientOptions, GetOptions, GetRange, MultipartUpload,
-    ObjectStore, ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload, RetryConfig,
+    Attribute, Attributes, BackoffConfig, GetOptions, GetRange, MultipartUpload, ObjectStore,
+    ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload, RetryConfig,
 };
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -27,7 +27,7 @@ use super::hash::Hash;
 use super::storage_class::{Class, Classed, Classes, InArchiveTier, Restored};
 use super::store::Answer;
 use crate::app::faults::Faults;
-use crate::app::outbound::store::{Guarded, METADATA_ENDPOINT, PublicOnly, Refused};
+use crate::app::outbound::store::{self as outbound, Guarded, METADATA_ENDPOINT, Refused};
 use crate::settings::Snapshot;
 use crate::settings::registry::{
     ALLOW_PRIVATE_ADDRESSES, OBJECT_STORE_ACCESS_KEY_ID, OBJECT_STORE_BUCKET,
@@ -385,39 +385,18 @@ pub fn virtual_host(bucket: &str, endpoint: &str) -> Result<String, Unaddressabl
 }
 
 impl S3 {
-    fn builder(
-        settings: &ObjectStoreSettings,
-        faults: &Arc<Faults>,
-        guarded: &Arc<Guarded>,
-    ) -> io::Result<AmazonS3Builder> {
+    fn builder(settings: &ObjectStoreSettings) -> io::Result<AmazonS3Builder> {
         let retry = RetryConfig {
             backoff: BackoffConfig::default(),
             max_retries: 2,
             retry_timeout: Duration::from_secs(10),
         };
-        let connect_timeout = Duration::from_secs(5);
         let mut builder = AmazonS3Builder::new()
             // object_store 0.14.2 signs the path as written, and SigV4 signs a colon escaped; do not drop the replace.
             .with_bucket_name(settings.bucket.replace(':', "%3A"))
             .with_region(&settings.region)
             .with_retry(retry)
-            .with_metadata_endpoint(METADATA_ENDPOINT)
-            // Every call is bounded where it is made, credentials included, so a large transfer
-            // can outlast any one request timeout.
-            .with_client_options(
-                ClientOptions::new()
-                    .with_timeout_disabled()
-                    .with_connect_timeout(connect_timeout),
-            );
-        builder = if settings.private_allowed {
-            builder.with_http_connector(Classed(ReqwestConnector::default()))
-        } else {
-            builder.with_http_connector(Classed(PublicOnly {
-                connect_timeout,
-                faults: faults.clone(),
-                guarded: guarded.clone(),
-            }))
-        };
+            .with_metadata_endpoint(METADATA_ENDPOINT);
         if let Some(endpoint) = &settings.endpoint {
             builder = builder
                 .with_endpoint(if settings.path_style {
@@ -426,7 +405,6 @@ impl S3 {
                     virtual_host(&settings.bucket, endpoint)
                         .map_err(|why| io::Error::other(why.reason()))?
                 })
-                .with_allow_http(endpoint.starts_with("http://"))
                 .with_virtual_hosted_style_request(!settings.path_style);
         }
         if let Some(key) = &settings.access_key_id {
@@ -440,13 +418,17 @@ impl S3 {
 
     pub fn new(settings: &ObjectStoreSettings, id: String, faults: &Arc<Faults>) -> io::Result<S3> {
         let guarded = Arc::<Guarded>::default();
+        let connector = outbound::connector(
+            settings.private_allowed,
+            settings.endpoint.as_deref(),
+            faults,
+            &guarded,
+        );
         Ok(S3 {
             id,
             locator: settings.locator(),
             prefix: settings.prefix.clone(),
-            client: S3::builder(settings, faults, &guarded)?
-                .build()
-                .map_err(failed)?,
+            client: outbound::build(S3::builder(settings)?, Classed(connector)).map_err(failed)?,
             guarded,
         })
     }
@@ -850,11 +832,11 @@ mod tests {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
-    use object_store::CredentialProvider;
     use object_store::aws::AwsCredential;
     use object_store::client::{
         HttpClient, HttpConnector, HttpRequest, HttpResponse, HttpResponseBody, HttpService,
     };
+    use object_store::{ClientOptions, CredentialProvider};
 
     use super::*;
 
@@ -933,7 +915,7 @@ mod tests {
 
     async fn marker_address(settings: &ObjectStoreSettings) -> String {
         let recorded = Recorded::default();
-        let client = S3::builder(settings, &Arc::default(), &Arc::default())
+        let client = S3::builder(settings)
             .unwrap()
             .with_http_connector(recorded.clone())
             .build()

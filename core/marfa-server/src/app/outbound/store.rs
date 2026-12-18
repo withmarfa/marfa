@@ -1,4 +1,4 @@
-//! Object store connections that reach only public addresses, never through a proxy.
+//! Every object store connection: to public addresses only, unless the owner allows others.
 
 use std::error::Error;
 use std::io;
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use object_store::ClientOptions;
+use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::client::{
     HttpClient, HttpConnector, HttpError, HttpErrorKind, HttpRequest, HttpResponse, HttpService,
 };
@@ -102,56 +103,116 @@ impl Guarded {
     }
 }
 
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
 #[derive(Debug)]
-pub struct PublicOnly {
-    pub connect_timeout: Duration,
-    pub faults: Arc<Faults>,
-    pub guarded: Arc<Guarded>,
+pub struct Connector(Addresses);
+
+#[derive(Debug)]
+enum Addresses {
+    Public {
+        faults: Arc<Faults>,
+        guarded: Arc<Guarded>,
+    },
+    Any {
+        proxy: bool,
+    },
 }
 
-impl HttpConnector for PublicOnly {
+pub fn connector(
+    private_allowed: bool,
+    endpoint: Option<&str>,
+    faults: &Arc<Faults>,
+    guarded: &Arc<Guarded>,
+) -> Connector {
+    Connector(if private_allowed {
+        Addresses::Any {
+            proxy: endpoint.is_none_or(marfa_telemetry::host::may_use_proxy),
+        }
+    } else {
+        Addresses::Public {
+            faults: faults.clone(),
+            guarded: guarded.clone(),
+        }
+    })
+}
+
+// Given no connector, `AmazonS3Builder::build` makes a client of its own.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "app::outbound builds every outbound client"
+)]
+pub fn build(
+    builder: AmazonS3Builder,
+    connector: impl HttpConnector,
+) -> object_store::Result<AmazonS3> {
+    builder.with_http_connector(connector).build()
+}
+
+impl HttpConnector for Connector {
     fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
-        let client = client(
-            self.connect_timeout,
-            Arc::new(PublicNames(self.faults.clone())),
-        )
-        .map_err(|source| object_store::Error::Generic {
+        let connected = match &self.0 {
+            Addresses::Public { faults, guarded } => client(
+                CONNECT_LIMIT,
+                Names::Ours(Arc::new(PublicNames(faults.clone()))),
+            )
+            .map(|client| {
+                HttpClient::new(RequestsJudged {
+                    client,
+                    guarded: guarded.clone(),
+                })
+            }),
+            Addresses::Any { proxy } => {
+                client(CONNECT_LIMIT, Names::System { proxy: *proxy }).map(HttpClient::new)
+            }
+        };
+        connected.map_err(|source| object_store::Error::Generic {
             store: "S3",
             source,
-        })?;
-        Ok(HttpClient::new(RequestsJudged {
-            client,
-            guarded: self.guarded.clone(),
-        }))
+        })
     }
+}
+
+// A proxy would look a name up unjudged, so a resolver of ours never has one.
+enum Names {
+    Ours(Arc<dyn Resolve>),
+    System { proxy: bool },
 }
 
 /// A redirect would reach its address unjudged, so a `3xx` is answered to the store as it came.
 #[allow(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "app::outbound builds every outbound client"
 )]
 fn client(
     connect_timeout: Duration,
-    names: Arc<dyn Resolve>,
+    names: Names,
 ) -> Result<reqwest::Client, Box<dyn Error + Send + Sync>> {
     let tls = super::tls::client_config(&[b"h2", b"http/1.1"])?;
+    // No total limit: every call is bounded where it is made, and a transfer may be large.
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .user_agent(super::UserAgent::Versioned.text())
         .connect_timeout(connect_timeout)
-        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         // A decoded body would not match the `Content-Length` the store reads sizes from.
         .no_gzip()
         .no_brotli()
         .no_zstd()
-        .no_deflate()
-        .dns_resolver(names)
-        .build()?;
-    Ok(client)
+        .no_deflate();
+    let client = match names {
+        Names::Ours(names) => client.no_proxy().dns_resolver(names),
+        Names::System { proxy: true } => client,
+        Names::System { proxy: false } => client.no_proxy(),
+    };
+    Ok(client.build()?)
 }
 
+#[allow(
+    clippy::disallowed_types,
+    reason = "app::outbound builds every outbound client"
+)]
 #[derive(Debug)]
 struct RequestsJudged {
     client: reqwest::Client,
@@ -221,7 +282,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use super::super::{Asker, Reach, notice_agent, reach};
+    use super::super::{Asker, Reach, UserAgent, notice_agent, reach};
     use super::*;
 
     /// Says every name is the loopback address, as a public name an attacker controls could.
@@ -236,31 +297,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_redirect_from_the_store_is_never_followed() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
-        let private_hits = Arc::new(AtomicUsize::new(0));
-        let hits = private_hits.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                let mut asked = vec![0u8; 4096];
-                let read = socket.read(&mut asked).await.unwrap_or(0);
-                let answer = if String::from_utf8_lossy(&asked[..read]).starts_with("GET /secret") {
-                    hits.fetch_add(1, Ordering::SeqCst);
-                    "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nsecret"
-                        .to_string()
-                } else {
-                    format!(
-                        "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:{}/secret\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                        at.port()
-                    )
-                };
-                let _ = socket.write_all(answer.as_bytes()).await;
-            }
-        });
-        let client = client(Duration::from_secs(5), Arc::new(Everywhere(at))).unwrap();
+        let (at, asked) = redirecting_store().await;
+        let client = client(
+            Duration::from_secs(5),
+            Names::Ours(Arc::new(Everywhere(at))),
+        )
+        .unwrap();
         let direct = client
             .get(format!("http://store.example.com:{}/secret", at.port()))
             .send()
@@ -271,14 +313,85 @@ mod tests {
             200,
             "the witness: the private answer is reachable"
         );
-        assert_eq!(private_hits.swap(0, Ordering::SeqCst), 1);
         let redirected = client
             .get(format!("http://store.example.com:{}/bucket/key", at.port()))
             .send()
             .await
             .unwrap();
         assert_eq!(redirected.status(), 302);
-        assert_eq!(private_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(secrets_asked(&asked), 1);
+    }
+
+    #[tokio::test]
+    async fn a_store_at_a_private_address_is_reached_by_the_same_client() {
+        let (at, asked) = redirecting_store().await;
+        let endpoint = format!("http://{at}");
+        let store = connector(true, Some(&endpoint), &Arc::default(), &Arc::default())
+            .connect(&ClientOptions::new())
+            .unwrap();
+        let direct = store
+            .execute(get(&format!("{endpoint}/secret")))
+            .await
+            .unwrap();
+        assert_eq!(
+            direct.status(),
+            200,
+            "the witness: a private address is reached"
+        );
+        let redirected = store
+            .execute(get(&format!("{endpoint}/b/k")))
+            .await
+            .unwrap();
+        assert_eq!(redirected.status(), 302);
+        assert_eq!(secrets_asked(&asked), 1);
+        let sent = format!("user-agent: {}", UserAgent::Versioned.text());
+        for head in asked.lock().unwrap().iter() {
+            assert!(
+                head.lines().any(|line| line.eq_ignore_ascii_case(&sent)),
+                "{head}"
+            );
+        }
+    }
+
+    type Asked = Arc<std::sync::Mutex<Vec<String>>>;
+
+    // Answers `/secret`, and redirects anything else there.
+    async fn redirecting_store() -> (SocketAddr, Asked) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let asked = Asked::default();
+        let heads = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut head = vec![0u8; 4096];
+                let read = socket.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..read]).into_owned();
+                let answer = if head.starts_with("GET /secret") {
+                    "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nsecret"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:{}/secret\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        at.port()
+                    )
+                };
+                heads.lock().unwrap().push(head);
+                let _ = socket.write_all(answer.as_bytes()).await;
+            }
+        });
+        (at, asked)
+    }
+
+    fn secrets_asked(asked: &Asked) -> usize {
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|head| head.starts_with("GET /secret"))
+            .count()
     }
 
     async fn counted_listener() -> (SocketAddr, Arc<AtomicUsize>) {
@@ -413,7 +526,7 @@ mod tests {
 
     fn judging(names: Arc<dyn Resolve>) -> RequestsJudged {
         RequestsJudged {
-            client: client(Duration::from_secs(2), names).unwrap(),
+            client: client(Duration::from_secs(2), Names::Ours(names)).unwrap(),
             guarded: Arc::default(),
         }
     }
@@ -459,7 +572,10 @@ mod tests {
         let passing = RequestsJudged {
             client: client(
                 Duration::from_secs(2),
-                Arc::new(Everywhere(SocketAddr::from(([127, 0, 0, 1], port)))),
+                Names::Ours(Arc::new(Everywhere(SocketAddr::from((
+                    [127, 0, 0, 1],
+                    port,
+                ))))),
             )
             .unwrap(),
             guarded: service.guarded.clone(),
@@ -554,17 +670,12 @@ mod tests {
             .with_bucket_name("b")
             .with_region("us-east-1")
             .with_endpoint("http://store.example.com:9")
-            .with_allow_http(true)
             .with_metadata_endpoint(METADATA_ENDPOINT)
             .with_retry(object_store::RetryConfig {
                 max_retries: 0,
                 ..Default::default()
             })
-            .with_http_connector(PublicOnly {
-                connect_timeout: Duration::from_secs(2),
-                faults: Arc::default(),
-                guarded: guarded.clone(),
-            })
+            .with_http_connector(connector(false, None, &Arc::default(), &guarded))
             .build()
             .unwrap();
         let failed =

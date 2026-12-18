@@ -1,5 +1,5 @@
-# Applies to marfa-server only: `disallowed_methods` is allowed workspace-wide
-# and turned on in that crate's root.
+# Applies to marfa-server only: `disallowed_methods` and `disallowed_types` are
+# allowed workspace-wide and turned on in that crate's root.
 disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "read the time through app::clock, which a test can move" },
     { path = "std::time::SystemTime::elapsed", reason = "read the time through app::clock, which a test can move" },
@@ -11,8 +11,7 @@ disallowed-methods = [
     { path = "ureq::Agent::new_with_config", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::Agent::config_builder", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::Agent::with_parts", reason = "build it in app::outbound, from one policy" },
-    { path = "ureq::config::Config::builder", reason = "build it in app::outbound, from one policy" },
-    { path = "ureq::config::Config::new_agent", reason = "build it in app::outbound, from one policy" },
+    { path = "ureq::Agent::config", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::agent", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::run", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::get", reason = "build it in app::outbound, from one policy" },
@@ -30,10 +29,11 @@ disallowed-methods = [
     { path = "hyper::client::conn::http2::Builder::new", reason = "build it in app::outbound, from one policy" },
     { path = "hyper_util::client::legacy::Client::builder", reason = "build it in app::outbound, from one policy" },
     { path = "hyper_util::client::legacy::Builder::new", reason = "build it in app::outbound, from one policy" },
-    { path = "reqwest::Client::new", reason = "build it in app::outbound, from one policy" },
-    { path = "reqwest::Client::builder", reason = "build it in app::outbound, from one policy" },
-    { path = "reqwest::ClientBuilder::new", reason = "build it in app::outbound, from one policy" },
     { path = "reqwest::get", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::aws::AmazonS3Builder::build", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::aws::resolve_bucket_region", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::parse_url", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::parse_url_opts", reason = "build it in app::outbound, from one policy" },
     { path = "rustls::ClientConfig::builder", reason = "build it in app::outbound, from one policy" },
     { path = "rustls::ClientConfig::builder_with_provider", reason = "build it in app::outbound, from one policy" },
     { path = "rustls::ClientConfig::builder_with_protocol_versions", reason = "build it in app::outbound, from one policy" },
@@ -43,4 +43,12 @@ disallowed-methods = [
     { path = "ureq::RequestExt::with_agent", reason = "a request keeps the policy app::outbound set" },
     { path = "ureq::Agent::configure_request", reason = "a request keeps the policy app::outbound set" },
     { path = "ureq::RequestBuilder::config", reason = "a request keeps the policy app::outbound set" },
+]
+disallowed-types = [
+    { path = "ureq::config::Config", reason = "build it in app::outbound, from one policy" },
+    { path = "reqwest::Client", reason = "build it in app::outbound, from one policy" },
+    { path = "reqwest::ClientBuilder", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::client::ReqwestConnector", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::client::SpawnedReqwestConnector", reason = "build it in app::outbound, from one policy" },
+    { path = "object_store::registry::DefaultObjectStoreRegistry", reason = "build it in app::outbound, from one policy" },
 ]

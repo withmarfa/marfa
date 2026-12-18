@@ -4,13 +4,14 @@ members = ["marfa-acl", "marfa-allocator", "marfa-rules", "marfa-core", "marfa-t
 exclude = ["bindings/swift"]
 
 # Every crate inherits these with `[lints] workspace = true`. `unsafe_code` in
-# marfa-rules and `unwrap_used`, `expect_used` and `disallowed_methods` in
-# marfa-server are set in those crates' own roots, because a crate that inherits
-# cannot add lints of its own. `clippy.toml` lists the methods the server may
-# not call.
+# marfa-rules and `unwrap_used`, `expect_used`, `disallowed_methods` and
+# `disallowed_types` in marfa-server are set in those crates' own roots, because
+# a crate that inherits cannot add lints of its own. `clippy.toml` lists the
+# methods and types the server may not use.
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 disallowed_methods = "allow"
+disallowed_types = "allow"
 
 # Unwinding is relied on: marfa reports a panic and goes on unwinding, the
 # device core ends a caught panic with `fault`, and marfa-enrichment turns a
