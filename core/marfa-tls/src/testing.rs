@@ -14,7 +14,7 @@ const KEY_SHARE: u16 = 0x0033;
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The key exchange groups a ClientHello offers, each list in the client's order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Offered {
     supported_groups: Vec<NamedGroup>,
     key_shares: Vec<NamedGroup>,
@@ -82,7 +82,7 @@ fn accept(listener: &TcpListener) -> io::Result<std::net::TcpStream> {
 }
 
 /// Reads the records that carry the first handshake message, which must be a ClientHello.
-pub fn client_hello(stream: &mut impl Read) -> Result<Offered, String> {
+fn client_hello(stream: &mut impl Read) -> Result<Offered, String> {
     let mut handshake = Vec::new();
     loop {
         let mut header = [0u8; 5];

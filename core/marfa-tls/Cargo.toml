@@ -14,7 +14,8 @@ workspace = true
 testing = []
 
 [dependencies]
-# From 0.23.48 the aws-lc-rs provider offers X25519MLKEM768 first whatever the features.
+# 0.23.48 has the aws-lc-rs provider offer X25519MLKEM768 first whatever the features, and
+# 0.23.49 sends a classical key share beside it.
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 ureq.workspace = true
