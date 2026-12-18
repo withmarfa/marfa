@@ -1260,7 +1260,7 @@ impl Release {
                 .timeout_recv_response(Some(RESPONSE_BUDGET))
                 .timeout_recv_body(Some(BODY_BUDGET))
                 .user_agent(concat!("marfa/", env!("CARGO_PKG_VERSION")))
-        });
+        })?;
         Ok(Release { base, agents })
     }
 

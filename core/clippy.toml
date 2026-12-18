@@ -12,6 +12,7 @@ disallowed-methods = [
     { path = "ureq::Agent::config_builder", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::Agent::with_parts", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::Agent::config", reason = "build it in app::outbound, from one policy" },
+    { path = "ureq::config::Config::new_agent", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::agent", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::run", reason = "build it in app::outbound, from one policy" },
     { path = "ureq::get", reason = "build it in app::outbound, from one policy" },

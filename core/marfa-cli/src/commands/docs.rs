@@ -150,7 +150,7 @@ impl Site {
                 .timeout_recv_response(Some(recv_response))
                 .timeout_recv_body(Some(recv_body))
                 .user_agent(concat!("marfa/", env!("CARGO_PKG_VERSION")))
-        });
+        })?;
         Ok(Site {
             base,
             agents,

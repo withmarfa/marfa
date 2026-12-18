@@ -252,6 +252,20 @@ pub fn direct_when_local(
     }
 }
 
+// ureq 3.6.0 takes a missing provider from the process, or panics at the first `https` request.
+fn with_provider(config: ureq::config::Config) -> Result<ureq::config::Config, CoreError> {
+    if config
+        .tls_config()
+        .unversioned_rustls_crypto_provider()
+        .is_none()
+    {
+        return Err(CoreError::Invalid(
+            "the agent configuration's TLS has no crypto provider: start from marfa_tls::agent_config".into(),
+        ));
+    }
+    Ok(config)
+}
+
 /// Proxy policy depends on each redirect's destination.
 #[derive(Clone)]
 pub struct Agents {
@@ -260,16 +274,17 @@ pub struct Agents {
 }
 
 impl Agents {
+    /// Refuses a configuration whose TLS has no crypto provider; start from `marfa_tls::agent_config`.
     pub fn new(
         builder: impl Fn() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
-    ) -> Self {
+    ) -> Result<Self, CoreError> {
         let follow_none = |builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>| {
-            builder.max_redirects(0)
+            with_provider(builder.max_redirects(0).build()).map(Agent::from)
         };
-        Self {
-            proxied: follow_none(builder()).build().into(),
-            direct: follow_none(builder()).proxy(None).build().into(),
-        }
+        Ok(Self {
+            proxied: follow_none(builder())?,
+            direct: follow_none(builder().proxy(None))?,
+        })
     }
 
     /// Follows redirects without cross-origin credentials, HTTPS downgrades or user info.
@@ -686,12 +701,18 @@ impl Http {
     }
 
     /// Reaches the server through a caller-supplied connector, retaining the contract and response checks.
+    /// Refuses a `config` whose TLS has no crypto provider; start from `marfa_tls::agent_config`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a caller's connector needs with_parts, after with_provider has checked the TLS"
+    )]
     pub fn with_connector<C: Connector>(
         url: &str,
         key: &str,
         config: ureq::config::Config,
         connector: impl Fn() -> C + Send + Sync + 'static,
     ) -> Result<Http, CoreError> {
+        let config = with_provider(config)?;
         let base = base_of(url)?;
         let agent = Agent::with_parts(
             config.clone(),
@@ -2903,6 +2924,23 @@ mod tests {
     }
 
     #[test]
+    fn a_configuration_with_no_tls_provider_is_refused() {
+        let url = "https://127.0.0.1:9";
+        let with =
+            |config| Http::with_connector(url, "marfa_k1_key", config, DefaultConnector::default);
+        assert!(with(marfa_tls::agent_config().build()).is_ok());
+        assert!(matches!(
+            with(ureq::config::Config::default()),
+            Err(CoreError::Invalid(_))
+        ));
+        assert!(Agents::new(marfa_tls::agent_config).is_ok());
+        assert!(matches!(
+            Agents::new(Agent::config_builder),
+            Err(CoreError::Invalid(_))
+        ));
+    }
+
+    #[test]
     fn a_call_names_its_contract_except_a_read_of_the_root_or_of_health() {
         for (method, segments) in [
             (Method::Get, vec!["items"]),
@@ -4573,7 +4611,7 @@ mod tests {
             std::env::remove_var("NO_PROXY");
             std::env::remove_var("no_proxy");
         }
-        let agents = Agents::new(marfa_tls::agent_config);
+        let agents = Agents::new(marfa_tls::agent_config).unwrap();
         let start = "http://redirect.example.test:9/start";
 
         let witness = agents.proxied.get(&local).call();
@@ -4671,7 +4709,7 @@ mod tests {
             std::env::remove_var("ALL_PROXY");
             std::env::remove_var("all_proxy");
         }
-        Agents::new(marfa_tls::agent_config)
+        Agents::new(marfa_tls::agent_config).unwrap()
     }
 
     #[test]
@@ -4828,7 +4866,7 @@ mod tests {
                 "HTTP/1.1 302 Found\r\nLocation: http://user:secret@127.0.0.1:9/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
             }
         });
-        let agents = Agents::new(marfa_tls::agent_config);
+        let agents = Agents::new(marfa_tls::agent_config).unwrap();
         // The witness: a redirect with no user info is followed.
         let plain = agents.get(&format!("http://127.0.0.1:{target}/plain"), &[], 2);
         assert_eq!(plain.unwrap().status().as_u16(), 200);
@@ -4849,7 +4887,7 @@ mod tests {
         let (target, _) = recording_listener(|_| {
             "HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
         });
-        let agents = Agents::new(marfa_tls::agent_config);
+        let agents = Agents::new(marfa_tls::agent_config).unwrap();
         let url = format!("http://127.0.0.1:{target}/");
         assert!(matches!(
             agents.get(&url, &[], 2),
