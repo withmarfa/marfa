@@ -1932,15 +1932,47 @@ When `marfa plugins mapping set` is given a file that holds, as JSON or as YAML,
 
 When `marfa plugins install` is given the path of a source folder, not written as a plugin's name, the CLI MUST send to `POST /plugins` the bytes of the bundle `marfa plugins bundle` writes from it, at the version `--version` names or `0.0.0` without it, and print their SHA-256 on standard error.
 
-**Tests:** `cli/plugins.test.ts › installs a plugin from a bundle file and from a source folder, and lists, reads and removes it`, `› installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+**Tests:** `cli/plugins.test.ts › installs a plugin from a bundle file and from a source folder, and lists, reads and removes it`, `cli/plugins-release.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
 
 ### `cli/plugins-install-name`
 
-When `marfa plugins install` is given an argument written as a plugin's name (lowercase words and numbers joined by hyphens, starting with a letter, at most 64 characters), the CLI MUST read `plugins.json` and then the bundle it lists for that name from the release `MARFA_PLUGINS_URL` names, or the latest release of the plugins repository without it, whatever the working folder holds, sending no credential, and send the bundle's bytes as read to `POST /plugins`.
+When `marfa plugins install` is given an argument written as a plugin's name (lowercase words and numbers joined by hyphens, starting with a letter, at most 64 characters), the CLI MUST read `plugins.json`, the release's proof `attestation.sigstore.json` and then the bundle `plugins.json` lists for that name from the release `MARFA_PLUGINS_URL` names, or the latest release of the plugins repository without it, whatever the working folder holds, sending no credential, and send the bundle's bytes as read to `POST /plugins`.
 
 **Reason:** what a name installs never depends on the folder the command runs in. The CLI fetches the release so the server needs no outbound connection. A new install or update records the SHA-256 from `plugins.json` as its fingerprint.
 
-**Tests:** `cli/plugins.test.ts › installs a plugin by name from a release's index, checking its SHA-256, and sends no credential`, `› installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+**Tests:** `cli/plugins-release.test.ts › installs a plugin once GitHub's proof holds, reading every file from the release's tag, and sends no credential`, `› installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+
+### `cli/plugins-install-tag`
+
+When `marfa plugins install` reads a plugin by name from a release, the CLI MUST take the release's tag from the last segment of the release address, where that segment is `v` followed by a version, or else from the one redirect that the address's `plugins.json` answers, and read `plugins.json`, the proof and the bundle from that tag's address.
+
+**Reason:** the latest release can change while a plugin installs, and the files and the proof that vouches for them come from one release.
+
+**Tests:** `cli/plugins-release.test.ts › installs a plugin once GitHub's proof holds, reading every file from the release's tag, and sends no credential`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
+
+### `cli/plugins-install-untagged`
+
+If neither the release address nor the redirect that the address's `plugins.json` answers names a tag, then the CLI MUST exit 1 with `plugins_unproven` and send nothing to the server.
+
+**Reason:** a release's proof vouches for the run of its release workflow at one tag, so a release with no tag cannot be checked.
+
+**Tests:** `cli/plugins-release.test.ts › refuses a release address that names no tag, exiting 1 with plugins_unproven and installing nothing`.
+
+### `cli/plugins-install-proof`
+
+If the release's `attestation.sigstore.json`, checked against the Sigstore trust root the CLI carries, does not prove that the release workflow of `https://github.com/withmarfa/plugins` at the release's tag made `plugins.json` and the plugin's bundle with the SHA-256 of the bytes the CLI read, then the CLI MUST exit 1 with `plugins_unproven`, saying why, and send nothing to the server.
+
+**Reason:** the SHA-256 that `plugins.json` lists shows a bundle is intact, not who built it, and the connector host runs a connector's code only when it matches the SHA-256 the installed bundle names. Every release address is held to the plugins repository's workflow, `MARFA_PLUGINS_URL` included.
+
+**Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
+
+### `cli/plugins-install-proof-absent`
+
+If the release answers `404` for `attestation.sigstore.json`, then the CLI MUST exit 1 with `plugins_unproven`, naming the file, and send nothing to the server.
+
+**Reason:** a plugins release publishes its proof from `v0.0.42`, and an earlier release cannot be checked, so it is not installed.
+
+**Tests:** `cli/plugins-release.test.ts › refuses a release that publishes no proof, naming the file and the first release that carries one`.
 
 ### `cli/plugins-install-name-version`
 
@@ -1948,7 +1980,7 @@ If `marfa plugins install` is given `--version` with an argument written as a pl
 
 **Reason:** `--version` builds a source folder, so a person who gives it with a bare name meant a folder.
 
-**Tests:** `cli/plugins.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+**Tests:** `cli/plugins-release.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
 
 ### `cli/plugins-install-name-local`
 
@@ -1956,7 +1988,7 @@ When the release lists the name given to `marfa plugins install` while the worki
 
 **Reason:** a person who meant what is beside them would otherwise not know that something else was installed.
 
-**Tests:** `cli/plugins.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+**Tests:** `cli/plugins-release.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
 
 ### `cli/plugins-install-unlisted-local`
 
@@ -1964,7 +1996,7 @@ If the release lists no plugin of the name given to `marfa plugins install` whil
 
 **Reason:** a person who meant what is beside them has no other sign of how to say so.
 
-**Tests:** `cli/plugins.test.ts › says how to name a local folder when the release lists no plugin of that name`.
+**Tests:** `cli/plugins-release.test.ts › says how to name a local folder when the release lists no plugin of that name`.
 
 ### `cli/plugins-address-credential`
 
@@ -1972,7 +2004,7 @@ If the release address `MARFA_PLUGINS_URL` names, or an address a release redire
 
 **Reason:** an HTTP client turns user info in an address into an `Authorization` header, and `cli/plugins-install-name` sends no credential.
 
-**Tests:** `cli/plugins.test.ts › refuses a plugins address carrying a user name or password before it fetches, printing and sending neither`.
+**Tests:** `cli/plugins-release.test.ts › refuses a plugins address carrying a user name or password before it fetches, printing and sending neither`.
 
 ### `cli/plugins-address-unread`
 
@@ -1980,13 +2012,15 @@ If the release address `MARFA_PLUGINS_URL` names is not text, or is not an `http
 
 **Reason:** an address that does not parse cannot be checked for a user name or a password, so the CLI prints none of it. A value the CLI cannot read as text is set, so it never selects the default release.
 
-**Tests:** `cli/plugins.test.ts › refuses a plugins address carrying a user name or password before it fetches, printing and sending neither`, `› refuses a plugins address that is not text before it fetches, naming the variable and printing no value`.
+**Tests:** `cli/plugins-release.test.ts › refuses a plugins address carrying a user name or password before it fetches, printing and sending neither`, `› refuses a plugins address that is not text before it fetches, naming the variable and printing no value`.
 
-### `cli/plugins-install-digest`
+### `cli/plugins-install-unreachable`
 
-If the bundle a release serves has another SHA-256 than its `plugins.json` lists, or the release cannot be read, then the CLI MUST exit 3 with `plugins_unreachable`, naming the release's address, and send nothing to the server.
+If a file of the release the CLI installs from, its proof included, cannot be read, then the CLI MUST exit 3 with `plugins_unreachable`, naming the release's address and the file, and send nothing to the server.
 
-**Tests:** `cli/plugins.test.ts › refuses a bundle whose SHA-256 is not the one the index lists, exiting 3 with plugins_unreachable and installing nothing`.
+**Reason:** a proof that did not arrive is not a proof that does not hold, so a person can tell a network fault from a release that fails its check.
+
+**Tests:** `cli/plugins-release.test.ts › reports a proof it could not download as the release unreachable, not as a proof that does not hold`.
 
 ### `cli/plugins-check-judges`
 

@@ -168,6 +168,8 @@ pub enum CliError {
     DocsUnreachable { address: String, reason: String },
     #[error("cannot read the plugins release at {address}: {reason}")]
     PluginsUnreachable { address: String, reason: String },
+    #[error("refused the plugins release at {address}: {reason}")]
+    PluginsUnproven { address: String, reason: String },
     #[error(
         "{origin} answered {status}, a redirect to {}: name that address instead",
         location.as_deref().unwrap_or("nowhere it named")
@@ -383,6 +385,7 @@ own_codes! {
     CliError::DocsSectionNotFound { .. } => "docs_section_not_found",
     CliError::DocsUnreachable { .. } => "docs_unreachable",
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
+    CliError::PluginsUnproven { .. } => "plugins_unproven",
 }
 
 pub(crate) fn refused_code(status: u16) -> &'static str {
@@ -493,6 +496,7 @@ impl CliError {
             | CliError::RestoreLacksBlobs(_)
             | CliError::DocsPageNotFound { .. }
             | CliError::DocsSectionNotFound { .. }
+            | CliError::PluginsUnproven { .. }
             | CliError::ContractMismatch { .. }
             | CliError::Redirected { .. }
             | CliError::SignInEnded { .. } => Exit::Refused,
@@ -946,6 +950,7 @@ mod tests {
             "docs_section_not_found",
             "docs_unreachable",
             "plugins_unreachable",
+            "plugins_unproven",
             "file_name_mismatch",
             "blobs_missing",
             "install",
@@ -1029,6 +1034,10 @@ mod tests {
                 reason: String::new(),
             },
             CliError::PluginsUnreachable {
+                address: String::new(),
+                reason: String::new(),
+            },
+            CliError::PluginsUnproven {
                 address: String::new(),
                 reason: String::new(),
             },

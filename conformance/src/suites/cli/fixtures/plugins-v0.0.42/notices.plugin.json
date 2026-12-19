@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "name": "notices",
+  "title": "Notices",
+  "description": "Receive what tools and agents tell you as notices: alerts, requests and updates, each open until handled.",
+  "mark": "lucide:bell",
+  "maker": "WithMarfa",
+  "marfa": "0.0.92",
+  "version": "0.0.42",
+  "types": [
+    {
+      "id": "common.notice.alert",
+      "label": "Alert",
+      "description": "Something went wrong, such as a failed job or an error, and someone may need to act.",
+      "version": 0,
+      "parent": "common.notice",
+      "fields": {},
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "body",
+        "icon": "lucide:triangle-exclamation-point"
+      },
+      "guidance": "**Use for:** something that went wrong: a failed job, a refused request or an error. An error is an alert; it has no kind of its own.\n\n**Not for:** a question for the reader, which is a request; a result that needs nothing done, which is an update; a log line, which stays where it is made.\n\n**Body:** `title` names what failed. `body` says what happened and what was tried. `url` links the failing run or page. Set `priority` by how soon someone must act. Repeats of one failure share a `source_id`, so they update this alert."
+    },
+    {
+      "id": "common.notice",
+      "label": "Notice",
+      "description": "Groups the notice kinds: what a tool or an agent tells a person or their agents, open until it is handled.",
+      "version": 0,
+      "parent": "core.task",
+      "fields": {
+        "origin": {
+          "type": "string",
+          "description": "The tool or agent the notice came from, such as GitHub or update-agents."
+        }
+      },
+      "retention_policy": {
+        "feed_days": 30
+      },
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "body",
+        "icon": "lucide:bell"
+      },
+      "guidance": "**Use for:** asking for every notice at once. A notice is what reaches a person or their agents from a tool or an agent. Write each one as a kind, never as a plain notice: `common.notice.alert`, `.request` or `.update`. Write notices at tier `feed`; they expire 30 days after they are made.\n\n**Not for:** a log, which stays where it is made; work someone wants done, which is a ticket or a `core.task`.\n\n**Body:** `title` says what happened. `body` holds the detail. `origin` names the tool or agent. `url` is where it happened, `priority` how soon it matters, and `assignees` the person it needs. Give a notice a `source_id` naming what it is about, such as a job and its failing check, so a repeat updates the open one.\n\n**Open:** a status other than `completed` or `canceled`, or none. A writer sets `not_started`. A reader sets `completed` once handled, or `canceled` when it no longer applies."
+    },
+    {
+      "id": "common.notice.request",
+      "label": "Request",
+      "description": "A decision or an answer is needed before work can go on.",
+      "version": 0,
+      "parent": "common.notice",
+      "fields": {
+        "options": {
+          "type": "array",
+          "items_type": "string",
+          "description": "The choices offered, when there are fixed ones."
+        },
+        "answer": {
+          "type": "string",
+          "description": "The answer given."
+        }
+      },
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "body",
+        "icon": "lucide:message-circle-question-mark"
+      },
+      "guidance": "**Use for:** a decision or an answer that someone must give before work can go on.\n\n**Not for:** a failure, which is an alert; news that needs no reply, which is an update; work to be done, which is a ticket.\n\n**Body:** `title` is the question, asked so that it can be answered. `body` gives what the reader needs to choose. `options` lists the choices when they are fixed; leave it out for a free answer. Whoever answers writes `answer` and sets `status` to `completed`. `assignees` names who must answer."
+    },
+    {
+      "id": "common.notice.update",
+      "label": "Update",
+      "description": "Something to read, such as news or a result, that asks nothing of the reader.",
+      "version": 0,
+      "parent": "common.notice",
+      "fields": {},
+      "display_hints": {
+        "title_field": "title",
+        "body_field": "body",
+        "icon": "lucide:info"
+      },
+      "guidance": "**Use for:** something to read that needs no action, such as news, a finished job or a summary.\n\n**Not for:** a failure, which is an alert; a question, which is a request; a log, which stays where it is made.\n\n**Body:** `title` says what the update is. `body` holds the detail. Mark it `completed` once read, or `canceled` when it no longer applies. Repeats of the same update share a `source_id`."
+    }
+  ],
+  "edge_types": []
+}
