@@ -2213,6 +2213,7 @@ describe("what a job reads reaches it", () => {
       "marfa-allocator",
       "marfa-cli",
       "marfa-core",
+      "marfa-proof",
       "marfa-rules",
       "marfa-telemetry",
       "marfa-tls",

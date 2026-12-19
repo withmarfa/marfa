@@ -9528,6 +9528,7 @@ A refusal the CLI reports carries one `code`, a lowercase snake case word. The f
 | `conflict`               | A server answered `409` to a command.                                                                                         |
 | `too_large`              | A server answered `413` to a command.                                                                                         |
 | `plugins_unreachable`    | The plugins release, or the address `MARFA_PLUGINS_URL` names, could not be read.                                             |
+| `plugins_unproven`       | The plugins release has no tag or no proof, or its proof does not show the plugins release workflow made it at that tag.      |
 | `file_name_mismatch`     | A file in a plugin's source folder is not named after the id it defines.                                                      |
 | `cloud_link_failed`      | A Marfa Cloud link the command waited on ended as failed, or ended before it was made.                                        |
 

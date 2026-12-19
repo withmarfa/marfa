@@ -117,10 +117,11 @@ fn a_digest_in_capitals_is_the_same_digest() {
 }
 
 #[test]
-fn a_proof_is_refused_under_the_other_repositorys_signer() {
+fn a_proof_is_refused_under_the_other_repositorys_signer_naming_the_repository_that_made_it() {
     let sums = digest(CHECKSUMS.as_bytes());
-    check(PROOF.as_bytes(), &PLUGINS_RELEASES, VERSION, SUMS, &sums).unwrap_err();
-    check(
+    let marfa = check(PROOF.as_bytes(), &PLUGINS_RELEASES, VERSION, SUMS, &sums).unwrap_err();
+    assert_eq!(marfa.other_repository(), Some(MARFA_RELEASES.repository));
+    let plugins_made = check(
         PLUGINS_PROOF.as_bytes(),
         &MARFA_RELEASES,
         PLUGINS_VERSION,
@@ -128,6 +129,20 @@ fn a_proof_is_refused_under_the_other_repositorys_signer() {
         PLUGINS_SUMS.1,
     )
     .unwrap_err();
+    assert_eq!(
+        plugins_made.other_repository(),
+        Some(PLUGINS_RELEASES.repository)
+    );
+    // Bytes the proof does not hold for name no repository, whoever signed it.
+    let unheld = check(
+        PROOF.as_bytes(),
+        &PLUGINS_RELEASES,
+        VERSION,
+        SUMS,
+        &digest(b"other bytes"),
+    )
+    .unwrap_err();
+    assert_eq!(unheld.other_repository(), None);
     real().unwrap();
     plugins().unwrap();
 }
@@ -231,7 +246,9 @@ fn a_proof_signed_by_another_repository_owner_workflow_or_run_is_refused() {
         },
     ];
     for signer in others {
-        under(signer).unwrap_err();
+        let why = under(signer).unwrap_err();
+        let elsewhere = signer.repository != MARFA_RELEASES.repository;
+        assert_eq!(why.other_repository().is_some(), elsewhere, "{why}");
     }
     under(MARFA_RELEASES).unwrap();
 }

@@ -1,7 +1,9 @@
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
+use marfa_core::http::Step;
 use marfa_rules::plugin::{self, SourceFile};
 use marfa_rules::schema::{Obj, Problem, shipped_registry};
 use serde_json::Value;
@@ -20,10 +22,12 @@ const CONNECT_BUDGET: Duration = Duration::from_secs(10);
 const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 const BODY_LIMIT: u64 = 16 * 1024 * 1024;
+const PROOF: &str = "attestation.sigstore.json";
+const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
 pub enum PluginsCommand {
-    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source.
+    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source.
     Install(InstallArgs),
     /// Every installed plugin.
     List,
@@ -948,7 +952,7 @@ fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
                 args.source, args.source
             )));
         }
-        return Release::from_environment()?.fetch(&args.source);
+        return Release::from_environment()?.tagged()?.fetch(&args.source);
     }
     let path = Path::new(&args.source);
     match std::fs::metadata(path) {
@@ -1271,13 +1275,81 @@ impl Release {
         }
     }
 
+    fn unproven(&self, reason: impl Into<String>) -> CliError {
+        CliError::PluginsUnproven {
+            address: self.base.clone(),
+            reason: reason.into(),
+        }
+    }
+
+    fn on_plugins_repository(&self) -> bool {
+        under(
+            &self.base,
+            &crate::test_hooks::plugins_repository(marfa_proof::PLUGINS_RELEASES.repository),
+        )
+    }
+
+    fn tagged(self) -> Result<Tagged, CliError> {
+        if let Some(version) = tag_version(&self.base) {
+            return Ok(Tagged {
+                version,
+                release: self,
+            });
+        }
+        let url = format!("{}/{}", self.base, plugin::INDEX);
+        crate::errln!("reading {url}");
+        let untagged = || {
+            self.unproven(format!(
+                "it names no release tag, so who built it cannot be checked: end the address in `v` and a version, or serve its {} as a redirect to such an address",
+                plugin::INDEX
+            ))
+        };
+        let step = self
+            .agents
+            .step(&url, &[])
+            .map_err(|error| self.unreachable(format!("{}: {error}", plugin::INDEX)))?;
+        let to = match step {
+            Step::Redirect { to, .. } => to,
+            Step::Answer(response) => {
+                let status = response.status().as_u16();
+                return Err(if (200..300).contains(&status) {
+                    untagged()
+                } else {
+                    self.unreachable(format!("answered {status} for {}", plugin::INDEX))
+                });
+            }
+        };
+        let Some((base, version)) = to
+            .strip_suffix(&format!("/{}", plugin::INDEX))
+            .and_then(|base| Some((base.to_string(), tag_version(base)?)))
+        else {
+            return Err(untagged());
+        };
+        Ok(Tagged {
+            version,
+            release: Release {
+                base,
+                agents: self.agents,
+            },
+        })
+    }
+
     fn get(&self, file: &str) -> Result<Vec<u8>, CliError> {
+        self.published(file)?
+            .ok_or_else(|| self.unreachable(format!("answered 404 for {file}")))
+    }
+
+    fn published(&self, file: &str) -> Result<Option<Vec<u8>>, CliError> {
         let url = format!("{}/{file}", self.base);
+        crate::errln!("reading {url}");
         let mut response = self
             .agents
             .get(&url, &[], REDIRECTS)
-            .map_err(|error| self.unreachable(error.to_string()))?;
+            .map_err(|error| self.unreachable(format!("{file}: {error}")))?;
         let status = response.status().as_u16();
+        if status == 404 {
+            return Ok(None);
+        }
         if !(200..300).contains(&status) {
             return Err(self.unreachable(format!("answered {status} for {file}")));
         }
@@ -1286,14 +1358,34 @@ impl Release {
             .with_config()
             .limit(BODY_LIMIT)
             .read_to_vec()
+            .map(Some)
             .map_err(|error| self.unreachable(format!("{file}: {error}")))
     }
+}
 
+struct Tagged {
+    release: Release,
+    version: String,
+}
+
+impl Tagged {
     fn fetch(&self, name: &str) -> Result<String, CliError> {
-        crate::errln!("reading {}/{}", self.base, plugin::INDEX);
-        let listed = self.get(plugin::INDEX)?;
-        let index: Value = serde_json::from_slice(&listed)
-            .map_err(|error| self.unreachable(format!("{} is not JSON: {error}", plugin::INDEX)))?;
+        let release = &self.release;
+        let listed = release.get(plugin::INDEX)?;
+        let proof = release
+            .published(PROOF)?
+            .ok_or_else(|| release.unproven(self.no_proof(name)))?;
+        let proven = marfa_proof::check(
+            &proof,
+            &marfa_proof::PLUGINS_RELEASES,
+            &self.version,
+            plugin::INDEX,
+            &hex::encode(Sha256::digest(&listed)),
+        )
+        .map_err(|refused| self.refused(plugin::INDEX, &refused, name))?;
+        let index: Value = serde_json::from_slice(&listed).map_err(|error| {
+            release.unreachable(format!("{} is not JSON: {error}", plugin::INDEX))
+        })?;
         let (file, digest) = plugin::index_lookup(&index, name).map_err(|why| {
             let unlisted = index["plugins"].as_array().is_some_and(|entries| {
                 entries
@@ -1301,11 +1393,11 @@ impl Release {
                     .all(|entry| entry["name"].as_str() != Some(name))
             });
             if unlisted && std::fs::metadata(name).is_ok() {
-                self.unreachable(format!(
+                release.unreachable(format!(
                     "{why}. To install what is here under that name, give it as ./{name}"
                 ))
             } else {
-                self.unreachable(why)
+                release.unreachable(why)
             }
         })?;
         if let Ok(held) = std::fs::metadata(name) {
@@ -1314,21 +1406,106 @@ impl Release {
                 "Installing {name} from the release; give the {kind} here as ./{name} to install it."
             );
         }
-        crate::errln!("reading {}/{file}", self.base);
-        let bytes = self.get(file)?;
+        let bytes = release.get(file)?;
         let found = hex::encode(Sha256::digest(&bytes));
+        if !proven
+            .iter()
+            .any(|named| named.name == file && named.sha256.eq_ignore_ascii_case(&found))
+        {
+            let refused =
+                marfa_proof::Refused::new(&self.version, &format!("it does not name this {file}"));
+            return Err(self.refused(file, &refused, name));
+        }
+        crate::errln!(
+            "GitHub's proof holds: the withmarfa/plugins release workflow built {} and {file} at v{}",
+            plugin::INDEX,
+            self.version
+        );
         if !found.eq_ignore_ascii_case(digest) {
-            return Err(self.unreachable(format!(
+            return Err(release.unreachable(format!(
                 "{file} has the SHA-256 {found}, and {} lists {digest}",
                 plugin::INDEX
             )));
         }
         let (bundle, text) = object_text(bytes, file)?;
         if bundle.get("name").and_then(Value::as_str) != Some(name) {
-            return Err(self.unreachable(format!("{file} holds another plugin than {name}")));
+            return Err(release.unreachable(format!("{file} holds another plugin than {name}")));
         }
         Ok(text)
     }
+
+    fn no_proof(&self, name: &str) -> String {
+        let missing = format!("it publishes no {PROOF}, GitHub's proof of who built it");
+        let (first, last) = (PREDATING_PROOFS.start(), PREDATING_PROOFS.end());
+        if predates_proofs(&self.version) {
+            format!(
+                "{missing}: plugins releases v0.0.{first} to v0.0.{last} predate proofs, so its bundle cannot be checked. {}",
+                self.file_route(name)
+            )
+        } else {
+            format!(
+                "{missing}, though every plugins release but v0.0.{first} to v0.0.{last} publishes one, so it may have been altered"
+            )
+        }
+    }
+
+    fn refused(&self, file: &str, refused: &marfa_proof::Refused, name: &str) -> CliError {
+        let reason = match refused.other_repository() {
+            Some(repository) if !self.release.on_plugins_repository() => format!(
+                "GitHub's proof holds, and shows that {repository} made {file}, not {}. A name installs only from withmarfa/plugins releases. {}",
+                marfa_proof::PLUGINS_RELEASES.repository,
+                self.file_route(name)
+            ),
+            _ => format!("{file}: {refused} The release may have been altered."),
+        };
+        self.release.unproven(reason)
+    }
+
+    fn file_route(&self, name: &str) -> String {
+        let bundle = plugin::bundle_file_name(name);
+        format!(
+            "To install its bundle anyway, unchecked, download {}/{bundle} and give its path: `marfa plugins install ./{bundle}`",
+            self.release.base
+        )
+    }
+}
+
+fn predates_proofs(version: &str) -> bool {
+    version.strip_prefix("0.0.").is_some_and(|patch| {
+        !patch.starts_with('0')
+            && patch.bytes().all(|byte| byte.is_ascii_digit())
+            && patch
+                .parse()
+                .is_ok_and(|patch| PREDATING_PROOFS.contains(&patch))
+    })
+}
+
+fn under(address: &str, repository: &str) -> bool {
+    let (Ok(address), Ok(repository)) = (Url::parse(address), Url::parse(repository)) else {
+        // An address that cannot be judged gets the stricter refusal.
+        return true;
+    };
+    // GitHub reads an owner's and a repository's name without case.
+    let segments = |url: &Url| -> Vec<String> {
+        url.path_segments()
+            .into_iter()
+            .flatten()
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    address.host_str() == repository.host_str()
+        && address.port() == repository.port()
+        && segments(&address).starts_with(&segments(&repository))
+}
+
+fn tag_version(address: &str) -> Option<String> {
+    let version = address.rsplit('/').next()?.strip_prefix('v')?;
+    let named = version.starts_with(|first: char| first.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
+    named.then(|| version.to_string())
 }
 
 #[cfg(test)]
@@ -1350,5 +1527,79 @@ mod tests {
             assert!(!said.contains("hunter2"), "{said}");
         }
         assert!(Release::at(Some("https://example.com/download".into())).is_ok());
+    }
+
+    #[test]
+    fn only_a_plugins_release_published_before_proofs_predates_them() {
+        for (version, older) in [
+            ("0.0.41", true),
+            ("00.0.41", false),
+            ("0.1.13", false),
+            ("0.0.41-rc.1", false),
+            ("0.0.41.1", false),
+            ("0.0.+41", false),
+            ("0.0.", false),
+        ] {
+            assert_eq!(predates_proofs(version), older, "{version}");
+        }
+    }
+
+    #[test]
+    fn a_release_is_the_plugins_repository_s_only_at_or_below_its_address() {
+        let home = marfa_proof::PLUGINS_RELEASES.repository;
+        for (address, on) in [
+            (
+                "https://github.com/withmarfa/plugins/releases/download/v0.0.42",
+                true,
+            ),
+            (
+                "https://github.com/WithMarfa/Plugins/releases/download/v0.0.42",
+                true,
+            ),
+            (
+                "http://github.com/withmarfa/plugins/releases/download/v0.0.42",
+                true,
+            ),
+            (
+                "https://github.com/withmarfa/plugins-fork/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://github.com/someone/plugins/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://github.com/withmarfa/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://mirror.example/withmarfa/plugins/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://github.com:8443/withmarfa/plugins/releases/download/v0.0.42",
+                false,
+            ),
+        ] {
+            assert_eq!(under(address, home), on, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_release_address_names_its_tag_only_in_its_last_part() {
+        for (address, version) in [
+            (
+                "https://github.com/withmarfa/plugins/releases/download/v0.0.42",
+                Some("0.0.42"),
+            ),
+            ("http://127.0.0.1:9/v1.2.3-rc.1", Some("1.2.3-rc.1")),
+            (DEFAULT_RELEASE, None),
+            ("http://127.0.0.1:9/v0.0.42/download", None),
+            ("http://127.0.0.1:9/download/v", None),
+            ("http://127.0.0.1:9/download/version", None),
+            ("http://127.0.0.1:9/download/v0.0.42%2F..", None),
+        ] {
+            assert_eq!(tag_version(address).as_deref(), version, "{address}");
+        }
     }
 }
