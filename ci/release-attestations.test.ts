@@ -267,7 +267,10 @@ describe("the server image", () => {
     "Attest the linux/arm64 server image",
   ];
 
-  it("attests the index and each platform's image, and stores each in the registry", () => {
+  it("attests the index the tag step held to this run's digests, and each platform's image, and stores each in the registry", () => {
+    expect(steps.find((step) => step.id === "image")?.name).toBe(
+      "Tag the server image",
+    );
     const outputs = ["index", "amd64", "arm64"] as const;
     names.forEach((name, position) => {
       const step = steps[at(name)];
@@ -289,70 +292,5 @@ describe("the server image", () => {
       (step.run ?? "").includes("docker logout"),
     );
     expect(logout).toBeGreaterThan(at(names[2] ?? ""));
-  });
-
-  describe("reading the digests", () => {
-    const script = steps[at("Read the digests the image attestations")]?.run;
-    const AMD = `sha256:${"a".repeat(64)}`;
-    const ARM = `sha256:${"b".repeat(64)}`;
-    const INDEX = `sha256:${"c".repeat(64)}`;
-
-    function read(index: string, amd64 = AMD, arm64 = ARM) {
-      expect(script).toBeTypeOf("string");
-      const directory = mkdtempSync(join(tmpdir(), "marfa-attest-digests-"));
-      try {
-        mkdirSync(join(directory, "bin"));
-        mkdirSync(join(directory, "digests"));
-        writeFileSync(
-          join(directory, "bin", "docker"),
-          `#!/bin/sh\nprintf '%s\\n' '${index}'\n`,
-        );
-        chmodSync(join(directory, "bin", "docker"), 0o755);
-        writeFileSync(join(directory, "digests", "amd64"), `${amd64}\n`);
-        writeFileSync(join(directory, "digests", "arm64"), `${arm64}\n`);
-        writeFileSync(join(directory, "output"), "");
-        const ran = spawnSync(
-          "bash",
-          [
-            "-e",
-            "-c",
-            `PATH="${join(directory, "bin")}:$PATH"\n${script ?? "exit 1"}`,
-          ],
-          {
-            cwd: directory,
-            encoding: "utf8",
-            env: {
-              PATH: process.env.PATH ?? "",
-              GITHUB_OUTPUT: join(directory, "output"),
-              IMAGE: "ghcr.io/example/server",
-              VERSION: "0.1.0",
-            },
-          },
-        );
-        return {
-          status: ran.status,
-          said: `${ran.stdout}${ran.stderr}`,
-          output: readFileSync(join(directory, "output"), "utf8"),
-        };
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
-    }
-
-    it("names the version's index and the two pushed digests", () => {
-      const run = read(INDEX);
-      expect(run.status, run.said).toBe(0);
-      expect(run.output).toBe(`index=${INDEX}\namd64=${AMD}\narm64=${ARM}\n`);
-    });
-
-    it("refuses an answer that is not a digest, so no attestation is for nothing", () => {
-      for (const bad of ["", "latest", "sha256:abc"]) {
-        const run = read(bad);
-        expect(run.status).toBe(1);
-        expect(run.said).toContain("Not an image digest");
-        expect(run.output).toBe("");
-      }
-      expect(read(INDEX, "", ARM).status).toBe(1);
-    });
   });
 });

@@ -929,25 +929,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          refuse() {
-            echo "::error::$1 This attempt attested and published nothing. Delete the draft (gh release delete v$VERSION, which keeps the tag), then re-run this job (gh run rerun $GITHUB_RUN_ID --failed), which drafts the release again from this run's files."
-            exit 1
-          }
-          proof="marfa-$VERSION-checksums.txt.sigstore.json"
-          held=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
-          mkdir "$RUNNER_TEMP/held"
-          gh release download "v$VERSION" --dir "$RUNNER_TEMP/held"
-          for file in artifacts/*; do
-            name=$(basename "$file")
-            grep -qxF "$name" <<< "$held" || refuse "The draft v$VERSION holds no $name."
-          done
-          while IFS= read -r name; do
-            [ "$name" = "$proof" ] && continue
-            [ -f "artifacts/$name" ] || refuse "The draft v$VERSION holds $name, which this run did not build."
-            ours=$(sha256sum < "artifacts/$name")
-            theirs=$(sha256sum < "$RUNNER_TEMP/held/$name")
-            [ "$ours" = "$theirs" ] || refuse "The draft v$VERSION holds $name with SHA-256 ${theirs%% *}, and this run built it with ${ours%% *}."
-          done <<< "$held"
+          bash "$GITHUB_WORKSPACE/scripts/release/hold-release.sh" "$VERSION" artifacts "$RUNNER_TEMP/held" \
+            "This attempt attested and published nothing. Delete the draft (gh release delete v$VERSION, which keeps the tag), then re-run this job (gh run rerun $GITHUB_RUN_ID --failed), which drafts the release again from this run's files."
           cd "$RUNNER_TEMP/held"
           sha256sum -c "marfa-$VERSION-checksums.txt"
 
@@ -995,7 +978,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The index is read by its digest, so the index that is checked is the one attested and the one `latest` names.
       - name: Tag the server image
+        id: image
         run: |
           for arch in amd64 arm64; do
             if ! [[ "$(cat "digests/$arch" 2>/dev/null)" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -1003,49 +988,39 @@ jobs:
               exit 1
             fi
           done
-          if inspected=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Image}}' 2> "$RUNNER_TEMP/image-view.err"); then
-            # Every platform's image carries the commit it was built from. An
-            # index answers a map of platforms to configs; a single manifest
-            # answers its one config, which is never the two this run builds.
-            built_from=$(jq -r '
-              (if has("config") then [.] else [.[]] end) as $images
-              | ($images | map(.config.Labels["org.opencontainers.image.revision"] // "none") | unique | join(" "))
-                + (if has("config") then " (one platform only)" else "" end)' <<< "$inspected")
-            if [ "$built_from" != "$GITHUB_SHA" ]; then
-              echo "::error::$IMAGE:$VERSION was built from $built_from, and this run builds $GITHUB_SHA. A version tag is never moved, so nothing was tagged or published. Delete the $VERSION version of the marfa-server package (GitHub, the withmarfa organization, Packages, marfa-server, the version's settings), then re-run this job."
-              exit 1
-            fi
+          amd64=$(cat digests/amd64)
+          arm64=$(cat digests/arm64)
+          if index=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}' 2> "$RUNNER_TEMP/image-view.err"); then
             echo "$IMAGE:$VERSION is already tagged"
           elif grep -qi "not found" "$RUNNER_TEMP/image-view.err"; then
-            docker buildx imagetools create -t "$IMAGE:$VERSION" \
-              "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
+            docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$amd64" "$IMAGE@$arm64"
+            index=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
           else
             echo "::error::Could not ask whether $IMAGE:$VERSION exists:"
             cat "$RUNNER_TEMP/image-view.err"
             exit 1
           fi
-          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+          if ! [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Not an image digest: '$index'."
+            exit 1
+          fi
+          named=$(docker buildx imagetools inspect "$IMAGE@$index" --raw | jq -r '[.manifests[]?.digest] | sort | join(" ")')
+          pushed=$(jq -rn --arg amd64 "$amd64" --arg arm64 "$arm64" '[$amd64, $arm64] | sort | join(" ")')
+          if [ "$named" != "$pushed" ]; then
+            echo "::error::$IMAGE:$VERSION names ${named:-no platform image}, and this run pushed $amd64 and $arm64. A version tag is never moved, so latest was not moved and nothing was published. Delete the $VERSION version of the marfa-server package (GitHub, the withmarfa organization, Packages, marfa-server, the version's settings), then re-run this job."
+            exit 1
+          fi
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$index"
+          {
+            echo "index=$index"
+            echo "amd64=$amd64"
+            echo "arm64=$arm64"
+          } >> "$GITHUB_OUTPUT"
 
       # What a person pulls is the version's index, and what a platform's
       # machine runs is its image, so the attestation covers the index and each
       # image the index names. The registry holds them beside the image, which
       # is why this comes before the sign-out below.
-      - name: Read the digests the image attestations are for
-        id: image
-        run: |
-          index=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
-          for digest in "$index" "$(cat digests/amd64)" "$(cat digests/arm64)"; do
-            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::Not an image digest: '$digest'."
-              exit 1
-            fi
-          done
-          {
-            echo "index=$index"
-            echo "amd64=$(cat digests/amd64)"
-            echo "arm64=$(cat digests/arm64)"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Attest the server image index
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -1114,6 +1089,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "v$VERSION" --draft=false
 
+      # The repository makes every published release immutable, so this reads what the release holds for good.
+      - name: Hold the published release to this run's files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/release/hold-release.sh" "$VERSION" artifacts "$RUNNER_TEMP/published" \
+            "The release is public and its files cannot be changed, so v$VERSION must be abandoned, and the Homebrew tap was not updated. Delete the release (gh release delete v$VERSION, which keeps the tag), then list $VERSION in scripts/release/abandoned-versions with the reason, in a pull request, and tag the next version."
+
   # Pushed only when `HOMEBREW_TAP` is `publish`: a push makes `brew upgrade`
   # install this version, which would break a machine whose folder watch runs
   # Homebrew's `marfa` against another server.
@@ -1129,7 +1112,6 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Say whether the formula is pushed
         id: gate
         env:
@@ -1140,16 +1122,14 @@ jobs:
             echo "HOMEBREW_TAP is publish: the formula is pushed to the tap."
           else
             echo "push=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::The formula is written below and not pushed: the repository variable HOMEBREW_TAP is not 'publish'."
+            echo "::notice::The formula is shown below and not pushed: the repository variable HOMEBREW_TAP is not 'publish'."
           fi
-      - name: Get the release's checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "v$VERSION" --pattern "marfa-$VERSION-checksums.txt"
-      - name: Write the formula
-        run: |
-          bash scripts/release/write-formula.sh "$VERSION" "marfa-$VERSION-checksums.txt" > "$RUNNER_TEMP/marfa.rb"
-          cat "$RUNNER_TEMP/marfa.rb"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formula-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/formula
+      - name: Show the formula
+        run: cat "$RUNNER_TEMP/formula/marfa.rb"
       # Needs Contents read and write on withmarfa/homebrew-tap only.
       - name: Require the tap token
         if: steps.gate.outputs.push == 'true'
@@ -1171,7 +1151,7 @@ jobs:
         working-directory: tap
         run: |
           mkdir -p Formula
-          cp "$RUNNER_TEMP/marfa.rb" Formula/marfa.rb
+          cp "$RUNNER_TEMP/formula/marfa.rb" Formula/marfa.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/marfa.rb
