@@ -108,8 +108,9 @@ describe("the release attests from the publish job, pinned by commit", () => {
   });
 });
 
-describe("the archives and the checksum file", () => {
-  const step = steps[at("Attest the archives and the checksum file")];
+describe("the archives, the install script and the checksum file", () => {
+  const step =
+    steps[at("Attest the archives, the install script and the checksum file")];
 
   it("attests the files the draft holds, which a person downloads", () => {
     const download = steps[at("Check the release's archives")]?.run ?? "";
@@ -120,6 +121,7 @@ describe("the archives and the checksum file", () => {
       "the proof file a re-run's download holds is no subject",
     ).toEqual([
       "${{ runner.temp }}/held/marfa-*.tar.gz",
+      "${{ runner.temp }}/held/marfa-*-install.sh",
       "${{ runner.temp }}/held/marfa-*-checksums.txt",
     ]);
   });
@@ -139,6 +141,7 @@ describe("the proof the release publishes", () => {
   const FILES = [
     "marfa-0.1.0-darwin-arm64.tar.gz",
     "marfa-0.1.0-linux-x86_64.tar.gz",
+    "marfa-0.1.0-install.sh",
     "marfa-0.1.0-checksums.txt",
   ];
 

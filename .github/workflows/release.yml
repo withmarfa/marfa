@@ -570,12 +570,17 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/artifacts
 
+      - name: Add the install script
+        working-directory: ${{ runner.temp }}/artifacts
+        run: cp "$GITHUB_WORKSPACE/scripts/install.sh" "marfa-$VERSION-install.sh"
+
       - name: Write the checksums
         working-directory: ${{ runner.temp }}/artifacts
         run: |
           bash "$GITHUB_WORKSPACE/scripts/release/write-checksums.sh" "marfa-$VERSION-checksums.txt" \
             "marfa-$VERSION-darwin-arm64.tar.gz" \
-            "marfa-$VERSION-linux-aarch64.tar.gz" "marfa-$VERSION-linux-x86_64.tar.gz"
+            "marfa-$VERSION-linux-aarch64.tar.gz" "marfa-$VERSION-linux-x86_64.tar.gz" \
+            "marfa-$VERSION-install.sh"
 
       - name: Write the Homebrew formula
         run: |
@@ -583,13 +588,14 @@ jobs:
           bash scripts/release/write-formula.sh "$VERSION" "$RUNNER_TEMP/artifacts/marfa-$VERSION-checksums.txt" > "$RUNNER_TEMP/formula/marfa.rb"
           cat "$RUNNER_TEMP/formula/marfa.rb"
 
-      - name: Hold the artifacts to the five a release carries
+      - name: Hold the artifacts to the six a release carries
         working-directory: ${{ runner.temp }}/artifacts
         run: |
           bash "$GITHUB_WORKSPACE/scripts/release/hold-artifacts.sh" \
             "marfa-$VERSION-checksums.txt" \
             "marfa-$VERSION-darwin-arm64.tar.gz" \
             "marfa-$VERSION-linux-aarch64.tar.gz" "marfa-$VERSION-linux-x86_64.tar.gz" \
+            "marfa-$VERSION-install.sh" \
             "withmarfa-client-$VERSION.tgz"
 
       - name: Hold the formula
@@ -921,7 +927,7 @@ jobs:
           fi
 
       # Read from the release, not this run: a draft keeps files from an earlier run's build.
-      - name: Check the release's archives against its checksums
+      - name: Check the release's archives and install script against its checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -930,12 +936,13 @@ jobs:
           cd "$RUNNER_TEMP/held"
           sha256sum -c "marfa-$VERSION-checksums.txt"
 
-      - name: Attest the archives and the checksum file
+      - name: Attest the archives, the install script and the checksum file
         id: attest-files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             ${{ runner.temp }}/held/marfa-*.tar.gz
+            ${{ runner.temp }}/held/marfa-*-install.sh
             ${{ runner.temp }}/held/marfa-*-checksums.txt
           create-storage-record: false
 
@@ -953,7 +960,7 @@ jobs:
           fi
           mkdir "$RUNNER_TEMP/proof"
           gh release download "v$VERSION" --dir "$RUNNER_TEMP/proof" --pattern "$proof"
-          for file in "$RUNNER_TEMP"/held/marfa-*.tar.gz "$RUNNER_TEMP/held/marfa-$VERSION-checksums.txt"; do
+          for file in "$RUNNER_TEMP"/held/marfa-*.tar.gz "$RUNNER_TEMP/held/marfa-$VERSION-install.sh" "$RUNNER_TEMP/held/marfa-$VERSION-checksums.txt"; do
             gh attestation verify "$file" --bundle "$RUNNER_TEMP/proof/$proof" --repo "$GITHUB_REPOSITORY" \
               --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/v$VERSION" \
               --cert-oidc-issuer https://token.actions.githubusercontent.com \

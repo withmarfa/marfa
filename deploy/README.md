@@ -12,6 +12,8 @@ Each release has one archive per platform, `marfa-<version>-<platform>.tar.gz`, 
 
 The proof check uses the GitHub CLI (`gh`, 2.68 or later, signed in) or, without it, a recent `cosign`, which reads the proof from the release's `marfa-<version>-checksums.txt.sigstore.json` file and refuses a release that has none (those before 0.0.126). A tool too old to make the whole check counts as missing. It holds the proof to the repository `withmarfa/marfa`, the workflow `.github/workflows/release.yml` and the release's tag, as the server's own update does, and refuses a release whose proof doesn't hold. A machine with neither usable tool installs on the checksum alone, says so, and prints the `gh attestation verify` command to run by hand; `MARFA_REQUIRE_PROOF=1` makes the script refuse instead. An owner whose server is too old to know Sigstore's current keys can update with this script.
 
+Each release also publishes the script it was tagged with as `marfa-<version>-install.sh`, listed in the release's checksum file and covered by its attestation, so an app can run the script that belongs to one release. An app that has already checked the release's proof sets `MARFA_CHECKSUMS_SHA256` to the SHA-256 of the checksum file whose proof it checked. The script then refuses any other checksum file, checks the archive against that one, and makes no proof check of its own, so it needs neither `gh` nor `cosign`, and `MARFA_REQUIRE_PROOF` counts as met.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh | sh
 ```
@@ -20,7 +22,7 @@ The two programs must be the same release. `marfa` finds `marfa-server` only bes
 
 ## Verify a download
 
-Each release has a build attestation for its three archives and its checksum file: a signed statement that the release workflow of this repository built the file from the release's commit. The release also publishes that attestation's Sigstore bundle as `marfa-<version>-checksums.txt.sigstore.json`, which a server's own update verifies. The checksum file comes from the same release as the archives, so it shows that a download is intact but not who built it. Verify the archive with the [GitHub CLI](https://cli.github.com/), in the folder that holds it:
+Each release has a build attestation for its three archives, its install script and its checksum file: a signed statement that the release workflow of this repository built the file from the release's commit. The release also publishes that attestation's Sigstore bundle as `marfa-<version>-checksums.txt.sigstore.json`, which a server's own update verifies. The checksum file comes from the same release as the archives, so it shows that a download is intact but not who built it. Verify the archive with the [GitHub CLI](https://cli.github.com/), in the folder that holds it:
 
 ```bash
 gh attestation verify marfa-<version>-linux-x86_64.tar.gz \
@@ -29,7 +31,7 @@ gh attestation verify marfa-<version>-linux-x86_64.tar.gz \
   --source-ref refs/tags/v<version>
 ```
 
-The command prints the verified attestations, and fails if the file's digest has no attestation from that workflow at that tag. Verify the checksum file, `marfa-<version>-checksums.txt`, the same way. The macOS programs are also signed with a Developer ID and notarized by Apple, and the Linux programs carry no signature of their own.
+The command prints the verified attestations, and fails if the file's digest has no attestation from that workflow at that tag. Verify the checksum file, `marfa-<version>-checksums.txt`, and the install script, `marfa-<version>-install.sh`, the same way. The macOS programs are also signed with a Developer ID and notarized by Apple, and the Linux programs carry no signature of their own.
 
 ## Install the server
 
