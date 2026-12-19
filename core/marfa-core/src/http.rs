@@ -297,53 +297,82 @@ impl Agents {
         let mut at = url.to_string();
         let mut left_origin = false;
         for _ in 0..=limit {
-            if Url::parse(&at)
-                .is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
-            {
-                return Err(ureq::Error::Other(
-                    "an address carrying a user name or password is refused".into(),
-                ));
-            }
-            let agent = if marfa_telemetry::host::may_use_proxy(&at) {
-                &self.proxied
-            } else {
-                &self.direct
-            };
-            let mut request = agent.get(&at);
-            for (name, value) in headers {
-                if left_origin && names_the_caller(name) {
-                    continue;
+            let sent: Vec<(&str, String)> = headers
+                .iter()
+                .filter(|(name, _)| !(left_origin && names_the_caller(name)))
+                .cloned()
+                .collect();
+            match self.step(&at, &sent)? {
+                Step::Answer(response) => return Ok(response),
+                Step::Redirect { to, other_origin } => {
+                    left_origin |= other_origin;
+                    at = to;
                 }
-                request = request.header(*name, value.as_str());
-            }
-            let response = request.call()?;
-            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Ok(response);
-            }
-            let from = Url::parse(&at).ok();
-            let next = response
-                .headers()
-                .get("location")
-                .and_then(|location| location.to_str().ok())
-                .and_then(|location| from.as_ref()?.join(location).ok());
-            match (from, next) {
-                (Some(from), Some(next)) => {
-                    match hop(&from, &next) {
-                        Hop::SameOrigin => {}
-                        Hop::OtherOrigin => left_origin = true,
-                        Hop::Downgrade => {
-                            return Err(ureq::Error::Other(
-                                "a redirect from https to http is refused".into(),
-                            ));
-                        }
-                    }
-                    at = next.to_string();
-                }
-                _ => return Ok(response),
             }
         }
         Err(ureq::Error::TooManyRedirects)
     }
+
+    /// Sends one request and answers a redirect with where it leads, refused as `get` refuses a hop.
+    pub fn step(&self, url: &str, headers: &[(&str, String)]) -> Result<Step, ureq::Error> {
+        if carries_user_info(url) {
+            return Err(user_info_refused());
+        }
+        let agent = if marfa_telemetry::host::may_use_proxy(url) {
+            &self.proxied
+        } else {
+            &self.direct
+        };
+        let mut request = agent.get(url);
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        let response = request.call()?;
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Ok(Step::Answer(response));
+        }
+        let from = Url::parse(url).ok();
+        let next = response
+            .headers()
+            .get("location")
+            .and_then(|location| location.to_str().ok())
+            .and_then(|location| from.as_ref()?.join(location).ok());
+        let (Some(from), Some(next)) = (from, next) else {
+            return Ok(Step::Answer(response));
+        };
+        let other_origin = match hop(&from, &next) {
+            Hop::SameOrigin => false,
+            Hop::OtherOrigin => true,
+            Hop::Downgrade => {
+                return Err(ureq::Error::Other(
+                    "a redirect from https to http is refused".into(),
+                ));
+            }
+        };
+        if carries_user_info(next.as_str()) {
+            return Err(user_info_refused());
+        }
+        Ok(Step::Redirect {
+            to: next.to_string(),
+            other_origin,
+        })
+    }
+}
+
+/// Where one request led.
+pub enum Step {
+    /// An answer that is not a redirect, or a redirect that names nowhere to go.
+    Answer(Response),
+    /// A redirect to an address with no user info; `other_origin` when it leaves the request's origin.
+    Redirect { to: String, other_origin: bool },
+}
+
+fn carries_user_info(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+}
+
+fn user_info_refused() -> ureq::Error {
+    ureq::Error::Other("an address carrying a user name or password is refused".into())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -4880,6 +4909,34 @@ mod tests {
         assert!(matches!(direct, Err(ureq::Error::Other(_))), "{direct:?}");
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen.len(), 3, "{seen:?}");
+    }
+
+    #[test]
+    fn a_step_answers_a_redirect_with_where_it_leads_and_does_not_follow_it() {
+        let (target, seen) = recording_listener(|first| {
+            if first.contains(" /next") {
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else if first.contains(" /carrying") {
+                "HTTP/1.1 302 Found\r\nLocation: http://user:secret@127.0.0.1:9/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else {
+                "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+        });
+        let agents = Agents::new(marfa_tls::agent_config).unwrap();
+        let Ok(Step::Redirect { to, other_origin }) =
+            agents.step(&format!("http://127.0.0.1:{target}/plain"), &[])
+        else {
+            panic!("the redirect was not answered");
+        };
+        assert_eq!(to, format!("http://127.0.0.1:{target}/next"));
+        assert!(!other_origin);
+        let Ok(Step::Answer(answer)) = agents.step(&to, &[]) else {
+            panic!("the answer was not given");
+        };
+        assert_eq!(answer.status().as_u16(), 200);
+        let carrying = agents.step(&format!("http://127.0.0.1:{target}/carrying"), &[]);
+        assert!(matches!(carrying, Err(ureq::Error::Other(_))));
+        assert_eq!(seen.lock().unwrap().len(), 3);
     }
 
     #[test]
