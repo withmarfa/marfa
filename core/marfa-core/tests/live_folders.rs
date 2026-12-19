@@ -171,6 +171,12 @@ fn note(dir: &Path, name: &str) {
     .unwrap();
 }
 
+// Not `scan.created`: a pass before the stream passes its checks takes a file and a later
+// pass sends it (`folder-setup/restored-checked-before-send`).
+fn sent_a_write(event: &WatchEvent) -> bool {
+    matches!(event, WatchEvent::Passed(pass) if pass.drain.report.answered >= 1)
+}
+
 #[test]
 #[ignore = "needs a running server"]
 fn a_sync_sends_what_changed_and_writes_back_what_the_server_holds() {
@@ -346,10 +352,7 @@ fn a_watch_holds_its_folder_until_its_stop_and_then_lets_it_go() {
             "a second opener was handed the folder the watch holds"
         );
         note(dir.path(), "Watched");
-        wait_for(
-            "a pass that sent the new file",
-            &|event| matches!(event, WatchEvent::Passed(pass) if pass.scan.created == 1 && pass.drain.report.answered >= 1),
-        );
+        wait_for("a pass that sent the new file", &sent_a_write);
         let status = Folder::status_of(dir.path());
         assert!(
             status.is_ok(),
@@ -473,27 +476,30 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
         });
         let until = Instant::now() + Duration::from_secs(60);
         // At rest once the file is sent and no pass has started for longer than a few ticks.
+        let mut sent = false;
         let mut seen = (passes(), Instant::now());
         loop {
             std::thread::sleep(Duration::from_millis(100));
+            for event in events.try_iter() {
+                sent |= sent_a_write(&event);
+            }
             let now = passes();
             if now != seen.0 {
                 seen = (now, Instant::now());
             }
-            if seen.1.elapsed() > Duration::from_secs(4) {
+            if sent && seen.1.elapsed() > Duration::from_secs(4) {
                 break;
             }
             assert!(
                 Instant::now() < until,
-                "the watch kept running passes on a folder with nothing to do"
+                "{}",
+                if sent {
+                    "the watch kept running passes on a folder with nothing to do"
+                } else {
+                    "the watch never sent the file"
+                }
             );
         }
-        assert!(
-            events
-                .try_iter()
-                .any(|event| matches!(event, WatchEvent::Passed(pass) if pass.scan.created == 1)),
-            "the first pass never sent the file"
-        );
 
         let before = passes();
         for round in 0..10 {
@@ -520,5 +526,60 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
             }
         };
         assert!(found.drain.report.answered >= 1, "{:?}", found.drain);
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "needs a running server"]
+fn a_watch_sends_a_file_its_first_pass_took_before_the_stream_passed_its_checks() {
+    marfa_core::fault::observe(true);
+    let dir = temporary_folder();
+    let folder = added(dir.path(), server());
+    note(dir.path(), "Early");
+    // Holds the stream between its opening and its restore checks.
+    marfa_core::fault::arm("follow-stream-had");
+    let stop = AtomicBool::new(false);
+    let (told, events) = mpsc::channel::<WatchEvent>();
+    std::thread::scope(|scope| {
+        let _raise = Raise(&stop);
+        scope.spawn(|| {
+            folder.watch(&stop, |event| {
+                let _ = told.send(event);
+                Ok::<(), ()>(())
+            })
+        });
+        let until = Instant::now() + Duration::from_secs(30);
+        while marfa_core::fault::reached("folder-pass-ended") == 0
+            || marfa_core::fault::waiting("follow-stream-had") == 0
+        {
+            assert!(
+                Instant::now() < until,
+                "no pass ended while the stream waited for its checks"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !events.try_iter().any(|event| sent_a_write(&event)),
+            "a pass sent before the stream passed its checks"
+        );
+        let status = Folder::status_of(dir.path()).unwrap();
+        assert!(
+            status
+                .files
+                .iter()
+                .any(|file| file.path == "Early.md" && file.status == "waiting"),
+            "the first pass did not take the file: {status:?}"
+        );
+
+        // The witness: once the stream passes its checks, the file the held pass took is sent.
+        marfa_core::fault::release("follow-stream-had");
+        loop {
+            match events.recv_timeout(Duration::from_secs(30)) {
+                Ok(event) if sent_a_write(&event) => break,
+                Ok(_) => {}
+                Err(_) => panic!("the file the held pass took was never sent"),
+            }
+        }
     });
 }
