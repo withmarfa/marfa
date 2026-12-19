@@ -179,7 +179,7 @@ verify_with_cosign() {
 }
 
 if [ -n "$checked_sums" ]; then
-  say "Who made this release was checked before this script ran."
+  say "The checksum file is the one MARFA_CHECKSUMS_SHA256 names, so this script made no check of its own of who made this release."
 elif [ "${MARFA_SKIP_PROOF:-}" = 1 ] && [ -n "${MARFA_DOWNLOAD_BASE:-}" ]; then
   say "Skipping the check of who made this release, as MARFA_SKIP_PROOF asks."
 else
