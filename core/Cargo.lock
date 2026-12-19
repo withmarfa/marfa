@@ -2791,6 +2791,7 @@ dependencies = [
  "marfa-core",
  "marfa-rules",
  "marfa-telemetry",
+ "marfa-tls",
  "rpassword",
  "security-framework",
  "serde",
@@ -2821,6 +2822,7 @@ dependencies = [
  "libsqlite3-sys",
  "marfa-rules",
  "marfa-telemetry",
+ "marfa-tls",
  "notify",
  "pulldown-cmark",
  "regex",
@@ -2936,6 +2938,7 @@ dependencies = [
  "marfa-rules",
  "marfa-server",
  "marfa-telemetry",
+ "marfa-tls",
  "marfa-transfer",
  "matchit",
  "object_store",
@@ -2981,6 +2984,15 @@ dependencies = [
  "libc",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "marfa-tls"
+version = "0.0.0"
+dependencies = [
+ "rustls",
+ "rustls-platform-verifier",
+ "ureq",
 ]
 
 [[package]]
@@ -4136,8 +4148,8 @@ version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
 dependencies = [
+ "aws-lc-rs",
  "pem",
- "ring",
  "rustls-pki-types",
  "time",
  "x509-parser",
@@ -4382,14 +4394,13 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -5810,7 +5821,6 @@ dependencies = [
  "serde_json",
  "ureq-proto",
  "utf8-zero",
- "webpki-roots",
 ]
 
 [[package]]
@@ -6115,15 +6125,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "webpki-roots"
-version = "1.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5f280bbb2b287bc8e7de7e3852945a0ff50d1bbcb5ed42b6c7a568c546df171"
-dependencies = [
- "rustls-pki-types",
-]
-
-[[package]]
 name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6358,12 +6359,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
  "asn1-rs",
+ "aws-lc-rs",
  "data-encoding",
  "der-parser",
  "lazy_static",
  "nom",
  "oid-registry",
- "ring",
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",

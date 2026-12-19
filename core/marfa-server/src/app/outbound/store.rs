@@ -189,7 +189,7 @@ fn client(
     connect_timeout: Duration,
     names: Names,
 ) -> Result<reqwest::Client, Box<dyn Error + Send + Sync>> {
-    let tls = super::tls::client_config(&[b"h2", b"http/1.1"])?;
+    let tls = marfa_tls::client_config(&[b"h2", b"http/1.1"])?;
     // No total limit: every call is bounded where it is made, and a transfer may be large.
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
@@ -293,6 +293,22 @@ mod tests {
             let at = self.0;
             Box::pin(async move { Ok(Box::new(std::iter::once(at)) as Addrs) })
         }
+    }
+
+    #[tokio::test]
+    async fn the_client_offers_post_quantum_key_exchange_first() {
+        let listener = marfa_tls::testing::Listener::start();
+        let client = client(
+            Duration::from_secs(5),
+            Names::Ours(Arc::new(Everywhere(listener.address()))),
+        )
+        .unwrap();
+        let url = format!(
+            "https://store.example.com:{}/b/k",
+            listener.address().port()
+        );
+        assert!(client.get(url).send().await.is_err());
+        listener.offered().assert_post_quantum_first();
     }
 
     #[tokio::test]

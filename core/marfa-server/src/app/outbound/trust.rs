@@ -34,7 +34,7 @@ pub(super) fn connector(
     reason = "app::outbound builds every outbound client"
 )]
 fn handshake(certificate: CertificateDer<'static>) -> Result<Handshake, ureq::Error> {
-    let provider = super::tls::provider();
+    let provider = marfa_tls::provider();
     let algorithms = provider.signature_verification_algorithms;
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?

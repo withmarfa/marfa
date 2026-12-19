@@ -130,12 +130,8 @@ pub fn request(resource: &Resource, spans: &[Finished]) -> Vec<u8> {
 
 /// Follows no redirect, and uses a proxy only for another host, since the post can carry a credential and must not leave this machine in the clear.
 pub fn agent(total: Duration, target: &str) -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
     marfa_core::http::direct_when_local(
-        ureq::Agent::config_builder()
-            .tls_config(tls)
+        marfa_tls::agent_config()
             .http_status_as_error(false)
             .max_redirects(0)
             .max_redirects_will_error(false)

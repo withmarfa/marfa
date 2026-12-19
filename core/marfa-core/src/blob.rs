@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
-use ureq::Agent;
 
 use crate::Result;
 use crate::error::CoreError;
@@ -1415,12 +1414,13 @@ enum Refusal {
 /// where `from` is above zero.
 fn open(link: &str, from: u64) -> std::result::Result<Opened, Refusal> {
     let agents = crate::http::Agents::new(|| {
-        Agent::config_builder()
+        marfa_tls::agent_config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_recv_body(Some(LINK_BODY_MOST))
-    });
+    })
+    .map_err(|error| Refusal::Other(error.to_string()))?;
     // The agent offers gzip unless told otherwise, and drops the length of
     // what it decompresses, so the stated size and the offsets of a range
     // would describe a different representation from the stored bytes.

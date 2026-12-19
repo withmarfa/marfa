@@ -8,7 +8,7 @@ use ureq::unversioned::transport::{
 
 pub fn http(path: &Path) -> Result<marfa_core::http::Http, CliError> {
     verify(path)?;
-    let config = ureq::Agent::config_builder()
+    let config = marfa_tls::agent_config()
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)

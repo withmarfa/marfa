@@ -414,6 +414,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^core\/marfa-enrichment\//, [...RUST_LINUX, ...ENRICHMENT]],
   [/^core\/marfa-acl\//, RUST],
   [/^core\/marfa-allocator\//, RUST],
+  [/^core\/marfa-tls\//, RUST],
   [
     /^core\/marfa-server\/src\/(main|control_socket|app\/metrics|open_files|private_files)\.rs$/,
     ["core-checks", "core-checks-linux", ...RUST_SERVER],
