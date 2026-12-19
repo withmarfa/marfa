@@ -745,7 +745,8 @@ exec "${real}" "$@"
   });
 
   describe("for a caller that checked the proof itself and names the checksum file's SHA-256", () => {
-    const CHECKED = "The checksum file is the one MARFA_CHECKSUMS_SHA256 names, so this script made no check of its own of who made this release.";
+    const CHECKED =
+      "The checksum file is the one MARFA_CHECKSUMS_SHA256 names, so this script made no check of its own of who made this release.";
     const digestOf = (base: string) =>
       createHash("sha256")
         .update(readFileSync(join(base, "marfa-0.0.23-checksums.txt")))
