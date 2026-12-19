@@ -1187,7 +1187,12 @@ mod tests {
             }
             record.finish();
         });
-        assert!(only(&read(&path), 11).ended_at.is_some());
+        // `finish` waits at most `LAST_WRITE` for its last write, which can land after it returns under load.
+        let until = Instant::now() + Duration::from_secs(5);
+        while only(&read(&path), 11).ended_at.is_none() {
+            assert!(Instant::now() < until, "the last write never set ended_at");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     struct Scripted(Mutex<Option<Snapshot>>);
