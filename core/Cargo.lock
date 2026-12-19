@@ -2789,6 +2789,7 @@ dependencies = [
  "marfa-acl",
  "marfa-allocator",
  "marfa-core",
+ "marfa-proof",
  "marfa-rules",
  "marfa-telemetry",
  "marfa-tls",

@@ -20,6 +20,7 @@ keyring = "4"
 marfa-core = { workspace = true, features = ["telemetry"] }
 marfa-acl.workspace = true
 marfa-allocator.workspace = true
+marfa-proof.workspace = true
 marfa-rules.workspace = true
 marfa-telemetry.workspace = true
 marfa-tls.workspace = true
