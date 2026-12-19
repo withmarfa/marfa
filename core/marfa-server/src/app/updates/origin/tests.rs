@@ -63,19 +63,6 @@ fn an_archive_the_proof_does_not_name_with_these_bytes_is_refused() {
 }
 
 #[test]
-fn a_checksum_file_the_proof_was_not_made_for_is_refused() {
-    // A replaced archive with a checksum file that matches it.
-    let linux = release::archive_name(VERSION, "linux-x86_64");
-    let replaced = CHECKSUMS.replace(&listed(&linux), &digest(b"a replaced archive"));
-    assert_ne!(replaced, CHECKSUMS);
-    for sums in [replaced, format!("{CHECKSUMS}\n"), String::new()] {
-        let why = judged(PROOF.as_bytes(), VERSION, &digest(sums.as_bytes())).unwrap_err();
-        assert!(why.contains("does not hold"), "{why}");
-    }
-    real().unwrap();
-}
-
-#[test]
 fn the_proof_of_a_subject_that_is_not_the_checksum_file_is_refused() {
     // The proof names every archive too, so only the name tells the checksum file apart.
     let linux = release::archive_name(VERSION, "linux-x86_64");

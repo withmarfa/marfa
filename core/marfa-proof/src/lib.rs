@@ -102,7 +102,7 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// What a signing certificate says of the run that signed.
-#[derive(Debug, Default, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Claims {
     identity: Option<String>,
     issuer: Option<String>,
@@ -168,12 +168,11 @@ pub fn check(
     file: &str,
     sha256: &str,
 ) -> Result<Vec<ProvenFile>, Refused> {
-    let sha256 = sha256.to_ascii_lowercase();
     let (claims, statement) = serde_json::from_slice(bundle)
         .map_err(|_| "the release's proof file is not one proof".to_string())
-        .and_then(|bundle| sigstore(bundle, signer, version, &sha256))
+        .and_then(|bundle| sigstore(bundle, signer, version, sha256))
         .map_err(|why| Refused::new(version, &why))?;
-    judge(&claims, &statement, signer, version, file, &sha256)
+    judge(&claims, &statement, signer, version, file, sha256)
 }
 
 fn sigstore(
