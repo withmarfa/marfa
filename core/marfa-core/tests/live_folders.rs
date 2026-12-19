@@ -171,8 +171,7 @@ fn note(dir: &Path, name: &str) {
     .unwrap();
 }
 
-// Not `scan.created`: a pass before the stream passes its checks takes a file and a later
-// pass sends it (`folder-setup/restored-checked-before-send`).
+// Not `scan.created`: `folder-setup/restored-checked-before-send` can leave sending to a later pass.
 fn sent_a_write(event: &WatchEvent) -> bool {
     matches!(event, WatchEvent::Passed(pass) if pass.drain.report.answered >= 1)
 }
