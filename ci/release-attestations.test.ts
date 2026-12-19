@@ -126,10 +126,7 @@ describe("the archives, the install script and the checksum file", () => {
     ]);
   });
 
-  it("attests after the draft is held to this run's files and before anything is tagged or published to npm", () => {
-    expect(at("Attest the archives")).toBeGreaterThan(
-      at("Hold the draft to this run's files"),
-    );
+  it("attests before anything is tagged or published to npm", () => {
     expect(at("Attest the archives")).toBeLessThan(at("Tag the server image"));
     expect(at("Attest the archives")).toBeLessThan(at("Publish @withmarfa/"));
   });

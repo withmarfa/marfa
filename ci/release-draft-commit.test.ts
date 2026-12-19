@@ -244,7 +244,6 @@ describe("a draft is held to this run's files before anything is attested or pub
     );
     expect(draft).toBeGreaterThanOrEqual(0);
     expect(hold).toBeGreaterThan(draft);
-    expect(irreversible).toBeGreaterThan(draft);
     expect(hold).toBeLessThan(irreversible);
   });
 
