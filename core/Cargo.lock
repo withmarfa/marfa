@@ -2881,6 +2881,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "marfa-proof"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sigstore-verify",
+]
+
+[[package]]
 name = "marfa-rules"
 version = "0.0.0"
 dependencies = [
@@ -2935,6 +2947,7 @@ dependencies = [
  "marfa-acl",
  "marfa-allocator",
  "marfa-enrichment",
+ "marfa-proof",
  "marfa-rules",
  "marfa-server",
  "marfa-telemetry",
@@ -2959,7 +2972,6 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
- "sigstore-verify",
  "subtle",
  "tar",
  "tempfile",
