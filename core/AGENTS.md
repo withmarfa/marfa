@@ -6,6 +6,7 @@ These rules add to the root `AGENTS.md` for work under `core/`. Under `core/marf
 
 - `marfa-rules` holds the rules a client and the server share. Keep SQLite, HTTP, an async runtime and client code out of it.
 - `marfa-server` depends on `marfa-rules`, never on `marfa-core`.
+- `marfa-proof` checks a release's proof of origin for the server and the Swift binding, against the Sigstore trust root built in. Keep a network client and a TUF client out of it.
 - `marfa-rules/src/contract.rs` is written from `openapi.json` by `pnpm generate`.
 - `withmarfa/marfa-swift` builds `bindings/swift` at the commit it pins, so a change there reaches Swift apps only when that pin moves.
 

@@ -7,7 +7,6 @@ pub enum ReleaseSource {
     Plugins,
 }
 
-/// A file a release's proof of origin names, with the SHA-256 of its bytes in lowercase hex.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ProvenFile {
     pub name: String,
@@ -36,8 +35,6 @@ impl std::fmt::Display for ProofError {
 }
 
 guarded! {
-    /// Checks `bundle`, the Sigstore bundle a release publishes as its proof of origin, as made by `source`'s release workflow on the tag `v<version>`, and that it names `file` with the bytes whose SHA-256 is `sha256`.
-    /// Fetches nothing. Answers every file the proof names, so an app can check the release's other files against it.
     pub fn release_proof(
         source: ReleaseSource,
         version: String,
