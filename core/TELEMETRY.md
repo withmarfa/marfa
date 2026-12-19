@@ -6,7 +6,7 @@ This page describes what the Rust core records, and what the `marfa` binary send
 
 The core can report its own work and sends it nowhere itself. It records through the [`tracing`](https://docs.rs/tracing) crate, and the host decides where the records go by installing a subscriber, such as an OpenTelemetry layer. Telemetry is off until a host turns it on in two steps:
 
-1. Enable the `telemetry` Cargo feature of `marfa-core`. Without it, no tracing code or dependency is built. The Swift and Node bindings leave it off.
+1. Enable the `telemetry` Cargo feature of `marfa-core`. Without it, the core builds no tracing code or dependency. The Swift and Node bindings leave it off. The Swift binding still carries `tracing` for the Sigstore crates that `marfa-proof` uses, and installs no subscriber, so they record nothing.
 
    ```toml
    marfa-core = { path = "marfa-core", features = ["telemetry"] }

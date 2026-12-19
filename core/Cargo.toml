@@ -4,12 +4,13 @@ members = ["marfa-acl", "marfa-allocator", "marfa-rules", "marfa-core", "marfa-t
 exclude = ["bindings/swift"]
 
 # Every crate inherits these with `[lints] workspace = true`. `unsafe_code` in
-# marfa-rules, `unwrap_used`, `expect_used` and `disallowed_types` in
-# marfa-server, and `disallowed_methods` in marfa-server, marfa-core and
-# marfa-cli are set in those crates' own roots, because a crate that inherits
-# cannot add lints of its own. `clippy.toml` lists the methods and types the
-# server may not use, and the core's and the command line's own `clippy.toml`
-# the methods they may not call.
+# marfa-rules, marfa-transfer and marfa-proof, `unwrap_used` and `expect_used`
+# in marfa-server and marfa-proof, `disallowed_types` in marfa-server, and
+# `disallowed_methods` in marfa-server, marfa-core and marfa-cli are set in
+# those crates' own roots, because a crate that inherits cannot add lints of
+# its own. `clippy.toml` lists the methods and types the server may not use,
+# and the core's and the command line's own `clippy.toml` the methods they may
+# not call.
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 disallowed_methods = "allow"

@@ -12,7 +12,7 @@ A call that sends the server an item ID, a file hash, an event cursor or a name 
 
 ## Check who built a release
 
-`marfa_proof::check(bundle, signer, version, file, sha256)` checks a release's proof of origin: the Sigstore bundle GitHub records when a release workflow attests the files it made. The Swift binding exports it as `releaseProof(source:version:bundle:file:sha256:)`. Pass `source` as `.marfa` for a `withmarfa/marfa` release, whose proof is `marfa-<version>-checksums.txt.sigstore.json`, or `.plugins` for a `withmarfa/plugins` release, whose proof is `attestation.sigstore.json`. Pass `version` without the leading `v`, and `sha256` as hex.
+`marfa_proof::check(bundle, signer, version, file, sha256)` checks a release's proof of origin: the Sigstore bundle GitHub records when a release workflow attests the files it made. The Swift binding exports it as `releaseProof(source:version:bundle:file:sha256:)`. Pass `source` as `.marfa` for a `withmarfa/marfa` release, whose proof is `marfa-<version>-checksums.txt.sigstore.json`, or `.plugins` for a `withmarfa/plugins` release, whose proof is `attestation.sigstore.json`. Pass `version` without the leading `v`, and `sha256` as 64 hexadecimal characters in either case.
 
 The call accepts the bundle only when all of the following are true:
 
@@ -20,7 +20,7 @@ The call accepts the bundle only when all of the following are true:
 - Its certificate names GitHub Actions as the identity provider, the source's repository and its owner by GitHub's numbers for them, the workflow `.github/workflows/release.yml` on the tag `refs/tags/v<version>`, a `push` event and a runner that GitHub hosts.
 - Its statement is an in-toto v1 statement of SLSA provenance v1, and it names `file` with the SHA-256 `sha256`.
 
-The call returns every file the statement names, with its SHA-256, so an app can check the release's other files against the same proof. A bundle that fails a check throws `ProofError.Refused(reason:)`, whose reason is one sentence that says why in at most 400 characters of explanation.
+The call returns every file the statement names, with its SHA-256, so an app can check the release's other files against the same proof. A bundle that fails a check, or a `sha256` that does not read as a digest, throws `ProofError.Refused(reason:)`, whose reason is one sentence that says why in at most 400 characters of explanation.
 
 The call fetches nothing. It verifies against the Sigstore public-good trust root the core was built with, so a newer root, such as one that follows a rotation of Sigstore's keys, arrives only with a newer core. The server checks a release it installs with the same code (`updates/swap-proof-signed`, `updates/swap-proof-signer`).
 
