@@ -259,7 +259,7 @@ describe("a release is published only when every archive built", () => {
       (step.run ?? "").includes("--draft=false"),
     );
     expect(check).toBeGreaterThanOrEqual(0);
-    expect(steps[check]?.run).toContain("gh release download");
+    expect(steps[check]?.run).toContain("scripts/release/hold-release.sh");
     expect(check).toBeLessThan(npm);
     expect(check).toBeLessThan(open);
   });

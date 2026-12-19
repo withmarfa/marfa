@@ -144,16 +144,44 @@ describe("the workflow pushes the formula only after the release is public", () 
     expect(tap?.if).toBe("github.event_name == 'push'");
   });
 
-  it("writes and shows the formula for every tag, and pushes it only when HOMEBREW_TAP is publish", () => {
+  it("pushes the formula the collect job wrote from this run's checksums, never one written from the release", () => {
+    const steps = tap?.steps ?? [];
+    const download = steps.findIndex((s) =>
+      (s.uses ?? "").startsWith("actions/download-artifact@"),
+    );
+    expect(steps[download]?.with).toEqual({
+      name: "formula-${{ needs.version.outputs.version }}",
+      path: "${{ runner.temp }}/formula",
+    });
+    const push = steps.findIndex(
+      (s) => s.name === "Commit and push the formula",
+    );
+    expect(download).toBeLessThan(push);
+    expect(steps[push]?.run).toContain(
+      'cp "$RUNNER_TEMP/formula/marfa.rb" Formula/marfa.rb',
+    );
+    for (const step of steps) {
+      expect(step.run ?? "", step.name).not.toMatch(
+        /gh release|write-formula\.sh|checksums/,
+      );
+    }
+    const upload = jobs.collect?.steps.find(
+      (s) =>
+        (s.uses ?? "").startsWith("actions/upload-artifact@") &&
+        s.with?.name === "formula-${{ needs.version.outputs.version }}",
+    );
+    expect(upload?.with?.path).toBe("${{ runner.temp }}/formula/marfa.rb");
+  });
+
+  it("shows the formula for every tag, and pushes it only when HOMEBREW_TAP is publish", () => {
     const steps = tap?.steps ?? [];
     const gate = steps.find((s) => s.name?.startsWith("Say whether"));
     expect(gate?.env?.HOMEBREW_TAP).toBe("${{ vars.HOMEBREW_TAP }}");
     expect(gate?.run).toContain('"$HOMEBREW_TAP" = publish');
     expect(gate?.run).toContain("is not 'publish'");
-    const write = steps.find((s) => s.run?.includes("write-formula.sh"));
-    expect(write).toBeDefined();
-    expect(write?.if).toBeUndefined();
-    expect(write?.run).toContain("cat ");
+    const show = steps.find((s) => s.name === "Show the formula");
+    expect(show?.if).toBeUndefined();
+    expect(show?.run).toContain('cat "$RUNNER_TEMP/formula/marfa.rb"');
     const gated = steps.filter(
       (s) => s.if === "steps.gate.outputs.push == 'true'",
     );
@@ -197,9 +225,6 @@ describe("the workflow pushes the formula only after the release is public", () 
       (s) => s.with?.repository === "withmarfa/homebrew-tap",
     );
     expect(checkout?.with?.token).toBe("${{ secrets.HOMEBREW_TAP_TOKEN }}");
-    expect(
-      tap?.steps.filter((s) => s.run?.includes("write-formula.sh")),
-    ).toHaveLength(1);
   });
 
   it("writes nothing when the tap already has the version", () => {
