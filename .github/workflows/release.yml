@@ -895,7 +895,6 @@ jobs:
           name: release-${{ needs.version.outputs.version }}
           path: artifacts
 
-      # A re-run rebuilds the files, and a registry may already hold the earlier ones, so a draft is given only the files it lacks.
       - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -926,13 +925,29 @@ jobs:
             exit 1
           fi
 
-      # Read from the release, not this run: a draft keeps files from an earlier run's build.
-      - name: Check the release's archives and install script against its checksums
+      - name: Hold the draft to this run's files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          refuse() {
+            echo "::error::$1 Nothing was attested or published. Delete the draft (gh release delete v$VERSION, which keeps the tag), then re-run this whole workflow run so its files are built again."
+            exit 1
+          }
+          proof="marfa-$VERSION-checksums.txt.sigstore.json"
+          held=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
           mkdir "$RUNNER_TEMP/held"
-          gh release download "v$VERSION" --dir "$RUNNER_TEMP/held" --pattern 'marfa-*'
+          gh release download "v$VERSION" --dir "$RUNNER_TEMP/held"
+          for file in artifacts/*; do
+            name=$(basename "$file")
+            grep -qxF "$name" <<< "$held" || refuse "The draft v$VERSION holds no $name."
+          done
+          while IFS= read -r name; do
+            [ "$name" = "$proof" ] && continue
+            [ -f "artifacts/$name" ] || refuse "The draft v$VERSION holds $name, which this run did not build."
+            ours=$(sha256sum < "artifacts/$name")
+            theirs=$(sha256sum < "$RUNNER_TEMP/held/$name")
+            [ "$ours" = "$theirs" ] || refuse "The draft v$VERSION holds $name with SHA-256 ${theirs%% *}, and this run built it with ${ours%% *}."
+          done <<< "$held"
           cd "$RUNNER_TEMP/held"
           sha256sum -c "marfa-$VERSION-checksums.txt"
 
@@ -941,9 +956,9 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            ${{ runner.temp }}/held/marfa-*.tar.gz
-            ${{ runner.temp }}/held/marfa-*-install.sh
-            ${{ runner.temp }}/held/marfa-*-checksums.txt
+            artifacts/marfa-*.tar.gz
+            artifacts/marfa-*-install.sh
+            artifacts/marfa-*-checksums.txt
           create-storage-record: false
 
       # A server updates only to a release that publishes this file, so the one the release holds is verified before anything is irreversible.

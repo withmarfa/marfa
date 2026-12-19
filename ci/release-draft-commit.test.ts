@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -19,16 +20,19 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 interface Step {
   name?: string;
   run?: string;
+  uses?: string;
 }
 
 const workflow = parse(
   readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8"),
 ) as { jobs: Record<string, { steps: Step[] }> };
 
+const publishSteps = workflow.jobs.publish?.steps ?? [];
 const stepNamed = (name: string) =>
-  workflow.jobs.publish?.steps.find((step) => step.name === name)?.run;
+  publishSteps.find((step) => step.name === name)?.run;
 
 const draftStep = stepNamed("Draft the GitHub release");
+const holdStep = stepNamed("Hold the draft to this run's files");
 const imageStep = stepNamed("Tag the server image");
 
 const COMMIT = "c".repeat(40);
@@ -175,6 +179,131 @@ describe("the draft of a release", () => {
       expect(result.said).toContain("gh release delete v0.1.0");
     },
   );
+});
+
+const PROOF = "marfa-0.1.0-checksums.txt.sigstore.json";
+const sha256 = (body: string) =>
+  createHash("sha256").update(body).digest("hex");
+
+function builtFiles(): Record<string, string> {
+  const files: Record<string, string> = {
+    "marfa-0.1.0-darwin-arm64.tar.gz": "darwin build",
+    "marfa-0.1.0-linux-aarch64.tar.gz": "aarch64 build",
+    "marfa-0.1.0-linux-x86_64.tar.gz": "x86_64 build",
+    "marfa-0.1.0-install.sh": "#!/bin/sh\n",
+    "withmarfa-client-0.1.0.tgz": "client package",
+  };
+  files["marfa-0.1.0-checksums.txt"] = Object.entries(files)
+    .filter(([name]) => name.startsWith("marfa-"))
+    .map(([name, body]) => `${sha256(body)}  ${name}\n`)
+    .join("");
+  return files;
+}
+
+function hold(
+  draftFiles: Record<string, string>,
+  run: Record<string, string> = builtFiles(),
+): Outcome {
+  const files: Record<string, string> = {};
+  for (const [name, body] of Object.entries(run)) {
+    files[`artifacts/${name}`] = body;
+  }
+  for (const [name, body] of Object.entries(draftFiles)) {
+    files[`draft/${name}`] = body;
+  }
+  return inFolder(
+    holdStep,
+    {
+      gh: `case "$1 $2" in
+  "release view") ls draft ;;
+  "release download") cp draft/* "$5/" ;;
+  *) echo "$*" >> "$LOG" ;;
+esac
+`,
+    },
+    files,
+  );
+}
+
+describe("a draft is held to this run's files before anything is attested or published", () => {
+  it("finds the step rather than passing over none", () => {
+    expect(holdStep).toContain("gh release download");
+  });
+
+  it("comes after the draft is filled and before the first irreversible step", () => {
+    const hold = publishSteps.findIndex(
+      (step) => step.name === "Hold the draft to this run's files",
+    );
+    const draft = publishSteps.findIndex(
+      (step) => step.name === "Draft the GitHub release",
+    );
+    const irreversible = publishSteps.findIndex(
+      (step) =>
+        (step.uses ?? "").startsWith("actions/attest-build-provenance@") ||
+        /imagetools create|npm publish|--draft=false/.test(step.run ?? ""),
+    );
+    expect(draft).toBeGreaterThanOrEqual(0);
+    expect(hold).toBeGreaterThan(draft);
+    expect(irreversible).toBeGreaterThan(draft);
+    expect(hold).toBeLessThan(irreversible);
+  });
+
+  it("passes a draft that holds exactly this run's files, byte for byte", () => {
+    const result = hold(builtFiles());
+    expect(result.status, result.said).toBe(0);
+    expect(result.writes).toEqual([]);
+  });
+
+  it("passes a draft that also holds the proof a re-run of this job added", () => {
+    const result = hold({ ...builtFiles(), [PROOF]: "an earlier proof" });
+    expect(result.status, result.said).toBe(0);
+  });
+
+  it.each([
+    [
+      "a file this run did not build",
+      { ...builtFiles(), "marfa-0.1.0-linux-riscv64.tar.gz": "other" },
+      "marfa-0.1.0-linux-riscv64.tar.gz",
+    ],
+    [
+      "a file of the run's name with other bytes",
+      { ...builtFiles(), "marfa-0.1.0-linux-x86_64.tar.gz": "another build" },
+      "marfa-0.1.0-linux-x86_64.tar.gz",
+    ],
+    [
+      "a checksum file of other bytes",
+      { ...builtFiles(), "marfa-0.1.0-checksums.txt": "rewritten\n" },
+      "marfa-0.1.0-checksums.txt",
+    ],
+    [
+      "a client package of other bytes",
+      { ...builtFiles(), "withmarfa-client-0.1.0.tgz": "another package" },
+      "withmarfa-client-0.1.0.tgz",
+    ],
+  ])("is refused when it holds %s, and names the file", (_, draft, named) => {
+    const result = hold(draft);
+    expect(result.status).toBe(1);
+    expect(result.said).toContain(named);
+    expect(result.said).toContain("gh release delete v0.1.0");
+    expect(result.said).toContain("re-run");
+    expect(result.writes).toEqual([]);
+  });
+
+  it("is refused when it lacks a file this run built", () => {
+    const draft = builtFiles();
+    delete draft["marfa-0.1.0-install.sh"];
+    const result = hold(draft);
+    expect(result.status).toBe(1);
+    expect(result.said).toContain("marfa-0.1.0-install.sh");
+  });
+
+  it("is refused when the archives do not match the checksum file, even when the draft and the run agree", () => {
+    const run = {
+      ...builtFiles(),
+      "marfa-0.1.0-checksums.txt": `${sha256("not the archive")}  marfa-0.1.0-darwin-arm64.tar.gz\n`,
+    };
+    expect(hold(run, run).status).not.toBe(0);
+  });
 });
 
 const platform = (revision: string | null) => ({

@@ -112,23 +112,23 @@ describe("the archives, the install script and the checksum file", () => {
   const step =
     steps[at("Attest the archives, the install script and the checksum file")];
 
-  it("attests the files the draft holds, which a person downloads", () => {
-    const download = steps[at("Check the release's archives")]?.run ?? "";
-    expect(download).toContain("--pattern 'marfa-*'");
-    expect(download).toContain('--dir "$RUNNER_TEMP/held"');
-    expect(
-      String(step?.with?.["subject-path"]).trim().split("\n"),
-      "the proof file a re-run's download holds is no subject",
-    ).toEqual([
-      "${{ runner.temp }}/held/marfa-*.tar.gz",
-      "${{ runner.temp }}/held/marfa-*-install.sh",
-      "${{ runner.temp }}/held/marfa-*-checksums.txt",
+  it("attests the files this run built, as the job downloaded them, and no copy read from the draft", () => {
+    const download = steps.find(
+      (candidate) =>
+        (candidate.uses ?? "").startsWith("actions/download-artifact@") &&
+        candidate.with?.name === "release-${{ needs.version.outputs.version }}",
+    );
+    expect(download?.with?.path).toBe("artifacts");
+    expect(String(step?.with?.["subject-path"]).trim().split("\n")).toEqual([
+      "artifacts/marfa-*.tar.gz",
+      "artifacts/marfa-*-install.sh",
+      "artifacts/marfa-*-checksums.txt",
     ]);
   });
 
-  it("attests after the checksums have vouched for them and before anything is tagged or published to npm", () => {
+  it("attests after the draft is held to this run's files and before anything is tagged or published to npm", () => {
     expect(at("Attest the archives")).toBeGreaterThan(
-      at("Check the release's archives"),
+      at("Hold the draft to this run's files"),
     );
     expect(at("Attest the archives")).toBeLessThan(at("Tag the server image"));
     expect(at("Attest the archives")).toBeLessThan(at("Publish @withmarfa/"));
