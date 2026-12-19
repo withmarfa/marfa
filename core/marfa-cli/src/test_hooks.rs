@@ -52,6 +52,10 @@ mod injected {
         std::env::var_os("MARFA_TEST_TAILSCALE_APP").map(PathBuf::from)
     }
 
+    pub fn plugins_repository(otherwise: &str) -> String {
+        std::env::var("MARFA_TEST_PLUGINS_REPOSITORY").unwrap_or_else(|_| otherwise.to_string())
+    }
+
     fn milliseconds(name: &str, otherwise: Duration) -> Duration {
         std::env::var(name)
             .ok()
@@ -98,5 +102,9 @@ mod absent {
 
     pub fn tailscale_app() -> Option<PathBuf> {
         None
+    }
+
+    pub fn plugins_repository(otherwise: &str) -> String {
+        otherwise.to_string()
     }
 }

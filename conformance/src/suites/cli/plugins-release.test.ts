@@ -361,25 +361,90 @@ describe("plugins from a release", () => {
     }
   });
 
-  it("refuses a release before v0.0.42 that publishes no proof, naming the file and how to install its bundle as a file", async () => {
+  it("refuses a proof another repository made for a release on the plugins repository's address as one that may have been altered, naming no other way to install it", async () => {
+    // GitHub's proof holds for these bytes, and withmarfa/marfa's workflow made them; the hook makes the mirror's /withmarfa/plugins stand for the plugins repository on github.com.
+    const tag = "v0.0.121";
+    const home = "/withmarfa/plugins";
+    const files = at(tag, {
+      ...genuine(),
+      "plugins.json": MARFA_SUMS,
+      [PROOF]: MARFA_PROOF,
+    });
+    const served = await mirror(
+      Object.fromEntries(
+        Object.entries(files).map(([path, answer]) => [
+          `${home}${path}`,
+          answer,
+        ]),
+      ),
+      tag,
+    );
+    served.redirect = `${served.origin}${home}`;
+    const plugins = {
+      MARFA_TEST_PLUGINS_REPOSITORY: `${served.origin}${home}`,
+    };
+    try {
+      for (const address of [
+        served.latest,
+        `${served.origin}${home}/releases/download/${tag}`,
+      ]) {
+        const refused = await cli
+          .withEnv({ ...plugins, MARFA_PLUGINS_URL: address })
+          .refused(["plugins", "install", NAME]);
+        expect(refused.code, address).toBe(1);
+        expect(refused.envelope.error.code).toBe("plugins_unproven");
+        const said = refused.envelope.error.message;
+        expect(said, address).toContain("release 0.0.121");
+        expect(said, address).toContain(ALTERED);
+        expect(said, address).not.toContain(AS_FILE);
+      }
+      // The witness: the same release where the plugins repository is not says how to install its bundle as a file.
+      const elsewhere = await from(served).refused([
+        "plugins",
+        "install",
+        NAME,
+      ]);
+      expect(elsewhere.envelope.error.code).toBe("plugins_unproven");
+      expect(elsewhere.envelope.error.message).toContain(AS_FILE);
+      expect(elsewhere.envelope.error.message).not.toContain(ALTERED);
+
+      expect(paths(served).filter((path) => path.endsWith(BUNDLE))).toEqual([]);
+      await notInstalled();
+      served.redirect = undefined;
+      await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a release from v0.0.13 to v0.0.41 that publishes no proof, saying its bundle is not checked and how to install it as a file", async () => {
     const files: Record<string, Answer> = genuine();
     delete files[PROOF];
-    const served = await mirror(at("v0.0.41", files), "v0.0.41");
+    const served = await mirror();
     try {
-      const refused = await from(served).refused(["plugins", "install", NAME]);
-      expect(refused.code).toBe(1);
-      expect(refused.envelope.error.code).toBe("plugins_unproven");
-      const said = refused.envelope.error.message;
-      expect(said).toContain(PROOF);
-      expect(said).toContain("before v0.0.42");
-      expect(said).toContain(
-        `${served.origin}/releases/download/v0.0.41/${BUNDLE}`,
-      );
-      expect(said).toContain(AS_FILE);
-      expect(said).not.toContain(ALTERED);
-      expect(paths(served)).not.toContain(
-        `/releases/download/v0.0.41/${BUNDLE}`,
-      );
+      for (const tag of ["v0.0.13", "v0.0.41"]) {
+        served.files = at(tag, files);
+        served.tag = tag;
+        const refused = await from(served).refused([
+          "plugins",
+          "install",
+          NAME,
+        ]);
+        expect(refused.code).toBe(1);
+        expect(refused.envelope.error.code).toBe("plugins_unproven");
+        const said = refused.envelope.error.message;
+        expect(said).toContain(PROOF);
+        expect(said).toContain("predate proofs");
+        expect(said).toContain("unchecked");
+        expect(said).toContain(
+          `${served.origin}/releases/download/${tag}/${BUNDLE}`,
+        );
+        expect(said).toContain(AS_FILE);
+        expect(said).not.toContain(ALTERED);
+        expect(paths(served)).not.toContain(
+          `/releases/download/${tag}/${BUNDLE}`,
+        );
+      }
       await notInstalled();
       await installsOnceGenuine(served);
     } finally {
@@ -387,21 +452,29 @@ describe("plugins from a release", () => {
     }
   });
 
-  it("refuses a release from v0.0.42 that publishes no proof as one that may have been altered, naming no other way to install it", async () => {
+  it("refuses a release with no proof whose tag is not one of v0.0.13 to v0.0.41 as one that may have been altered, naming no other way to install it", async () => {
     const files: Record<string, Answer> = genuine();
     delete files[PROOF];
-    const served = await mirror(at(TAG, files));
+    const served = await mirror();
     try {
-      const refused = await from(served).refused(["plugins", "install", NAME]);
-      expect(refused.code).toBe(1);
-      expect(refused.envelope.error.code).toBe("plugins_unproven");
-      const said = refused.envelope.error.message;
-      expect(said).toContain(PROOF);
-      expect(said).toContain(ALTERED);
-      expect(said).not.toContain(AS_FILE);
-      expect(paths(served)).not.toContain(
-        `/releases/download/${TAG}/${BUNDLE}`,
-      );
+      for (const tag of [TAG, "v0.0.041", "v0.0.5", "v0.0.12"]) {
+        served.files = at(tag, files);
+        served.tag = tag;
+        const refused = await from(served).refused([
+          "plugins",
+          "install",
+          NAME,
+        ]);
+        expect(refused.code, tag).toBe(1);
+        expect(refused.envelope.error.code).toBe("plugins_unproven");
+        const said = refused.envelope.error.message;
+        expect(said, tag).toContain(PROOF);
+        expect(said, tag).toContain(ALTERED);
+        expect(said, tag).not.toContain(AS_FILE);
+        expect(paths(served)).not.toContain(
+          `/releases/download/${tag}/${BUNDLE}`,
+        );
+      }
       await notInstalled();
       await installsOnceGenuine(served);
     } finally {

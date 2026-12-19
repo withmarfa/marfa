@@ -1964,15 +1964,23 @@ If the release's `attestation.sigstore.json`, checked against the Sigstore trust
 
 **Reason:** the SHA-256 that `plugins.json` lists shows a bundle is intact, not who built it, and the connector host runs a connector's code only when it matches the SHA-256 the installed bundle names. Every release address is held to the plugins repository's workflow, `MARFA_PLUGINS_URL` included.
 
-**Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
+**Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it`, `› refuses a proof another repository made for a release on the plugins repository's address as one that may have been altered, naming no other way to install it`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
 
 ### `cli/plugins-install-proof-absent`
 
 If the release answers `404` for `attestation.sigstore.json`, then the CLI MUST exit 1 with `plugins_unproven`, naming the file, and send nothing to the server.
 
-**Reason:** a plugins release publishes its proof from `v0.0.42`, so an earlier release cannot be checked and its bundle installs only as a file, and a later one without a proof may have been altered.
+**Reason:** plugins releases `v0.0.13` to `v0.0.41` were published before the release workflow made proofs, so they cannot be checked, and any other release without a proof may have been altered.
 
-**Tests:** `cli/plugins-release.test.ts › refuses a release before v0.0.42 that publishes no proof, naming the file and how to install its bundle as a file`, `› refuses a release from v0.0.42 that publishes no proof as one that may have been altered, naming no other way to install it`.
+**Tests:** `cli/plugins-release.test.ts › refuses a release from v0.0.13 to v0.0.41 that publishes no proof, saying its bundle is not checked and how to install it as a file`, `› refuses a release with no proof whose tag is not one of v0.0.13 to v0.0.41 as one that may have been altered, naming no other way to install it`.
+
+### `cli/plugins-install-unchecked-route`
+
+When the CLI refuses a tagged plugins release with `plugins_unproven`, the CLI MUST name the address of the plugin's bundle as a file to install unchecked if, and only if, the release answers `404` for `attestation.sigstore.json` and its tag is one of `v0.0.13` to `v0.0.41` written with no leading zero, or its proof holds for the bytes the CLI read but shows that a repository other than `https://github.com/withmarfa/plugins` made them and the release address is not under `https://github.com/withmarfa/plugins/`.
+
+**Reason:** a release from before proofs, or a fork's or a mirror's release that is what it says it is, can be installed knowingly as a file, while a release on the plugins repository's own address that fails its check may have been altered.
+
+**Tests:** `cli/plugins-release.test.ts › refuses a release from v0.0.13 to v0.0.41 that publishes no proof, saying its bundle is not checked and how to install it as a file`, `› refuses a release with no proof whose tag is not one of v0.0.13 to v0.0.41 as one that may have been altered, naming no other way to install it`, `› refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it`, `› refuses a proof another repository made for a release on the plugins repository's address as one that may have been altered, naming no other way to install it`, `› refuses a proof made for another tag or by another repository's release workflow`, `› refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`.
 
 ### `cli/plugins-install-name-version`
 

@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 const BODY_LIMIT: u64 = 16 * 1024 * 1024;
 const PROOF: &str = "attestation.sigstore.json";
-const FIRST_PROVEN: &str = "v0.0.42";
+const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
 pub enum PluginsCommand {
@@ -1281,6 +1282,13 @@ impl Release {
         }
     }
 
+    fn on_plugins_repository(&self) -> bool {
+        under(
+            &self.base,
+            &crate::test_hooks::plugins_repository(marfa_proof::PLUGINS_RELEASES.repository),
+        )
+    }
+
     fn tagged(self) -> Result<Tagged, CliError> {
         if let Some(version) = tag_version(&self.base) {
             return Ok(Tagged {
@@ -1428,26 +1436,27 @@ impl Tagged {
 
     fn no_proof(&self, name: &str) -> String {
         let missing = format!("it publishes no {PROOF}, GitHub's proof of who built it");
+        let (first, last) = (PREDATING_PROOFS.start(), PREDATING_PROOFS.end());
         if predates_proofs(&self.version) {
             format!(
-                "{missing}: plugins releases before {FIRST_PROVEN} predate proofs. {}",
+                "{missing}: plugins releases v0.0.{first} to v0.0.{last} predate proofs, so its bundle cannot be checked. {}",
                 self.file_route(name)
             )
         } else {
             format!(
-                "{missing}, though every plugins release from {FIRST_PROVEN} should, so it may have been altered"
+                "{missing}, though every plugins release but v0.0.{first} to v0.0.{last} publishes one, so it may have been altered"
             )
         }
     }
 
     fn refused(&self, file: &str, refused: &marfa_proof::Refused, name: &str) -> CliError {
         let reason = match refused.other_repository() {
-            Some(repository) => format!(
+            Some(repository) if !self.release.on_plugins_repository() => format!(
                 "GitHub's proof holds, and shows that {repository} made {file}, not {}. A name installs only from withmarfa/plugins releases. {}",
                 marfa_proof::PLUGINS_RELEASES.repository,
                 self.file_route(name)
             ),
-            None => format!("{file}: {refused} The release may have been altered."),
+            _ => format!("{file}: {refused} The release may have been altered."),
         };
         self.release.unproven(reason)
     }
@@ -1455,25 +1464,39 @@ impl Tagged {
     fn file_route(&self, name: &str) -> String {
         let bundle = plugin::bundle_file_name(name);
         format!(
-            "To install its bundle, download {}/{bundle} and give its path: `marfa plugins install ./{bundle}`",
+            "To install its bundle anyway, unchecked, download {}/{bundle} and give its path: `marfa plugins install ./{bundle}`",
             self.release.base
         )
     }
 }
 
 fn predates_proofs(version: &str) -> bool {
-    let numbers = |version: &str| -> Option<[u64; 3]> {
-        let mut parts = version.split('.').map(|part| {
-            part.bytes()
-                .all(|byte| byte.is_ascii_digit())
-                .then(|| part.parse::<u64>().ok())
-                .flatten()
-        });
-        let numbers = [parts.next()??, parts.next()??, parts.next()??];
-        parts.next().is_none().then_some(numbers)
+    version.strip_prefix("0.0.").is_some_and(|patch| {
+        !patch.starts_with('0')
+            && patch.bytes().all(|byte| byte.is_ascii_digit())
+            && patch
+                .parse()
+                .is_ok_and(|patch| PREDATING_PROOFS.contains(&patch))
+    })
+}
+
+fn under(address: &str, repository: &str) -> bool {
+    let (Ok(address), Ok(repository)) = (Url::parse(address), Url::parse(repository)) else {
+        // An address that cannot be judged gets the stricter refusal.
+        return true;
     };
-    let first = FIRST_PROVEN.strip_prefix('v').and_then(numbers);
-    matches!((numbers(version), first), (Some(version), Some(first)) if version < first)
+    // GitHub reads an owner's and a repository's name without case.
+    let segments = |url: &Url| -> Vec<String> {
+        url.path_segments()
+            .into_iter()
+            .flatten()
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    address.host_str() == repository.host_str()
+        && address.port() == repository.port()
+        && segments(&address).starts_with(&segments(&repository))
 }
 
 fn tag_version(address: &str) -> Option<String> {
@@ -1507,19 +1530,58 @@ mod tests {
     }
 
     #[test]
-    fn only_a_release_of_three_numbers_before_the_first_proven_predates_proofs() {
+    fn only_a_plugins_release_published_before_proofs_predates_them() {
         for (version, older) in [
             ("0.0.41", true),
-            ("0.0.9", true),
-            ("0.0.42", false),
-            ("0.0.100", false),
-            ("0.1.0", false),
+            ("00.0.41", false),
+            ("0.1.13", false),
             ("0.0.41-rc.1", false),
-            ("0.0", false),
             ("0.0.41.1", false),
             ("0.0.+41", false),
+            ("0.0.", false),
         ] {
             assert_eq!(predates_proofs(version), older, "{version}");
+        }
+    }
+
+    #[test]
+    fn a_release_is_the_plugins_repository_s_only_at_or_below_its_address() {
+        let home = marfa_proof::PLUGINS_RELEASES.repository;
+        for (address, on) in [
+            (
+                "https://github.com/withmarfa/plugins/releases/download/v0.0.42",
+                true,
+            ),
+            (
+                "https://github.com/WithMarfa/Plugins/releases/download/v0.0.42",
+                true,
+            ),
+            (
+                "http://github.com/withmarfa/plugins/releases/download/v0.0.42",
+                true,
+            ),
+            (
+                "https://github.com/withmarfa/plugins-fork/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://github.com/someone/plugins/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://github.com/withmarfa/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://mirror.example/withmarfa/plugins/releases/download/v0.0.42",
+                false,
+            ),
+            (
+                "https://github.com:8443/withmarfa/plugins/releases/download/v0.0.42",
+                false,
+            ),
+        ] {
+            assert_eq!(under(address, home), on, "{address}");
         }
     }
 
