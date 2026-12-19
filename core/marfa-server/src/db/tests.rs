@@ -87,16 +87,6 @@ const INSTANCE_BASE: Migration = Migration {
 };
 const INSTANCE_ONE: &[Migration] = &[INSTANCE_BASE];
 const PINNED: &str = "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;";
-const UNVACUUMED_TWO: &[Migration] = &[
-    INSTANCE_BASE,
-    Migration {
-        version: 2,
-        sql: PINNED,
-        done: None,
-        fill: None,
-        vacuum: false,
-    },
-];
 const VACUUMED_TWO: &[Migration] = &[
     INSTANCE_BASE,
     Migration {
@@ -931,32 +921,16 @@ async fn a_vacuum_with_no_room_leaves_the_upgrade_standing_and_the_next_start_ru
 }
 
 #[tokio::test]
-async fn an_upgrade_with_room_for_its_copy_and_not_its_vacuum_is_refused_and_changes_nothing() {
+async fn an_upgrade_with_room_for_its_copy_alone_goes_ahead_when_it_asks_for_a_vacuum() {
     let place = folder();
     notes_let_go(&place.file, 8).await;
     let live = (pragma(&place.file, "page_count") - pragma(&place.file, "freelist_count"))
         * pragma(&place.file, "page_size");
-    let before = std::fs::read(&place.file).unwrap();
-    let room = (live * 3 / 2).to_string();
     let faults = Arc::new(Faults::default());
-    faults.set("free:database", Some(&room)).unwrap();
-    let failure = match db_open(&options(&place.file, VACUUMED_TWO), faults) {
-        Ok(_) => panic!("the upgrade was not refused"),
-        Err(failure) => failure,
-    };
-    assert_eq!(failure.refusal, Some(UpgradeRefusal::CopyNotMade));
-    assert!(
-        failure.message.contains("with its VACUUM"),
-        "{}",
-        failure.message
-    );
-    assert_eq!(std::fs::read(&place.file).unwrap(), before);
-    assert_eq!(version_of(&place.file), 1);
-
-    // The witness: the same room holds the copy of an upgrade that asks for no vacuum.
-    let witness = Arc::new(Faults::default());
-    witness.set("free:database", Some(&room)).unwrap();
-    opened(&place.file, UNVACUUMED_TWO, witness).close().await;
+    faults
+        .set("free:database", Some(&(live * 3 / 2).to_string()))
+        .unwrap();
+    opened(&place.file, VACUUMED_TWO, faults).close().await;
     assert_eq!(version_of(&place.file), 2);
 }
 

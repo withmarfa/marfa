@@ -55,7 +55,7 @@ const FAULT: &str = "fault";
 const WRITE_ACTION: &str = "attention.check";
 
 const FOUND_BY: [(&str, &[&str]); 6] = [
-    (HEALTH, &["health", "backup"]),
+    (HEALTH, &["health", "backup", "setting"]),
     (HOUSEKEEPING, &["job"]),
     (CONNECTORS, &["connector"]),
     (FOLDERS, &["folder"]),
@@ -93,7 +93,7 @@ impl Concern {
             "webhook" => "Every recorded attempt to deliver to a webhook has failed for a day.",
             "backup" => "The backups need a look.",
             "clock" => "The server's clock disagrees with the time it last trusted.",
-            "setting" => "A secret setting must be set again.",
+            "setting" => "A secret must be set again.",
             FAULT => faults::DESCRIPTION,
             _ => "A check of what needs attention could not answer.",
         };

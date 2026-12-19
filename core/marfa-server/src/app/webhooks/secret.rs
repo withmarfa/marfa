@@ -157,8 +157,7 @@ mod tests {
         db
     }
 
-    // The release before kept what an owner replaced or deleted in the free space of the table's
-    // pages, which every other deletion leaves half full.
+    // Leaves replaced and deleted secrets in the free space of half-full pages, as before sealing.
     async fn halved(db: Db) {
         db.write(Write::own(), |tx| {
             tx.execute(

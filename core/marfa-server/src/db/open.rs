@@ -463,8 +463,7 @@ fn copy_before_upgrade(
     let live = live_bytes(conn).map_err(|error| refused(error.to_string()))?;
     let reserve = reserve_of(conn, options, label)?;
     let folder = folder_of(path);
-    let vacuumed = migrate::vacuums(options.migrations, from).then_some(live);
-    if let Some(why) = short_of_room(folder, faults, live, reserve, vacuumed) {
+    if let Some(why) = short_of_room(folder, faults, live, reserve, None) {
         return Err(refused(why));
     }
     let written = (|| -> std::io::Result<()> {
