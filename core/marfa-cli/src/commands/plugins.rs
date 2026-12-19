@@ -1364,11 +1364,9 @@ impl Tagged {
     fn fetch(&self, name: &str) -> Result<String, CliError> {
         let release = &self.release;
         let listed = release.get(plugin::INDEX)?;
-        let proof = release.published(PROOF)?.ok_or_else(|| {
-            release.unproven(format!(
-                "it publishes no {PROOF}, GitHub's proof of who built it; plugins releases before {FIRST_PROVEN} publish none"
-            ))
-        })?;
+        let proof = release
+            .published(PROOF)?
+            .ok_or_else(|| release.unproven(self.no_proof(name)))?;
         let proven = marfa_proof::check(
             &proof,
             &marfa_proof::PLUGINS_RELEASES,
@@ -1376,7 +1374,7 @@ impl Tagged {
             plugin::INDEX,
             &hex::encode(Sha256::digest(&listed)),
         )
-        .map_err(|refused| release.unproven(format!("{}: {refused}", plugin::INDEX)))?;
+        .map_err(|refused| self.refused(plugin::INDEX, &refused, name))?;
         let index: Value = serde_json::from_slice(&listed).map_err(|error| {
             release.unreachable(format!("{} is not JSON: {error}", plugin::INDEX))
         })?;
@@ -1408,7 +1406,7 @@ impl Tagged {
         {
             let refused =
                 marfa_proof::Refused::new(&self.version, &format!("it does not name this {file}"));
-            return Err(release.unproven(format!("{file}: {refused}")));
+            return Err(self.refused(file, &refused, name));
         }
         crate::errln!(
             "GitHub's proof holds: the withmarfa/plugins release workflow built {} and {file} at v{}",
@@ -1427,6 +1425,55 @@ impl Tagged {
         }
         Ok(text)
     }
+
+    fn no_proof(&self, name: &str) -> String {
+        let missing = format!("it publishes no {PROOF}, GitHub's proof of who built it");
+        if predates_proofs(&self.version) {
+            format!(
+                "{missing}, as no plugins release before {FIRST_PROVEN} does. {}",
+                self.file_route(name)
+            )
+        } else {
+            format!(
+                "{missing}, though every plugins release from {FIRST_PROVEN} should, so it may have been altered"
+            )
+        }
+    }
+
+    fn refused(&self, file: &str, refused: &marfa_proof::Refused, name: &str) -> CliError {
+        let reason = match refused.other_repository() {
+            Some(repository) => format!(
+                "GitHub's proof holds, and shows that {repository} made {file}, not {}. A name installs only from withmarfa/plugins releases. {}",
+                marfa_proof::PLUGINS_RELEASES.repository,
+                self.file_route(name)
+            ),
+            None => format!("{file}: {refused} The release may have been altered."),
+        };
+        self.release.unproven(reason)
+    }
+
+    fn file_route(&self, name: &str) -> String {
+        let bundle = plugin::bundle_file_name(name);
+        format!(
+            "To install its bundle, download {}/{bundle} and give its path: `marfa plugins install ./{bundle}`",
+            self.release.base
+        )
+    }
+}
+
+fn predates_proofs(version: &str) -> bool {
+    let numbers = |version: &str| -> Option<[u64; 3]> {
+        let mut parts = version.split('.').map(|part| {
+            part.bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| part.parse::<u64>().ok())
+                .flatten()
+        });
+        let numbers = [parts.next()??, parts.next()??, parts.next()??];
+        parts.next().is_none().then_some(numbers)
+    };
+    let first = FIRST_PROVEN.strip_prefix('v').and_then(numbers);
+    matches!((numbers(version), first), (Some(version), Some(first)) if version < first)
 }
 
 fn tag_version(address: &str) -> Option<String> {
@@ -1457,6 +1504,23 @@ mod tests {
             assert!(!said.contains("hunter2"), "{said}");
         }
         assert!(Release::at(Some("https://example.com/download".into())).is_ok());
+    }
+
+    #[test]
+    fn only_a_release_of_three_numbers_before_the_first_proven_predates_proofs() {
+        for (version, older) in [
+            ("0.0.41", true),
+            ("0.0.9", true),
+            ("0.0.42", false),
+            ("0.0.100", false),
+            ("0.1.0", false),
+            ("0.0.41-rc.1", false),
+            ("0.0", false),
+            ("0.0.41.1", false),
+            ("0.0.+41", false),
+        ] {
+            assert_eq!(predates_proofs(version), older, "{version}");
+        }
     }
 
     #[test]
