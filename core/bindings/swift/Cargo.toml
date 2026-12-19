@@ -15,6 +15,7 @@ undocumented_unsafe_blocks = "deny"
 
 [dependencies]
 marfa-core = { path = "../../marfa-core" }
+marfa-proof = { path = "../../marfa-proof" }
 serde_json = "1"
 uniffi = "0.31"
 

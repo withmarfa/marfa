@@ -1,10 +1,6 @@
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde_json::Value;
-use sigstore_verify::trust_root::{SIGSTORE_PRODUCTION_TRUSTED_ROOT, TrustedRoot};
-use sigstore_verify::types::{Artifact, Bundle, Sha256Hash, SignatureContent};
-use sigstore_verify::{IdentityMatcher, VerificationPolicy, Verifier};
+use marfa_proof::{MARFA_RELEASES, ProvenFile, Refused};
 use url::Url;
 
 use super::feed::{Failed, Feed, RELEASE_HOSTS};
@@ -13,99 +9,20 @@ use crate::app::faults::ReleaseProof;
 
 const MAX_PROOF_BYTES: u64 = 4 << 20;
 const PROOF_TIME: Duration = Duration::from_secs(60);
-const MOST_REASON: usize = 400;
-
-/// The one workflow, of one repository, whose run may have made a release's files.
-pub struct Signer {
-    pub issuer: &'static str,
-    pub repository: &'static str,
-    pub repository_id: &'static str,
-    pub owner_id: &'static str,
-    pub workflow: &'static str,
-    pub trigger: &'static str,
-    pub runner: &'static str,
-}
-
-pub const MARFA_RELEASES: Signer = Signer {
-    issuer: "https://token.actions.githubusercontent.com",
-    repository: "https://github.com/withmarfa/marfa",
-    repository_id: "1196506282",
-    owner_id: "271266828",
-    workflow: ".github/workflows/release.yml",
-    trigger: "push",
-    runner: "github-hosted",
-};
-
-const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
-const PREDICATE_TYPE: &str = "https://slsa.dev/provenance/v1";
-
-impl Signer {
-    fn tag(version: &str) -> String {
-        format!("refs/tags/v{version}")
-    }
-
-    fn run(&self, version: &str) -> String {
-        format!(
-            "{}/{}@{}",
-            self.repository,
-            self.workflow,
-            Signer::tag(version)
-        )
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct Claims {
-    identity: Option<String>,
-    issuer: Option<String>,
-    repository: Option<String>,
-    repository_id: Option<String>,
-    owner_id: Option<String>,
-    build_signer: Option<String>,
-    build_config: Option<String>,
-    source_ref: Option<String>,
-    trigger: Option<String>,
-    runner: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Statement {
-    #[serde(rename = "_type")]
-    kind: String,
-    #[serde(rename = "predicateType")]
-    predicate_type: String,
-    subject: Vec<Subject>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Subject {
-    #[serde(default)]
-    name: String,
-    digest: Digests,
-}
-
-#[derive(Debug, Deserialize)]
-struct Digests {
-    sha256: Option<String>,
-}
-
-impl Statement {
-    fn names(&self, name: &str, sha256: &str) -> bool {
-        self.subject
-            .iter()
-            .any(|subject| subject.name == name && subject.digest.sha256.as_deref() == Some(sha256))
-    }
-}
 
 #[derive(Debug)]
 pub struct Vouched {
     version: String,
-    statement: Statement,
+    files: Vec<ProvenFile>,
 }
 
 impl Vouched {
     pub fn covers(&self, name: &str, sha256: &str) -> Result<(), String> {
-        if self.statement.names(name, sha256) {
+        if self
+            .files
+            .iter()
+            .any(|file| file.name == name && file.sha256 == sha256)
+        {
             Ok(())
         } else {
             Err(format!(
@@ -116,11 +33,10 @@ impl Vouched {
     }
 }
 
-fn refused(version: &str, why: &str) -> String {
-    let mut why: String = why.chars().take(MOST_REASON).collect();
-    why.truncate(why.trim_end_matches(['.', ' ']).len());
+fn refused(version: &str, refusal: &Refused) -> String {
     format!(
-        "GitHub's proof of release {version}'s origin does not hold, so nothing was changed: {why}."
+        "GitHub's proof of release {version}'s origin does not hold, so nothing was changed: {}.",
+        refusal.why()
     )
 }
 
@@ -145,159 +61,52 @@ pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String
         Failed::TooLarge => unfetched("the file is larger than a proof is".to_string()),
         failed => unfetched(failed.words()),
     })?;
-    judge_proof(
-        &body,
-        feed.release_proof(),
-        &MARFA_RELEASES,
-        version,
-        sha256,
-    )
+    judge_proof(&body, feed.release_proof(), version, sha256)
 }
 
 fn judge_proof(
     body: &[u8],
     proof: ReleaseProof,
-    signer: &Signer,
     version: &str,
     sha256: &str,
 ) -> Result<Vouched, String> {
     let checksums = release::checksums_name(version);
-    let statement = serde_json::from_slice(body)
-        .map_err(|_| "the release's proof file is not one proof".to_string())
-        .and_then(|bundle| signed(bundle, proof, signer, version, sha256))
-        .and_then(|(claims, statement)| {
-            judge(&claims, &statement, signer, version)?;
-            if statement.names(&checksums, sha256) {
-                Ok(statement)
-            } else {
-                Err(format!("it does not name this {checksums}"))
-            }
-        })
-        .map_err(|why| refused(version, &why))?;
+    let files = match proof {
+        ReleaseProof::Sigstore => {
+            marfa_proof::check(body, &MARFA_RELEASES, version, &checksums, sha256)
+        }
+        #[cfg(feature = "test-hooks")]
+        ReleaseProof::StandIn => stand_in(body, version, &checksums, sha256),
+    }
+    .map_err(|refusal| refused(version, &refusal))?;
     Ok(Vouched {
         version: version.to_string(),
-        statement,
+        files,
     })
 }
 
-fn signed(
-    bundle: Value,
-    proof: ReleaseProof,
-    signer: &Signer,
-    version: &str,
-    sha256: &str,
-) -> Result<(Claims, Statement), String> {
-    match proof {
-        ReleaseProof::Sigstore => sigstore(bundle, signer, version, sha256),
-        #[cfg(feature = "test-hooks")]
-        ReleaseProof::StandIn => stand_in(bundle),
-    }
-}
-
-fn sigstore(
-    bundle: Value,
-    signer: &Signer,
-    version: &str,
-    sha256: &str,
-) -> Result<(Claims, Statement), String> {
-    let bundle: Bundle = serde_json::from_value(bundle)
-        .map_err(|error| format!("it is not a Sigstore bundle ({error})"))?;
-    let logged = &bundle.verification_material.tlog_entries;
-    // Only one entry is checked for a proof, so every entry must carry one.
-    if logged.is_empty() || logged.iter().any(|entry| entry.inclusion_proof.is_none()) {
-        return Err("it does not prove its entry in a transparency log".to_string());
-    }
-    let unrooted = |error: &dyn std::fmt::Display| {
-        format!("this server's Sigstore trust root does not load ({error})")
-    };
-    let root = TrustedRoot::from_json(SIGSTORE_PRODUCTION_TRUSTED_ROOT)
-        .map_err(|error| unrooted(&error))?;
-    let verifier = Verifier::new(&root).map_err(|error| unrooted(&error))?;
-    let policy = VerificationPolicy::new(
-        IdentityMatcher::Uri(signer.run(version)),
-        signer.issuer.to_string(),
-    );
-    let digest = Sha256Hash::from_hex(sha256)
-        .map_err(|error| format!("the checksums' digest does not read ({error})"))?;
-    let verified = verifier
-        .verify(Artifact::from(digest), &bundle, &policy)
-        .map_err(|error| error.to_string())?;
-    if !(verified.certificate_verified()
-        && verified.sct_verified()
-        && verified.tlog_verified()
-        && verified.identity_policy_checked())
-    {
-        return Err("it was not verified in full".to_string());
-    }
-    let certificate = verified
-        .certificate()
-        .ok_or_else(|| "it carries no signing certificate".to_string())?;
-    let ci = &certificate.ci_claims;
-    let claims = Claims {
-        identity: verified.identity().map(|name| name.as_str().to_string()),
-        issuer: verified.issuer().map(str::to_string),
-        repository: ci.source_repository_uri.clone(),
-        repository_id: ci.source_repository_identifier.clone(),
-        owner_id: ci.source_repository_owner_identifier.clone(),
-        build_signer: ci.build_signer_uri.clone(),
-        build_config: ci.build_config_uri.clone(),
-        source_ref: ci.source_repository_ref.clone(),
-        trigger: ci.build_trigger.clone(),
-        runner: ci.runner_environment.clone(),
-    };
-    let SignatureContent::DsseEnvelope(envelope) = &bundle.content else {
-        return Err("it signs no statement".to_string());
-    };
-    let statement = serde_json::from_slice(envelope.payload.as_bytes())
-        .map_err(|error| format!("its statement does not read ({error})"))?;
-    Ok((claims, statement))
-}
-
 #[cfg(feature = "test-hooks")]
-fn stand_in(bundle: Value) -> Result<(Claims, Statement), String> {
-    #[derive(Deserialize)]
-    struct Stated {
-        claims: Claims,
-        statement: Statement,
-    }
-    let stated: Stated = serde_json::from_value(bundle)
-        .map_err(|error| format!("it is not a stand-in proof ({error})"))?;
-    Ok((stated.claims, stated.statement))
-}
-
-/// The release's policy: every claim must be present and exact.
-fn judge(
-    claims: &Claims,
-    statement: &Statement,
-    signer: &Signer,
+fn stand_in(
+    body: &[u8],
     version: &str,
-) -> Result<(), String> {
-    let (run, tag) = (signer.run(version), Signer::tag(version));
-    let wanted = [
-        ("signer", &claims.identity, run.as_str()),
-        ("identity provider", &claims.issuer, signer.issuer),
-        ("repository", &claims.repository, signer.repository),
-        (
-            "repository number",
-            &claims.repository_id,
-            signer.repository_id,
-        ),
-        ("owner number", &claims.owner_id, signer.owner_id),
-        ("signing workflow", &claims.build_signer, run.as_str()),
-        ("build workflow", &claims.build_config, run.as_str()),
-        ("tag", &claims.source_ref, tag.as_str()),
-        ("event", &claims.trigger, signer.trigger),
-        ("runner", &claims.runner, signer.runner),
-    ];
-    for (name, claimed, expected) in wanted {
-        if claimed.as_deref() != Some(expected) {
-            return Err(format!("its {name} is not the one Marfa's releases have"));
-        }
+    file: &str,
+    sha256: &str,
+) -> Result<Vec<ProvenFile>, Refused> {
+    #[derive(serde::Deserialize)]
+    struct Stated {
+        claims: marfa_proof::Claims,
+        statement: marfa_proof::Statement,
     }
-    if statement.kind != STATEMENT_TYPE || statement.predicate_type != PREDICATE_TYPE {
-        return Err("it is not a record of how a build was made".to_string());
-    }
-    Ok(())
+    let stated: Stated = serde_json::from_slice(body)
+        .map_err(|error| Refused::new(version, &format!("it is not a stand-in proof ({error})")))?;
+    marfa_proof::judge(
+        &stated.claims,
+        &stated.statement,
+        &MARFA_RELEASES,
+        version,
+        file,
+        sha256,
+    )
 }
 
 #[cfg(test)]

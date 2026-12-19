@@ -2262,6 +2262,7 @@ describe("what a job reads reaches it", () => {
       "marfa-acl",
       "marfa-allocator",
       "marfa-enrichment",
+      "marfa-proof",
       "marfa-rules",
       "marfa-server",
       "marfa-telemetry",
