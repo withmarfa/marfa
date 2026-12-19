@@ -415,6 +415,8 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^core\/marfa-acl\//, RUST],
   [/^core\/marfa-allocator\//, RUST],
   [/^core\/marfa-tls\//, RUST],
+  // The server and the Swift crate are built from it.
+  [/^core\/marfa-proof\//, [...RUST, "swift-package"]],
   [
     /^core\/marfa-server\/src\/(main|control_socket|app\/metrics|open_files|private_files)\.rs$/,
     ["core-checks", "core-checks-linux", ...RUST_SERVER],

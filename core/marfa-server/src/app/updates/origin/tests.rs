@@ -1,18 +1,19 @@
-//! The production verifier over the proof GitHub recorded for release 0.0.121.
+//! The server's use of the proof GitHub recorded for release 0.0.121.
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use serde_json::{Value, json};
+use marfa_proof::MARFA_RELEASES;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::app::faults::Faults;
 
-const PROOF: &str = include_str!("release-0.0.121-checksums.txt.sigstore.json");
-const CHECKSUMS: &str = include_str!("release-0.0.121-checksums.txt");
+const PROOF: &str =
+    include_str!("../../../../../marfa-proof/fixtures/marfa-0.0.121-checksums.txt.sigstore.json");
+const CHECKSUMS: &str =
+    include_str!("../../../../../marfa-proof/fixtures/marfa-0.0.121-checksums.txt");
 const VERSION: &str = "0.0.121";
 
 fn digest(bytes: &[u8]) -> String {
@@ -28,33 +29,11 @@ fn listed(name: &str) -> String {
 }
 
 fn judged(proof: &[u8], version: &str, sha256: &str) -> Result<Vouched, String> {
-    judge_proof(
-        proof,
-        ReleaseProof::Sigstore,
-        &MARFA_RELEASES,
-        version,
-        sha256,
-    )
+    judge_proof(proof, ReleaseProof::Sigstore, version, sha256)
 }
 
 fn real() -> Result<Vouched, String> {
     judged(PROOF.as_bytes(), VERSION, &digest(CHECKSUMS.as_bytes()))
-}
-
-fn changed(change: impl FnOnce(&mut Value)) -> Vec<u8> {
-    let mut bundle: Value = serde_json::from_str(PROOF).unwrap();
-    change(&mut bundle);
-    bundle.to_string().into_bytes()
-}
-
-fn refused(answer: &[u8]) -> String {
-    judged(answer, VERSION, &digest(CHECKSUMS.as_bytes())).unwrap_err()
-}
-
-fn rewritten(member: &mut Value, change: impl FnOnce(&mut Vec<u8>)) {
-    let mut bytes = STANDARD.decode(member.as_str().unwrap()).unwrap();
-    change(&mut bytes);
-    *member = json!(STANDARD.encode(bytes));
 }
 
 #[test]
@@ -105,223 +84,6 @@ fn the_proof_of_a_subject_that_is_not_the_checksum_file_is_refused() {
 }
 
 #[test]
-fn the_proof_of_one_release_does_not_vouch_for_another() {
-    let sums = digest(CHECKSUMS.as_bytes());
-    for other in ["0.0.120", "0.0.122", "0.0.12"] {
-        let why = judged(PROOF.as_bytes(), other, &sums).unwrap_err();
-        assert!(why.contains("does not hold"), "{other}: {why}");
-    }
-    real().unwrap();
-}
-
-#[test]
-fn a_proof_signed_by_another_repository_owner_workflow_or_run_is_refused() {
-    let sums = digest(CHECKSUMS.as_bytes());
-    let under = |signer: Signer| {
-        judge_proof(
-            PROOF.as_bytes(),
-            ReleaseProof::Sigstore,
-            &signer,
-            VERSION,
-            &sums,
-        )
-    };
-    let others = [
-        Signer {
-            issuer: "https://accounts.example.com",
-            ..MARFA_RELEASES
-        },
-        Signer {
-            repository: "https://github.com/withmarfa/other",
-            ..MARFA_RELEASES
-        },
-        Signer {
-            repository_id: "1196506283",
-            ..MARFA_RELEASES
-        },
-        Signer {
-            owner_id: "271266829",
-            ..MARFA_RELEASES
-        },
-        Signer {
-            workflow: ".github/workflows/ci.yml",
-            ..MARFA_RELEASES
-        },
-        Signer {
-            trigger: "workflow_dispatch",
-            ..MARFA_RELEASES
-        },
-        Signer {
-            runner: "self-hosted",
-            ..MARFA_RELEASES
-        },
-    ];
-    for signer in others {
-        under(signer).unwrap_err();
-    }
-    under(MARFA_RELEASES).unwrap();
-}
-
-#[test]
-fn each_claim_of_the_certificate_must_be_there_and_exact() {
-    let run = MARFA_RELEASES.run(VERSION);
-    let right = || Claims {
-        identity: Some(run.clone()),
-        issuer: Some(MARFA_RELEASES.issuer.to_string()),
-        repository: Some(MARFA_RELEASES.repository.to_string()),
-        repository_id: Some(MARFA_RELEASES.repository_id.to_string()),
-        owner_id: Some(MARFA_RELEASES.owner_id.to_string()),
-        build_signer: Some(run.clone()),
-        build_config: Some(run.clone()),
-        source_ref: Some("refs/tags/v0.0.121".to_string()),
-        trigger: Some("push".to_string()),
-        runner: Some("github-hosted".to_string()),
-    };
-    let statement = |kind: &str, predicate_type: &str| Statement {
-        kind: kind.to_string(),
-        predicate_type: predicate_type.to_string(),
-        subject: Vec::new(),
-    };
-    let provenance = statement(STATEMENT_TYPE, PREDICATE_TYPE);
-    let held =
-        |claims: &Claims, statement: &Statement| judge(claims, statement, &MARFA_RELEASES, VERSION);
-    held(&right(), &provenance).unwrap();
-    type Field = fn(&mut Claims) -> &mut Option<String>;
-    let fields: [Field; 10] = [
-        |claims| &mut claims.identity,
-        |claims| &mut claims.issuer,
-        |claims| &mut claims.repository,
-        |claims| &mut claims.repository_id,
-        |claims| &mut claims.owner_id,
-        |claims| &mut claims.build_signer,
-        |claims| &mut claims.build_config,
-        |claims| &mut claims.source_ref,
-        |claims| &mut claims.trigger,
-        |claims| &mut claims.runner,
-    ];
-    for field in fields {
-        for wrong in [None, Some("refs/heads/main".to_string())] {
-            let mut claims = right();
-            *field(&mut claims) = wrong;
-            held(&claims, &provenance).unwrap_err();
-        }
-    }
-    for other in [
-        statement("https://in-toto.io/Statement/v0.1", PREDICATE_TYPE),
-        statement(STATEMENT_TYPE, "https://slsa.dev/provenance/v0.2"),
-        statement(STATEMENT_TYPE, "https://spdx.dev/Document"),
-    ] {
-        held(&right(), &other).unwrap_err();
-    }
-}
-
-#[test]
-fn a_proof_that_was_changed_after_it_was_signed_is_refused() {
-    let linux = listed(&release::archive_name(VERSION, "linux-x86_64"));
-    let statement = changed(|bundle| {
-        rewritten(&mut bundle["dsseEnvelope"]["payload"], |payload| {
-            let text = String::from_utf8(payload.clone()).unwrap();
-            let other = text.replace(&linux, &digest(b"a replaced archive"));
-            assert_ne!(other, text);
-            *payload = other.into_bytes();
-        });
-    });
-    let signature = changed(|bundle| {
-        rewritten(&mut bundle["dsseEnvelope"]["signatures"][0]["sig"], |sig| {
-            let last = sig.len() - 1;
-            sig[last] ^= 1;
-        });
-    });
-    let certificate = changed(|bundle| {
-        rewritten(
-            &mut bundle["verificationMaterial"]["certificate"]["rawBytes"],
-            |der| {
-                let last = der.len() - 1;
-                der[last] ^= 1;
-            },
-        );
-    });
-    let entry = changed(|bundle| {
-        rewritten(
-            &mut bundle["verificationMaterial"]["tlogEntries"][0]["canonicalizedBody"],
-            |body| {
-                let middle = body.len() / 2;
-                body[middle] ^= 1;
-            },
-        );
-    });
-    let time = changed(|bundle| {
-        let at = &mut bundle["verificationMaterial"]["tlogEntries"][0]["integratedTime"];
-        let seconds: i64 = at.as_str().unwrap().parse().unwrap();
-        *at = json!((seconds - 1).to_string());
-    });
-    for (what, answer) in [
-        ("statement", statement),
-        ("signature", signature),
-        ("certificate", certificate),
-        ("log entry", entry),
-        ("signed time", time),
-    ] {
-        let why = refused(&answer);
-        assert!(why.contains("does not hold"), "{what}: {why}");
-    }
-    // The witness: the same rewrite that changes nothing passes.
-    let untouched = changed(|bundle| rewritten(&mut bundle["dsseEnvelope"]["payload"], |_| {}));
-    judged(&untouched, VERSION, &digest(CHECKSUMS.as_bytes())).unwrap();
-}
-
-#[test]
-fn a_proof_without_its_transparency_log_is_refused() {
-    let log = |bundle: &mut Value| {
-        bundle["verificationMaterial"]["tlogEntries"]
-            .as_array_mut()
-            .unwrap()
-            .clone()
-    };
-    let none = changed(|bundle| bundle["verificationMaterial"]["tlogEntries"] = json!([]));
-    let unproven = changed(|bundle| {
-        bundle["verificationMaterial"]["tlogEntries"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("inclusionProof");
-    });
-    // One entry that proves nothing beside one that does.
-    let beside = changed(|bundle| {
-        let mut entries = log(bundle);
-        let mut bare = entries[0].clone();
-        bare.as_object_mut().unwrap().remove("inclusionProof");
-        bare.as_object_mut().unwrap().remove("inclusionPromise");
-        entries.push(bare);
-        bundle["verificationMaterial"]["tlogEntries"] = Value::Array(entries);
-    });
-    for answer in [none, unproven, beside] {
-        refused(&answer);
-    }
-    real().unwrap();
-}
-
-#[test]
-fn a_file_that_is_not_one_proof_is_refused() {
-    let sums = digest(CHECKSUMS.as_bytes());
-    let listed = format!(r#"{{"attestations":[{{"bundle":{PROOF}}}]}}"#);
-    let twice = format!("{PROOF}{PROOF}");
-    for file in [
-        "{}",
-        "null",
-        r#""a bundle""#,
-        r#"{"message":"Not Found"}"#,
-        "<html>unavailable</html>",
-        "",
-        &listed,
-        &twice,
-    ] {
-        let why = judged(file.as_bytes(), VERSION, &sums).unwrap_err();
-        assert!(why.contains("does not hold"), "{file:.40}: {why}");
-    }
-    real().unwrap();
-}
-
-#[test]
 fn a_stand_ins_proof_is_not_one_without_its_fault() {
     let run = MARFA_RELEASES.run(VERSION);
     let sums = digest(CHECKSUMS.as_bytes());
@@ -335,22 +97,16 @@ fn a_stand_ins_proof_is_not_one_without_its_fault() {
             "source_ref": "refs/tags/v0.0.121", "trigger": "push", "runner": "github-hosted",
         },
         "statement": {
-            "_type": STATEMENT_TYPE,
-            "predicateType": PREDICATE_TYPE,
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://slsa.dev/provenance/v1",
             "subject": [{ "name": release::checksums_name(VERSION), "digest": { "sha256": sums } }],
         },
     })
     .to_string();
-    refused(stated.as_bytes());
+    let why = judged(stated.as_bytes(), VERSION, &sums).unwrap_err();
+    assert!(why.contains("does not hold"), "{why}");
     assert_eq!(Faults::default().release_proof(), ReleaseProof::Sigstore);
-    judge_proof(
-        stated.as_bytes(),
-        ReleaseProof::StandIn,
-        &MARFA_RELEASES,
-        VERSION,
-        &sums,
-    )
-    .unwrap();
+    judge_proof(stated.as_bytes(), ReleaseProof::StandIn, VERSION, &sums).unwrap();
 }
 
 type Asked = Arc<Mutex<Vec<String>>>;
