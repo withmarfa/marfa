@@ -77,6 +77,7 @@ const version = "0.0.9";
 const releaseArtifacts = [
   `marfa-${version}-checksums.txt`,
   `marfa-${version}-darwin-arm64.tar.gz`,
+  `marfa-${version}-install.sh`,
   `marfa-${version}-linux-aarch64.tar.gz`,
   `marfa-${version}-linux-x86_64.tar.gz`,
   `withmarfa-client-${version}.tgz`,
@@ -105,12 +106,12 @@ function holdArtifacts(names: string[]): void {
   }
 }
 
-describe("a release carries the three archives, their checksums and the npm package", () => {
+describe("a release carries the three archives, the install script, their checksums and the npm package", () => {
   it("publishes only on a tag push, so a dispatch builds without publishing", () => {
     expect(release.jobs?.publish?.if).toBe("github.event_name == 'push'");
   });
 
-  it("accepts exactly the five product artifacts", () => {
+  it("accepts exactly the six product artifacts", () => {
     expect(() => {
       holdArtifacts(releaseArtifacts);
     }).not.toThrow();

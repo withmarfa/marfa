@@ -33,6 +33,7 @@ interface Step {
   name?: string;
   uses?: string;
   run?: string;
+  "working-directory"?: string;
   with?: Record<string, unknown>;
 }
 
@@ -272,6 +273,62 @@ describe("a release is published only when every archive built", () => {
     }
     expect(step?.run).not.toContain("darwin-x86_64");
     expect(step?.run).toContain('"marfa-$VERSION-checksums.txt"');
+  });
+
+  it("publishes the tagged checkout's install script byte for byte, listed in the checksum file", () => {
+    const steps = jobs.collect?.steps ?? [];
+    const add = steps.findIndex(
+      (step) => step.name === "Add the install script",
+    );
+    const write = steps.findIndex(
+      (step) => step.name === "Write the checksums",
+    );
+    expect(add).toBeGreaterThanOrEqual(0);
+    expect(add).toBeLessThan(write);
+    expect(steps[add]?.["working-directory"]).toBe(
+      steps[write]?.["working-directory"],
+    );
+    const script = readFileSync(join(ROOT, "scripts", "install.sh"));
+    const archives = Object.fromEntries(
+      ["darwin-arm64", "linux-aarch64", "linux-x86_64"].map((platform) => [
+        `marfa-0.1.0-${platform}.tar.gz`,
+        platform,
+      ]),
+    );
+    const made = inFolder(archives, (directory) => {
+      const ran = spawnSync(
+        "bash",
+        [
+          "-e",
+          "-c",
+          `${steps[add]?.run ?? "exit 1"}\n${steps[write]?.run ?? ""}`,
+        ],
+        {
+          cwd: directory,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH ?? "",
+            VERSION: "0.1.0",
+            GITHUB_WORKSPACE: ROOT,
+          },
+        },
+      );
+      const read = (name: string) =>
+        existsSync(join(directory, name))
+          ? readFileSync(join(directory, name))
+          : undefined;
+      return {
+        ran,
+        published: read("marfa-0.1.0-install.sh"),
+        sums: read("marfa-0.1.0-checksums.txt")?.toString("utf8"),
+      };
+    });
+    expect(made.ran.status, made.ran.stdout + made.ran.stderr).toBe(0);
+    expect(made.published?.equals(script)).toBe(true);
+    const digest = createHash("sha256").update(script).digest("hex");
+    expect(made.sums?.split("\n")).toContain(
+      `${digest}  marfa-0.1.0-install.sh`,
+    );
   });
 
   it("writes the Homebrew formula in the collect job and holds it apart from the release", () => {

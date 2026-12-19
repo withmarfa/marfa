@@ -743,4 +743,138 @@ exec "${real}" "$@"
       false,
     );
   });
+
+  describe("for a caller that checked the proof itself and names the checksum file's SHA-256", () => {
+    const CHECKED =
+      "The checksum file is the one MARFA_CHECKSUMS_SHA256 names, so this script made no check of its own of who made this release.";
+    const digestOf = (base: string) =>
+      createHash("sha256")
+        .update(readFileSync(join(base, "marfa-0.0.23-checksums.txt")))
+        .digest("hex");
+
+    it("installs with neither the GitHub CLI nor cosign, and says the check was made before it ran", () => {
+      for (const tool of ["gh", "cosign"]) {
+        expect(existsSync(join(systemTools(), tool))).toBe(false);
+      }
+      const base = release("0.0.23");
+      // The witness: the same release without the digest warns that nothing checked it.
+      expect(install(base).out).toContain("Warning:");
+      const done = install(base, {
+        env: { MARFA_CHECKSUMS_SHA256: digestOf(base) },
+      });
+      expect(done.status, done.err).toBe(0);
+      expect(installed(done.dir)).toBe(true);
+      expect(done.out).toContain(CHECKED);
+      expect(done.out).not.toContain("Warning:");
+    });
+
+    it("asks neither tool, even ones that would refuse the release", () => {
+      const path = folder();
+      const log = join(folder(), "calls");
+      standIn(path, "gh", log, 1);
+      standIn(path, "cosign", log, 1);
+      curlStandIn(path, log);
+      const env = { PATH: `${path}:${systemTools()}` };
+      const base = release("0.0.23");
+      const done = install(base, {
+        env: { ...env, MARFA_CHECKSUMS_SHA256: digestOf(base) },
+      });
+      expect(done.status, done.err).toBe(0);
+      expect(calls(log)).toEqual([]);
+      expect(readFileSync(`${log}.curl`, "utf8")).not.toContain(
+        "sigstore.json",
+      );
+      // The witness: without the digest, the same tools are asked and refuse.
+      expect(install(base, { env }).status).not.toBe(0);
+      expect(calls(log)).not.toEqual([]);
+    });
+
+    it("counts as the proof MARFA_REQUIRE_PROOF asks for", () => {
+      const base = release("0.0.23");
+      const done = install(base, {
+        env: {
+          MARFA_REQUIRE_PROOF: "1",
+          MARFA_CHECKSUMS_SHA256: digestOf(base),
+        },
+      });
+      expect(done.status, done.err).toBe(0);
+      expect(installed(done.dir)).toBe(true);
+    });
+
+    it("refuses another checksum file, installs nothing and asks no tool instead", () => {
+      const { env, log } = withTools(["gh"], 0);
+      const done = install(release("0.0.23"), {
+        env: {
+          ...env,
+          MARFA_CHECKSUMS_SHA256: createHash("sha256")
+            .update("another checksum file")
+            .digest("hex"),
+        },
+      });
+      expect(done.status).not.toBe(0);
+      expect(done.err).toContain(
+        "is not the checksum file whose proof was checked",
+      );
+      expect(done.err).toContain("Nothing was installed.");
+      expect(installed(done.dir)).toBe(false);
+      expect(calls(log)).toEqual([]);
+    });
+
+    it("still holds the archive to the checksum file it names", () => {
+      const base = release("0.0.23");
+      const sums = join(base, "marfa-0.0.23-checksums.txt");
+      writeFileSync(
+        sums,
+        readFileSync(sums, "utf8").replace(/^[0-9a-f]{64}/gm, "0".repeat(64)),
+      );
+      const done = install(base, {
+        env: { MARFA_CHECKSUMS_SHA256: digestOf(base) },
+      });
+      expect(done.status).not.toBe(0);
+      expect(done.err).toContain("does not match");
+      expect(installed(done.dir)).toBe(false);
+    });
+
+    describe("refuses a value that is not 64 lowercase hexadecimal digits before it asks GitHub for anything", () => {
+      function offline() {
+        const path = folder();
+        const log = join(folder(), "curl");
+        writeFileSync(
+          join(path, "curl"),
+          `#!/bin/sh\necho "$*" >> "${log}"\nexit 7\n`,
+        );
+        chmodSync(join(path, "curl"), 0o755);
+        return { PATH: `${path}:${systemTools()}`, log };
+      }
+      const ask = (value: string) => {
+        const { log, ...env } = offline();
+        const done = install(release("0.0.23"), {
+          version: "",
+          env: { ...env, MARFA_CHECKSUMS_SHA256: value },
+        });
+        return { done, asked: existsSync(log) };
+      };
+
+      it("asks GitHub for the latest release when the value is one", () => {
+        const { done, asked } = ask("a".repeat(64));
+        expect(done.err).toContain("could not ask GitHub");
+        expect(asked).toBe(true);
+      });
+
+      it.each([
+        ["in capitals", "A".repeat(64)],
+        ["one digit short", "a".repeat(63)],
+        ["one digit long", "a".repeat(65)],
+        ["prefixed with its algorithm", `sha256:${"a".repeat(64)}`],
+        ["not hexadecimal", "g".repeat(64)],
+        ["followed by a line break", `${"a".repeat(64)}\n`],
+      ])("%s", (_name, value) => {
+        const { done, asked } = ask(value);
+        expect(done.status).not.toBe(0);
+        expect(done.err).toContain("MARFA_CHECKSUMS_SHA256 is not a SHA-256");
+        expect(asked).toBe(false);
+        expect(installed(done.dir)).toBe(false);
+      });
+    });
+  });
 });

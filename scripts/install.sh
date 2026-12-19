@@ -3,13 +3,17 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh | sh
 #
-#   MARFA_VERSION        a release such as 0.0.70; the latest when not set
-#   MARFA_INSTALL_DIR    where the programs go; ~/.local/bin when not set
-#   MARFA_REQUIRE_PROOF  1 refuses to install when the proof of origin cannot
-#                        be checked; otherwise a machine with neither a
-#                        signed-in GitHub CLI (`gh`, 2.68 or later) nor a
-#                        recent `cosign` installs on the checksum alone, and
-#                        says so
+#   MARFA_VERSION           a release such as 0.0.70; the latest when not set
+#   MARFA_INSTALL_DIR       where the programs go; ~/.local/bin when not set
+#   MARFA_REQUIRE_PROOF     1 refuses to install when the proof of origin cannot
+#                           be checked; otherwise a machine with neither a
+#                           signed-in GitHub CLI (`gh`, 2.68 or later) nor a
+#                           recent `cosign` installs on the checksum alone, and
+#                           says so
+#   MARFA_CHECKSUMS_SHA256  the SHA-256 of the release's checksum file, for a
+#                           caller that has checked the release's proof of
+#                           origin itself; the script refuses any other
+#                           checksum file and makes no proof check of its own
 #
 # MARFA_DOWNLOAD_BASE and MARFA_SKIP_PROOF=1 are for the script's own tests.
 set -eu
@@ -45,6 +49,14 @@ case "$os:$arch" in
   *) fail "$arch is not supported on $os." ;;
 esac
 
+is_sha256() {
+  case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
+  [ "${#1}" -eq 64 ]
+}
+checked_sums="${MARFA_CHECKSUMS_SHA256:-}"
+[ -z "$checked_sums" ] || is_sha256 "$checked_sums" ||
+  fail "MARFA_CHECKSUMS_SHA256 is not a SHA-256: it must be 64 lowercase hexadecimal digits."
+
 version="${MARFA_VERSION:-}"
 if [ -z "$version" ]; then
   tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
@@ -78,6 +90,12 @@ sha256_of() {
     fail "neither sha256sum nor shasum is installed, so the archive cannot be checked."
   fi
 }
+
+if [ -n "$checked_sums" ]; then
+  sums_digest=$(sha256_of "$work/$sums")
+  [ "$sums_digest" = "$checked_sums" ] ||
+    fail "$sums is not the checksum file whose proof was checked: its SHA-256 is not MARFA_CHECKSUMS_SHA256. Nothing was installed."
+fi
 
 expected=$(awk -v name="$archive" '$2 == name { print $1 }' "$work/$sums")
 [ -n "$expected" ] || fail "$sums has no line for $archive. Nothing was installed."
@@ -160,7 +178,9 @@ verify_with_cosign() {
   done
 }
 
-if [ "${MARFA_SKIP_PROOF:-}" = 1 ] && [ -n "${MARFA_DOWNLOAD_BASE:-}" ]; then
+if [ -n "$checked_sums" ]; then
+  say "The checksum file is the one MARFA_CHECKSUMS_SHA256 names, so this script made no check of its own of who made this release."
+elif [ "${MARFA_SKIP_PROOF:-}" = 1 ] && [ -n "${MARFA_DOWNLOAD_BASE:-}" ]; then
   say "Skipping the check of who made this release, as MARFA_SKIP_PROOF asks."
 else
   tool=

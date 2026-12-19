@@ -33,6 +33,7 @@ const INTEL = "c".repeat(64);
 const ARM = "d".repeat(64);
 const SUMS = [
   `${MAC}  marfa-0.0.23-darwin-arm64.tar.gz`,
+  `${"e".repeat(64)}  marfa-0.0.23-install.sh`,
   `${INTEL}  marfa-0.0.23-linux-x86_64.tar.gz`,
   `${ARM}  marfa-0.0.23-linux-aarch64.tar.gz`,
 ].join("\n");
