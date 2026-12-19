@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sigstore_verify::trust_root::{SIGSTORE_PRODUCTION_TRUSTED_ROOT, TrustedRoot};
 use sigstore_verify::types::{Artifact, Bundle, Sha256Hash, SignatureContent};
-use sigstore_verify::{IdentityMatcher, VerificationPolicy, Verifier};
+use sigstore_verify::{SubjectAltName, VerificationPolicy, Verifier};
 
 const MOST_REASON: usize = 400;
 const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
@@ -70,6 +70,7 @@ pub struct ProvenFile {
 pub struct Refused {
     version: String,
     why: String,
+    other_repository: Option<String>,
 }
 
 impl Refused {
@@ -80,12 +81,18 @@ impl Refused {
         Self {
             version: version.to_string(),
             why,
+            other_repository: None,
         }
     }
 
     /// The reason, a clause with no closing stop.
     pub fn why(&self) -> &str {
         &self.why
+    }
+
+    /// The repository whose workflow made the file, when the proof holds for its bytes but names a repository other than the signer's.
+    pub fn other_repository(&self) -> Option<&str> {
+        self.other_repository.as_deref()
     }
 }
 
@@ -171,17 +178,12 @@ pub fn check(
 ) -> Result<Vec<ProvenFile>, Refused> {
     let (claims, statement) = serde_json::from_slice(bundle)
         .map_err(|_| "the release's proof file is not one proof".to_string())
-        .and_then(|bundle| sigstore(bundle, signer, version, sha256))
+        .and_then(|bundle| sigstore(bundle, signer, sha256))
         .map_err(|why| Refused::new(version, &why))?;
     judge(&claims, &statement, signer, version, file, sha256)
 }
 
-fn sigstore(
-    bundle: Value,
-    signer: &Signer,
-    version: &str,
-    sha256: &str,
-) -> Result<(Claims, Statement), String> {
+fn sigstore(bundle: Value, signer: &Signer, sha256: &str) -> Result<(Claims, Statement), String> {
     let bundle: Bundle = serde_json::from_value(bundle)
         .map_err(|error| format!("it is not a Sigstore bundle ({error})"))?;
     let logged = &bundle.verification_material.tlog_entries;
@@ -195,10 +197,8 @@ fn sigstore(
     let root = TrustedRoot::from_json(SIGSTORE_PRODUCTION_TRUSTED_ROOT)
         .map_err(|error| unrooted(&error))?;
     let verifier = Verifier::new(&root).map_err(|error| unrooted(&error))?;
-    let policy = VerificationPolicy::new(
-        IdentityMatcher::Uri(signer.run(version)),
-        signer.issuer.to_string(),
-    );
+    // `judge` holds the identity exactly, so a proof another repository made in full can be named as such.
+    let policy = VerificationPolicy::any_identity().require_issuer(signer.issuer);
     let digest = Sha256Hash::from_hex(sha256)
         .map_err(|error| format!("the file's digest does not read ({error})"))?;
     let verified = verifier
@@ -216,7 +216,10 @@ fn sigstore(
         .ok_or_else(|| "it carries no signing certificate".to_string())?;
     let ci = &certificate.ci_claims;
     let claims = Claims {
-        identity: verified.identity().map(|name| name.as_str().to_string()),
+        identity: match verified.identity() {
+            Some(SubjectAltName::Uri(uri)) => Some(uri.clone()),
+            _ => None,
+        },
         issuer: verified.issuer().map(str::to_string),
         repository: ci.source_repository_uri.clone(),
         repository_id: ci.source_repository_identifier.clone(),
@@ -256,6 +259,19 @@ mod verdict {
         sha256: &str,
     ) -> Result<Vec<ProvenFile>, Refused> {
         let refused = |why: &str| Refused::new(version, why);
+        if let Some(other) = claims
+            .repository
+            .as_deref()
+            .filter(|claimed| *claimed != signer.repository)
+        {
+            return Err(Refused {
+                other_repository: Some(other.to_string()),
+                ..refused(&format!(
+                    "it was made in {other}, not {}",
+                    signer.repository
+                ))
+            });
+        }
         let (run, tag) = (signer.run(version), tag(version));
         let wanted = [
             ("signer", &claims.identity, run.as_str()),
