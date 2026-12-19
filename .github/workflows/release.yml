@@ -930,7 +930,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           refuse() {
-            echo "::error::$1 Nothing was attested or published. Delete the draft (gh release delete v$VERSION, which keeps the tag), then re-run this whole workflow run so its files are built again."
+            echo "::error::$1 This attempt attested and published nothing. Delete the draft (gh release delete v$VERSION, which keeps the tag), then re-run this job (gh run rerun $GITHUB_RUN_ID --failed), which drafts the release again from this run's files."
             exit 1
           }
           proof="marfa-$VERSION-checksums.txt.sigstore.json"
