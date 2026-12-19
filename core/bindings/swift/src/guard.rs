@@ -3,7 +3,7 @@
 //! `guarded!` wraps each exported function that returns a `Result` so the app
 //! gets `Fault` instead.
 
-use crate::{CatchUpError, MarfaError};
+use crate::{CatchUpError, MarfaError, ProofError};
 
 /// What a caught panic says.
 /// The panic's own message is left out: it can carry what the call was working on.
@@ -17,6 +17,14 @@ pub(crate) trait Faulted {
 impl Faulted for MarfaError {
     fn faulted() -> Self {
         MarfaError::Fault {
+            message: FAULT_MESSAGE.into(),
+        }
+    }
+}
+
+impl Faulted for ProofError {
+    fn faulted() -> Self {
+        ProofError::Fault {
             message: FAULT_MESSAGE.into(),
         }
     }
