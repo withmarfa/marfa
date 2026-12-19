@@ -44,6 +44,9 @@ const INDEX = released("plugins.json");
 const NOTICES = released(BUNDLE);
 const PLUGINS_PROOF = recorded("plugins-0.0.42-attestation.sigstore.json");
 const MARFA_PROOF = recorded("marfa-0.0.121-checksums.txt.sigstore.json");
+const MARFA_SUMS = recorded("marfa-0.0.121-checksums.txt");
+const ALTERED = "may have been altered";
+const AS_FILE = `marfa plugins install ./${BUNDLE}`;
 
 interface Plugin {
   name: string;
@@ -263,6 +266,8 @@ describe("plugins from a release", () => {
       expect(refused.envelope.error.message).toContain(
         `does not name this ${BUNDLE}`,
       );
+      expect(refused.envelope.error.message).toContain(ALTERED);
+      expect(refused.envelope.error.message).not.toContain(AS_FILE);
       await notInstalled();
       await installsOnceGenuine(served);
     } finally {
@@ -281,6 +286,8 @@ describe("plugins from a release", () => {
       expect(refused.envelope.error.message).toContain(
         "plugins.json: GitHub's proof of release 0.0.42's origin does not hold",
       );
+      expect(refused.envelope.error.message).toContain(ALTERED);
+      expect(refused.envelope.error.message).not.toContain(AS_FILE);
       expect(paths(served)).not.toContain(
         `/releases/download/${TAG}/${BUNDLE}`,
       );
@@ -298,6 +305,8 @@ describe("plugins from a release", () => {
       expect(retagged.code).toBe(1);
       expect(retagged.envelope.error.code).toBe("plugins_unproven");
       expect(retagged.envelope.error.message).toContain("release 0.0.43");
+      expect(retagged.envelope.error.message).toContain(ALTERED);
+      expect(retagged.envelope.error.message).not.toContain(AS_FILE);
 
       served.files = at("v0.0.121", { ...genuine(), [PROOF]: MARFA_PROOF });
       served.tag = "v0.0.121";
@@ -305,6 +314,8 @@ describe("plugins from a release", () => {
       expect(foreign.code).toBe(1);
       expect(foreign.envelope.error.code).toBe("plugins_unproven");
       expect(foreign.envelope.error.message).toContain("release 0.0.121");
+      expect(foreign.envelope.error.message).toContain(ALTERED);
+      expect(foreign.envelope.error.message).not.toContain(AS_FILE);
 
       expect(paths(served).filter((path) => path.endsWith(BUNDLE))).toEqual([]);
       await notInstalled();
@@ -314,7 +325,43 @@ describe("plugins from a release", () => {
     }
   });
 
-  it("refuses a release that publishes no proof, naming the file and the first release that carries one", async () => {
+  it("refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it", async () => {
+    // A fork's release in miniature: GitHub's proof holds for these bytes, and withmarfa/marfa's workflow made them.
+    const tag = "v0.0.121";
+    const served = await mirror(
+      at(tag, {
+        ...genuine(),
+        "plugins.json": MARFA_SUMS,
+        [PROOF]: MARFA_PROOF,
+      }),
+      tag,
+    );
+    try {
+      const refused = await from(served).refused(["plugins", "install", NAME]);
+      expect(refused.code).toBe(1);
+      expect(refused.envelope.error.code).toBe("plugins_unproven");
+      const said = refused.envelope.error.message;
+      expect(said).toContain("GitHub's proof holds");
+      expect(said).toContain(
+        "https://github.com/withmarfa/marfa made plugins.json",
+      );
+      expect(said).toContain("only from withmarfa/plugins releases");
+      expect(said).toContain(
+        `${served.origin}/releases/download/${tag}/${BUNDLE}`,
+      );
+      expect(said).toContain(AS_FILE);
+      expect(said).not.toContain(ALTERED);
+      expect(paths(served)).not.toContain(
+        `/releases/download/${tag}/${BUNDLE}`,
+      );
+      await notInstalled();
+      await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a release before v0.0.42 that publishes no proof, naming the file and how to install its bundle as a file", async () => {
     const files: Record<string, Answer> = genuine();
     delete files[PROOF];
     const served = await mirror(at("v0.0.41", files), "v0.0.41");
@@ -322,10 +369,38 @@ describe("plugins from a release", () => {
       const refused = await from(served).refused(["plugins", "install", NAME]);
       expect(refused.code).toBe(1);
       expect(refused.envelope.error.code).toBe("plugins_unproven");
-      expect(refused.envelope.error.message).toContain(PROOF);
-      expect(refused.envelope.error.message).toContain("v0.0.42");
+      const said = refused.envelope.error.message;
+      expect(said).toContain(PROOF);
+      expect(said).toContain("before v0.0.42");
+      expect(said).toContain(
+        `${served.origin}/releases/download/v0.0.41/${BUNDLE}`,
+      );
+      expect(said).toContain(AS_FILE);
+      expect(said).not.toContain(ALTERED);
       expect(paths(served)).not.toContain(
         `/releases/download/v0.0.41/${BUNDLE}`,
+      );
+      await notInstalled();
+      await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a release from v0.0.42 that publishes no proof as one that may have been altered, naming no other way to install it", async () => {
+    const files: Record<string, Answer> = genuine();
+    delete files[PROOF];
+    const served = await mirror(at(TAG, files));
+    try {
+      const refused = await from(served).refused(["plugins", "install", NAME]);
+      expect(refused.code).toBe(1);
+      expect(refused.envelope.error.code).toBe("plugins_unproven");
+      const said = refused.envelope.error.message;
+      expect(said).toContain(PROOF);
+      expect(said).toContain(ALTERED);
+      expect(said).not.toContain(AS_FILE);
+      expect(paths(served)).not.toContain(
+        `/releases/download/${TAG}/${BUNDLE}`,
       );
       await notInstalled();
       await installsOnceGenuine(served);

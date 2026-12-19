@@ -1952,7 +1952,7 @@ When `marfa plugins install` reads a plugin by name from a release, the CLI MUST
 
 ### `cli/plugins-install-untagged`
 
-If neither the release address nor the redirect that the address's `plugins.json` answers names a tag, then the CLI MUST exit 1 with `plugins_unproven` and send nothing to the server.
+If the release address names no tag, and its `plugins.json` answers with a success or with a redirect to an address that names no tag, then the CLI MUST exit 1 with `plugins_unproven` and send nothing to the server.
 
 **Reason:** a release's proof vouches for the run of its release workflow at one tag, so a release with no tag cannot be checked.
 
@@ -1964,15 +1964,15 @@ If the release's `attestation.sigstore.json`, checked against the Sigstore trust
 
 **Reason:** the SHA-256 that `plugins.json` lists shows a bundle is intact, not who built it, and the connector host runs a connector's code only when it matches the SHA-256 the installed bundle names. Every release address is held to the plugins repository's workflow, `MARFA_PLUGINS_URL` included.
 
-**Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
+**Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
 
 ### `cli/plugins-install-proof-absent`
 
 If the release answers `404` for `attestation.sigstore.json`, then the CLI MUST exit 1 with `plugins_unproven`, naming the file, and send nothing to the server.
 
-**Reason:** a plugins release publishes its proof from `v0.0.42`, and an earlier release cannot be checked, so it is not installed.
+**Reason:** a plugins release publishes its proof from `v0.0.42`, so an earlier release cannot be checked and its bundle installs only as a file, and a later one without a proof may have been altered.
 
-**Tests:** `cli/plugins-release.test.ts › refuses a release that publishes no proof, naming the file and the first release that carries one`.
+**Tests:** `cli/plugins-release.test.ts › refuses a release before v0.0.42 that publishes no proof, naming the file and how to install its bundle as a file`, `› refuses a release from v0.0.42 that publishes no proof as one that may have been altered, naming no other way to install it`.
 
 ### `cli/plugins-install-name-version`
 
@@ -2016,7 +2016,7 @@ If the release address `MARFA_PLUGINS_URL` names is not text, or is not an `http
 
 ### `cli/plugins-install-unreachable`
 
-If a file of the release the CLI installs from, its proof included, cannot be read, then the CLI MUST exit 3 with `plugins_unreachable`, naming the release's address and the file, and send nothing to the server.
+If a file of the release the CLI installs from cannot be read, its proof included unless the release answers `404` for it, then the CLI MUST exit 3 with `plugins_unreachable`, naming the release's address and the file, and send nothing to the server.
 
 **Reason:** a proof that did not arrive is not a proof that does not hold, so a person can tell a network fault from a release that fails its check.
 
