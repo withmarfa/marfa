@@ -201,7 +201,7 @@ fn a_hydration_reads_pinned_rows_a_hundred_to_a_request_and_each_once() {
     );
 }
 
-/// ureq 3.6.0 limits `read_to_string` and `read_to_vec` to 10 MiB by default.
+/// ureq 3.5.2 limits `read_to_string` and `read_to_vec` to 10 MiB by default.
 #[test]
 fn a_hydration_takes_a_read_of_pinned_rows_over_ten_mib() {
     let server = Scripted::start();

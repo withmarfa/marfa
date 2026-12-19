@@ -57,6 +57,6 @@ base64 = "0.23"
 thiserror = "2"
 yaml-rust2 = "0.13"
 # No provider of its own: every agent takes TLS from marfa-tls.
-ureq = { version = "3.6", default-features = false, features = ["gzip", "json", "platform-verifier", "rustls-no-provider"] }
+ureq = { version = "3", default-features = false, features = ["gzip", "json", "platform-verifier", "rustls-no-provider"] }
 # v7: the server orders ids as time.
 uuid = { version = "1", features = ["v7"] }
