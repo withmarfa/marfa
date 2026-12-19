@@ -18,7 +18,7 @@ path = "src/main.rs"
 
 [features]
 # Test hooks: the fault registry, the clock offset and the control socket's test routes.
-test-hooks = ["dep:x509-parser"]
+test-hooks = ["dep:x509-parser", "marfa-proof/stand-in"]
 # Reads PDFs and the text in pictures, with the libraries a release build links in (see `core/marfa-enrichment/README.md`).
 native = ["marfa-enrichment/native"]
 

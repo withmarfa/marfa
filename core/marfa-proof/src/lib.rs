@@ -102,7 +102,8 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// What a signing certificate says of the run that signed.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "stand-in", derive(Deserialize))]
 pub struct Claims {
     identity: Option<String>,
     issuer: Option<String>,
@@ -234,46 +235,57 @@ fn sigstore(
     Ok((claims, statement))
 }
 
-/// Holds `claims` and `statement`, read from a proof whose signature was verified, to `signer`'s run for `version`, and to naming `file` at `sha256`.
-/// Every claim must be present and exact.
-pub fn judge(
-    claims: &Claims,
-    statement: &Statement,
-    signer: &Signer,
-    version: &str,
-    file: &str,
-    sha256: &str,
-) -> Result<Vec<ProvenFile>, Refused> {
-    let refused = |why: &str| Refused::new(version, why);
-    let (run, tag) = (signer.run(version), tag(version));
-    let wanted = [
-        ("signer", &claims.identity, run.as_str()),
-        ("identity provider", &claims.issuer, signer.issuer),
-        ("repository", &claims.repository, signer.repository),
-        (
-            "repository number",
-            &claims.repository_id,
-            signer.repository_id,
-        ),
-        ("owner number", &claims.owner_id, signer.owner_id),
-        ("signing workflow", &claims.build_signer, run.as_str()),
-        ("build workflow", &claims.build_config, run.as_str()),
-        ("tag", &claims.source_ref, tag.as_str()),
-        ("event", &claims.trigger, signer.trigger),
-        ("runner", &claims.runner, signer.runner),
-    ];
-    for (name, claimed, expected) in wanted {
-        if claimed.as_deref() != Some(expected) {
-            return Err(refused(&format!("its {name} is not {expected}")));
+#[cfg(feature = "stand-in")]
+pub use verdict::judge;
+#[cfg(not(feature = "stand-in"))]
+use verdict::judge;
+
+mod verdict {
+    use super::{
+        Claims, PREDICATE_TYPE, ProvenFile, Refused, STATEMENT_TYPE, Signer, Statement, tag,
+    };
+
+    /// Holds `claims` and `statement` to `signer`'s run for `version`, and to naming `file` at `sha256`. Every claim must be present and exact.
+    /// Verifies no signature: public only with the `stand-in` feature, for a test server's stand-in proof.
+    pub fn judge(
+        claims: &Claims,
+        statement: &Statement,
+        signer: &Signer,
+        version: &str,
+        file: &str,
+        sha256: &str,
+    ) -> Result<Vec<ProvenFile>, Refused> {
+        let refused = |why: &str| Refused::new(version, why);
+        let (run, tag) = (signer.run(version), tag(version));
+        let wanted = [
+            ("signer", &claims.identity, run.as_str()),
+            ("identity provider", &claims.issuer, signer.issuer),
+            ("repository", &claims.repository, signer.repository),
+            (
+                "repository number",
+                &claims.repository_id,
+                signer.repository_id,
+            ),
+            ("owner number", &claims.owner_id, signer.owner_id),
+            ("signing workflow", &claims.build_signer, run.as_str()),
+            ("build workflow", &claims.build_config, run.as_str()),
+            ("tag", &claims.source_ref, tag.as_str()),
+            ("event", &claims.trigger, signer.trigger),
+            ("runner", &claims.runner, signer.runner),
+        ];
+        for (name, claimed, expected) in wanted {
+            if claimed.as_deref() != Some(expected) {
+                return Err(refused(&format!("its {name} is not {expected}")));
+            }
         }
+        if statement.kind != STATEMENT_TYPE || statement.predicate_type != PREDICATE_TYPE {
+            return Err(refused("it is not a record of how a build was made"));
+        }
+        if !statement.names(file, &sha256.to_ascii_lowercase()) {
+            return Err(refused(&format!("it does not name this {file}")));
+        }
+        Ok(statement.files())
     }
-    if statement.kind != STATEMENT_TYPE || statement.predicate_type != PREDICATE_TYPE {
-        return Err(refused("it is not a record of how a build was made"));
-    }
-    if !statement.names(file, &sha256.to_ascii_lowercase()) {
-        return Err(refused(&format!("it does not name this {file}")));
-    }
-    Ok(statement.files())
 }
 
 #[cfg(test)]

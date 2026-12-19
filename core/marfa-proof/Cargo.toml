@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Makes `judge` public and `Claims` readable from JSON, for the server's test stand-in; never on in a release.
+stand-in = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
