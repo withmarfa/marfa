@@ -1344,7 +1344,7 @@ const NOT_DRIVEN: Record<string, string> = {
   "plugins bundle":
     "builds a plugin's bundle from its source folder without sending a request; held by cli/plugins.test.ts",
   "plugins index":
-    "writes a release's plugins.json from bundles without sending a request; held by cli/plugins.test.ts",
+    "writes a release's plugins.json from bundles without sending a request; held by plugins-check.test.ts",
   "docs search":
     "reads the docs site, which is not a server; held by its own case",
   "docs topics":

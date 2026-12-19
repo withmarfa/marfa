@@ -1281,7 +1281,6 @@ impl Release {
         }
     }
 
-    /// The release at its tag: the address's own, or the one its `plugins.json` redirects to.
     fn tagged(self) -> Result<Tagged, CliError> {
         if let Some(version) = tag_version(&self.base) {
             return Ok(Tagged {
@@ -1328,11 +1327,11 @@ impl Release {
     }
 
     fn get(&self, file: &str) -> Result<Vec<u8>, CliError> {
-        self.get_held(file)?
+        self.published(file)?
             .ok_or_else(|| self.unreachable(format!("answered 404 for {file}")))
     }
 
-    fn get_held(&self, file: &str) -> Result<Option<Vec<u8>>, CliError> {
+    fn published(&self, file: &str) -> Result<Option<Vec<u8>>, CliError> {
         let url = format!("{}/{file}", self.base);
         crate::errln!("reading {url}");
         let mut response = self
@@ -1356,7 +1355,6 @@ impl Release {
     }
 }
 
-/// A release whose files all come from the tag `v{version}`.
 struct Tagged {
     release: Release,
     version: String,
@@ -1366,7 +1364,7 @@ impl Tagged {
     fn fetch(&self, name: &str) -> Result<String, CliError> {
         let release = &self.release;
         let listed = release.get(plugin::INDEX)?;
-        let proof = release.get_held(PROOF)?.ok_or_else(|| {
+        let proof = release.published(PROOF)?.ok_or_else(|| {
             release.unproven(format!(
                 "it publishes no {PROOF}, GitHub's proof of who built it; plugins releases before {FIRST_PROVEN} publish none"
             ))
@@ -1431,7 +1429,6 @@ impl Tagged {
     }
 }
 
-/// The version a release address names as its tag in its last part, `v` and a version.
 fn tag_version(address: &str) -> Option<String> {
     let version = address.rsplit('/').next()?.strip_prefix('v')?;
     let named = version.starts_with(|first: char| first.is_ascii_digit())
