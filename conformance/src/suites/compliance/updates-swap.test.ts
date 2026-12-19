@@ -839,14 +839,14 @@ it(
       readFileSync(
         join(
           import.meta.dirname,
-          "../../../../core/marfa-server/src/app/updates/origin",
+          "../../../../core/marfa-proof/fixtures",
           name,
         ),
         "utf8",
       );
     const published = "0.0.121";
-    const sums = recorded(`release-${published}-checksums.txt`);
-    const proof = recorded(`release-${published}-checksums.txt.sigstore.json`);
+    const sums = recorded(`marfa-${published}-checksums.txt`);
+    const proof = recorded(`marfa-${published}-checksums.txt.sigstore.json`);
     const downloads = `/withmarfa/marfa/releases/download/v${published}`;
     const sumsPath = `${downloads}/marfa-${published}-checksums.txt`;
     const archivePath = `${downloads}/marfa-${published}-${platformName()}.tar.gz`;
