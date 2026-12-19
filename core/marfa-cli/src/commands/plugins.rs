@@ -1430,7 +1430,7 @@ impl Tagged {
         let missing = format!("it publishes no {PROOF}, GitHub's proof of who built it");
         if predates_proofs(&self.version) {
             format!(
-                "{missing}, as no plugins release before {FIRST_PROVEN} does. {}",
+                "{missing}: plugins releases before {FIRST_PROVEN} predate proofs. {}",
                 self.file_route(name)
             )
         } else {
