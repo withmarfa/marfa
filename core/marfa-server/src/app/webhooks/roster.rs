@@ -77,9 +77,10 @@ async fn follow(app: Arc<App>) {
     loop {
         let count = *commits.borrow_and_update();
         let at = app.clock.stamp();
+        let sealer = app.settings.shared_sealer();
         let read = app
             .db
-            .read(move |tx| Ok(attention_listeners(tx, store::active(tx)?, &at)))
+            .read(move |tx| Ok(attention_listeners(tx, &sealer, store::active(tx)?, &at)))
             .await;
         match read {
             Ok(listeners) => {
@@ -269,7 +270,7 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::super::started;
@@ -378,7 +379,7 @@ mod tests {
         assert_eq!(counts.settled().await, (1, 0));
     }
 
-    async fn allowed(app: &App) {
+    pub async fn allowed(app: &App) {
         app.db
             .write(Write::own(), |tx| {
                 Ok(tx.execute(
@@ -392,7 +393,7 @@ mod tests {
         app.settings.apply_stored(&rows);
     }
 
-    async fn answering(
+    pub async fn answering(
         listener: tokio::net::TcpListener,
         statuses: Vec<u16>,
         wait: Duration,
@@ -425,7 +426,7 @@ mod tests {
         }
     }
 
-    fn signed_with(request: &str, secret: &str) -> bool {
+    pub fn signed_with(request: &str, secret: &str) -> bool {
         let (head, body) = request.split_once("\r\n\r\n").unwrap();
         let signed = head
             .lines()

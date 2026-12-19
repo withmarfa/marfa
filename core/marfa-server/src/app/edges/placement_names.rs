@@ -6,6 +6,7 @@ use rusqlite::{Connection, Statement, Transaction, params, params_from_iter};
 
 use crate::app::query::{Reach, Sql};
 use crate::app::refusal::Result;
+use crate::settings::sealed::Sealer;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Named {
@@ -28,7 +29,7 @@ pub(super) fn keep(tx: &Transaction<'_>, edge_seq: i64) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn fill(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn fill(conn: &Connection, _: &Sealer) -> rusqlite::Result<()> {
     index(conn, &mut conn.prepare(PLACEMENTS)?, [])
 }
 
@@ -104,6 +105,7 @@ mod tests {
     use rusqlite::Connection;
 
     use crate::db::migrate::{MIGRATIONS, upgrade};
+    use crate::settings::sealed::Sealer;
 
     fn item(db: &Connection, id: &str, state: &str) {
         db.execute(
@@ -152,7 +154,7 @@ mod tests {
         edge(&db, "other", "in-folder", r#"{"path":7}"#);
         edge(&db, "other", "references", r#"{"path":"not placed.md"}"#);
 
-        upgrade(&mut db, MIGRATIONS, 25).unwrap();
+        upgrade(&mut db, MIGRATIONS, 25, &Sealer::for_tests()).unwrap();
 
         let row = |name: &str, live, whole, file| (name.to_string(), live, whole, file);
         assert_eq!(

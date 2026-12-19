@@ -155,7 +155,7 @@ fn set_aside(path: &Path) -> Result<(), Failure> {
     tracing::error!(
         kept = %aside.display(),
         "The settings key did not read; it is set aside and a new one is made, so every \
-         secret setting must be set again"
+         secret setting and webhook signing secret must be set again"
     );
     Ok(())
 }
@@ -183,7 +183,8 @@ impl Sealer {
                 if file.exists() {
                     tracing::error!(
                         "The settings key is missing beside an existing database; a new one is \
-                         made, so every secret setting must be set again"
+                         made, so every secret setting and webhook signing secret must be set \
+                         again"
                     );
                 }
                 Found::Made

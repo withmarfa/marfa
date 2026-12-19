@@ -7023,7 +7023,7 @@ export interface components {
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "unavailable";
-            /** @description A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret setting's key, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`. */
+            /** @description A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`. */
             reference: string;
             /** @description A short name for the concern. */
             title: string;
@@ -35612,7 +35612,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the webhook with its whole new `secret`, which no later response shows. */
+            /** @description Returns the webhook with its whole new `secret`, which no later response shows. If the webhook is on, Marfa sends again the deliveries that failed because it couldn't read the old secret, as far as the audit retention and the webhook's backlog allow. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

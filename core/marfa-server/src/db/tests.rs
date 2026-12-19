@@ -18,6 +18,7 @@ use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::failure::Failure;
 use crate::settings::DatabasePath;
+use crate::settings::sealed::Sealer;
 
 const BASE: Migration = Migration {
     version: 1,
@@ -27,6 +28,7 @@ const BASE: Migration = Migration {
           ) STRICT;",
     done: None,
     fill: None,
+    vacuum: false,
 };
 const ONE: &[Migration] = &[BASE];
 const TWO: &[Migration] = &[
@@ -36,6 +38,7 @@ const TWO: &[Migration] = &[
         sql: "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
         done: None,
         fill: None,
+        vacuum: false,
     },
 ];
 const THREE: &[Migration] = &[
@@ -45,12 +48,14 @@ const THREE: &[Migration] = &[
         sql: "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 3,
         sql: "CREATE INDEX notes_pinned ON notes (pinned);",
         done: None,
         fill: None,
+        vacuum: false,
     },
 ];
 const SETTINGS_BASE: Migration = Migration {
@@ -59,6 +64,7 @@ const SETTINGS_BASE: Migration = Migration {
           CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
     done: None,
     fill: None,
+    vacuum: false,
 };
 const SETTINGS_ONE: &[Migration] = &[SETTINGS_BASE];
 const SETTINGS_TWO: &[Migration] = &[
@@ -68,6 +74,27 @@ const SETTINGS_TWO: &[Migration] = &[
         sql: "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
         done: None,
         fill: None,
+        vacuum: false,
+    },
+];
+const INSTANCE_BASE: Migration = Migration {
+    version: 1,
+    sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;
+          CREATE TABLE instance (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
+    done: None,
+    fill: None,
+    vacuum: false,
+};
+const INSTANCE_ONE: &[Migration] = &[INSTANCE_BASE];
+const PINNED: &str = "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;";
+const VACUUMED_TWO: &[Migration] = &[
+    INSTANCE_BASE,
+    Migration {
+        version: 2,
+        sql: PINNED,
+        done: None,
+        fill: None,
+        vacuum: true,
     },
 ];
 const INDEXED: &[Migration] = &[Migration {
@@ -77,6 +104,7 @@ const INDEXED: &[Migration] = &[Migration {
           CREATE TABLE IF NOT EXISTS child (id INTEGER PRIMARY KEY) STRICT;",
     done: None,
     fill: None,
+    vacuum: false,
 }];
 
 const WRITE: Write = Write::caller("key.create");
@@ -100,6 +128,7 @@ fn options(file: &Path, migrations: &'static [Migration]) -> Options {
         migrations,
         reserve: 0,
         upgrade_marks: None,
+        sealer: Arc::new(Sealer::for_tests()),
     }
 }
 
@@ -820,6 +849,91 @@ async fn an_upgrade_with_no_room_for_its_copy_is_refused_and_changes_nothing() {
     assert_eq!(version_of(&place.file), 2);
 }
 
+// Notes long enough to take a page each, of which `kept` stay.
+async fn notes_let_go(file: &Path, kept: i64) {
+    let db = opened(file, INSTANCE_ONE, Arc::default());
+    db.write(WRITE, move |tx| {
+        for id in 0..64 {
+            tx.execute(
+                "INSERT INTO notes (id, body) VALUES (?1, ?2)",
+                rusqlite::params![id, format!("let go {id:02} {}", "x".repeat(3000))],
+            )?;
+        }
+        tx.execute("DELETE FROM notes WHERE id >= ?1", [kept])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.close().await;
+}
+
+fn pragma(file: &Path, name: &str) -> i64 {
+    Connection::open(file)
+        .unwrap()
+        .pragma_query_value(None, name, |row| row.get(0))
+        .unwrap()
+}
+
+fn vacuum_owed(file: &Path) -> bool {
+    Connection::open(file)
+        .unwrap()
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM instance WHERE key = 'vacuum_owed')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_upgrade_that_asks_for_a_vacuum_leaves_no_free_page_and_owes_none() {
+    let place = folder();
+    notes_let_go(&place.file, 1).await;
+    assert!(pragma(&place.file, "freelist_count") > 0);
+
+    opened(&place.file, VACUUMED_TWO, Arc::default())
+        .close()
+        .await;
+    assert_eq!(version_of(&place.file), 2);
+    assert_eq!(pragma(&place.file, "freelist_count"), 0);
+    assert!(!vacuum_owed(&place.file));
+}
+
+#[tokio::test]
+async fn a_vacuum_with_no_room_leaves_the_upgrade_standing_and_the_next_start_runs_it() {
+    let place = folder();
+    notes_let_go(&place.file, 0).await;
+    let faults = Arc::new(Faults::default());
+    faults.set("free:database", Some("4096")).unwrap();
+    let (db, log) = crate::log::captured(|| opened(&place.file, VACUUMED_TWO, faults));
+    db.close().await;
+    assert!(log.contains("was not vacuumed"), "{log}");
+    assert!(log.contains("4096 bytes are free"), "{log}");
+    assert_eq!(version_of(&place.file), 2);
+    assert!(pragma(&place.file, "freelist_count") > 0);
+    assert!(vacuum_owed(&place.file));
+
+    opened(&place.file, VACUUMED_TWO, Arc::default())
+        .close()
+        .await;
+    assert_eq!(pragma(&place.file, "freelist_count"), 0);
+    assert!(!vacuum_owed(&place.file));
+}
+
+#[tokio::test]
+async fn an_upgrade_with_room_for_its_copy_alone_goes_ahead_when_it_asks_for_a_vacuum() {
+    let place = folder();
+    notes_let_go(&place.file, 8).await;
+    let live = (pragma(&place.file, "page_count") - pragma(&place.file, "freelist_count"))
+        * pragma(&place.file, "page_size");
+    let faults = Arc::new(Faults::default());
+    faults
+        .set("free:database", Some(&(live * 3 / 2).to_string()))
+        .unwrap();
+    opened(&place.file, VACUUMED_TWO, faults).close().await;
+    assert_eq!(version_of(&place.file), 2);
+}
+
 async fn with_stored_reserve(file: &Path, reserve: &'static str) {
     let db = opened(file, SETTINGS_ONE, Arc::default());
     db.write(WRITE, move |tx| {
@@ -1402,6 +1516,7 @@ const KIN_BASE: Migration = Migration {
           ) STRICT;",
     done: None,
     fill: None,
+    vacuum: false,
 };
 const KIN_ONE: &[Migration] = &[KIN_BASE];
 const KIN_REBUILT: &[Migration] = &[
@@ -1425,6 +1540,7 @@ const KIN_REBUILT: &[Migration] = &[
               ALTER TABLE stores_new RENAME TO stores;",
         done: None,
         fill: None,
+        vacuum: false,
     },
 ];
 /// Moves the old table aside before making the new one, so its children follow the old name.
@@ -1441,6 +1557,7 @@ const KIN_DANGLING: &[Migration] = &[
               DROP TABLE notes_old;",
         done: None,
         fill: None,
+        vacuum: false,
     },
 ];
 /// Fails at its last statement, after the old table has gone and the new one took its name.
@@ -1458,6 +1575,7 @@ const KIN_FAILING: &[Migration] = &[
               INSERT INTO copies (store, hash) VALUES ('disk-1', NULL);",
         done: None,
         fill: None,
+        vacuum: false,
     },
 ];
 
@@ -1882,7 +2000,7 @@ async fn an_upgrade_whose_commit_fails_says_it_may_have_committed() {
     unsafe {
         ffi::sqlite3_commit_hook(conn.handle(), Some(refuse_commit), std::ptr::null_mut());
     }
-    let unapplied = super::migrate::upgrade(&mut conn, TWO, 1).unwrap_err();
+    let unapplied = super::migrate::upgrade(&mut conn, TWO, 1, &Sealer::for_tests()).unwrap_err();
     assert!(
         matches!(unapplied, super::migrate::Unapplied::CommitFailed(_)),
         "{unapplied:?}"

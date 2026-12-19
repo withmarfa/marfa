@@ -978,6 +978,7 @@ async fn work_the_writer_begins_runs_after_the_request_that_asked_for_it_is_gone
         migrations: MIGRATIONS,
         reserve: 0,
         upgrade_marks: None,
+        sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
     };
     let lock = Lock::take(&options.path).map_err(|f| f.message).unwrap();
     let db = Arc::new(
@@ -1044,6 +1045,7 @@ fn starting(
         migrations,
         reserve: 0,
         upgrade_marks: None,
+        sealer: std::sync::Arc::new(crate::settings::sealed::Sealer::for_tests()),
     };
     let lock = Lock::take(&options.path).map_err(|f| f.message).unwrap();
     let db = Db::open(&options, lock, faults)
@@ -1095,6 +1097,7 @@ async fn a_start_whose_audit_entry_fails_puts_the_update_back_to_idle() {
         sql: "CREATE TABLE unrelated (id INTEGER PRIMARY KEY) STRICT;",
         done: None,
         fill: None,
+        vacuum: false,
     }];
     let owner = starting(NO_AUDIT_LOG, Arc::default());
 

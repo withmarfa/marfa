@@ -13,7 +13,7 @@ use super::schedule::UNFILTERED;
 use super::store::{self, Recorded, Status};
 use super::{
     CANCEL_CREDENTIAL, CANCEL_TURNED_OFF, CANCEL_UNREADABLE, CANCEL_UNSELECTED, CREDENTIAL_UNREAD,
-    selects,
+    SECRET_UNREAD, selects,
 };
 use crate::app::App;
 use crate::app::access::standing_subscriber;
@@ -25,6 +25,7 @@ use crate::app::item_links::Links;
 use crate::app::outbound::{self, Asker, Outcome, Outgoing, Reach};
 use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
+use crate::settings::sealed::{Sealer, Secret};
 
 pub const ATTEMPT_BOUND: Duration = Duration::from_secs(10);
 const WAITS_S: [i64; 7] = [1, 5, 25, 125, 625, 3_125, 15_625];
@@ -38,7 +39,7 @@ pub const NOT_PUBLIC: &str = "The receiver's address is not public.";
 #[derive(PartialEq)]
 struct Ready {
     url: String,
-    secret: String,
+    secret: Secret,
     event_type: String,
     body: serde_json::Map<String, Value>,
     cycle_attempt: i64,
@@ -63,6 +64,7 @@ fn prepare(
     catalog: &Catalog,
     read_only: &ReadOnly,
     links: &Links,
+    sealer: &Sealer,
     id: &str,
     at: &str,
 ) -> Result<Prepared> {
@@ -114,9 +116,12 @@ fn prepare(
         Judged::Withheld => return Ok(Prepared::Unsent(Unsent::Canceled(super::CANCEL_UNREAD))),
         Judged::Unreadable => return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_UNREADABLE))),
     };
+    let Some(secret) = super::open_secret(sealer, &subscription) else {
+        return Ok(Prepared::Unsent(Unsent::Failed(SECRET_UNREAD)));
+    };
     Ok(Prepared::Send(Box::new(Ready {
         url: subscription.url,
-        secret: subscription.secret,
+        secret,
         event_type: delivery.event_type,
         body,
         cycle_attempt: delivery.cycle_attempt,
@@ -242,12 +247,13 @@ async fn prepared(app: &App, id: &str) -> Result<Prepared> {
     let cache = app.catalog_handle();
     let marked = app.read_only_handle();
     let links = app.item_links();
+    let sealer = app.settings.shared_sealer();
     let looked_up = id.to_string();
     app.db
         .read(move |tx| {
             let catalog = catalog::current(&cache, tx, catalog::Snapshot::Committed)?;
             let read_only = read_only::current(&marked, tx, &at, catalog::Snapshot::Committed)?;
-            prepare(tx, &catalog, &read_only, &links, &looked_up, &at)
+            prepare(tx, &catalog, &read_only, &links, &sealer, &looked_up, &at)
         })
         .await
 }
@@ -258,10 +264,11 @@ async fn settle_unsent(app: &App, id: String) -> Result<Ended> {
     let cache = app.catalog_handle();
     let marked = app.read_only_handle();
     let links = app.item_links();
+    let sealer = app.settings.shared_sealer();
     write(app, move |tx| {
         let catalog = catalog::current(&cache, tx, catalog::Snapshot::Committed)?;
         let read_only = read_only::current(&marked, tx, &at, catalog::Snapshot::Committed)?;
-        match prepare(tx, &catalog, &read_only, &links, &id, &at)? {
+        match prepare(tx, &catalog, &read_only, &links, &sealer, &id, &at)? {
             Prepared::Unsent(Unsent::Canceled(reason)) => store::cancel(tx, &id, reason, &at),
             Prepared::Unsent(Unsent::Failed(reason)) => store::fail_unsent(tx, &id, reason, &at),
             Prepared::Gone | Prepared::Send(_) => Ok(()),
@@ -336,7 +343,7 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
     body.insert("delivered_at".into(), app.clock.stamp().into());
     let printed = marfa_rules::number::to_vec(&Value::Object(body))
         .map_err(|_| Refusal::internal("a webhook delivery did not print"))?;
-    let signed = signature(&ready.secret, now_ms.div_euclid(1_000), &printed)?;
+    let signed = signature(ready.secret.expose(), now_ms.div_euclid(1_000), &printed)?;
     let headers = [
         ("x-marfa-signature", signed),
         ("x-marfa-event-type", ready.event_type.clone()),
@@ -475,6 +482,8 @@ pub(super) mod tests {
     pub const STANDING: &str = "2099-01-01T00:00:00.000Z";
 
     pub async fn seeded(app: &App, expires_at: &'static str, active: bool) {
+        let secret = Secret::new("secret".into());
+        let sealed = super::super::secret::seal(app.settings.sealer(), "hook", &secret).unwrap();
         app.db
             .write(Write::own(), move |tx| {
                 tx.execute(
@@ -486,11 +495,11 @@ pub(super) mod tests {
                     [expires_at],
                 )?;
                 tx.execute(
-                    "INSERT INTO webhooks (id, url, events, secret, active, key_id, starts_after, \
-                     created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', \
-                     '[\"item.created\"]', 'secret', ?1, 'maker', 0, \
+                    "INSERT INTO webhooks (id, url, events, secret, secret_tail, active, key_id, \
+                     starts_after, created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', \
+                     '[\"item.created\"]', ?1, ?2, ?3, 'maker', 0, \
                      '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
-                    [active],
+                    params![sealed.text, sealed.tail, active],
                 )?;
                 for seq in 1..=2 {
                     tx.execute(

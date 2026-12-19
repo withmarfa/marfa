@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { WebhookDelivery } from "../../client/types.js";
@@ -209,6 +211,50 @@ describe("an outbound delivery's history", () => {
         id: younger.id,
         status: "pending",
       });
+    } finally {
+      await unsubscribe(id);
+    }
+  });
+
+  it("leaves failed a delivery an unread signing secret failed once it is older than the audit retention, when the secret is replaced", async ({
+    signal,
+  }) => {
+    const id = await subscribe("unread-expired");
+    try {
+      answer = 200;
+      await server!.restart(() =>
+        rmSync(join(dirname(server!.sqlitePath), "marfa.settings.key")),
+      );
+      await write("unread-expired-older");
+      const [older] = await settled(id, 1, "failed", signal);
+      await clock.advance(2 * MINUTE_MS);
+      await write("unread-expired-younger");
+      const younger = newest(await settledAs(id, "failed", 2, signal), [
+        older!,
+      ]);
+      // The older is a minute past the retention and the younger a minute
+      // inside it.
+      await clock.advance(RETENTION_MS - MINUTE_MS);
+
+      const replaced = await owner().replaceWebhookSecret(id);
+      expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
+      const rows = await deliveries(id);
+      expect(rows.find((row) => row.id === older!.id)).toMatchObject({
+        status: "failed",
+        attempt: 0,
+        error: older!.error,
+      });
+      // The witness: the younger, failed the same way, is put back and sent.
+      expect(rows.find((row) => row.id === younger.id)?.status).not.toBe(
+        "failed",
+      );
+      await pollUntil(
+        "the younger delivery to be sent",
+        async () =>
+          sentTo("unread-expired", younger.id).length === 1 ? true : undefined,
+        signal,
+      );
+      expect(sentTo("unread-expired", older!.id)).toEqual([]);
     } finally {
       await unsubscribe(id);
     }

@@ -9,6 +9,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::refusal::{Refusal, Result};
 use crate::app::webhooks::{self, Create, Subscription, Update};
+use crate::settings::sealed::Secret;
 
 pub const TOOL: &str = "marfa_manage_webhook";
 
@@ -195,7 +196,7 @@ pub async fn preview(app: &App, caller: &Caller, request: Request) -> Result<Pre
 }
 
 pub enum Confirmed {
-    Made(Subscription),
+    Made(Subscription, Secret),
     Changed(Subscription),
     Stale,
 }
@@ -217,6 +218,7 @@ pub async fn confirmed(
     let credential = caller.credential_handle();
     let signer = app.mcp.signer.clone();
     let cache = app.catalog_handle();
+    let sealer = app.settings.shared_sealer();
     let token = token.to_string();
     let action = request.action();
     app.write(caller, action, move |unit| {
@@ -235,7 +237,10 @@ pub async fn confirmed(
         }
         confirm::spend(unit.tx(), &parsed, &credential, &subject, 1)?;
         Ok(match request {
-            Request::Make(create) => Confirmed::Made(webhooks::insert_new(unit, create)?),
+            Request::Make(create) => {
+                let (subscription, secret) = webhooks::insert_new(unit, &sealer, create)?;
+                Confirmed::Made(subscription, secret)
+            }
             Request::Change { id, update } => {
                 Confirmed::Changed(webhooks::apply_update(unit, &cache, id, update)?)
             }

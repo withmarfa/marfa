@@ -3,6 +3,7 @@ mod held;
 mod request;
 mod roster;
 mod schedule;
+mod secret;
 mod send;
 mod sender;
 mod store;
@@ -25,6 +26,7 @@ use super::types::missing_field;
 use super::unit::Unit;
 use super::{App, keys, oauth};
 use crate::settings::registry::AUDIT_RETENTION_DAYS;
+use crate::settings::sealed::{Sealer, Secret};
 use request::invalid;
 use store::{Delivery, Status};
 
@@ -33,16 +35,23 @@ pub use request::{
     Address, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
 };
 pub use roster::{Handed, tell as tell_from_memory};
+pub(crate) use secret::{fill_sealed, open as open_secret};
 pub use sender::{Webhooks, start};
 pub use store::{Subscription, UNREAD_DELIVERIES, narrow_chain};
 
 #[cfg(test)]
 async fn started() -> (tempfile::TempDir, Arc<App>) {
-    use crate::settings::{Environment, Settings};
     let dir = tempfile::TempDir::new().unwrap();
-    let database = dir.path().join("marfa.db");
-    let blobs = dir.path().join("blobs");
-    let socket = dir.path().join("s.sock");
+    let app = started_in(dir.path()).await;
+    (dir, app)
+}
+
+#[cfg(test)]
+async fn started_in(dir: &std::path::Path) -> Arc<App> {
+    use crate::settings::{Environment, Settings};
+    let database = dir.join("marfa.db");
+    let blobs = dir.join("blobs");
+    let socket = dir.join("s.sock");
     let pairs = [
         ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
         ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
@@ -50,7 +59,7 @@ async fn started() -> (tempfile::TempDir, Arc<App>) {
         ("MARFA_TEST_HOOKS", "true"),
     ];
     let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
-    (dir, App::start(settings).await.unwrap())
+    App::start(settings).await.unwrap()
 }
 
 const CANCEL_URL: &str = "The subscription was pointed at another URL.";
@@ -62,6 +71,7 @@ const CANCEL_CREDENTIAL: &str = "The credential the subscription belongs to no l
 const CANCEL_UNREADABLE: &str = "The event could not be read, so it was not sent.";
 const CREDENTIAL_UNREAD: &str =
     "The credential the subscription belongs to could not be read, so the event was not sent.";
+const SECRET_UNREAD: &str = "The subscription's signing secret could not be read, so the event was not sent. Replace the secret to send again.";
 const CANCEL_BACKLOG: &str =
     "Adding this delivery would exceed the subscription's pending delivery or payload byte limit.";
 
@@ -169,6 +179,14 @@ pub fn failing(tx: &Transaction<'_>, now_ms: i64) -> Result<Vec<(String, Stamp)>
     Ok(found)
 }
 
+pub fn secrets_unread(tx: &Transaction<'_>, sealer: &Sealer) -> Result<Vec<String>> {
+    Ok(store::active(tx)?
+        .into_iter()
+        .filter(|subscription| secret::open(sealer, subscription).is_none())
+        .map(|subscription| subscription.id)
+        .collect())
+}
+
 /// Settled deliveries created before `before`; a pending one is kept whatever its age.
 pub fn expire_deliveries(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
     store::expire(tx, before, limit)
@@ -233,25 +251,25 @@ pub(super) fn slot_key(maker: &Maker) -> String {
     }
 }
 
-fn generated_secret() -> Result<String> {
+fn chosen_secret(supplied: Option<String>) -> Result<Secret> {
+    if let Some(secret) = supplied {
+        return Ok(Secret::new(secret));
+    }
     let mut bytes = [0u8; SECRET_BYTES];
     getrandom::fill(&mut bytes).map_err(|_| Refusal::internal("no randomness was available"))?;
-    Ok(hex::encode(bytes))
+    Ok(Secret::new(hex::encode(bytes)))
 }
 
-fn redacted(secret: &str) -> String {
-    let chars: Vec<char> = secret.chars().collect();
-    let last = chars.len().saturating_sub(4);
-    let tail: String = chars.get(last..).unwrap_or_default().iter().collect();
-    format!("****{tail}")
+fn sealed(sealer: &Sealer, id: &str, secret: &Secret) -> Result<secret::Sealed> {
+    secret::seal(sealer, id, secret)
+        .ok_or_else(|| Refusal::internal("the signing secret could not be sealed"))
 }
 
-pub fn answer(subscription: &Subscription, secret_shown: bool) -> Map<String, Value> {
-    let secret = if secret_shown {
-        subscription.secret.clone()
-    } else {
-        redacted(&subscription.secret)
-    };
+pub fn answer(subscription: &Subscription, shown: Option<&Secret>) -> Map<String, Value> {
+    let secret = shown.map_or_else(
+        || format!("****{}", subscription.secret_tail),
+        |secret| secret.expose().to_string(),
+    );
     let Value::Object(answer) = json!({
         "id": subscription.id,
         "url": subscription.url,
@@ -292,7 +310,7 @@ fn maker_of(tx: &Transaction<'_>, maker: &Maker) -> Result<Value> {
 }
 
 fn read_answer(tx: &Transaction<'_>, subscription: &Subscription) -> Result<Value> {
-    let mut answer = answer(subscription, false);
+    let mut answer = answer(subscription, None);
     answer.insert("maker".into(), maker_of(tx, &subscription.owner.maker())?);
     Ok(Value::Object(answer))
 }
@@ -300,15 +318,20 @@ fn read_answer(tx: &Transaction<'_>, subscription: &Subscription) -> Result<Valu
 pub async fn create(app: &App, caller: &Caller, request: Create) -> Result<Value> {
     let maker = caller.webhook_maker()?;
     check_address(app, &maker, &request.url).await?;
-    let subscription = app
+    let sealer = app.settings.shared_sealer();
+    let (subscription, secret) = app
         .write(caller, "webhook.create", move |unit| {
-            insert_new(unit, request)
+            insert_new(unit, &sealer, request)
         })
         .await?;
-    Ok(Value::Object(answer(&subscription, true)))
+    Ok(Value::Object(answer(&subscription, Some(&secret))))
 }
 
-pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> {
+pub fn insert_new(
+    unit: &Unit<'_, '_>,
+    sealer: &Sealer,
+    request: Create,
+) -> Result<(Subscription, Secret)> {
     let tx = unit.tx();
     let owner = unit.caller.webhook_owner(tx, &unit.at)?;
     if store::count(tx, &owner.maker())? >= MAX_PER_MAKER {
@@ -321,16 +344,16 @@ pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> 
         .with_detail("reason", "webhook_cap")
         .with_detail("cap", MAX_PER_MAKER));
     }
-    let secret = match request.secret {
-        Some(secret) => secret,
-        None => generated_secret()?,
-    };
+    let id = uuid::Uuid::now_v7().to_string();
+    let secret = chosen_secret(request.secret)?;
+    let sealed = sealed(sealer, &id, &secret)?;
     let subscription = Subscription {
-        id: uuid::Uuid::now_v7().to_string(),
+        id,
         url: request.url.text,
         events: request.events,
         type_filter: request.type_filter,
-        secret,
+        sealed_secret: sealed.text,
+        secret_tail: sealed.tail,
         active: true,
         version: 1,
         owner,
@@ -340,7 +363,7 @@ pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> 
     };
     store::insert(tx, &subscription)?;
     unit.audit("webhook", &subscription.id, None)?;
-    Ok(subscription)
+    Ok((subscription, secret))
 }
 
 pub fn turns_of(tx: &Transaction<'_>, caller: &Caller) -> Result<i64> {
@@ -389,7 +412,7 @@ pub async fn update(app: &App, caller: &Caller, id: String, request: Update) -> 
             apply_update(unit, &cache, id, request)
         })
         .await?;
-    Ok(Value::Object(answer(&subscription, false)))
+    Ok(Value::Object(answer(&subscription, None)))
 }
 
 pub fn apply_update(
@@ -479,13 +502,15 @@ fn held_change(was: &Owner, now: &Owner) -> Option<Value> {
 
 /// The answer carries the new secret whole, and no later one does.
 pub async fn replace_secret(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     id: String,
     request: ReplaceSecret,
 ) -> Result<Value> {
     caller.webhook_maker()?;
-    let subscription = app
+    let sealer = app.settings.shared_sealer();
+    let (live, clock) = (app.clone(), app.clock.clone());
+    let (subscription, secret) = app
         .write(caller, "webhook.secret.replace", move |unit| {
             let maker = unit.caller.webhook_maker()?;
             let tx = unit.tx();
@@ -493,16 +518,26 @@ pub async fn replace_secret(
             if let Some(named) = request.version.filter(|named| *named != existing.version) {
                 return Err(stale(named, existing.version));
             }
-            let secret = match request.secret {
-                Some(secret) => secret,
-                None => generated_secret()?,
-            };
-            store::replace_secret(tx, &id, &secret, &unit.at)?;
+            let secret = chosen_secret(request.secret)?;
+            if secret::open(&sealer, &existing).as_ref() != Some(&secret) {
+                store::replace_secret(tx, &id, &sealed(&sealer, &id, &secret)?, &unit.at)?;
+            }
+            if existing.active {
+                let backlog = schedule::Backlog::read(tx, &live.settings.seeds())?;
+                let since = housekeeping::cutoff(tx, &live, AUDIT_RETENTION_DAYS, DAY_MS)?;
+                for (seq, bytes) in store::failed_with(tx, &id, SECRET_UNREAD, since.as_deref())? {
+                    let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
+                    if !backlog.passed(tx, &id, 1, bytes)? {
+                        store::redeliver(tx, seq, clock.now_ms(), &unit.at)?;
+                    }
+                }
+            }
             unit.audit("webhook", &id, None)?;
-            store::by_id(tx, &id, Some(&maker))?.ok_or_else(not_found)
+            let replaced = store::by_id(tx, &id, Some(&maker))?.ok_or_else(not_found)?;
+            Ok((replaced, secret))
         })
         .await?;
-    Ok(Value::Object(answer(&subscription, true)))
+    Ok(Value::Object(answer(&subscription, Some(&secret))))
 }
 
 fn stale(named: i64, current: i64) -> Refusal {

@@ -2,6 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{self, Differences};
 use crate::failure::Failure;
+use crate::settings::sealed::Sealer;
 
 #[derive(Debug)]
 pub struct Migration {
@@ -10,7 +11,9 @@ pub struct Migration {
     /// A query that returns true when an unfinished file already has this migration's changes.
     pub done: Option<&'static str>,
     // Run after `sql`, in its transaction, for what SQL cannot compute.
-    pub fill: Option<fn(&Connection) -> rusqlite::Result<()>>,
+    pub fill: Option<fn(&Connection, &Sealer) -> rusqlite::Result<()>>,
+    // An upgrade that applies it ends with a `VACUUM`, so no free page keeps what it replaced.
+    pub vacuum: bool,
 }
 
 pub const MIGRATIONS: &[Migration] = &[
@@ -19,6 +22,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0001_baseline.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 2,
@@ -28,6 +32,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'login_after')",
         ),
         fill: None,
+        vacuum: false,
     },
     // Removing a key twice changes nothing, so no `done` check.
     Migration {
@@ -35,12 +40,14 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0003_remove_compatible_with.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 4,
         sql: include_str!("migrations/0004_plugins.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'plugins')"),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 5,
@@ -50,6 +57,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'made_by_client')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 6,
@@ -59,6 +67,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'made_by_host')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 7,
@@ -67,6 +76,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'plugin_connector_settings')",
         ),
         fill: None,
+        vacuum: false,
     },
     // Every statement names IF NOT EXISTS, so running it twice changes nothing.
     Migration {
@@ -74,18 +84,21 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0008_connector_mappings.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 9,
         sql: include_str!("migrations/0009_cloud_link.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 10,
         sql: include_str!("migrations/0010_connector_sign_ins.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'connector_sign_ins')"),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 11,
@@ -95,6 +108,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'paused')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 12,
@@ -104,12 +118,14 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name IN ('origin_port', 'origin_socket'))",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 13,
         sql: include_str!("migrations/0013_connector_former_targets.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 14,
@@ -119,6 +135,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'checked_by')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 15,
@@ -128,12 +145,14 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'failing_since')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 16,
         sql: include_str!("migrations/0016_table_row_keys.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 17,
@@ -143,12 +162,14 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'state_writer_kind')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 18,
         sql: include_str!("migrations/0018_blob_holders.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 19,
@@ -158,6 +179,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'version')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 20,
@@ -167,6 +189,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'sandbox_start_sequence')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 21,
@@ -175,6 +198,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') WHERE name = 'origin_socket')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 22,
@@ -183,12 +207,14 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('backup_state') WHERE name = 'lost')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 23,
         sql: include_str!("migrations/0023_archived_copies.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'archived_manifests')"),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 24,
@@ -197,6 +223,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'connector_sign_in_refusals')",
         ),
         fill: None,
+        vacuum: false,
     },
     // Every statement names IF NOT EXISTS, so running it twice changes nothing.
     Migration {
@@ -204,6 +231,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0025_table_rows_recording.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     // Every statement names IF NOT EXISTS, and the fill replaces what it already wrote.
     Migration {
@@ -211,6 +239,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0026_placement_names.sql"),
         done: None,
         fill: Some(crate::app::edges::fill_placement_names),
+        vacuum: false,
     },
     Migration {
         version: 27,
@@ -220,6 +249,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'software_id')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 28,
@@ -228,6 +258,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('table_rows') WHERE name = 'version')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 29,
@@ -237,6 +268,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'run_every_minutes')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 30,
@@ -245,6 +277,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'fingerprint')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 31,
@@ -254,6 +287,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'fingerprint')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 32,
@@ -262,6 +296,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('edges') WHERE name = 'fingerprint')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 33,
@@ -271,18 +306,21 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'fingerprint')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 34,
         sql: include_str!("migrations/0034_asked_copies.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 35,
         sql: include_str!("migrations/0035_transfers.sql"),
         done: None,
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 36,
@@ -291,6 +329,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') WHERE name = 'chain_id')",
         ),
         fill: Some(crate::app::webhooks::fill_held),
+        vacuum: false,
     },
     Migration {
         version: 37,
@@ -300,6 +339,7 @@ pub const MIGRATIONS: &[Migration] = &[
              AND sql NOT LIKE '%WITHOUT ROWID%')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 38,
@@ -309,6 +349,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'signature')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 39,
@@ -318,6 +359,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'only_source_wrote')",
         ),
         fill: None,
+        vacuum: false,
     },
     Migration {
         version: 40,
@@ -327,6 +369,7 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'read_only_reason')",
         ),
         fill: None,
+        vacuum: false,
     },
     // Clearing the flag twice changes nothing, so no `done` check.
     Migration {
@@ -334,6 +377,17 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0041_item_source_state_writers.sql"),
         done: None,
         fill: None,
+        vacuum: false,
+    },
+    Migration {
+        version: 42,
+        sql: include_str!("migrations/0042_webhook_secrets_sealed.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') \
+             WHERE name = 'secret_tail')",
+        ),
+        fill: Some(crate::app::webhooks::fill_sealed),
+        vacuum: true,
     },
 ];
 
@@ -555,19 +609,38 @@ impl Unapplied {
     }
 }
 
+pub fn vacuums(migrations: &[Migration], from: u32) -> bool {
+    migrations
+        .iter()
+        .any(|migration| migration.version > from && migration.vacuum)
+}
+
 pub fn upgrade(
     conn: &mut Connection,
     migrations: &[Migration],
     from: u32,
+    sealer: &Sealer,
 ) -> Result<(), Unapplied> {
     let steps = migrations
         .iter()
         .filter(|migration| migration.version > from);
-    apply(conn, steps, latest(migrations), false)
+    let vacuum = vacuums(migrations, from);
+    apply(conn, steps, latest(migrations), false, vacuum, sealer)
 }
 
-pub fn complete(conn: &mut Connection, migrations: &[Migration]) -> Result<(), Unapplied> {
-    apply(conn, migrations.iter(), latest(migrations), true)
+pub fn complete(
+    conn: &mut Connection,
+    migrations: &[Migration],
+    sealer: &Sealer,
+) -> Result<(), Unapplied> {
+    apply(
+        conn,
+        migrations.iter(),
+        latest(migrations),
+        true,
+        false,
+        sealer,
+    )
 }
 
 /// Foreign keys are off outside the transaction, so dropping a rebuilt table neither cascades
@@ -577,9 +650,11 @@ fn apply<'a>(
     steps: impl Iterator<Item = &'a Migration>,
     version: u32,
     skip_done: bool,
+    vacuum: bool,
+    sealer: &Sealer,
 ) -> Result<(), Unapplied> {
     set_foreign_keys(conn, false)?;
-    let applied = in_one_transaction(conn, steps, version, skip_done);
+    let applied = in_one_transaction(conn, steps, version, skip_done, vacuum, sealer);
     let restored = set_foreign_keys(conn, true);
     applied?;
     restored.map_err(|cause| Unapplied::Committed(Box::new(cause)))
@@ -590,6 +665,8 @@ fn in_one_transaction<'a>(
     steps: impl Iterator<Item = &'a Migration>,
     version: u32,
     skip_done: bool,
+    vacuum: bool,
+    sealer: &Sealer,
 ) -> Result<(), Unapplied> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for migration in steps {
@@ -600,7 +677,7 @@ fn in_one_transaction<'a>(
         }
         tx.execute_batch(migration.sql)?;
         if let Some(fill) = migration.fill {
-            fill(&tx)?;
+            fill(&tx, sealer)?;
         }
     }
     let dangling: Vec<(String, String, i64)> = tx
@@ -612,6 +689,9 @@ fn in_one_transaction<'a>(
         .collect::<rusqlite::Result<_>>()?;
     if !dangling.is_empty() {
         return Err(Unapplied::Dangling(dangling));
+    }
+    if vacuum {
+        crate::app::instance::owe_vacuum(&tx)?;
     }
     tx.pragma_update(None, "user_version", version)?;
     tx.commit().map_err(Unapplied::CommitFailed)
