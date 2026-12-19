@@ -212,8 +212,10 @@ function hold(
   *) echo "$*" >> "$LOG" ;;
 esac
 `,
+  verifiedProof?: string,
 ): Outcome {
   const files: Record<string, string> = {};
+  if (verifiedProof !== undefined) files[`../proof/${PROOF}`] = verifiedProof;
   for (const [name, body] of Object.entries(run)) {
     files[`artifacts/${name}`] = body;
   }
@@ -313,8 +315,11 @@ describe("a draft is held to this run's files before anything is attested or pub
 });
 
 describe("the published release is held to this run's files before the tap moves", () => {
-  const published = (files: Record<string, string>, gh?: string): Outcome =>
-    hold(files, builtFiles(), publishedStep, gh);
+  const published = (
+    files: Record<string, string>,
+    gh?: string,
+    verifiedProof = "the proof",
+  ): Outcome => hold(files, builtFiles(), publishedStep, gh, verifiedProof);
 
   it("comes right after the release is made public, and compares as the draft's hold does", () => {
     const open = publishSteps.findIndex((step) =>
@@ -368,6 +373,16 @@ describe("the published release is held to this run's files before the tap moves
     },
   );
 
+  it.each([
+    ["holds another proof", { ...builtFiles(), [PROOF]: "another proof" }],
+    ["holds no proof", builtFiles()],
+  ])("fails when it %s than every file was verified against", (_, files) => {
+    const result = published(files);
+    expect(result.status).toBe(1);
+    expect(result.said).toContain(`does not hold ${PROOF}`);
+    expect(result.said).toContain("scripts/release/abandoned-versions");
+  });
+
   it("says only what failed when the release cannot be read, with no advice to abandon it", () => {
     const result = published(builtFiles(), UNREACHABLE);
     expect(result.status).not.toBe(0);
@@ -382,7 +397,12 @@ const ARM64 = `sha256:${"b".repeat(64)}`;
 const FOREIGN = `sha256:${"f".repeat(64)}`;
 const INDEX = `sha256:${"e".repeat(64)}`;
 
-const indexNaming = (digests: string[]) =>
+const architectureOf = (digest: string) =>
+  digest === ARM64 ? "arm64" : "amd64";
+const indexNaming = (
+  digests: string[],
+  architecture: (digest: string) => string = architectureOf,
+) =>
   JSON.stringify({
     schemaVersion: 2,
     mediaType: "application/vnd.oci.image.index.v1+json",
@@ -390,8 +410,10 @@ const indexNaming = (digests: string[]) =>
       mediaType: "application/vnd.oci.image.manifest.v1+json",
       digest,
       size: 1,
+      platform: { architecture: architecture(digest), os: "linux" },
     })),
   });
+const UNREADABLE = "unreadable";
 const ONE_IMAGE = JSON.stringify({
   schemaVersion: 2,
   mediaType: "application/vnd.oci.image.manifest.v1+json",
@@ -401,17 +423,26 @@ const ONE_IMAGE = JSON.stringify({
 
 function image(
   tag: { raw: string; untagged?: true } | "docker-error",
-  options: { index?: string; amd64?: string } = {},
+  options: { index?: string; amd64?: string; laterLookups?: string } = {},
 ): Outcome {
   const index = options.index ?? INDEX;
+  // A tag read again after the first answer names laterLookups, so output taken from a second read shows.
+  const answer = options.laterLookups
+    ? `if [ -f "$LOG.looked" ]; then echo '${options.laterLookups}'; else touch "$LOG.looked"; echo '${index}'; fi`
+    : `echo '${index}'`;
   const lookup =
     tag === "docker-error"
       ? `echo "dial tcp: i/o timeout" >&2; exit 1`
       : `if [ -n "${tag.untagged ? "untagged" : ""}" ] && [ ! -f "$LOG.tagged" ]; then
       echo "${IMAGE}:0.1.0: not found" >&2; exit 1
     fi
-    echo '${index}'`;
-  const raw = tag === "docker-error" ? "exit 1" : `echo '${tag.raw}'`;
+    ${answer}`;
+  const raw =
+    tag === "docker-error"
+      ? "exit 1"
+      : tag.raw === UNREADABLE
+        ? `echo "unexpected status: 503 Service Unavailable" >&2; exit 1`
+        : `echo '${tag.raw}'`;
   return inFolder(
     imageStep,
     {
@@ -446,7 +477,10 @@ describe("the server image tag of a release", () => {
   });
 
   it("is kept, and latest follows it, when its index names exactly this run's two digests", () => {
-    const result = image({ raw: indexNaming([ARM64, AMD64]) });
+    const result = image(
+      { raw: indexNaming([ARM64, AMD64]) },
+      { laterLookups: FOREIGN },
+    );
     expect(result.status, result.said).toBe(0);
     expect(result.said).toContain("is already tagged");
     expect(result.writes).toEqual([
@@ -461,19 +495,39 @@ describe("the server image tag of a release", () => {
     ["only one of this run's digests", indexNaming([AMD64])],
     ["this run's digests and one more", indexNaming([AMD64, ARM64, FOREIGN])],
     ["one image, not an index", ONE_IMAGE],
+    [
+      "this run's digests under each other's platforms",
+      indexNaming([AMD64, ARM64], (digest) =>
+        digest === AMD64 ? "arm64" : "amd64",
+      ),
+    ],
   ])("is refused, and latest not moved, when its index names %s", (_, raw) => {
     const result = image({ raw });
     expect(result.status).toBe(1);
     expect(result.writes).toEqual([]);
     expect(result.output).toBe("");
-    expect(result.said).toContain(`this run pushed ${AMD64} and ${ARM64}`);
+    expect(result.said).toContain(
+      `this run pushed linux/amd64@${AMD64} linux/arm64@${ARM64}`,
+    );
     expect(result.said).toContain("Delete the 0.1.0 version");
     expect(result.said).not.toContain("jq:");
   });
 
-  it("names the digests the refused index holds", () => {
+  it("names the platforms and digests the refused index holds", () => {
     const result = image({ raw: indexNaming([AMD64, FOREIGN]) });
-    expect(result.said).toContain(`names ${AMD64} ${FOREIGN},`);
+    expect(result.said).toContain(
+      `names linux/amd64@${AMD64} linux/amd64@${FOREIGN},`,
+    );
+  });
+
+  it("fails when its index cannot be read, with no advice to delete the image", () => {
+    const result = image({ raw: UNREADABLE });
+    expect(result.status).toBe(1);
+    expect(result.writes).toEqual([]);
+    expect(result.output).toBe("");
+    expect(result.said).toContain(`Could not read the index ${INDEX}`);
+    expect(result.said).toContain("503 Service Unavailable");
+    expect(result.said).not.toContain("Delete the");
   });
 
   it("is refused when the index it made names other digests than this run pushed", () => {

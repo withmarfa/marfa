@@ -1004,10 +1004,15 @@ jobs:
             echo "::error::Not an image digest: '$index'."
             exit 1
           fi
-          named=$(docker buildx imagetools inspect "$IMAGE@$index" --raw | jq -r '[.manifests[]?.digest] | sort | join(" ")')
-          pushed=$(jq -rn --arg amd64 "$amd64" --arg arm64 "$arm64" '[$amd64, $arm64] | sort | join(" ")')
+          if ! raw=$(docker buildx imagetools inspect "$IMAGE@$index" --raw 2> "$RUNNER_TEMP/image-raw.err"); then
+            echo "::error::Could not read the index $index of $IMAGE:$VERSION:"
+            cat "$RUNNER_TEMP/image-raw.err"
+            exit 1
+          fi
+          named=$(jq -r '[.manifests[]? | "\(.platform.os)/\(.platform.architecture)@\(.digest)"] | sort | join(" ")' <<< "$raw")
+          pushed="linux/amd64@$amd64 linux/arm64@$arm64"
           if [ "$named" != "$pushed" ]; then
-            echo "::error::$IMAGE:$VERSION names ${named:-no platform image}, and this run pushed $amd64 and $arm64. A version tag is never moved, so latest was not moved and nothing was published. Delete the $VERSION version of the marfa-server package (GitHub, the withmarfa organization, Packages, marfa-server, the version's settings), then re-run this job."
+            echo "::error::$IMAGE:$VERSION names ${named:-no platform image}, and this run pushed $pushed. A version tag is never moved, so latest was not moved and nothing was published. Delete the $VERSION version of the marfa-server package (GitHub, the withmarfa organization, Packages, marfa-server, the version's settings), then re-run this job."
             exit 1
           fi
           docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$index"
@@ -1094,8 +1099,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/release/hold-release.sh" "$VERSION" artifacts "$RUNNER_TEMP/published" \
-            "The release is public and its files cannot be changed, so v$VERSION must be abandoned, and the Homebrew tap was not updated. Delete the release (gh release delete v$VERSION, which keeps the tag), then list $VERSION in scripts/release/abandoned-versions with the reason, in a pull request, and tag the next version."
+          abandon="The release is public and its files cannot be changed, so v$VERSION must be abandoned, and the Homebrew tap was not updated. Delete the release (gh release delete v$VERSION, which keeps the tag), then list $VERSION in scripts/release/abandoned-versions with the reason, in a pull request, and tag the next version."
+          bash "$GITHUB_WORKSPACE/scripts/release/hold-release.sh" "$VERSION" artifacts "$RUNNER_TEMP/published" "$abandon"
+          proof="marfa-$VERSION-checksums.txt.sigstore.json"
+          if ! cmp -s "$RUNNER_TEMP/published/$proof" "$RUNNER_TEMP/proof/$proof"; then
+            echo "::error::The release v$VERSION does not hold $proof as every file was verified against it. $abandon"
+            exit 1
+          fi
 
   # Pushed only when `HOMEBREW_TAP` is `publish`: a push makes `brew upgrade`
   # install this version, which would break a machine whose folder watch runs
