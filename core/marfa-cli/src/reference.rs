@@ -62,7 +62,7 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
         &["plugins assign"],
     ),
     (
-        "Set a plugin connector's settings and secrets",
+        "Set or clear a plugin connector's settings and secrets",
         &["plugins settings", "plugins secret"],
     ),
     (

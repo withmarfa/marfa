@@ -80,7 +80,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Remove a plugin with a connector | `marfa plugins remove` |
 | Make, link and remove the machines that run connectors | `marfa hosts add`, `marfa hosts list`, `marfa hosts get`, `marfa hosts link`, `marfa hosts remove` |
 | Choose which machine runs a plugin's connector | `marfa plugins assign` |
-| Set a plugin connector's settings and secrets | `marfa plugins settings`, `marfa plugins secret` |
+| Set or clear a plugin connector's settings and secrets | `marfa plugins settings`, `marfa plugins secret` |
 | Map what a connector brings, preview it, and rewrite its items | `marfa plugins mapping set`, `marfa plugins mapping preview`, `marfa plugins mapping rewrite` |
 | Pause a connector, resume it, or run it now | `marfa plugins pause`, `marfa plugins resume`, `marfa plugins run` |
 | Set how often a connector runs, or return it to its plugin's interval | `marfa plugins interval` |
