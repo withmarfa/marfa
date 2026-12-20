@@ -50,6 +50,9 @@ export function createHighlight(
       locator_type: "offset",
       start_location: "100",
       end_location: "200",
+      exact: "memorable passage",
+      prefix: "A ",
+      suffix: " about distributed systems.",
     },
     ...overrides,
   });
