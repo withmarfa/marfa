@@ -1007,6 +1007,7 @@ describe("an app minting past its sign-in", () => {
     const extensions = forbidden(
       await mint({ extension_permissions: { "*": "read" } }),
     );
+    expect(extensions.code).toBe("forbidden");
     expect(extensions.message).toBe(
       'This reaches "Read every extension" (*:read), which you do not hold. Ask for less: a sign-in gives no extension access.',
     );
