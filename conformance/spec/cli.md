@@ -2162,7 +2162,7 @@ When `marfa plugins settings` is given `--set <name>=<value>` once or more, the 
 
 When `marfa plugins settings` is given `--clear <name>` once or more, the CLI MUST send one `PATCH /plugins/{name}/connector/settings` giving each named setting `null`, together with each value `--set` gives.
 
-**Reason:** a setting that is not secret goes back to its default only when its value is removed, and `marfa plugins secret --clear` takes only a secret.
+**Reason:** a setting that is not secret goes back to its default only when its value is removed.
 
 **Tests:** `cli/connector-settings.test.ts › clears a setting back to its default with --clear, in the one request that carries --set, and refuses a secret named with --clear`.
 
