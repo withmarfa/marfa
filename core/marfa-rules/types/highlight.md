@@ -9,6 +9,7 @@
 **Body**
 
 - `text` is the passage and is required. `note` is what you add about it.
+- On a web page, also set `exact`, `prefix` and `suffix` from the page's plain text, with `locator_type` `offset` as a hint: an app finds the passage again by its quote after the page changes.
 
 **Edges**
 

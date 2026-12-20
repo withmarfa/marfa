@@ -19,16 +19,34 @@
     },
     "locator_type": {
       "type": "enum",
-      "description": "How to read `start_location` and `end_location`.",
+      "description": "How to read `start_location` and `end_location`. With `offset`, both count characters into the source's plain text, the position a W3C TextPositionSelector holds.",
       "enum_values": ["offset", "page", "time", "cfi", "order", "none"]
     },
     "start_location": {
       "type": "string",
-      "description": "Where the highlight starts, read as `locator_type` says."
+      "description": "Where the highlight starts, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's plain text come before the passage."
     },
     "end_location": {
       "type": "string",
-      "description": "Where the highlight ends, read as `locator_type` says."
+      "description": "Where the highlight ends, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's plain text come before the end of the passage."
+    },
+    "exact": {
+      "type": "string",
+      "label": "Exact Text",
+      "searchable": false,
+      "description": "The passage as plain text, exactly as the source's text shows it, with no Markdown, so an app can find it again after the source changes. With `prefix` and `suffix`, a W3C TextQuoteSelector."
+    },
+    "prefix": {
+      "type": "string",
+      "label": "Text Before",
+      "searchable": false,
+      "description": "The plain text just before the passage, exactly as the source's text shows it, so an app can tell the passage from the same words elsewhere."
+    },
+    "suffix": {
+      "type": "string",
+      "label": "Text After",
+      "searchable": false,
+      "description": "The plain text just after the passage, exactly as the source's text shows it, so an app can tell the passage from the same words elsewhere."
     }
   },
   "required": ["text"],

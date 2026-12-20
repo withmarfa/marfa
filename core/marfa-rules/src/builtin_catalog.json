@@ -1142,7 +1142,7 @@
    "id": "core.highlight",
    "label": "Highlight",
    "description": "A passage you highlighted, with any note you added.",
-   "guidance": "**Use for**\n\n- A passage highlighted in something you keep.\n\n**Not for**\n\n- The source itself. Writing of your own is a `core.note`. A web address to come back to is a `core.bookmark`.\n\n**Body**\n\n- `text` is the passage and is required. `note` is what you add about it.\n\n**Edges**\n\n- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source.",
+   "guidance": "**Use for**\n\n- A passage highlighted in something you keep.\n\n**Not for**\n\n- The source itself. Writing of your own is a `core.note`. A web address to come back to is a `core.bookmark`.\n\n**Body**\n\n- `text` is the passage and is required. `note` is what you add about it.\n- On a web page, also set `exact`, `prefix` and `suffix` from the page's plain text, with `locator_type` `offset` as a hint: an app finds the passage again by its quote after the page changes.\n\n**Edges**\n\n- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source.",
    "version": 0,
    "fields": {
     "text": {
@@ -1168,7 +1168,7 @@
     },
     "locator_type": {
      "type": "enum",
-     "description": "How to read `start_location` and `end_location`.",
+     "description": "How to read `start_location` and `end_location`. With `offset`, both count characters into the source's plain text, the position a W3C TextPositionSelector holds.",
      "enum_values": [
       "offset",
       "page",
@@ -1180,11 +1180,29 @@
     },
     "start_location": {
      "type": "string",
-     "description": "Where the highlight starts, read as `locator_type` says."
+     "description": "Where the highlight starts, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's plain text come before the passage."
     },
     "end_location": {
      "type": "string",
-     "description": "Where the highlight ends, read as `locator_type` says."
+     "description": "Where the highlight ends, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's plain text come before the end of the passage."
+    },
+    "exact": {
+     "type": "string",
+     "label": "Exact Text",
+     "description": "The passage as plain text, exactly as the source's text shows it, with no Markdown, so an app can find it again after the source changes. With `prefix` and `suffix`, a W3C TextQuoteSelector.",
+     "searchable": false
+    },
+    "prefix": {
+     "type": "string",
+     "label": "Text Before",
+     "description": "The plain text just before the passage, exactly as the source's text shows it, so an app can tell the passage from the same words elsewhere.",
+     "searchable": false
+    },
+    "suffix": {
+     "type": "string",
+     "label": "Text After",
+     "description": "The plain text just after the passage, exactly as the source's text shows it, so an app can tell the passage from the same words elsewhere.",
+     "searchable": false
     }
    },
    "display_hints": {

@@ -2054,11 +2054,19 @@ The server MUST ship `core.media.article` with an optional `doi`, a `string` des
 
 ### `types/highlight`
 
-The server MUST ship `core.highlight` requiring `text`, taking `note`, `color`, `start_location`, `end_location` and `locator_type`, and declaring no `highlighted_at`.
+The server MUST ship `core.highlight` requiring `text`, taking `note`, `color`, `start_location`, `end_location`, `locator_type`, `exact`, `prefix` and `suffix`, and declaring no `highlighted_at`.
 
 **Reason:** the moment a highlight was made is the item's own `occurred_at`.
 
-**Tests:** `compliance/highlight.test.ts › creates with only the required text property`, `› rejects a highlight missing the required text property`, `› roundtrips all optional properties`, `› accepts an optional note alongside text`, `› accepts each locator_type variant`, `› the moment the highlight was made is the system occurred_at`, `› has no highlighted_at property on item or properties`.
+**Tests:** `compliance/highlight.test.ts › creates with only the required text property`, `› rejects a highlight missing the required text property`, `› roundtrips all optional properties`, `› keeps a quote anchor byte for byte, with spaces and line breaks at its ends`, `› accepts an optional note alongside text`, `› accepts each locator_type variant`, `› the moment the highlight was made is the system occurred_at`, `› has no highlighted_at property on item or properties`.
+
+### `types/highlight-quote`
+
+The server MUST ship `core.highlight` with `exact`, `prefix` and `suffix` as optional `string` fields that declare `searchable: false`.
+
+**Reason:** the three fields are a W3C `TextQuoteSelector`, which finds a passage again on a page that changed. `text` already holds the passage, so the words around it would only match what the highlight does not say.
+
+**Tests:** `compliance/highlight.test.ts › lists exact, prefix and suffix as optional strings that search leaves out`, `› is not found by a word only its prefix or suffix holds, though another highlight is found by the same word in its text`.
 
 ### `types/highlight-display`
 
