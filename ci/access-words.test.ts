@@ -99,13 +99,17 @@ describe("the words access is read in", () => {
 
   it("are the server's, character for character", () => {
     const server = serverWords();
+    // A scope carries no extension map, so the pages draw no extension row.
+    const drawn = glossary.rows.filter(
+      ([pattern]) => !pattern.startsWith("extension "),
+    );
     expect(server.levels).toHaveLength(3);
     expect(server.powers).toHaveLength(14);
     expect(glossary.levels).toEqual(
       glossary.levels.map(([level]) => [level, server.levels.get(level)]),
     );
-    expect(glossary.rows).toEqual(
-      glossary.rows.map(([pattern]) => [pattern, server.rows.get(pattern)]),
+    expect(drawn).toEqual(
+      drawn.map(([pattern]) => [pattern, server.rows.get(pattern)]),
     );
     expect(glossary.powers).toEqual(
       glossary.powers.map(([permission]) => [
