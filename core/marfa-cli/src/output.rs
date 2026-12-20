@@ -2380,7 +2380,7 @@ pub(crate) mod tests {
         let mut unreadable = secret("backup_secret", false);
         unreadable["unreadable"] = json!(true);
         let settings = describe(&json!({"data": [
-            secret("posthog_api_key", true),
+            secret("webhook_secret", true),
             secret("heartbeat_url", false),
             unreadable,
             {"key": "trash_retention_days", "value": 60, "default": 60, "stored": "soon", "rule": "r", "secret": false, "unreadable": true, "together": []},
@@ -2389,7 +2389,7 @@ pub(crate) mod tests {
         assert_eq!(
             settings,
             "key                   value      from\n\
-             posthog_api_key       (set)      stored\n\
+             webhook_secret        (set)      stored\n\
              heartbeat_url         (not set)  default\n\
              backup_secret         (not set)  unreadable\n\
              trash_retention_days  60         unreadable"
