@@ -153,7 +153,7 @@ pub(crate) fn secret_value(name: &str) -> Result<String, CliError> {
 fn typed(name: &str, setting: &Value, text: &str) -> Result<Value, CliError> {
     let wrong = |wanted: &str| {
         CliError::Usage(format!(
-            "{name} takes {wanted}, and {text:?} is not that; `marfa config settings` states its rule"
+            "{name} takes {wanted}, and {text:?} is not that; `marfa config settings --json` states its rule"
         ))
     };
     Ok(match setting.get("value") {
