@@ -1328,7 +1328,7 @@ When a write commits, the server MUST answer `POST /items/addresses` by the item
 
 When the server starts on a database an earlier release wrote, the server MUST answer `POST /items/addresses` with the items that database holds from its first request on.
 
-**Reason:** a library that predates the lookup is found as it is, while the server indexes it.
+**Reason:** items stored before the server could look up addresses are found at once, while it indexes them.
 
 **Tests:** `compliance/upgrade-from-release.test.ts › finds the items of the release's database by the web addresses they hold, at once after the upgrade`.
 
