@@ -351,13 +351,16 @@ describe("every door that takes a filter", () => {
   );
 
   it("refuses a character outside the grammar, naming it, its position and where the grammar is", async () => {
-    for (const filter of ['source eq "a" @', 'source ! "a"']) {
+    for (const [filter, character, at] of [
+      ['source eq "a" @', "@", 14],
+      ['source ! "a"', "!", 7],
+    ] as const) {
       for (const door of doors()) {
         const r = await door.send(filter);
         expect(r.status, door.name).toBe(400);
         const text = said(r.error);
-        expect(text, door.name).toMatch(
-          /Unexpected character '[@!]' at position \d+\./,
+        expect(text, door.name).toContain(
+          `Unexpected character '${character}' at position ${at}.`,
         );
         expect(text, door.name).toContain(GRAMMAR_PAGE);
       }

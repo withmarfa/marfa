@@ -402,29 +402,21 @@ If a working key's mint or update names an extension namespace at a level the ca
 
 ### `keys-and-oauth/mint-ceiling-words`
 
-If a key's mint names a permission or a map entry that the caller does not hold, then the server MUST give in `error.message` the first one it refuses in access words, such as `Read and edit every app’s own data`, followed by its scope in parentheses.
+If a mint names a permission or a map entry that the caller does not hold, then the server MUST give in `error.message` the first one it refuses in access words, such as `Read and edit every app’s own data`, followed by its scope in parentheses.
 
 **Reason:** a scope literal alone, such as `*:write`, does not say which of the five maps it is in, and it is not the words the owner approved on the approval page (`GLOSSARY.md`, Access words).
 
-**Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`.
+**Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
 
 ### `keys-and-oauth/mint-ceiling-what-to-do`
 
-If a key's mint names a permission or a map entry that the caller does not hold, then the server MUST say in `error.message` to ask for less or to use a key that holds it.
+If a key mints a key naming a permission or a map entry that it does not hold, then the server MUST say in `error.message` to ask for less or to use a key that holds it.
 
 **Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`.
 
 ### `keys-and-oauth/app-mint-ceiling-what-to-do`
 
-If an app's sign-in mints a key naming a permission or a type, edge, metadata or profile map entry that the sign-in does not hold, then the server MUST say in `error.message` to ask for less or to sign in again and allow it.
-
-**Tests:** `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
-
-### `keys-and-oauth/app-mint-extension-what-to-do`
-
-If an app's sign-in mints a key naming an extension namespace, then the server MUST say in `error.message` to ask for less and that a sign-in gives no extension access.
-
-**Reason:** a sign-in's scopes fill no extension map, so signing in again cannot give one.
+If an app's sign-in mints a key naming no extension namespace at `read` or `write`, and naming a permission or a type, edge, metadata or profile map entry that the sign-in does not hold, then the server MUST say in `error.message` to ask for less or to sign in again asking for it.
 
 **Tests:** `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
 
@@ -1388,7 +1380,7 @@ If a signed-in app mints a key naming any extension namespace, then the server M
 
 **Reason:** No scope names an extension namespace, so no grant covers one.
 
-**Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`.
+**Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
 
 ## The rate limiter
 

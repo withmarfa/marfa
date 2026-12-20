@@ -578,7 +578,7 @@ impl Caller {
             {
                 "Ask for less: a sign-in gives no extension access."
             }
-            Caller::App { .. } => "Ask for less, or sign in again and allow it.",
+            Caller::App { .. } => "Ask for less, or sign in again asking for it.",
             Caller::Key(_) => "Ask for less, or use a key that holds it.",
             Caller::Local(_) | Caller::Owner(_) | Caller::Server => "Ask for less.",
         };
@@ -1339,19 +1339,19 @@ mod tests {
                 wanting(Axis::Type, "app.*"),
                 "\"Read and edit every app’s own data\" (app.*:write)",
                 "app.*:write",
-                "Ask for less, or sign in again and allow it.",
+                "Ask for less, or sign in again asking for it.",
             ),
             (
                 wanting(Axis::Type, "*"),
                 "\"Read and edit all your items\" (*:write)",
                 "*:write",
-                "Ask for less, or sign in again and allow it.",
+                "Ask for less, or sign in again asking for it.",
             ),
             (
                 wanting(Axis::Edge, "*"),
                 "\"Read and edit links between items\" (edge.*:write)",
                 "edge.*:write",
-                "Ask for less, or sign in again and allow it.",
+                "Ask for less, or sign in again asking for it.",
             ),
             (
                 wanting(Axis::Extension, "*"),
@@ -1363,19 +1363,19 @@ mod tests {
                 wanting(Axis::Metadata, "*"),
                 "\"Read and edit definitions on your server\" (metadata:write)",
                 "metadata:write",
-                "Ask for less, or sign in again and allow it.",
+                "Ask for less, or sign in again asking for it.",
             ),
             (
                 wanting(Axis::Profile, "*"),
                 "\"See and edit your name\" (profile.name:write)",
                 "profile.name:write",
-                "Ask for less, or sign in again and allow it.",
+                "Ask for less, or sign in again asking for it.",
             ),
             (
                 make_keys,
                 "\"Make keys\" (keys.mint)",
                 "keys.mint",
-                "Ask for less, or sign in again and allow it.",
+                "Ask for less, or sign in again asking for it.",
             ),
         ] {
             for (caller, then) in [

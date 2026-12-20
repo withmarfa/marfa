@@ -656,7 +656,10 @@ fn reported(problems: &[String]) -> String {
         .iter()
         .take(PROBLEMS_NAMED)
         .map(|problem| {
-            let problem = problem.strip_suffix('.').unwrap_or(problem);
+            let problem = problem
+                .strip_suffix('.')
+                .filter(|before| !before.ends_with('.'))
+                .unwrap_or(problem);
             match problem.char_indices().nth(PROBLEM_CHARACTERS_NAMED) {
                 Some((cut, _)) => format!("{}…", problem[..cut].trim_end()),
                 None => problem.to_string(),
@@ -1290,6 +1293,11 @@ mod tests {
             said(&["a.", "b", "c", "d", "e"]),
             "It reports 5 problems: a; b; c; and 2 more."
         );
+        assert_eq!(
+            said(&["Retrying...", "Done."]),
+            "It reports 2 problems: Retrying...; Done."
+        );
+        assert_eq!(said(&["Retrying..."]), "It reports a problem: Retrying...");
         let long = "é".repeat(PROBLEM_CHARACTERS_NAMED + 1);
         let cut = said(&[&long]);
         assert!(cut.ends_with(&format!("{}…", "é".repeat(PROBLEM_CHARACTERS_NAMED))));

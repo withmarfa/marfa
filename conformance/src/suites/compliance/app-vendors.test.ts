@@ -1001,7 +1001,7 @@ describe("an app minting past its sign-in", () => {
       await mint({ type_permissions: { "app.*": "write" } }),
     );
     expect(apps.message).toBe(
-      'This reaches "Read and edit every app’s own data" (app.*:write), which you do not hold. Ask for less, or sign in again and allow it.',
+      'This reaches "Read and edit every app’s own data" (app.*:write), which you do not hold. Ask for less, or sign in again asking for it.',
     );
     expect(apps.details?.required_scope).toBe("app.*:write");
     const extensions = forbidden(

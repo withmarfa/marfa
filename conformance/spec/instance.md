@@ -42,7 +42,13 @@ When `GET /attention` completes its checks, the server MUST include degraded or 
 
 Where a connector reports problems, when `GET /attention` completes its checks, the server MUST give the description of that connector's entry the text of each of its first three problems, in the order the connector stored them, and the number of problems past those three.
 
-**Reason:** a problem whose text is empty is named by its key, and a text longer than 200 characters is cut at a character with an ellipsis.
+**Reason:** the owner reads what is wrong from the entry itself, without asking the connector, and three problems keep the entry short enough to read at a glance.
+
+**Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`.
+
+### `instance/attention-problem-no-text`
+
+Where a connector reports a problem whose text is empty, when `GET /attention` completes its checks, the server MUST name that problem by its key in the description of that connector's entry.
 
 **Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`.
 
