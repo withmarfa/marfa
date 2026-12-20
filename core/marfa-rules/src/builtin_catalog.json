@@ -1142,7 +1142,7 @@
    "id": "core.highlight",
    "label": "Highlight",
    "description": "A passage you highlighted, with any note you added.",
-   "guidance": "**Use for**\n\n- A passage highlighted in something you keep.\n\n**Not for**\n\n- The source itself. Writing of your own is a `core.note`. A web address to come back to is a `core.bookmark`.\n\n**Body**\n\n- `text` is the passage and is required. `note` is what you add about it.\n- On a web page, also set `exact`, `prefix` and `suffix` from the page's plain text, with `locator_type` `offset` as a hint: an app finds the passage again by its quote after the page changes.\n\n**Edges**\n\n- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source.",
+   "guidance": "**Use for**\n\n- A passage highlighted in something you keep.\n\n**Not for**\n\n- The source itself. Writing of your own is a `core.note`. A web address to come back to is a `core.bookmark`.\n\n**Body**\n\n- `text` is the passage and is required. `note` is what you add about it.\n- On a web page, also set `exact`, `prefix` and `suffix` from the page's plain text, so an app can find the passage again after the page changes. Set `start_location` and `end_location`, with `locator_type` `offset`, as a hint to where it was.\n\n**Edges**\n\n- `excerpt-of` runs from this highlight to the item the passage came from. A highlight has one source.",
    "version": 0,
    "fields": {
     "text": {

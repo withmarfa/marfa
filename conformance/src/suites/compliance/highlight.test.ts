@@ -59,6 +59,7 @@ describe("core.highlight property-level", () => {
       expect(field, name).toMatchObject({ type: "string", searchable: false });
       expect(field.required, name).not.toBe(true);
     }
+    expect(r.data.fields.text.required).toBe(true);
     expect(r.data.fields.text.searchable).not.toBe(false);
   });
 
