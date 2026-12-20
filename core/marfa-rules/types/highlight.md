@@ -9,6 +9,7 @@
 **Body**
 
 - `text` is the passage and is required. `note` is what you add about it.
+- From any source whose text the app can read (a web page, an EPUB, a PDF's text layer), also set `exact`, `prefix` and `suffix` from that text, so an app can find the passage again after the source changes. Set `start_location` and `end_location`, with `locator_type` `offset`, as a hint to where it was.
 
 **Edges**
 

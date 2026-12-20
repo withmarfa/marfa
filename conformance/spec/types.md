@@ -2054,11 +2054,19 @@ The server MUST ship `core.media.article` with an optional `doi`, a `string` des
 
 ### `types/highlight`
 
-The server MUST ship `core.highlight` requiring `text`, taking `note`, `color`, `start_location`, `end_location` and `locator_type`, and declaring no `highlighted_at`.
+The server MUST ship `core.highlight` requiring `text`, taking `note`, `color`, `start_location`, `end_location`, `locator_type`, `exact`, `prefix` and `suffix`, and declaring no `highlighted_at`.
 
 **Reason:** the moment a highlight was made is the item's own `occurred_at`.
 
-**Tests:** `compliance/highlight.test.ts › creates with only the required text property`, `› rejects a highlight missing the required text property`, `› roundtrips all optional properties`, `› accepts an optional note alongside text`, `› accepts each locator_type variant`, `› the moment the highlight was made is the system occurred_at`, `› has no highlighted_at property on item or properties`.
+**Tests:** `compliance/highlight.test.ts › creates with only the required text property`, `› rejects a highlight missing the required text property`, `› roundtrips all optional properties`, `› keeps a quote anchor byte for byte, with spaces and line breaks at its ends`, `› accepts an optional note alongside text`, `› accepts each locator_type variant`, `› the moment the highlight was made is the system occurred_at`, `› has no highlighted_at property on item or properties`.
+
+### `types/highlight-quote`
+
+The server MUST ship `core.highlight` with `exact`, `prefix`, `suffix`, `start_location` and `end_location` as optional `string` fields that declare `searchable: false`.
+
+**Reason:** `exact`, `prefix` and `suffix` are a W3C `TextQuoteSelector`, which finds a passage again in a source that changed. `text` already holds the passage, so the words around it would only match what the highlight does not say, and a position would make a search for a number find every highlight at that position.
+
+**Tests:** `compliance/highlight.test.ts › lists exact, prefix, suffix, start_location and end_location as optional strings that search leaves out`, `› is not found by a word only its prefix or suffix holds, though another highlight is found by the same word in its text`, `› is not found by its start_location, though it is found by a word in its text and another highlight by the same number in its text`.
 
 ### `types/highlight-display`
 
