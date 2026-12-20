@@ -1515,10 +1515,11 @@ mod tests {
 
     #[test]
     fn an_assignment_names_the_host_as_the_person_named_it() {
-        let onto = serde_json::json!({"plugin": "rss", "host": "01a29164-0000-7000-8000-000000000000"});
+        let onto =
+            serde_json::json!({"plugin": "rss", "host": "01a29164-0000-7000-8000-000000000000"});
         assert_eq!(
-            assigned_words(&onto, Some("Studio Mac")),
-            "rss's connector runs on host Studio Mac"
+            assigned_words(&onto, Some("feeds runner")),
+            "rss's connector runs on host feeds runner"
         );
         let off = serde_json::json!({"plugin": "rss", "host": null});
         assert_eq!(
