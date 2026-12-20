@@ -157,9 +157,9 @@ fn typed(name: &str, setting: &Value, text: &str) -> Result<Value, CliError> {
     };
     Ok(match setting.get("value") {
         Some(Value::Number(_)) => text
-            .parse::<u64>()
-            .map(Value::from)
-            .map_err(|_| wrong("a whole number"))?,
+            .parse::<serde_json::Number>()
+            .map(Value::Number)
+            .map_err(|_| wrong("a number"))?,
         Some(Value::Bool(_)) => match text {
             "true" => Value::Bool(true),
             "false" => Value::Bool(false),
@@ -282,6 +282,7 @@ mod tests {
     fn listing() -> Value {
         json!({"data": [
             {"key": "max_request_bytes", "value": 1048576, "secret": false},
+            {"key": "otel_sample_ratio", "value": 0.05, "secret": false},
             {"key": "reporting", "value": false, "secret": false},
             {"key": "allowed_hosts", "value": [], "secret": false},
             {"key": "notice", "value": null, "secret": false},
@@ -298,6 +299,33 @@ mod tests {
         assert_eq!(
             body("max_request_bytes", Some("2048")).unwrap(),
             json!({"max_request_bytes": 2048})
+        );
+        for (text, sent) in [
+            ("0.5", json!(0.5)),
+            ("0.50", json!(0.5)),
+            ("1e-1", json!(0.1)),
+            ("1", json!(1)),
+            ("1.5", json!(1.5)),
+        ] {
+            assert_eq!(
+                body("otel_sample_ratio", Some(text)).unwrap(),
+                json!({ "otel_sample_ratio": sent }),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            body("max_request_bytes", Some("1.5")).unwrap(),
+            json!({"max_request_bytes": 1.5})
+        );
+        assert_eq!(
+            body("max_request_bytes", Some("1e3")).unwrap(),
+            json!({"max_request_bytes": 1000.0})
+        );
+        assert_eq!(
+            body("max_request_bytes", Some("18446744073709551615"))
+                .unwrap()
+                .to_string(),
+            r#"{"max_request_bytes":18446744073709551615}"#
         );
         assert_eq!(
             body("reporting", Some("true")).unwrap(),
@@ -325,8 +353,13 @@ mod tests {
     fn a_value_of_another_kind_is_refused_before_anything_is_sent() {
         for (name, value) in [
             ("max_request_bytes", "many"),
-            ("max_request_bytes", "-1"),
-            ("max_request_bytes", "1.5"),
+            ("otel_sample_ratio", "half"),
+            ("otel_sample_ratio", ".5"),
+            ("otel_sample_ratio", "NaN"),
+            ("otel_sample_ratio", "inf"),
+            ("otel_sample_ratio", "0x1"),
+            ("otel_sample_ratio", "0.5 0.6"),
+            ("otel_sample_ratio", ""),
             ("reporting", "yes"),
             ("reporting", "1"),
         ] {
@@ -335,6 +368,10 @@ mod tests {
                 "{name} {value}"
             );
         }
+        assert!(matches!(
+            body("otel_sample_ratio", Some("half")),
+            Err(CliError::Usage(message)) if message.starts_with("otel_sample_ratio takes a number,")
+        ));
     }
 
     #[test]

@@ -1319,6 +1319,14 @@ mod tests {
             read(MAX_REQUEST_BYTES.entry, Json::from(2048.0)),
             Ok("2048".into())
         );
+        assert_eq!(
+            read(MAX_REQUEST_BYTES.entry, Json::from(1.5)),
+            Err("must be a whole number, from 1 to 1099511627776".into())
+        );
+        assert_eq!(
+            read(OTEL_SAMPLE_RATIO.entry, Json::from(0.5)),
+            Ok("0.5".into())
+        );
         for wrong in [
             Json::from("30"),
             Json::from(1.5),

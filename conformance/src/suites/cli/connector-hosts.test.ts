@@ -176,7 +176,7 @@ describe("connector hosts from the terminal", () => {
     );
     const onto = await cli.run(["plugins", "assign", name, "--host", host]);
     expect(onto.code, onto.stderr).toBe(0);
-    expect(onto.stdout).toContain(`${name}'s connector runs on host`);
+    expect(onto.stdout).toContain(`${name}'s connector runs on host ${host}`);
     const off = await cli.run(["plugins", "assign", name, "--none"]);
     expect(off.code, off.stderr).toBe(0);
     expect(off.stdout).toContain(`${name}'s connector runs on no host`);

@@ -128,8 +128,18 @@ pub const TOGETHER: &[Together] = &[
     },
 ];
 
-pub fn rules_of(key: &str) -> impl Iterator<Item = &'static Together> + '_ {
-    TOGETHER.iter().filter(move |rule| rule.keys.contains(&key))
+pub fn partners(key: &str) -> Vec<&'static str> {
+    let mut named: Vec<&'static str> = Vec::new();
+    for partner in TOGETHER
+        .iter()
+        .filter(|rule| rule.keys.contains(&key))
+        .flat_map(|rule| rule.keys.iter().copied())
+    {
+        if partner != key && !named.contains(&partner) {
+            named.push(partner);
+        }
+    }
+    named
 }
 
 pub fn judge(
@@ -445,5 +455,37 @@ fn sign_in_is_an_address(judged: &Judged) -> Vec<Breach> {
             path: "addresses",
             message: format!("must include the sign-in address {sign_in}"),
         }]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_names_each_partner_once() {
+        assert_eq!(
+            partners("heartbeat_url"),
+            [
+                "error_reporting_enabled",
+                "heartbeat_enabled",
+                "posthog_host",
+                "posthog_project_token",
+                "allow_private_addresses",
+                "otel_exporter_otlp_endpoint",
+                "otel_exporter_otlp_traces_endpoint",
+                "otel_exporter_otlp_logs_endpoint",
+                "otel_exporter_otlp_metrics_endpoint",
+                "object_store_endpoint",
+            ]
+        );
+        for key in TOGETHER.iter().flat_map(|rule| rule.keys) {
+            let named = partners(key);
+            let mut once = named.clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), named.len(), "{key}: {named:?}");
+            assert!(!named.contains(key), "{key}");
+        }
     }
 }

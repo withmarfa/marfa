@@ -2536,6 +2536,22 @@ If `config set` is given a value as an argument for a setting that the listing m
 
 **Tests:** `cli/owner-commands.test.ts › reads a secret setting from standard input and refuses it as an argument`.
 
+### `cli/config-settings-secret-plain`
+
+When `config settings` prints without `--json`, the CLI MUST show a secret setting's value as `(set)` while the listing marks it `set`, and as `(not set)` otherwise.
+
+**Reason:** the listing holds no secret's value, so a set secret would otherwise read as one never set.
+
+**Tests:** `cli/owner-commands.test.ts › shows in plain output whether a secret setting is set, and names a stored value it cannot read as unreadable`.
+
+### `cli/config-settings-unreadable-plain`
+
+When `config settings` prints without `--json`, the CLI MUST show `unreadable` as the source of each setting that the listing marks `unreadable`.
+
+**Reason:** a stored value the server cannot read is not in force, so the owner needs to set it again.
+
+**Tests:** `cli/owner-commands.test.ts › shows in plain output whether a secret setting is set, and names a stored value it cannot read as unreadable`.
+
 ## Bin commands
 
 ### `cli/owner-trash-cli`
