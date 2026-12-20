@@ -3,8 +3,39 @@ import {
   type Figure,
   type Unit,
 } from "../../src/utils/scale/figures.js";
-import { RARE_WORD } from "../../src/utils/scale/generator.js";
-import { api, ok, readSample, Recorder, log, sleep } from "./context.js";
+import { RARE_WORD, scaleItem } from "../../src/utils/scale/generator.js";
+import {
+  api,
+  ok,
+  readSample,
+  Recorder,
+  log,
+  sleep,
+  targetItems,
+} from "./context.js";
+
+const ADDRESSES_PER_ASK = 20;
+
+// Saved addresses as a browser would send them, with a `www.` alias and a tracking tag, beside as many no item holds.
+function addressAsks(): string[][] {
+  const saved: string[] = [];
+  for (let n = 1; n <= targetItems() && saved.length < 400; n += 97) {
+    const item = scaleItem(n);
+    if (item.type === "core.bookmark") saved.push(String(item.properties?.url));
+  }
+  const sent = (url: string) =>
+    `${url.replace("://", "://www.")}?utm_source=scale`;
+  const half = ADDRESSES_PER_ASK / 2;
+  const asks: string[][] = [];
+  for (let at = 0; at + half <= saved.length; at += half) {
+    const kept = saved.slice(at, at + half);
+    asks.push([
+      ...kept.map(sent),
+      ...kept.map((url) => sent(`${url}-unsaved`)),
+    ]);
+  }
+  return asks;
+}
 
 const WARM_UP = 20;
 
@@ -16,18 +47,21 @@ async function timed(
   samples: number,
   path: (i: number) => string,
   readyUnder?: number,
+  body?: (i: number) => object,
 ): Promise<Figure> {
-  for (let i = 0; i < WARM_UP; i++) await api("GET", path(i));
+  const ask = (i: number) =>
+    body === undefined ? api("GET", path(i)) : api("POST", path(i), body(i));
+  for (let i = 0; i < WARM_UP; i++) await ask(i);
   const gaveUp = performance.now() + KEYS_READY_MS;
   while (readyUnder !== undefined && performance.now() < gaveUp) {
-    const answer = await api("GET", path(0));
+    const answer = await ask(0);
     if (ok(answer) && answer.ms < readyUnder) break;
     await sleep(500);
   }
   const times: number[] = [];
   let errors = 0;
   for (let i = 0; i < samples; i++) {
-    const answer = await api("GET", path(i));
+    const answer = await ask(i);
     if (!ok(answer)) {
       errors++;
       if (errors === 1)
@@ -87,6 +121,17 @@ export async function reads(): Promise<void> {
       () =>
         `/items?limit=50&type=core.task&sort=${encodeURIComponent("properties.due_at")}`,
       50,
+    ),
+  );
+  const asks = addressAsks();
+  recorder.add(
+    await timed(
+      "find_by_address",
+      "ms",
+      100,
+      () => "/items/addresses",
+      undefined,
+      (i) => ({ addresses: asks[i % asks.length] }),
     ),
   );
   recorder.finish();

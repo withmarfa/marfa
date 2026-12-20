@@ -163,7 +163,10 @@ stays because that thing is what it checks.
   marker row) and reads it and the files beside it afterwards. No operation
   can make an earlier release's database, and the dump is frozen so that the
   fixture holds a build to what a release wrote and not to the migrations the
-  build carries.
+  build carries. Between two starts on one file it also rewrites an item's row
+  in `item_addresses` and the `address_rules_version` row of `instance`, as a
+  release with other address rules would have left them: only another release
+  makes that state.
 - `compliance/upgrade-unknown-maker.test.ts` loads the same dump and adds rows
   to it before each start, with every column set as v0.0.90 wrote it: a key the
   working key minted and its `key.create` record, a key an app's grant minted

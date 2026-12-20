@@ -42,6 +42,7 @@ export const CEILINGS: Record<string, CeilingEntry> = {
   search_rare: recorded,
   list_notes_by_title: { ceiling: 50, issue: 2725 },
   list_tasks_by_due: recorded,
+  find_by_address: { ceiling: 50, issue: null },
 
   read_get_during_atomic_bulk: { ceiling: 100, issue: 2606 },
   read_health_during_atomic_bulk: { ceiling: 100, issue: 2606 },

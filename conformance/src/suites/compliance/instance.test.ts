@@ -70,6 +70,12 @@ const FEATURE_DOORS: {
     method: "POST",
     body: {},
   },
+  {
+    feature: "addresses",
+    path: "/items/addresses",
+    method: "POST",
+    body: {},
+  },
   { feature: "connectors", path: "/connectors" },
   // The address door answers an unknown address exactly as an unserved
   // path, so the feature is probed at the doors that make addresses.

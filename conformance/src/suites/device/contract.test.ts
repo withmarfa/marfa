@@ -1060,6 +1060,7 @@ const invocations: Record<string, () => string[]> = {
   "items bulk-get": () => [ID],
   "items titles": () => ["Ada"],
   "items blobs": () => [`sha256:${"0".repeat(64)}`],
+  "items addresses": () => ["https://example.com/a"],
   "items lookup": () => ["--type", "core.note", "--id", ID],
   "items tombstones": () => [
     "--type",

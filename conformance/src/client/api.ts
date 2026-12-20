@@ -1084,6 +1084,31 @@ export class MarfaClient {
     });
   }
 
+  async findItemsByAddress(body: {
+    addresses: string[];
+    state?: string[];
+    fields?: string[];
+    type?: string[];
+    include?: string[];
+  }): Promise<
+    ApiResponse<{
+      data: Array<{
+        address: string;
+        normalized: string;
+        items: Array<{
+          id: string;
+          type: string;
+          title: string | null;
+          state: string;
+          fields: string[];
+        }>;
+        more: boolean;
+      }>;
+    }>
+  > {
+    return this.request("/items/addresses", { method: "POST", body });
+  }
+
   async findItemsByBlob(hashes: string[]): Promise<
     ApiResponse<{
       data: Array<{

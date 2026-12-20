@@ -542,6 +542,26 @@ If a `marfa_find` call names a `filter` that `GET /items` refuses, then the serv
 
 **Tests:** `compliance/mcp.test.ts › refuses a filter that GET /items refuses, with validation_error`.
 
+### `mcp/find-url`
+
+When a `marfa_find` call names `url`, the server MUST answer the items that `POST /items/addresses` answers for that address and the call's `type`, in the call's `state`, every state for `any` and active or archived where it names none, each entry with its `fields`.
+
+**Reason:** an agent asked whether a page is already kept finds it however the page's address was written, and tells a saved page from a mention.
+
+**Tests:** `compliance/mcp.test.ts › finds the items that hold a web page's address however it is written, naming the fields that hold it`.
+
+### `mcp/find-url-alone`
+
+If a `marfa_find` call names `url` with any argument but `state` and `type`, with a `state` other than `active`, `archived`, `trashed` or `any`, or with a `url` that is not an absolute URL, then the server MUST answer the call with a tool error carrying `validation_error`.
+
+**Tests:** `compliance/mcp.test.ts › refuses url with any argument but state and type, a state it does not take, and an address that is not a URL`.
+
+### `mcp/find-url-type`
+
+If a `marfa_find` call names `url` and a `type` that `POST /items/addresses` refuses for the same credential, then the server MUST answer the call with a tool error carrying the code that operation answers.
+
+**Tests:** `compliance/mcp.test.ts › refuses a type with url as POST /items/addresses refuses it`.
+
 ### `mcp/find-next-cursor`
 
 If more items match a `marfa_find` call than it returns, then the server MUST answer a `next_cursor` that, sent as `cursor` in the same call, returns the items after those answered.

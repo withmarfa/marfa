@@ -4292,6 +4292,56 @@
         ],
         "description": "An item whose `blob_ref` property holds a hash you asked about."
       },
+      "AddressedItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The item's ID.",
+            "example": "01a1011a-3923-73d1-963d-9e3779b19e37"
+          },
+          "type": {
+            "type": "string",
+            "description": "The item's type.",
+            "example": "core.bookmark"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item's title, or `null` if its title property is absent or does not hold text."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "trashed",
+              "revoked"
+            ],
+            "description": "The item's lifecycle state. `trashed` means the item is in the bin."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields that hold the address, in name order. A field other than `url`, such as `source_url`, usually means the item mentions the page.",
+            "example": [
+              "url"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "state",
+          "fields"
+        ],
+        "description": "An item that holds an address you asked about."
+      },
       "MissingRequiredFieldOrValidationErrorRefusal": {
         "type": "object",
         "properties": {
@@ -26576,6 +26626,413 @@
             "description": "The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers."
           }
         ]
+      }
+    },
+    "/items/addresses": {
+      "post": {
+        "operationId": "findItemsByAddress",
+        "tags": [
+          "Items"
+        ],
+        "summary": "Find items by address",
+        "description": "For each web address, finds the items that hold it in a `url` field or a list of `url` values, however the address is written. Marfa compares the normalized form of each address, and omits `system.*` and `app.*` items.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "addresses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "example": "https://www.example.com/guide/?utm_source=newsletter#setup"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "The web addresses to look for, from 1 to 100, each an absolute URL with its scheme, as a browser's address bar shows it. Surrounding white space, tabs and line breaks are ignored."
+                  },
+                  "state": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "archived",
+                        "trashed",
+                        "revoked"
+                      ]
+                    },
+                    "minItems": 1,
+                    "default": [
+                      "active",
+                      "archived"
+                    ],
+                    "description": "Only return items in these lifecycle states. Add `trashed` to find items in the bin."
+                  },
+                  "fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "description": "Only match these fields, such as `[\"url\"]` for items whose own web address is the page. What `url` means depends on the type, so to ask whether a page is saved, also name `type`. Leave it out to match every `url` field, including fields that only mention the page, such as `source_url`."
+                  },
+                  "type": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "example": "core.bookmark"
+                    },
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "description": "Only return items of these types and their subtypes, at most 10. `core.media` and `core.media.*` both name `core.media` and its subtypes."
+                  },
+                  "include": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "hidden"
+                      ]
+                    },
+                    "description": "`hidden` also returns `system.*` and `app.*` items, which are left out by default."
+                  }
+                },
+                "required": [
+                  "addresses"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns one result for each address. If nothing matches, `items` is empty and `more` is `false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "address": {
+                            "type": "string",
+                            "description": "The address, as the request sent it.",
+                            "example": "https://www.example.com/guide/?utm_source=newsletter#setup"
+                          },
+                          "normalized": {
+                            "type": "string",
+                            "description": "The form Marfa compares. Two addresses with the same normalized form name the same page.",
+                            "example": "https://example.com/guide"
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/AddressedItem"
+                            },
+                            "description": "Up to 20 matching items, sorted by ID."
+                          },
+                          "more": {
+                            "type": "boolean",
+                            "description": "`true` if more than 20 matching items are visible to you."
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "normalized",
+                          "items",
+                          "more"
+                        ]
+                      },
+                      "description": "One result for each address, in the order the request named them."
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                },
+                "example": {
+                  "data": [
+                    {
+                      "address": "https://www.example.com/guide/?utm_source=newsletter#setup",
+                      "normalized": "https://example.com/guide",
+                      "items": [
+                        {
+                          "id": "01a1011a-4902-76cf-a4a9-88e99c038c8d",
+                          "type": "core.bookmark",
+                          "title": "Setup guide",
+                          "state": "active",
+                          "fields": [
+                            "url"
+                          ]
+                        }
+                      ],
+                      "more": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `missing_required_field`: `addresses` is missing.\n- `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `type` is malformed, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.\n- `unknown_type`: `type` names a concrete type that nothing registers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrUnknownTypeOrValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `type_not_permitted`: your credential reaches no type, or `type` names a type you can't read with none readable under it. If it reaches some types, items of the others are left out instead.\n- `forbidden`: `type` names `system.connection` and you don't hold `grants.manage`. `details.required_scope` names it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenOrTypeNotPermittedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTimeoutRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "409": {
+            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceChangedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "413": {
+            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "`write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        }
       }
     },
     "/items/bulk-get": {
@@ -91440,6 +91897,7 @@
         "lookupItems",
         "findItemsByTitle",
         "findItemsByBlob",
+        "findItemsByAddress",
         "bulkGetItems",
         "countItemLinks",
         "bulkUpsertItems",

@@ -6,7 +6,7 @@ use marfa_rules::catalog::{Catalog as Rules, Indexing};
 use marfa_rules::search::{FtsText, fts_tags, fts_text};
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::{parsed, rows};
+use super::{addresses, parsed, rows};
 use crate::app::refusal::Result;
 use crate::db::rank;
 
@@ -68,7 +68,16 @@ fn held_text(tx: &Transaction<'_>, seq: i64) -> Result<Option<(FtsText, String)>
 }
 
 fn refresh(tx: &Transaction<'_>, indexings: &mut Indexings<'_>, seq: i64) -> Result<()> {
-    let Some(row) = rows::indexed(tx, seq)?.filter(|row| row.state != "trashed") else {
+    refresh_text(tx, indexings, seq, rows::indexed(tx, seq)?.as_ref())
+}
+
+fn refresh_text(
+    tx: &Transaction<'_>,
+    indexings: &mut Indexings<'_>,
+    seq: i64,
+    row: Option<&rows::Indexed>,
+) -> Result<()> {
+    let Some(row) = row.filter(|row| row.state != "trashed") else {
         return remove(tx, seq);
     };
     let text = fts_text(&parsed(&row.properties)?, indexings.of(&row.type_id));
@@ -117,8 +126,11 @@ pub(super) fn settle(tx: &Transaction<'_>, rules: &Rules) -> Result<()> {
         rules,
         held: HashMap::new(),
     };
+    let mut fields = addresses::Fields::new(rules);
     for seq in pending {
-        refresh(tx, &mut indexings, seq)?;
+        let row = rows::indexed(tx, seq)?;
+        refresh_text(tx, &mut indexings, seq, row.as_ref())?;
+        addresses::refresh(tx, &mut fields, seq, row.as_ref())?;
     }
     tx.prepare_cached("DELETE FROM items_fts_pending")?
         .execute([])?;

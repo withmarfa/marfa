@@ -256,6 +256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/items/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find items by address
+         * @description For each web address, finds the items that hold it in a `url` field or a list of `url` values, however the address is written. Marfa compares the normalized form of each address, and omits `system.*` and `app.*` items.
+         */
+        post: operations["findItemsByAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/items/bulk-get": {
         parameters: {
             query?: never;
@@ -5261,6 +5281,33 @@ export interface components {
             type: string;
             /** @description The item's title, or `null` if its title property is absent or does not hold text. */
             title: string | null;
+        };
+        /** @description An item that holds an address you asked about. */
+        AddressedItem: {
+            /**
+             * @description The item's ID.
+             * @example 01a1011a-3923-73d1-963d-9e3779b19e37
+             */
+            id: string;
+            /**
+             * @description The item's type.
+             * @example core.bookmark
+             */
+            type: string;
+            /** @description The item's title, or `null` if its title property is absent or does not hold text. */
+            title: string | null;
+            /**
+             * @description The item's lifecycle state. `trashed` means the item is in the bin.
+             * @enum {string}
+             */
+            state: "active" | "archived" | "trashed" | "revoked";
+            /**
+             * @description The fields that hold the address, in name order. A field other than `url`, such as `source_url`, usually means the item mentions the page.
+             * @example [
+             *       "url"
+             *     ]
+             */
+            fields: string[];
         };
         /** @description An error response. */
         MissingRequiredFieldOrValidationErrorRefusal: {
@@ -15987,6 +16034,230 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TypeNotPermittedRefusal"];
+                };
+            };
+            /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
+            408: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTimeoutRefusal"];
+                };
+            };
+            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address. */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    findItemsByAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The web addresses to look for, from 1 to 100, each an absolute URL with its scheme, as a browser's address bar shows it. Surrounding white space, tabs and line breaks are ignored. */
+                    addresses: string[];
+                    /**
+                     * @description Only return items in these lifecycle states. Add `trashed` to find items in the bin.
+                     * @default [
+                     *       "active",
+                     *       "archived"
+                     *     ]
+                     */
+                    state?: ("active" | "archived" | "trashed" | "revoked")[];
+                    /** @description Only match these fields, such as `["url"]` for items whose own web address is the page. What `url` means depends on the type, so to ask whether a page is saved, also name `type`. Leave it out to match every `url` field, including fields that only mention the page, such as `source_url`. */
+                    fields?: string[];
+                    /** @description Only return items of these types and their subtypes, at most 10. `core.media` and `core.media.*` both name `core.media` and its subtypes. */
+                    type?: string[];
+                    /** @description `hidden` also returns `system.*` and `app.*` items, which are left out by default. */
+                    include?: "hidden"[];
+                };
+            };
+        };
+        responses: {
+            /** @description Returns one result for each address. If nothing matches, `items` is empty and `more` is `false`. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "address": "https://www.example.com/guide/?utm_source=newsletter#setup",
+                     *           "normalized": "https://example.com/guide",
+                     *           "items": [
+                     *             {
+                     *               "id": "01a1011a-4902-76cf-a4a9-88e99c038c8d",
+                     *               "type": "core.bookmark",
+                     *               "title": "Setup guide",
+                     *               "state": "active",
+                     *               "fields": [
+                     *                 "url"
+                     *               ]
+                     *             }
+                     *           ],
+                     *           "more": false
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description One result for each address, in the order the request named them. */
+                        data: {
+                            /**
+                             * @description The address, as the request sent it.
+                             * @example https://www.example.com/guide/?utm_source=newsletter#setup
+                             */
+                            address: string;
+                            /**
+                             * @description The form Marfa compares. Two addresses with the same normalized form name the same page.
+                             * @example https://example.com/guide
+                             */
+                            normalized: string;
+                            /** @description Up to 20 matching items, sorted by ID. */
+                            items: components["schemas"]["AddressedItem"][];
+                            /** @description `true` if more than 20 matching items are visible to you. */
+                            more: boolean;
+                        }[];
+                    };
+                };
+            };
+            /**
+             * @description - `missing_required_field`: `addresses` is missing.
+             *     - `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `type` is malformed, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.
+             *     - `unknown_type`: `type` names a concrete type that nothing registers.
+             */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingRequiredFieldOrUnknownTypeOrValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /**
+             * @description - `type_not_permitted`: your credential reaches no type, or `type` names a type you can't read with none readable under it. If it reaches some types, items of the others are left out instead.
+             *     - `forbidden`: `type` names `system.connection` and you don't hold `grants.manage`. `details.required_scope` names it.
+             */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */

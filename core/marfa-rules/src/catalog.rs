@@ -915,6 +915,14 @@ pub fn lineage_of(held: &HashMap<String, Map<String, Value>>, id: &str) -> Optio
 /// The four properties search reads whether or not a type declares them. A thumbnail may not take one of these names.
 pub const CORE_TEXT_FIELDS: [&str; 4] = ["title", "body", "description", "name"];
 
+/// A field an address lookup reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressField {
+    pub name: String,
+    /// `true` for an array of `url` elements.
+    pub list: bool,
+}
+
 /// What the local index reads from an item's properties.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Indexing {
@@ -1516,6 +1524,37 @@ impl Catalog {
         None
     }
 
+    /// The fields an address lookup reads, own or inherited, in name order: each `url` field, and
+    /// each array of `url` elements (`list`). A type whose chain does not resolve has none.
+    pub fn address_fields(&self, type_id: &str) -> Vec<AddressField> {
+        let text = |definition: &Value, key| {
+            definition
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let mut fields: Vec<AddressField> = self
+            .resolved(type_id)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(name, definition)| {
+                let list = match text(definition, "type").as_deref() {
+                    Some("url") => false,
+                    Some("array") if text(definition, "items_type").as_deref() == Some("url") => {
+                        true
+                    }
+                    _ => return None,
+                };
+                Some(AddressField {
+                    name: name.clone(),
+                    list,
+                })
+            })
+            .collect();
+        fields.sort_by(|one, other| one.name.cmp(&other.name));
+        fields
+    }
+
     /// A type the catalog does not hold, or one whose parent it does not, resolves as far as the catalog reaches; an unknown type contributes its core properties alone.
     pub fn indexing(&self, type_id: &str) -> Indexing {
         let mut chain: Vec<&CatalogEntry> = Vec::new();
@@ -1664,6 +1703,52 @@ mod tests {
 
     fn held(types: serde_json::Value) -> Vec<WireType> {
         serde_json::from_value(types).unwrap()
+    }
+
+    #[test]
+    fn address_fields_are_url_fields_and_url_arrays_as_the_nearest_declaration_resolves() {
+        let mut catalog = catalog(&[("parent", None), ("child", Some("parent"))]);
+        let entries = Arc::get_mut(&mut catalog.entries).unwrap();
+        entries.get_mut("parent").unwrap().definitions = serde_json::json!({
+            "url": {"type": "url"},
+            "source_url": {"type": "url"},
+            "title": {"type": "string"},
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        entries.get_mut("child").unwrap().definitions = serde_json::json!({
+            "source_url": {"type": "string"},
+            "links": {"type": "array", "items_type": "url"},
+            "tags_seen": {"type": "array", "items_type": "string"},
+            "sources": {
+                "type": "array",
+                "items_type": "object",
+                "items_fields": {"href": {"type": "url"}},
+            },
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let named = |type_id| {
+            catalog
+                .address_fields(type_id)
+                .into_iter()
+                .map(|field| (field.name, field.list))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            named("parent"),
+            [
+                ("source_url".to_string(), false),
+                ("url".to_string(), false)
+            ]
+        );
+        assert_eq!(
+            named("child"),
+            [("links".to_string(), true), ("url".to_string(), false)]
+        );
+        assert!(named("missing").is_empty());
     }
 
     #[test]

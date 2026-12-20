@@ -221,6 +221,29 @@ pub enum ItemsCommand {
         #[arg(required = true)]
         hashes: Vec<String>,
     },
+    /// Find the items that hold each web address in a `url` field, however
+    /// the address is written, in one request. Each item names the fields
+    /// that hold it: `url` for the item's own web address, another field such
+    /// as `source_url` for one that mentions it.
+    Addresses {
+        /// The web addresses to look for, each an absolute URL, at most 100.
+        #[arg(required = true, value_name = "ADDRESS")]
+        addresses: Vec<String>,
+        /// A state to answer; repeat it for more. Unset answers active and
+        /// archived items; name `trashed` to find items in the bin.
+        #[arg(long, value_name = "STATE")]
+        state: Vec<AddressState>,
+        /// Match only this field, such as `url`; repeat it for more.
+        #[arg(long, value_name = "FIELD")]
+        field: Vec<String>,
+        /// Answer only items of this type and its subtypes; repeat it for
+        /// more, at most 10.
+        #[arg(long = "type", value_name = "TYPE")]
+        type_: Vec<String>,
+        /// `hidden` also answers `system.*` and `app.*` items.
+        #[arg(long, value_name = "NAME")]
+        include: Vec<String>,
+    },
     /// Items by link, natural key or id, in every state, with the
     /// tombstones purges left for the keys named.
     Lookup {
@@ -412,6 +435,25 @@ impl From<TransitionState> for marfa_core::ItemState {
             TransitionState::Active => marfa_core::ItemState::Active,
             TransitionState::Archived => marfa_core::ItemState::Archived,
             TransitionState::Trashed => marfa_core::ItemState::Trashed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AddressState {
+    Active,
+    Archived,
+    Trashed,
+    Revoked,
+}
+
+impl AddressState {
+    fn as_str(self) -> &'static str {
+        match self {
+            AddressState::Active => "active",
+            AddressState::Archived => "archived",
+            AddressState::Trashed => "trashed",
+            AddressState::Revoked => "revoked",
         }
     }
 }
@@ -1063,6 +1105,30 @@ pub fn titles_request(names: &[String]) -> Request {
         .reading()
 }
 
+pub fn addresses_request(
+    addresses: &[String],
+    states: &[AddressState],
+    fields: &[String],
+    types: &[String],
+    include: &[String],
+) -> Request {
+    let mut body = json!({ "addresses": addresses });
+    if !states.is_empty() {
+        body["state"] = json!(
+            states
+                .iter()
+                .map(|state| state.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+    for (key, values) in [("fields", fields), ("type", types), ("include", include)] {
+        if !values.is_empty() {
+            body[key] = json!(values);
+        }
+    }
+    Request::post(&["items", "addresses"]).json(body).reading()
+}
+
 fn key_selector(
     type_: &str,
     links: &[String],
@@ -1411,6 +1477,13 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         } => counts_request(ids, backref.as_deref(), edge.as_deref(), table.as_deref()),
         ItemsCommand::Titles { names } => titles_request(names),
         ItemsCommand::Blobs { hashes } => duplicate::lookup_request(hashes),
+        ItemsCommand::Addresses {
+            addresses,
+            state,
+            field,
+            type_,
+            include,
+        } => addresses_request(addresses, state, field, type_, include),
         ItemsCommand::Lookup {
             type_,
             links,

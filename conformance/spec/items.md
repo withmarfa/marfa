@@ -1172,6 +1172,196 @@ When more than 20 of the items that `items/blobs` would answer hold a hash sent 
 
 **Tests:** `compliance/item-blobs.test.ts › lists at most 20 items for a hash and says when there are more`, `› counts only the items the key may list towards the 20, so a left-out item neither takes a place nor sets more`.
 
+## Finding items by a web address
+
+An item's address fields are the fields `items/addresses-url-fields` names. Two addresses name the same page when their normalized forms, by `items/addresses-same-page`, `items/addresses-site-params`, `items/addresses-escapes` and `items/addresses-other-schemes`, are equal.
+
+### `items/addresses`
+
+When a key sends `POST /items/addresses` with `addresses`, the server MUST answer `200` with `data`, one entry for each address in the order the request named them, each holding the `address` as sent, its `normalized` form and the `items` whose address fields (`items/addresses-url-fields`) hold an address of the same normalized form, with each item's `id`, `type`, `title`, `state` and `fields`.
+
+**Reason:** a browser extension asks, for every open tab at once, whether the page is already kept, and the comparison holds however the page's address was written.
+
+**Tests:** `compliance/item-addresses.test.ts › answers each address in the order named with its normalized form and the items that hold it`.
+
+### `items/addresses-same-page`
+
+When the server normalizes an `http` or `https` address, the server MUST write it with the scheme `https`; the host in lowercase Punycode, less one trailing dot and less a leading `www.` that leaves a dot after it; no user name, password or default port; dot segments resolved and trailing slashes removed from any path but `/`; no fragment, unless the fragment still holds `/`, `!`, `=`, `&` or `?` once anything from `:~:` on is removed; and the query's parameters, each name and value read as the bytes its percent escapes name with `+` as a space, sorted stably by name byte by byte and written as `application/x-www-form-urlencoded`, less each whose name in ASCII lowercase starts with `utm_` or is one of `fbclid`, `gclid`, `gclsrc`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `twclid`, `ttclid`, `li_fat_id`, `epik`, `yclid`, `igshid`, `igsh`, `srsltid`, `mc_cid`, `mc_eid`, `_ga`, `_gl`, `_hsenc`, `_hsmi`, `__hstc`, `__hssc`, `__hsfp`, `mkt_tok`, `oly_anon_id`, `oly_enc_id` and `vero_id`, with no `?` when none is left.
+
+**Reason:** the scheme, a `www.` alias, a tracking tag and an in-page anchor such as `#History` or `#L10` do not make another page, while an app's route (`#inbox/…`, `#gid=0`) and any other query parameter can select other content. A browser's `URLSearchParams.sort()` writes the same query where it is UTF-8 and no name holds a character past U+FFFF, since a browser sorts names by UTF-16 code units.
+
+**Tests:** `compliance/item-addresses.test.ts › takes www, a trailing slash, tracking tags and an in-page anchor as the same page`, `› keeps query values apart by their bytes, even where they are not UTF-8`, `› takes http and https, a default port, a trailing dot, host case and a Unicode host as the same page`, `› takes query order as the same page and drops an empty query`.
+
+### `items/addresses-site-params`
+
+When the server normalizes an `http` or `https` address, the server MUST also leave out of its query the parameters `si`, `feature` and `pp` where the host is `youtube.com`, `m.youtube.com`, `music.youtube.com` or `youtu.be`, `si` where it is `open.spotify.com`, and `source` where it is `medium.com` or a host below it, each name compared in ASCII lowercase.
+
+**Reason:** these sites add them to every shared link, while on another site the same names, like `ref`, `source`, `share` and `spm`, can select content and are kept.
+
+**Tests:** `compliance/item-addresses.test.ts › drops a site's own share parameters there and keeps them on any other site`.
+
+### `items/addresses-apart`
+
+When two addresses differ in the case of their path, in the bytes of a query parameter that `items/addresses-same-page` and `items/addresses-site-params` keep, in a port other than the default, or in a fragment that `items/addresses-same-page` keeps, the server MUST normalize them to different forms.
+
+**Tests:** `compliance/item-addresses.test.ts › keeps an app's route, another query, a ref parameter and the path's case apart`, `› keeps query values apart by their bytes, even where they are not UTF-8`, `› drops a site's own share parameters there and keeps them on any other site`.
+
+### `items/addresses-escapes`
+
+When the server normalizes an address, the server MUST write each percent escape in its path, whether or not the address has a host, and in its kept fragment, as the character it names where that is a letter, a digit, `-`, `.`, `_` or `~`, and otherwise with uppercase hexadecimal digits.
+
+**Tests:** `compliance/item-addresses.test.ts › compares percent escapes whatever their hex case`.
+
+### `items/addresses-other-schemes`
+
+When the server normalizes an address whose scheme is neither `http` nor `https`, the server MUST write it as the WHATWG URL Standard serializes it, after `items/addresses-escapes`, with its fragment kept.
+
+**Tests:** `compliance/item-addresses.test.ts › compares another scheme by its parsed form`.
+
+### `items/addresses-untidy`
+
+When the server normalizes an address, the server MUST read it without the white space at either end and without the tabs and line breaks within it.
+
+**Tests:** `compliance/item-addresses.test.ts › takes untidy input as the address it names`.
+
+### `items/addresses-length`
+
+The server MUST match two addresses whose normalized forms are equal, whatever their length.
+
+**Reason:** a `url` value has no length limit, so an address is matched by its whole form, not a prefix of it.
+
+**Tests:** `compliance/item-addresses.test.ts › finds a very long address`.
+
+### `items/addresses-url-fields`
+
+When a key sends `POST /items/addresses`, the server MUST read an item's addresses only from each field of its type, its own or inherited, whose type is `url`, and from each element of each field that is an array of `url`.
+
+**Reason:** a member of an object entry and an undeclared property are data the type does not call an address.
+
+**Tests:** `compliance/item-addresses.test.ts › finds the owner's own type by a url field and by a list of urls, and not by an undeclared property`.
+
+### `items/addresses-fields`
+
+When `POST /items/addresses` answers an item, the server MUST give its `fields` as the names of the fields that hold the address, in name order, each once.
+
+**Reason:** `url` is the item's own web address, and what that means depends on its type: a bookmark's is the page saved, a task's is a page it relates to, and another field such as `source_url` only mentions it. An app that asks whether a page is saved as an item narrows by `type` as well as by `fields` naming `url`.
+
+**Tests:** `compliance/item-addresses.test.ts › names the fields that hold the address, url for the page and another field for a mention`.
+
+### `items/addresses-field-filter`
+
+When `POST /items/addresses` names `fields`, the server MUST answer only the items whose named fields hold the address.
+
+**Tests:** `compliance/item-addresses.test.ts › narrows to the fields named, so mentions take no place`.
+
+### `items/addresses-type`
+
+When `POST /items/addresses` names `type`, the server MUST answer only the items whose type is one it names or a subtype of one, as the `type` filter of `GET /items` reads it.
+
+**Tests:** `compliance/item-addresses.test.ts › narrows to the types named and their subtypes`.
+
+### `items/addresses-type-refused`
+
+If `POST /items/addresses` names a `type` that `GET /items` refuses for the same key, then the server MUST answer the status and code that `GET /items` answers for it.
+
+**Reason:** a mistyped type answered with no items would read as a page nobody saved.
+
+**Tests:** `compliance/item-addresses.test.ts › refuses a type as GET /items refuses it, whether mistyped or one the key may not read`.
+
+### `items/addresses-state`
+
+When a key sends `POST /items/addresses`, the server MUST answer only the items in a state that `state` names, or in the state active or archived where it names none.
+
+**Reason:** an extension shows a page in the bin apart from one that is kept, so it asks for the bin by name.
+
+**Tests:** `compliance/item-addresses.test.ts › finds an item in the bin only when state names trashed, and answers its state`.
+
+### `items/addresses-hidden`
+
+When a key sends `POST /items/addresses` whose `include` does not name `hidden`, the server MUST leave out every hidden item (`items/hidden-types`).
+
+**Tests:** `compliance/item-addresses.test.ts › leaves out a hidden item unless include names hidden`.
+
+### `items/addresses-scope`
+
+When a key sends `POST /items/addresses`, the server MUST leave out every item that the key could not list through `GET /items` in any state.
+
+**Tests:** `compliance/item-addresses.test.ts › leaves out an item whose type the key may not read, and refuses a key that reads no type`.
+
+### `items/addresses-unreadable-same`
+
+When no item that the key sending `POST /items/addresses` could list, in a state the request names, holds an address, the server MUST answer that address with the same entry whether items the key may not list hold it, an item in another state holds it, or none does.
+
+**Reason:** any difference would tell a key what it may not read.
+
+**Tests:** `compliance/item-addresses.test.ts › answers an address no item the key may list holds the same, whatever else holds it`.
+
+### `items/addresses-no-type`
+
+If the key sending `POST /items/addresses` reaches no type, then the server MUST answer `403` with `type_not_permitted`.
+
+**Tests:** `compliance/item-addresses.test.ts › leaves out an item whose type the key may not read, and refuses a key that reads no type`.
+
+### `items/addresses-not-url`
+
+If an address sent to `POST /items/addresses` is not an absolute URL, then the server MUST answer `400` with `validation_error` whose `details.field` names the address's position, such as `addresses[2]`.
+
+**Tests:** `compliance/item-addresses.test.ts › refuses an address that is not an absolute URL, naming its position`.
+
+### `items/addresses-limits`
+
+If `POST /items/addresses` names no address or more than 100, sends `addresses` as anything but a list of strings, names an empty `state`, `fields` or `type`, a `state` that is not a lifecycle state, more than 20 fields or 10 types, or an `include` other than `hidden`, or carries a key the operation does not declare, then the server MUST answer `400` with `validation_error`.
+
+**Tests:** `compliance/item-addresses.test.ts › refuses no addresses, more than 100, and a state, field list, include or key it does not take`.
+
+### `items/addresses-list`
+
+When more than 20 of the items that `items/addresses` would answer hold an address, the server MUST answer the first 20 of them by `id` with `more` set to `true`, and otherwise answer them all with `more` set to `false`.
+
+**Reason:** an item the key may not list, an item in a state the request does not name and a hidden item neither take one of the 20 places nor set `more`.
+
+**Tests:** `compliance/item-addresses.test.ts › lists at most 20 items for an address by id, and counts only the items the key may list`, `› narrows to the fields named, so mentions take no place`.
+
+### `items/addresses-unparsed-stored`
+
+When an address field holds a value that is not an absolute URL, the server MUST match no address sent to `POST /items/addresses` to that value.
+
+**Tests:** `compliance/item-addresses.test.ts › matches nothing for a stored value that is not a URL, keeps it as stored, and finds it once a type change makes it one`.
+
+### `items/addresses-stored-unchanged`
+
+The server MUST NOT store the normalized form of an address in place of the value written to an address field.
+
+**Tests:** `compliance/item-addresses.test.ts › keeps a stored address exactly as it was saved`, `› matches nothing for a stored value that is not a URL, keeps it as stored, and finds it once a type change makes it one`.
+
+### `items/addresses-current`
+
+When a write commits, the server MUST answer `POST /items/addresses` by the items as that write left them, whether it updated, wrote in bulk, retyped, moved to or from the bin, purged, restored an archive, or changed a type so that a field became an address field or stopped being one.
+
+**Tests:** `compliance/item-addresses.test.ts › answers by each committed write: an update, a bulk write, a retype, a trash, a restore and a purge`, `› answers the last of many concurrent writes to one item`, `› matches nothing for a stored value that is not a URL, keeps it as stored, and finds it once a type change makes it one`, `› finds the items an archive restore wrote by the addresses they hold`.
+
+### `items/addresses-upgrade`
+
+When the server starts on a database an earlier release wrote, the server MUST answer `POST /items/addresses` with the items that database holds from its first request on.
+
+**Reason:** items stored before the server could look up addresses are found at once, while it indexes them.
+
+**Tests:** `compliance/upgrade-from-release.test.ts › finds the items of the release's database by the web addresses they hold, at once after the upgrade`.
+
+### `items/addresses-rules-upgrade`
+
+When the server starts on a database a release with other address normalization rules wrote, the server MUST answer `POST /items/addresses` by its own rules from its first request on.
+
+**Reason:** a release that narrows a rule would otherwise answer from what the older rules matched until it had walked every item again.
+
+**Tests:** `compliance/upgrade-from-release.test.ts › answers by this release's address rules at once, after a release with other rules indexed the items`.
+
+### `items/addresses-feature`
+
+The server MUST name `addresses` among the `features` that `GET /` answers.
+
+**Tests:** `compliance/instance.test.ts › describes itself at the root`.
+
 ## Updating an item
 
 What a write at a stale version does is `versions.md`'s.
