@@ -167,6 +167,32 @@ describe(`query performance (scale: ${scale})`, () => {
     assertHealthySeries(series, config.runs);
   });
 
+  it("find by address", async () => {
+    // Twenty open tabs in one ask, half of them saved, each written as a browser would send it.
+    const saved = Array.from(
+      { length: 10 },
+      (_, at) =>
+        `https://www.example.com/perf/${String(at * 3)}/?utm_source=perf`,
+    );
+    const addresses = [
+      ...saved,
+      ...saved.map((url) =>
+        `${url}#unsaved-${ctx.runId}`.replace("perf/", "perf/none-"),
+      ),
+    ];
+    const series = await measureSeries(
+      "POST /items/addresses (20 addresses)",
+      async () => {
+        const res = await client.findItemsByAddress({ addresses });
+        return res.ok && res.data.data.length === addresses.length;
+      },
+      { runs: config.runs },
+    );
+
+    logPerf(series);
+    assertHealthySeries(series, config.runs);
+  });
+
   it("multi-id read in one round trip", async () => {
     // Twenty ids is the point where a client reaches for bulk-get instead of a
     // loop; the property worth measuring is that it stays one round trip rather
