@@ -1,6 +1,10 @@
 //! The form two addresses of one web page share, so a lookup by address finds the page however it was written.
 
+use percent_encoding::percent_decode;
 use url::{Host, Url, form_urlencoded};
+
+/// Names the rules [`normalized`] applies; a release that changes what any address normalizes to raises it.
+pub const RULES_VERSION: u32 = 1;
 
 const TRACKING: [&str; 28] = [
     "fbclid",
@@ -33,11 +37,24 @@ const TRACKING: [&str; 28] = [
     "vero_id",
 ];
 
+const YOUTUBE: &[&str] = &["si", "feature", "pp"];
+
+// Each host, and with a leading dot each host below it, drops these parameters beside `TRACKING`.
+const SITE_TRACKING: &[(&str, &[&str])] = &[
+    ("youtube.com", YOUTUBE),
+    ("m.youtube.com", YOUTUBE),
+    ("music.youtube.com", YOUTUBE),
+    ("youtu.be", YOUTUBE),
+    ("open.spotify.com", &["si"]),
+    ("medium.com", &["source"]),
+    (".medium.com", &["source"]),
+];
+
 /// The normalized form of an absolute URL, or `None` when `text` is not one.
 ///
 /// Two addresses of one web page share it: `http` and `https`, a leading `www.`, credentials,
-/// the default port, trailing slashes, the fragment (unless a hash route), tracking parameters
-/// and query order make no difference. Another scheme keeps its parsed form.
+/// the default port, trailing slashes, an in-page anchor, tracking parameters and query order
+/// make no difference. Another scheme keeps its parsed form, with its escapes normalized.
 pub fn normalized(text: &str) -> Option<String> {
     let kept: String = text
         .trim()
@@ -46,10 +63,8 @@ pub fn normalized(text: &str) -> Option<String> {
         .collect();
     let mut url = Url::parse(&kept).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
-        if !url.cannot_be_a_base() {
-            let path = escapes_normalized(url.path());
-            url.set_path(&path);
-        }
+        let path = escapes_normalized(url.path());
+        url.set_path(&path);
         if let Some(fragment) = url.fragment().map(escapes_normalized) {
             url.set_fragment(Some(&fragment));
         }
@@ -76,31 +91,67 @@ pub fn normalized(text: &str) -> Option<String> {
         let fragment = fragment.split(":~:").next().unwrap_or_default();
         escapes_normalized(fragment)
     });
-    url.set_fragment(
-        fragment
-            .as_deref()
-            .filter(|fragment| fragment.starts_with(['/', '!'])),
-    );
-    let mut pairs: Vec<(String, String)> = url
-        .query_pairs()
-        .filter(|(name, _)| !is_tracking(name))
-        .map(|(name, value)| (name.into_owned(), value.into_owned()))
-        .collect();
-    pairs.sort_by(|(one, _), (other, _)| one.cmp(other));
-    if pairs.is_empty() {
-        url.set_query(None);
-    } else {
-        let query = form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(&pairs)
-            .finish();
-        url.set_query(Some(&query));
-    }
+    url.set_fragment(fragment.as_deref().filter(|fragment| is_route(fragment)));
+    let site = url.host_str().map(site_tracking).unwrap_or_default();
+    let query = url.query().map(|query| sorted_query(query, site));
+    url.set_query(query.as_deref().filter(|query| !query.is_empty()));
     Some(url.into())
 }
 
-fn is_tracking(name: &str) -> bool {
+// An in-page anchor such as `#History` or `#L10` names a place on the page; a fragment with any of these
+// characters selects content, as an app's hash route or a sheet's `#gid=0` does.
+fn is_route(fragment: &str) -> bool {
+    fragment.contains(['/', '!', '=', '&', '?'])
+}
+
+fn site_tracking(host: &str) -> &'static [&'static str] {
+    SITE_TRACKING
+        .iter()
+        .find(|(site, _)| match site.strip_prefix('.') {
+            Some(parent) => host
+                .strip_suffix(parent)
+                .is_some_and(|below| below.ends_with('.')),
+            None => host == *site,
+        })
+        .map(|(_, names)| *names)
+        .unwrap_or_default()
+}
+
+// Decoded to bytes, not text, so two values that are not UTF-8 stay apart; written back as a browser's
+// `URLSearchParams` writes them (application/x-www-form-urlencoded).
+fn sorted_query(query: &str, site: &[&str]) -> String {
+    let decoded = |text: &str| -> Vec<u8> {
+        let spaced = text.replace('+', " ");
+        percent_decode(spaced.as_bytes()).collect()
+    };
+    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (decoded(name), decoded(value))
+        })
+        .filter(|(name, _)| !is_tracking(name, site))
+        .collect();
+    pairs.sort_by(|(one, _), (other, _)| one.cmp(other));
+    pairs
+        .iter()
+        .map(|(name, value)| {
+            let name: String = form_urlencoded::byte_serialize(name).collect();
+            let value: String = form_urlencoded::byte_serialize(value).collect();
+            format!("{name}={value}")
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn is_tracking(name: &[u8], site: &[&str]) -> bool {
     let name = name.to_ascii_lowercase();
-    name.starts_with("utm_") || TRACKING.contains(&name.as_str())
+    name.starts_with(b"utm_")
+        || TRACKING
+            .iter()
+            .chain(site)
+            .any(|tracking| tracking.as_bytes() == name)
 }
 
 // RFC 3986 6.2.2.2: an escaped unreserved character is the character, and other escapes take uppercase hex.
@@ -112,6 +163,7 @@ fn escapes_normalized(text: &str) -> String {
         let escaped = (bytes[at] == b'%')
             .then(|| bytes.get(at + 1..at + 3))
             .flatten()
+            .filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))
             .and_then(|digits| std::str::from_utf8(digits).ok())
             .and_then(|digits| u8::from_str_radix(digits, 16).ok());
         match escaped {
@@ -135,7 +187,7 @@ fn escapes_normalized(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalized;
+    use super::{RULES_VERSION, normalized};
 
     const SAME_PAGE: &[(&str, &str)] = &[
         ("https://example.com/a", "https://example.com/a"),
@@ -237,13 +289,102 @@ mod tests {
         ("mailto:Someone@Example.com", "mailto:Someone@Example.com"),
         ("urn:isbn:0451450523", "urn:isbn:0451450523"),
         ("file:///tmp/a%7eb", "file:///tmp/a~b"),
+        ("mailto:a%7eb@example.com", "mailto:a~b@example.com"),
+        ("mailto:a~b@example.com", "mailto:a~b@example.com"),
+        ("mailto:a%2fb@example.com", "mailto:a%2Fb@example.com"),
+        ("urn:a%7Eb", "urn:a~b"),
+        ("https://example.com/%+1", "https://example.com/%+1"),
+        ("https://example.com/%-1", "https://example.com/%-1"),
+        ("https://example.com/a?q=%E9", "https://example.com/a?q=%E9"),
+        ("https://example.com/a?q=%e9", "https://example.com/a?q=%E9"),
+        (
+            "https://example.com/a?b=%FF&a=%E8",
+            "https://example.com/a?a=%E8&b=%FF",
+        ),
+        (
+            "https://example.com/a?%E9=1&a=2",
+            "https://example.com/a?a=2&%E9=1",
+        ),
+        ("https://example.com/a?flag", "https://example.com/a?flag="),
+        (
+            "https://example.com/a?q=a%2Bb",
+            "https://example.com/a?q=a%2Bb",
+        ),
+        ("https://example.com/a#History", "https://example.com/a"),
+        ("https://example.com/a#L10", "https://example.com/a"),
+        (
+            "https://example.com/mail/u/0/#inbox/FMfcgz",
+            "https://example.com/mail/u/0#inbox/FMfcgz",
+        ),
+        (
+            "https://example.com/#NOTE/1a2b",
+            "https://example.com/#NOTE/1a2b",
+        ),
+        (
+            "https://example.com/d/1/edit#heading=h.x1",
+            "https://example.com/d/1/edit#heading=h.x1",
+        ),
+        (
+            "https://example.com/d/1/edit#gid=0",
+            "https://example.com/d/1/edit#gid=0",
+        ),
+        ("https://example.com/#a&b", "https://example.com/#a&b"),
+        ("https://example.com/#a?b", "https://example.com/#a?b"),
+        (
+            "https://example.com/a#History:~:text=quote",
+            "https://example.com/a",
+        ),
+        (
+            "https://example.com/a#gid=0:~:text=quote",
+            "https://example.com/a#gid=0",
+        ),
+        (
+            "https://www.youtube.com/watch?v=1&si=x&feature=share&pp=y",
+            "https://youtube.com/watch?v=1",
+        ),
+        (
+            "https://m.youtube.com/watch?v=1&si=x",
+            "https://m.youtube.com/watch?v=1",
+        ),
+        (
+            "https://music.youtube.com/watch?v=1&feature=share",
+            "https://music.youtube.com/watch?v=1",
+        ),
+        ("https://youtu.be/1?si=x&t=4", "https://youtu.be/1?t=4"),
+        (
+            "https://open.spotify.com/track/1?si=x",
+            "https://open.spotify.com/track/1",
+        ),
+        (
+            "https://medium.com/p/1?source=rss",
+            "https://medium.com/p/1",
+        ),
+        (
+            "https://blog.medium.com/p/1?source=rss",
+            "https://blog.medium.com/p/1",
+        ),
+        (
+            "https://example.com/a?si=x&source=y&feature=z",
+            "https://example.com/a?feature=z&si=x&source=y",
+        ),
+        (
+            "https://open.spotify.com/track/1?source=x",
+            "https://open.spotify.com/track/1?source=x",
+        ),
+        (
+            "https://notmedium.com/p/1?source=x",
+            "https://notmedium.com/p/1?source=x",
+        ),
     ];
 
     #[test]
     fn addresses_of_one_page_take_one_form() {
-        for (text, expected) in SAME_PAGE {
-            assert_eq!(normalized(text).as_deref(), Some(*expected), "{text:?}");
-        }
+        let wrong: Vec<_> = SAME_PAGE
+            .iter()
+            .map(|(text, expected)| (text, expected, normalized(text)))
+            .filter(|(_, expected, got)| got.as_deref() != Some(**expected))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
@@ -258,16 +399,68 @@ mod tests {
                 "https://example.com/watch?v=2",
             ),
             ("https://example.com/#/inbox", "https://example.com/#/sent"),
+            (
+                "https://example.com/mail/u/0/#inbox/1",
+                "https://example.com/mail/u/0/#inbox/2",
+            ),
+            ("https://example.com/a?q=%E9", "https://example.com/a?q=%E8"),
+            ("https://example.com/a?q=%E9", "https://example.com/a?q=%FF"),
+            ("https://example.com/a?%E9=1", "https://example.com/a?%E8=1"),
+            ("https://example.com/%+1", "https://example.com/%01"),
             ("https://example.com/a", "https://example.com/A"),
             ("https://example.com/a?ref=x", "https://example.com/a"),
             ("https://example.com/a", "https://example.com:8443/a"),
             ("https://sub.example.com/a", "https://example.com/a"),
             ("ftp://example.com/a", "https://example.com/a"),
         ];
-        for (one, other) in apart {
-            assert_ne!(normalized(one), normalized(other), "{one:?} and {other:?}");
-            assert!(normalized(one).is_some() && normalized(other).is_some());
+        let together: Vec<_> = apart
+            .iter()
+            .filter(|(one, other)| {
+                normalized(one).is_none() || normalized(one) == normalized(other)
+            })
+            .collect();
+        assert!(together.is_empty(), "{together:#?}");
+    }
+
+    // Each output is what `URLSearchParams.sort()` then `toString()` gives for the query in Node 26, which follows the WHATWG URL standard.
+    #[test]
+    fn a_utf8_query_sorts_as_a_browser_sorts_it() {
+        for (query, sorted) in [
+            (
+                "b=%C3%A9&a=1&%C3%A9=2&a=0&c=x+y%20z",
+                "a=1&a=0&b=%C3%A9&c=x+y+z&%C3%A9=2",
+            ),
+            (
+                "z=~*-._!'()&y=%2B&x=a b",
+                "x=a+b&y=%2B&z=%7E*-._%21%27%28%29",
+            ),
+            ("%E4%B8%AD=1&%C3%A9=2&b=3", "b=3&%C3%A9=2&%E4%B8%AD=1"),
+        ] {
+            assert_eq!(
+                normalized(&format!("https://example.com/a?{query}")),
+                Some(format!("https://example.com/a?{sorted}")),
+                "{query:?}"
+            );
         }
+    }
+
+    // Changing what any case normalizes to changes which stored addresses match, so it needs a new version.
+    #[test]
+    fn the_rules_version_moves_with_the_cases() {
+        use sha2::{Digest as _, Sha256};
+        let mut hasher = Sha256::new();
+        for (text, expected) in SAME_PAGE {
+            hasher.update(format!("{text}\n{expected}\n"));
+        }
+        let pinned = (RULES_VERSION, hex::encode(hasher.finalize()));
+        assert_eq!(
+            pinned,
+            (
+                1,
+                String::from("3eb2f5406d7e5d1a8328aef76e433bf25071584bc464d5da0ed598f01901ead0")
+            ),
+            "raise RULES_VERSION when a case's form changes, then pin both"
+        );
     }
 
     #[test]

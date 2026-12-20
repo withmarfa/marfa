@@ -2903,6 +2903,7 @@ dependencies = [
  "icu_casemap",
  "jiff 1.0.3",
  "marfa-acl",
+ "percent-encoding",
  "pulldown-cmark",
  "regex",
  "ryu",
