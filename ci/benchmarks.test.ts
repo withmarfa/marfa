@@ -51,6 +51,15 @@ describe("the nightly benchmarks", () => {
     },
   );
 
+  it.each(["benchmarks", "scale"])(
+    "run the %s job whenever the server was built, though the schedule's check was skipped",
+    (id) => {
+      expect(jobs[id]?.if).toBe(
+        "${{ !cancelled() && needs.server.result == 'success' }}",
+      );
+    },
+  );
+
   it("build the server without test hooks", () => {
     const build = step("server", "Build the Rust server");
     expect(build.run).toContain("release.sh");
