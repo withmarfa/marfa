@@ -43,9 +43,9 @@ pub enum PluginsCommand {
     },
     /// Assign a plugin's connector to a connector host, or to none. Moving it revokes the key its former host minted for it. Requires `connectors.manage`.
     Assign(AssignArgs),
-    /// A plugin connector's settings, each with its value or default, or set some with `--set` and put some back to their defaults with `--clear`, in one request. A secret is listed as set or not, never shown, and set or cleared with `marfa plugins secret`. Requires `connectors.manage`.
+    /// A plugin connector's settings, each with its value or default, or set some with `--set` and clear some with `--clear`, in one request. A secret is listed as set or not, never shown, and set with `marfa plugins secret`. Requires `connectors.manage`.
     Settings(SettingsArgs),
-    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or remove it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
+    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
     Secret(SecretArgs),
     /// Pause a plugin's connector: it stops itself and its host does not start it, and a run asked for is dropped. Marfa still takes its writes, so a run under way finishes. Requires `connectors.manage`.
     Pause {
@@ -202,7 +202,7 @@ pub struct SettingsArgs {
     /// A setting to set, as `name=value`; repeat it for more. The value is sent as the setting's kind: a number, `true` or `false`, or text.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     pub set: Vec<String>,
-    /// A setting whose value to remove, so it takes its default if it has one; repeat it for more.
+    /// A setting whose value to remove, so it takes its default if it has one; a secret too. Repeat it for more.
     #[arg(long = "clear", value_name = "NAME")]
     pub clear: Vec<String>,
 }
@@ -407,7 +407,7 @@ pub fn run(
             };
             let body = Value::Object(serde_json::Map::from_iter([(args.setting.clone(), value)]));
             let answer = remote()?.json(&update_settings_request(&args.name, body))?;
-            let done = if args.clear { "removed" } else { "set" };
+            let done = if args.clear { "cleared" } else { "set" };
             return out.report(&answer, |_| {
                 format!("{done} {} for {}", args.setting, args.name)
             });
@@ -549,11 +549,7 @@ fn settings_body(
     };
     let mut body = serde_json::Map::new();
     for name in clears {
-        if declared(name)?["secret"].as_bool() == Some(true) {
-            return Err(CliError::Usage(format!(
-                "{name} is a secret; clear it with `marfa plugins secret {plugin} {name} --clear`"
-            )));
-        }
+        declared(name)?;
         body.insert(name.clone(), Value::Null);
     }
     for pair in pairs {

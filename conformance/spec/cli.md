@@ -2162,9 +2162,23 @@ When `marfa plugins settings` is given `--set <name>=<value>` once or more, the 
 
 When `marfa plugins settings` is given `--clear <name>` once or more, the CLI MUST send one `PATCH /plugins/{name}/connector/settings` giving each named setting `null`, together with each value `--set` gives.
 
-**Reason:** a setting that is not secret goes back to its default only when its value is removed.
+**Reason:** a setting goes back to its default only when its value is removed, and clearing a setting carries no value to keep out of a process list.
 
-**Tests:** `cli/connector-settings.test.ts › clears a setting back to its default with --clear, in the one request that carries --set, and refuses a secret named with --clear`.
+**Tests:** `cli/connector-settings.test.ts › clears any setting with --clear, a secret too, in the one request that carries --set, and refuses a name not declared or given to both`.
+
+### `cli/plugins-settings-undeclared`
+
+If `marfa plugins settings` is given `--set` or `--clear` naming a setting `GET /plugins/{name}/connector/settings` does not answer, then the CLI MUST exit 2 with `usage` and send no `PATCH /plugins/{name}/connector/settings`.
+
+**Tests:** `cli/connector-settings.test.ts › clears any setting with --clear, a secret too, in the one request that carries --set, and refuses a name not declared or given to both`.
+
+### `cli/plugins-settings-set-and-clear`
+
+If `marfa plugins settings` is given one setting's name with both `--set` and `--clear`, then the CLI MUST exit 2 with `usage` and send no `PATCH /plugins/{name}/connector/settings`.
+
+**Reason:** one request cannot both set a setting and remove its value.
+
+**Tests:** `cli/connector-settings.test.ts › clears any setting with --clear, a secret too, in the one request that carries --set, and refuses a name not declared or given to both`.
 
 ### `cli/plugins-settings-secret-refused`
 
@@ -2173,14 +2187,6 @@ If `marfa plugins settings` is given `--set` naming a setting the server answers
 **Reason:** a value on a command line is kept in the shell's history and shown to other processes on the machine.
 
 **Tests:** `cli/connector-settings.test.ts › lists and sets a connector's settings, each value sent as its kind, and refuses a secret named with --set`.
-
-### `cli/plugins-settings-clear-secret`
-
-If `marfa plugins settings` is given `--clear` naming a setting the server answers as secret, then the CLI MUST exit 2 with `usage`, name `marfa plugins secret` and send no `PATCH /plugins/{name}/connector/settings`.
-
-**Reason:** `marfa plugins secret` sets and clears a secret, so `marfa plugins settings` changes only settings it can show.
-
-**Tests:** `cli/connector-settings.test.ts › clears a setting back to its default with --clear, in the one request that carries --set, and refuses a secret named with --clear`.
 
 ### `cli/plugins-secret-stdin`
 

@@ -1799,7 +1799,7 @@ marfa plugins assign [OPTIONS] <--host <HOST>|--none> <NAME>
 
 ### marfa plugins settings
 
-A plugin connector's settings, each with its value or default, or set some with `--set` and put some back to their defaults with `--clear`, in one request. A secret is listed as set or not, never shown, and set or cleared with `marfa plugins secret`. Requires `connectors.manage`.
+A plugin connector's settings, each with its value or default, or set some with `--set` and clear some with `--clear`, in one request. A secret is listed as set or not, never shown, and set with `marfa plugins secret`. Requires `connectors.manage`.
 
 ```text
 marfa plugins settings [OPTIONS] <NAME>
@@ -1812,11 +1812,11 @@ marfa plugins settings [OPTIONS] <NAME>
 | Option | Description |
 | --- | --- |
 | `--set <NAME=VALUE>` | A setting to set, as `name=value`; repeat it for more. The value is sent as the setting's kind: a number, `true` or `false`, or text. |
-| `--clear <NAME>` | A setting whose value to remove, so it takes its default if it has one; repeat it for more. |
+| `--clear <NAME>` | A setting whose value to remove, so it takes its default if it has one; a secret too. Repeat it for more. |
 
 ### marfa plugins secret
 
-Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or remove it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
+Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
 
 ```text
 marfa plugins secret [OPTIONS] <NAME> <SETTING>
