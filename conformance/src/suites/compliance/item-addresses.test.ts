@@ -551,12 +551,12 @@ describe("what a key may find by address", () => {
 
 describe("what POST /items/addresses refuses", () => {
   let reader: string | undefined;
-  async function refused(body: unknown) {
+  async function refused(body: unknown, key?: string) {
     reader ??= (await keyed({ "core.bookmark": "read" })).key;
     const res = await fetch(`${apiUrl}/items/addresses`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${reader}`,
+        authorization: `Bearer ${key ?? reader}`,
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
@@ -583,21 +583,35 @@ describe("what POST /items/addresses refuses", () => {
 
   it("refuses a type as GET /items refuses it, whether mistyped or one the key may not read", async () => {
     reader ??= (await keyed({ "core.bookmark": "read" })).key;
-    for (const type of ["core.bookmrk", "core.task"]) {
+    const everyType = (await keyed({ "*": "read" })).key;
+    const codes: string[] = [];
+    for (const [key, type] of [
+      [reader, "core.bookmrk"],
+      [reader, "core.task"],
+      [everyType, "core.bookmrk"],
+      [everyType, "system.connection"],
+    ] as const) {
       const listed = await fetch(`${apiUrl}/items?type=${type}`, {
-        headers: { authorization: `Bearer ${reader}` },
+        headers: { authorization: `Bearer ${key}` },
       });
       const listedBody = (await listed.json()) as { error: { code: string } };
       expect(listed.status, type).toBeGreaterThanOrEqual(400);
-      const answer = await refused({
-        addresses: ["https://example.com/"],
-        type: [type],
-      });
+      const answer = await refused(
+        { addresses: ["https://example.com/"], type: [type] },
+        key,
+      );
       expect([answer.status, answer.body.error.code], type).toEqual([
         listed.status,
         listedBody.error.code,
       ]);
+      codes.push(answer.body.error.code);
     }
+    expect(codes).toEqual([
+      "type_not_permitted",
+      "type_not_permitted",
+      "unknown_type",
+      "forbidden",
+    ]);
     const allowed = await refused({
       addresses: ["https://example.com/"],
       type: ["core.bookmark"],

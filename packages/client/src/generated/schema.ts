@@ -16219,7 +16219,8 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `addresses` is missing.
-             *     - `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.
+             *     - `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `type` is malformed, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.
+             *     - `unknown_type`: `type` names a concrete type that nothing registers.
              */
             400: {
                 headers: {
@@ -16229,7 +16230,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
+                    "application/json": components["schemas"]["MissingRequiredFieldOrUnknownTypeOrValidationErrorRefusal"];
                 };
             };
             /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
@@ -16244,7 +16245,10 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description - `type_not_permitted`: your credential reaches no type. If it reaches some types, items of the others are left out instead. */
+            /**
+             * @description - `type_not_permitted`: your credential reaches no type, or `type` names a type you can't read with none readable under it. If it reaches some types, items of the others are left out instead.
+             *     - `forbidden`: `type` names `system.connection` and you don't hold `grants.manage`. `details.required_scope` names it.
+             */
             403: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -16253,7 +16257,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeNotPermittedRefusal"];
+                    "application/json": components["schemas"]["ForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */

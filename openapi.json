@@ -26796,11 +26796,11 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `addresses` is missing.\n- `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.",
+            "description": "- `missing_required_field`: `addresses` is missing.\n- `validation_error`: an address is not an absolute URL (`details.field` names its position, such as `addresses[2]`), a list is empty or too long, `type` is malformed, `state` or `include` names a value it doesn't take, or the body has a field this endpoint doesn't take.\n- `unknown_type`: `type` names a concrete type that nothing registers.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrUnknownTypeOrValidationErrorRefusal"
                 }
               }
             },
@@ -26838,11 +26838,11 @@
             }
           },
           "403": {
-            "description": "- `type_not_permitted`: your credential reaches no type. If it reaches some types, items of the others are left out instead.",
+            "description": "- `type_not_permitted`: your credential reaches no type, or `type` names a type you can't read with none readable under it. If it reaches some types, items of the others are left out instead.\n- `forbidden`: `type` names `system.connection` and you don't hold `grants.manage`. `details.required_scope` names it.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TypeNotPermittedRefusal"
+                  "$ref": "#/components/schemas/ForbiddenOrTypeNotPermittedRefusal"
                 }
               }
             },
