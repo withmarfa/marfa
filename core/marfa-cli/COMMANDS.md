@@ -1162,7 +1162,7 @@ marfa items blobs [OPTIONS] <HASHES>...
 
 ### marfa items addresses
 
-Find the items that hold each web address in a `url` field, however the address is written, in one request. Each item names the fields that hold it: `url` for a page saved as itself, another field such as `source_url` for one that mentions it.
+Find the items that hold each web address in a `url` field, however the address is written, in one request. Each item names the fields that hold it: `url` for the item's own web address, another field such as `source_url` for one that mentions it.
 
 ```text
 marfa items addresses [OPTIONS] <ADDRESS>...

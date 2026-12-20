@@ -505,6 +505,88 @@ describe("starting on a database an earlier release wrote", () => {
   );
 
   it(
+    "answers by this release's address rules at once, after a release with other rules indexed the items",
+    async ({ signal }) => {
+      const sheet = "https://example.com/sheet#gid=0";
+      const alter = (db: Database) =>
+        db.exec(
+          `UPDATE types SET definition = json_set(definition, '$.fields.link', json('{"type":"url"}')) WHERE id = '${TYPE_ID}';
+           UPDATE items SET properties = jsonb_set(properties, '$.link', '${sheet}') WHERE id = '${ITEM_IDS[0]}';`,
+        );
+      const found = async (client: MarfaClient) => {
+        const answer = await client.findItemsByAddress({
+          addresses: ["https://example.com/sheet", sheet],
+        });
+        expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+        return answer.data.data.map((entry) =>
+          entry.items.map((item) => item.id),
+        );
+      };
+      // Rules that dropped every fragment keyed the item by the page without it. Each start reads the file as a release with those rules left it.
+      const olderRules = (sqlitePath: string, version: string) =>
+        withInstanceDatabase(sqlitePath, (db) => {
+          const older = createHash("sha256")
+            .update("https://example.com/sheet")
+            .digest();
+          db.prepare(
+            "UPDATE item_addresses SET digest = ? WHERE seq = (SELECT seq FROM items WHERE id = ?)",
+          ).run(older, ITEM_IDS[0]);
+          db.prepare(
+            "UPDATE instance SET value = ? WHERE key = 'address_rules_version'",
+          ).run(version);
+        });
+      const state = await startedOn(
+        async ({ state, sqlitePath, client }) => {
+          await pollUntil(
+            "the address index to walk the release's items",
+            () =>
+              withInstanceDatabase(
+                sqlitePath,
+                (db) =>
+                  (
+                    db
+                      .prepare("SELECT count(*) AS n FROM item_addresses_stale")
+                      .get() as { n: number }
+                  ).n === 0,
+              ) || undefined,
+            signal,
+          );
+          expect(await found(client)).toEqual([[], [ITEM_IDS[0]]]);
+          return state;
+        },
+        { alter },
+      );
+      const rules = withInstanceDatabase(
+        join(state, "marfa.db"),
+        (db) =>
+          (
+            db
+              .prepare(
+                "SELECT value FROM instance WHERE key = 'address_rules_version'",
+              )
+              .get() as { value: string }
+          ).value,
+      );
+      // The witness: with the version this release keeps, the older row answers as it was written.
+      olderRules(join(state, "marfa.db"), rules);
+      await startedOn(
+        async ({ client }) => {
+          expect(await found(client)).toEqual([[ITEM_IDS[0]], []]);
+        },
+        { state },
+      );
+      olderRules(join(state, "marfa.db"), "0");
+      await startedOn(
+        async ({ client }) => {
+          expect(await found(client)).toEqual([[], [ITEM_IDS[0]]]);
+        },
+        { state },
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "keeps only the copy from before the last upgrade",
     async () => {
       const state = tempFolder("marfa-upgrade-last-");

@@ -167,15 +167,50 @@ describe("POST /items/addresses", () => {
     expect(res.data.data.every((entry) => entry.more === false)).toBe(true);
   });
 
-  it("takes www, a trailing slash, tracking tags and a fragment as the same page", async () => {
+  it("takes www, a trailing slash, tracking tags and an in-page anchor as the same page", async () => {
     const host = `site-${fresh()}.example.com`;
     await sameAs(`https://${host}/guide`, [
       `https://www.${host}/guide/`,
       `https://${host}/guide?utm_source=news&utm_medium=email`,
       `https://${host}/guide?fbclid=a&gclid=b&msclkid=c`,
       `https://${host}/guide#setup`,
+      `https://${host}/guide#History`,
+      `https://${host}/guide#L10`,
       `https://${host}/guide#:~:text=quoted`,
+      `https://${host}/guide#History:~:text=quoted`,
       `https://www.${host}/guide/?utm_campaign=x#top`,
+    ]);
+  });
+
+  it("drops a site's own share parameters there and keeps them on any other site", async () => {
+    const video = fresh();
+    await sameAs(`https://www.youtube.com/watch?v=${video}`, [
+      `https://youtube.com/watch?v=${video}&si=a&feature=share&pp=b`,
+    ]);
+    await sameAs(`https://youtu.be/${video}?t=4`, [
+      `https://youtu.be/${video}?si=a&t=4`,
+    ]);
+    await sameAs(`https://music.youtube.com/watch?v=${video}`, [
+      `https://music.youtube.com/watch?feature=share&v=${video}`,
+    ]);
+    await sameAs(`https://open.spotify.com/track/${video}`, [
+      `https://open.spotify.com/track/${video}?si=a`,
+    ]);
+    await sameAs(`https://medium.com/p/${video}`, [
+      `https://medium.com/p/${video}?source=rss`,
+    ]);
+    await sameAs(`https://blog.medium.com/p/${video}`, [
+      `https://blog.medium.com/p/${video}?source=rss`,
+    ]);
+    const base = site();
+    await apart([
+      [`${base}/post?si=a`, `${base}/post`],
+      [`${base}/post?source=rss`, `${base}/post`],
+      [`${base}/post?feature=share`, `${base}/post`],
+      [
+        `https://open.spotify.com/track/${video}?source=a`,
+        `https://open.spotify.com/track/${video}`,
+      ],
     ]);
   });
 
@@ -204,11 +239,18 @@ describe("POST /items/addresses", () => {
     ]);
   });
 
-  it("keeps a hash route, another query, a ref parameter and the path's case apart", async () => {
+  it("keeps an app's route, another query, a ref parameter and the path's case apart", async () => {
     const base = site();
     await apart([
       [`${base}/app#/inbox`, `${base}/app`],
       [`${base}/app#!/sent`, `${base}/app#!/drafts`],
+      [`${base}/mail/u/0/#inbox/FMfcgzA`, `${base}/mail/u/0/#inbox/FMfcgzB`],
+      [`${base}/mail/u/0/#inbox/FMfcgzA`, `${base}/mail/u/0`],
+      [`${base}/keep/#NOTE/1a2b`, `${base}/keep`],
+      [`${base}/d/1/edit#gid=0`, `${base}/d/1/edit#gid=1`],
+      [`${base}/d/1/edit#heading=h.x1`, `${base}/d/1/edit`],
+      [`${base}/app#a&b`, `${base}/app`],
+      [`${base}/app#a?b`, `${base}/app`],
       [`${base}/list?page=2`, `${base}/list?page=3`],
       [`${base}/watch?v=abc`, `${base}/watch`],
       [`${base}/post?ref=home`, `${base}/post`],
@@ -226,11 +268,29 @@ describe("POST /items/addresses", () => {
     await sameAs(`${base}/empty`, [`${base}/empty?`]);
   });
 
+  it("keeps query values apart by their bytes, even where they are not UTF-8", async () => {
+    const base = site();
+    await sameAs(`${base}/q?q=%E9`, [`${base}/q?q=%e9`]);
+    await apart([
+      [`${base}/q?q=%E9`, `${base}/q?q=%E8`],
+      [`${base}/r?q=%E9`, `${base}/r?q=%FF`],
+      [`${base}/s?%E9=1`, `${base}/s?%E8=1`],
+    ]);
+    // What a browser's URLSearchParams.sort() then toString() writes for the same query.
+    await sameAs(`${base}/t?a=1&a=0&b=%C3%A9&c=x+y+z&%C3%A9=2`, [
+      `${base}/t?b=%C3%A9&a=1&%C3%A9=2&a=0&c=x+y%20z`,
+    ]);
+  });
+
   it("compares percent escapes whatever their hex case", async () => {
     const base = site();
     await sameAs(`${base}/caf%C3%A9/%7Euser`, [
       `${base}/caf%c3%a9/%7euser`,
       `${base}/café/~user`,
+    ]);
+    const mailbox = `a~b-${fresh()}@example.com`;
+    await sameAs(`mailto:${mailbox}`, [
+      `mailto:${mailbox.replace("~", "%7e")}`,
     ]);
   });
 
@@ -519,6 +579,30 @@ describe("what POST /items/addresses refuses", () => {
       /^addresses\[1\] is not an absolute URL\./,
     );
     expect(answer.body.error.details?.field).toBe("addresses[1]");
+  });
+
+  it("refuses a type as GET /items refuses it, whether mistyped or one the key may not read", async () => {
+    reader ??= (await keyed({ "core.bookmark": "read" })).key;
+    for (const type of ["core.bookmrk", "core.task"]) {
+      const listed = await fetch(`${apiUrl}/items?type=${type}`, {
+        headers: { authorization: `Bearer ${reader}` },
+      });
+      const listedBody = (await listed.json()) as { error: { code: string } };
+      expect(listed.status, type).toBeGreaterThanOrEqual(400);
+      const answer = await refused({
+        addresses: ["https://example.com/"],
+        type: [type],
+      });
+      expect([answer.status, answer.body.error.code], type).toEqual([
+        listed.status,
+        listedBody.error.code,
+      ]);
+    }
+    const allowed = await refused({
+      addresses: ["https://example.com/"],
+      type: ["core.bookmark"],
+    });
+    expect(allowed.status).toBe(200);
   });
 
   it("refuses no addresses, more than 100, and a state, field list, include or key it does not take", async () => {

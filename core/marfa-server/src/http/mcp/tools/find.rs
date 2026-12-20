@@ -26,7 +26,7 @@ pub fn definition() -> Definition {
             "type": "object",
             "properties": {
                 "url": { "type": "string", "minLength": 1,
-                    "description": "A web page's address, such as https://example.com/page: find the items that hold it in a URL field, however it is written. Each entry names the fields that hold it; `url` means the page itself was saved. Takes only `state` and `type` beside it, and `state` is active and archived when left out." },
+                    "description": "A web page's address, such as https://example.com/page: find the items that hold it in a URL field, however it is written. Each entry names the fields that hold it: `url` is the item's own web address, so with `type` it says whether the page is saved as that type, and another field only mentions it. Takes only `state` and `type` beside it, and `state` is active and archived when left out." },
                 "query": { "type": "string", "minLength": 1,
                     "description": format!("Words to search for, at most {} characters and {} distinct words. Leave out to list items in order instead.", search::MAX_QUERY_CHARS, search::MAX_QUERY_TERMS) },
                 "type": { "type": "string", "minLength": 1,
@@ -235,12 +235,36 @@ async fn by_address(
             "url is not an absolute URL. Send the page's full address, such as https://example.com/page.",
         ));
     };
-    let states: Vec<String> = match text(arguments, "state").as_deref() {
+    let states: Vec<String> = match arguments.get("state") {
         None => vec!["active".into(), "archived".into()],
-        Some("any") => ["active", "archived", "trashed", "revoked"]
-            .map(String::from)
-            .to_vec(),
-        Some(state) => vec![state.to_string()],
+        Some(Value::String(state)) if state == "any" => {
+            ["active", "archived", "trashed", "revoked"]
+                .map(String::from)
+                .to_vec()
+        }
+        Some(Value::String(state))
+            if ["active", "archived", "trashed"].contains(&state.as_str()) =>
+        {
+            vec![state.clone()]
+        }
+        Some(_) => {
+            return Err(Stop::invalid(
+                "With url, state is active, archived, trashed or any.",
+            ));
+        }
+    };
+    let types = match arguments.get("type") {
+        None => None,
+        Some(Value::String(named)) => {
+            let entry = marfa_rules::query::list_entry(named.trim())
+                .map_err(|error| Stop::invalid(error.message))?;
+            Some(vec![entry.to_string()])
+        }
+        Some(_) => {
+            return Err(Stop::invalid(
+                "type is a type identifier, such as core.bookmark.",
+            ));
+        }
     };
     let query = items::AddressQuery {
         addresses: vec![items::Address {
@@ -249,7 +273,7 @@ async fn by_address(
         }],
         states,
         fields: None,
-        types: text(arguments, "type").map(|type_id| vec![type_id]),
+        types,
         hidden: false,
     };
     let answer = parsed(&items::find_by_address(app, caller, query, true).await?)?;

@@ -16156,7 +16156,7 @@ export interface operations {
                      *     ]
                      */
                     state?: ("active" | "archived" | "trashed" | "revoked")[];
-                    /** @description Only match these fields, such as `["url"]` for items saved as the page. Leave it out to match every `url` field, including fields that only mention the page, such as `source_url`. */
+                    /** @description Only match these fields, such as `["url"]` for items whose own web address is the page. What `url` means depends on the type, so to ask whether a page is saved, also name `type`. Leave it out to match every `url` field, including fields that only mention the page, such as `source_url`. */
                     fields?: string[];
                     /** @description Only return items of these types and their subtypes, at most 10. `core.media` and `core.media.*` both name `core.media` and its subtypes. */
                     type?: string[];

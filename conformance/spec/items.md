@@ -1174,7 +1174,7 @@ When more than 20 of the items that `items/blobs` would answer hold a hash sent 
 
 ## Finding items by a web address
 
-An item's address fields are the fields `items/addresses-url-fields` names. Two addresses name the same page when their normalized forms, by `items/addresses-same-page`, `items/addresses-escapes` and `items/addresses-other-schemes`, are equal.
+An item's address fields are the fields `items/addresses-url-fields` names. Two addresses name the same page when their normalized forms, by `items/addresses-same-page`, `items/addresses-site-params`, `items/addresses-escapes` and `items/addresses-other-schemes`, are equal.
 
 ### `items/addresses`
 
@@ -1186,21 +1186,29 @@ When a key sends `POST /items/addresses` with `addresses`, the server MUST answe
 
 ### `items/addresses-same-page`
 
-When the server normalizes an `http` or `https` address, the server MUST write it with the scheme `https`; the host in lowercase Punycode, less one trailing dot and less a leading `www.` that leaves a dot after it; no user name, password or default port; dot segments resolved and trailing slashes removed from any path but `/`; no fragment, unless the fragment starts with `/` or `!` once anything from `:~:` on is removed; and the query's parameters sorted stably by name and written as `application/x-www-form-urlencoded`, less each whose name in ASCII lowercase starts with `utm_` or is one of `fbclid`, `gclid`, `gclsrc`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `twclid`, `ttclid`, `li_fat_id`, `epik`, `yclid`, `igshid`, `igsh`, `srsltid`, `mc_cid`, `mc_eid`, `_ga`, `_gl`, `_hsenc`, `_hsmi`, `__hstc`, `__hssc`, `__hsfp`, `mkt_tok`, `oly_anon_id`, `oly_enc_id` and `vero_id`, with no `?` when none is left.
+When the server normalizes an `http` or `https` address, the server MUST write it with the scheme `https`; the host in lowercase Punycode, less one trailing dot and less a leading `www.` that leaves a dot after it; no user name, password or default port; dot segments resolved and trailing slashes removed from any path but `/`; no fragment, unless the fragment still holds `/`, `!`, `=`, `&` or `?` once anything from `:~:` on is removed; and the query's parameters, each name and value read as the bytes its percent escapes name with `+` as a space, sorted stably by name byte by byte and written as `application/x-www-form-urlencoded`, less each whose name in ASCII lowercase starts with `utm_` or is one of `fbclid`, `gclid`, `gclsrc`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `twclid`, `ttclid`, `li_fat_id`, `epik`, `yclid`, `igshid`, `igsh`, `srsltid`, `mc_cid`, `mc_eid`, `_ga`, `_gl`, `_hsenc`, `_hsmi`, `__hstc`, `__hssc`, `__hsfp`, `mkt_tok`, `oly_anon_id`, `oly_enc_id` and `vero_id`, with no `?` when none is left.
 
-**Reason:** the scheme, a `www.` alias, a tracking tag and a place within the page do not make another page, while a hash route (`#/` or `#!`) and any other query parameter can select other content.
+**Reason:** the scheme, a `www.` alias, a tracking tag and an in-page anchor such as `#History` or `#L10` do not make another page, while an app's route (`#inbox/…`, `#gid=0`) and any other query parameter can select other content. A browser's `URLSearchParams.sort()` writes a UTF-8 query the same way.
 
-**Tests:** `compliance/item-addresses.test.ts › takes www, a trailing slash, tracking tags and a fragment as the same page`, `› takes http and https, a default port, a trailing dot, host case and a Unicode host as the same page`, `› takes query order as the same page and drops an empty query`.
+**Tests:** `compliance/item-addresses.test.ts › takes www, a trailing slash, tracking tags and an in-page anchor as the same page`, `› keeps query values apart by their bytes, even where they are not UTF-8`, `› takes http and https, a default port, a trailing dot, host case and a Unicode host as the same page`, `› takes query order as the same page and drops an empty query`.
+
+### `items/addresses-site-params`
+
+When the server normalizes an `http` or `https` address, the server MUST also leave out of its query the parameters `si`, `feature` and `pp` where the host is `youtube.com`, `m.youtube.com`, `music.youtube.com` or `youtu.be`, `si` where it is `open.spotify.com`, and `source` where it is `medium.com` or a host below it, each name compared in ASCII lowercase.
+
+**Reason:** these sites add them to every shared link, while on another site the same names, like `ref`, `source`, `share` and `spm`, can select content and are kept.
+
+**Tests:** `compliance/item-addresses.test.ts › drops a site's own share parameters there and keeps them on any other site`.
 
 ### `items/addresses-apart`
 
-When two addresses differ in the case of their path, in a query parameter that `items/addresses-same-page` keeps, in a port other than the default, or in a fragment that starts with `/` or `!`, the server MUST normalize them to different forms.
+When two addresses differ in the case of their path, in the bytes of a query parameter that `items/addresses-same-page` and `items/addresses-site-params` keep, in a port other than the default, or in a fragment that `items/addresses-same-page` keeps, the server MUST normalize them to different forms.
 
-**Tests:** `compliance/item-addresses.test.ts › keeps a hash route, another query, a ref parameter and the path's case apart`.
+**Tests:** `compliance/item-addresses.test.ts › keeps an app's route, another query, a ref parameter and the path's case apart`, `› keeps query values apart by their bytes, even where they are not UTF-8`, `› drops a site's own share parameters there and keeps them on any other site`.
 
 ### `items/addresses-escapes`
 
-When the server normalizes an address, the server MUST write each percent escape in its path and its kept fragment as the character it names where that is a letter, a digit, `-`, `.`, `_` or `~`, and otherwise with uppercase hexadecimal digits.
+When the server normalizes an address, the server MUST write each percent escape in its path, whether or not the address has a host, and in its kept fragment, as the character it names where that is a letter, a digit, `-`, `.`, `_` or `~`, and otherwise with uppercase hexadecimal digits.
 
 **Tests:** `compliance/item-addresses.test.ts › compares percent escapes whatever their hex case`.
 
@@ -1236,7 +1244,7 @@ When a key sends `POST /items/addresses`, the server MUST read an item's address
 
 When `POST /items/addresses` answers an item, the server MUST give its `fields` as the names of the fields that hold the address, in name order, each once.
 
-**Reason:** `url` holds a page saved as itself, and another field such as `source_url` only mentions it.
+**Reason:** `url` is the item's own web address, and what that means depends on its type: a bookmark's is the page saved, a task's is a page it relates to, and another field such as `source_url` only mentions it. An app that asks whether a page is saved as an item narrows by `type` as well as by `fields` naming `url`.
 
 **Tests:** `compliance/item-addresses.test.ts › names the fields that hold the address, url for the page and another field for a mention`.
 
@@ -1251,6 +1259,14 @@ When `POST /items/addresses` names `fields`, the server MUST answer only the ite
 When `POST /items/addresses` names `type`, the server MUST answer only the items whose type is one it names or a subtype of one, as the `type` filter of `GET /items` reads it.
 
 **Tests:** `compliance/item-addresses.test.ts › narrows to the types named and their subtypes`.
+
+### `items/addresses-type-refused`
+
+If `POST /items/addresses` names a `type` that `GET /items` refuses for the same key, then the server MUST answer the status and code that `GET /items` answers for it.
+
+**Reason:** a mistyped type answered with no items would read as a page nobody saved.
+
+**Tests:** `compliance/item-addresses.test.ts › refuses a type as GET /items refuses it, whether mistyped or one the key may not read`.
 
 ### `items/addresses-state`
 
@@ -1331,6 +1347,14 @@ When the server starts on a database an earlier release wrote, the server MUST a
 **Reason:** items stored before the server could look up addresses are found at once, while it indexes them.
 
 **Tests:** `compliance/upgrade-from-release.test.ts › finds the items of the release's database by the web addresses they hold, at once after the upgrade`.
+
+### `items/addresses-rules-upgrade`
+
+When the server starts on a database a release with other address normalization rules wrote, the server MUST answer `POST /items/addresses` by its own rules from its first request on.
+
+**Reason:** a release that narrows a rule would otherwise answer from what the older rules matched until it had walked every item again.
+
+**Tests:** `compliance/upgrade-from-release.test.ts › answers by this release's address rules at once, after a release with other rules indexed the items`.
 
 ### `items/addresses-feature`
 

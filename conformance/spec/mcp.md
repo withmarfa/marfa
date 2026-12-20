@@ -552,9 +552,15 @@ When a `marfa_find` call names `url`, the server MUST answer the items that `POS
 
 ### `mcp/find-url-alone`
 
-If a `marfa_find` call names `url` with any argument but `state` and `type`, or names a `url` that is not an absolute URL, then the server MUST answer the call with a tool error carrying `validation_error`.
+If a `marfa_find` call names `url` with any argument but `state` and `type`, with a `state` other than `active`, `archived`, `trashed` or `any`, or with a `url` that is not an absolute URL, then the server MUST answer the call with a tool error carrying `validation_error`.
 
-**Tests:** `compliance/mcp.test.ts › refuses url with any argument but state and type, and an address that is not a URL`.
+**Tests:** `compliance/mcp.test.ts › refuses url with any argument but state and type, a state it does not take, and an address that is not a URL`.
+
+### `mcp/find-url-type`
+
+If a `marfa_find` call names `url` and a `type` that `POST /items/addresses` refuses for the same credential, then the server MUST answer the call with a tool error carrying the code that operation answers.
+
+**Tests:** `compliance/mcp.test.ts › refuses a type with url as POST /items/addresses refuses it`.
 
 ### `mcp/find-next-cursor`
 

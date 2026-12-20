@@ -587,12 +587,15 @@ describe("marfa_find by url", () => {
     );
   });
 
-  it("refuses url with any argument but state and type, and an address that is not a URL", async () => {
+  it("refuses url with any argument but state and type, a state it does not take, and an address that is not a URL", async () => {
     for (const other of [
       { query: "page" },
       { tags: ["x"] },
       { limit: 5 },
       { filter: 'type eq "core.note"' },
+      { state: "deleted" },
+      { state: "revoked" },
+      { state: 5 },
     ]) {
       const error = toolError(
         await callTool(mcp, "marfa_find", {
@@ -606,10 +609,33 @@ describe("marfa_find by url", () => {
       await callTool(mcp, "marfa_find", { url: "example.com/page" }),
     );
     expect(error.code).toBe("validation_error");
+    for (const state of ["active", "archived", "trashed", "any"]) {
+      toolResult(
+        await callTool(mcp, "marfa_find", {
+          url: "https://example.com/",
+          state,
+        }),
+      );
+    }
+  });
+
+  it("refuses a type with url as POST /items/addresses refuses it", async () => {
+    const asked = await client.findItemsByAddress({
+      addresses: ["https://example.com/"],
+      type: ["core.bookmrk"],
+    });
+    expect(asked.status).toBe(400);
+    const error = toolError(
+      await callTool(mcp, "marfa_find", {
+        url: "https://example.com/",
+        type: "core.bookmrk",
+      }),
+    );
+    expect(error.code).toBe(asked.error?.error.code);
     toolResult(
       await callTool(mcp, "marfa_find", {
         url: "https://example.com/",
-        state: "active",
+        type: "core.bookmark",
       }),
     );
   });
