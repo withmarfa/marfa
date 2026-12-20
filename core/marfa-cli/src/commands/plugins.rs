@@ -43,9 +43,9 @@ pub enum PluginsCommand {
     },
     /// Assign a plugin's connector to a connector host, or to none. Moving it revokes the key its former host minted for it. Requires `connectors.manage`.
     Assign(AssignArgs),
-    /// A plugin connector's settings, each with its value or default, or set some with `--set`. A secret is listed as set or not, never shown, and set with `marfa plugins secret`. Requires `connectors.manage`.
+    /// A plugin connector's settings, each with its value or default, or set some with `--set` and clear some with `--clear`, in one request. A secret is listed as set or not, never shown, and set with `marfa plugins secret`. Requires `connectors.manage`.
     Settings(SettingsArgs),
-    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or remove it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
+    /// Set a secret setting of a plugin's connector from standard input, or from a prompt that does not echo at a terminal, or clear it with `--clear`. The value is never an argument and never printed. Requires `connectors.manage`.
     Secret(SecretArgs),
     /// Pause a plugin's connector: it stops itself and its host does not start it, and a run asked for is dropped. Marfa still takes its writes, so a run under way finishes. Requires `connectors.manage`.
     Pause {
@@ -202,6 +202,9 @@ pub struct SettingsArgs {
     /// A setting to set, as `name=value`; repeat it for more. The value is sent as the setting's kind: a number, `true` or `false`, or text.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     pub set: Vec<String>,
+    /// A setting whose value to remove, so it takes its default if it has one; a secret too. Repeat it for more.
+    #[arg(long = "clear", value_name = "NAME")]
+    pub clear: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -380,20 +383,15 @@ pub fn run(
             let named = args.host.as_deref().map(str::trim);
             return out.report(&answer, |answer| assigned_words(answer, named));
         }
-        PluginsCommand::Settings(args) if args.set.is_empty() => settings_request(&args.name),
+        PluginsCommand::Settings(args) if args.set.is_empty() && args.clear.is_empty() => {
+            settings_request(&args.name)
+        }
         PluginsCommand::Settings(args) => {
             let remote = remote()?;
             let listing = remote.json(&settings_request(&args.name))?;
-            let body = settings_body(&args.name, &args.set, &listing)?;
+            let body = settings_body(&args.name, &args.set, &args.clear, &listing)?;
             let answer = remote.json(&update_settings_request(&args.name, body))?;
-            let set: Vec<&str> = args
-                .set
-                .iter()
-                .filter_map(|pair| pair.split_once('=').map(|(name, _)| name))
-                .collect();
-            return out.report(&answer, |_| {
-                format!("set {} for {}", set.join(", "), args.name)
-            });
+            return out.report(&answer, |answer| changed_words(args, answer));
         }
         PluginsCommand::Secret(args) => {
             if args.value.is_some() {
@@ -410,7 +408,7 @@ pub fn run(
             };
             let body = Value::Object(serde_json::Map::from_iter([(args.setting.clone(), value)]));
             let answer = remote()?.json(&update_settings_request(&args.name, body))?;
-            let done = if args.clear { "removed" } else { "set" };
+            let done = if args.clear { "cleared" } else { "set" };
             return out.report(&answer, |_| {
                 format!("{done} {} for {}", args.setting, args.name)
             });
@@ -534,22 +532,39 @@ fn installed(
     })
 }
 
-fn settings_body(plugin: &str, pairs: &[String], listing: &Value) -> Result<Value, CliError> {
-    let mut body = serde_json::Map::new();
-    for pair in pairs {
-        let Some((name, text)) = pair.split_once('=') else {
-            return Err(CliError::Usage(format!(
-                "--set takes `name=value`, and {pair:?} has no `=`"
-            )));
-        };
-        let setting = listing["settings"]
+fn settings_body(
+    plugin: &str,
+    pairs: &[String],
+    clears: &[String],
+    listing: &Value,
+) -> Result<Value, CliError> {
+    let declared = |name: &str| {
+        listing["settings"]
             .as_array()
             .and_then(|settings| settings.iter().find(|setting| setting["name"] == name))
             .ok_or_else(|| {
                 CliError::Usage(format!(
                     "{plugin}'s connector has no setting {name}; `marfa plugins settings {plugin}` lists them"
                 ))
-            })?;
+            })
+    };
+    let mut body = serde_json::Map::new();
+    for name in clears {
+        declared(name)?;
+        body.insert(name.clone(), Value::Null);
+    }
+    for pair in pairs {
+        let Some((name, text)) = pair.split_once('=') else {
+            return Err(CliError::Usage(format!(
+                "--set takes `name=value`, and {pair:?} has no `=`"
+            )));
+        };
+        if clears.iter().any(|cleared| cleared == name) {
+            return Err(CliError::Usage(format!(
+                "{name} is given to both --set and --clear; give it to one"
+            )));
+        }
+        let setting = declared(name)?;
         if setting["secret"].as_bool() == Some(true) {
             return Err(CliError::Usage(format!(
                 "{name} is a secret, so --set does not take it: a process list and a shell history keep \
@@ -576,29 +591,32 @@ fn settings_body(plugin: &str, pairs: &[String], listing: &Value) -> Result<Valu
     Ok(Value::Object(body))
 }
 
+fn changed_words(args: &SettingsArgs, answer: &Value) -> String {
+    let mut lines = Vec::new();
+    if !args.set.is_empty() {
+        let set: Vec<&str> = args
+            .set
+            .iter()
+            .filter_map(|pair| pair.split_once('=').map(|(name, _)| name))
+            .collect();
+        lines.push(format!("set {} for {}", set.join(", "), args.name));
+    }
+    for name in &args.clear {
+        let now = answer["settings"]
+            .as_array()
+            .and_then(|settings| settings.iter().find(|setting| setting["name"] == *name))
+            .map(setting_words)
+            .unwrap_or_default();
+        lines.push(format!("cleared {name} for {}: {now}", args.name));
+    }
+    lines.join("\n")
+}
+
 fn settings_words(answer: &Value) -> String {
     let mut lines = Vec::new();
     for setting in answer["settings"].as_array().into_iter().flatten() {
         let name = setting["name"].as_str().unwrap_or_default();
-        let required = if setting["required"].as_bool() == Some(true) {
-            ", required"
-        } else {
-            ""
-        };
-        let said = if setting["secret"].as_bool() == Some(true) {
-            match (setting["set"].as_bool(), setting["unreadable"].as_bool()) {
-                (_, Some(true)) => "secret, unreadable here: set it again".to_string(),
-                (Some(true), _) => "secret, set".to_string(),
-                _ => "secret, not set".to_string(),
-            }
-        } else if setting["set"].as_bool() == Some(true) {
-            setting["value"].to_string()
-        } else if setting["value"].is_null() {
-            "not set".to_string()
-        } else {
-            format!("{} (default)", setting["value"])
-        };
-        lines.push(format!("{name}: {said}{required}"));
+        lines.push(format!("{name}: {}", setting_words(setting)));
     }
     if let Some(missing) = answer["missing"]
         .as_array()
@@ -608,6 +626,28 @@ fn settings_words(answer: &Value) -> String {
         lines.push(format!("missing: {}", names.join(", ")));
     }
     lines.join("\n")
+}
+
+fn setting_words(setting: &Value) -> String {
+    let required = if setting["required"].as_bool() == Some(true) {
+        ", required"
+    } else {
+        ""
+    };
+    let said = if setting["secret"].as_bool() == Some(true) {
+        match (setting["set"].as_bool(), setting["unreadable"].as_bool()) {
+            (_, Some(true)) => "secret, unreadable here: set it again".to_string(),
+            (Some(true), _) => "secret, set".to_string(),
+            _ => "secret, not set".to_string(),
+        }
+    } else if setting["set"].as_bool() == Some(true) {
+        setting["value"].to_string()
+    } else if setting["value"].is_null() {
+        "not set".to_string()
+    } else {
+        format!("{} (default)", setting["value"])
+    };
+    format!("{said}{required}")
 }
 
 fn assigned_words(answer: &Value, named: Option<&str>) -> String {

@@ -13,13 +13,16 @@ import {
   fresh,
   linkedHost,
 } from "../../utils/plugin-connector.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 import { Cli, requireBinary } from "./harness.js";
+import { transferKit } from "./transfer-support.js";
 
 // A server of its own: plugins are the instance's.
 
 let server: FreshServer;
 let cli: Cli;
 let owner: MarfaClient;
+let kit: ReturnType<typeof transferKit>;
 
 beforeAll(async () => {
   server = await bootFreshServer("cli-connector-settings");
@@ -37,9 +40,14 @@ beforeAll(async () => {
   expect(made.status, JSON.stringify(made.error)).toBe(201);
   cli = new Cli(requireBinary(), server.apiUrl, made.data.key!);
   owner = new MarfaClient({ baseUrl: server.apiUrl, apiKey: made.data.key! });
+  kit = transferKit(
+    { apiUrl: server.apiUrl },
+    tempFolder("marfa-cli-connector-settings-"),
+  );
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
+  kit?.close();
   await server?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -87,6 +95,20 @@ async function settingOf(name: string, setting: string): Promise<Entry> {
   return (read.data.settings as Entry[]).find((held) => held.name === setting)!;
 }
 
+/** A CLI whose requests pass a front that keeps the body of each settings PATCH. */
+async function counted(
+  name: string,
+): Promise<{ cli: Cli; patches: Record<string, unknown>[] }> {
+  const patches: Record<string, unknown>[] = [];
+  const proxy = await kit.front({
+    before: async (method, path, sent) => {
+      if (method === "PATCH" && path === `/plugins/${name}/connector/settings`)
+        patches.push(JSON.parse(sent.body) as Record<string, unknown>);
+    },
+  });
+  return { cli: cli.at(proxy), patches };
+}
+
 describe("a connector's settings from the terminal", () => {
   it("lists and sets a connector's settings, each value sent as its kind, and refuses a secret named with --set", async () => {
     const name = await installed();
@@ -97,7 +119,8 @@ describe("a connector's settings from the terminal", () => {
     }
     expect(listed.stdout).toContain("30");
 
-    const set = await cli.json<{ settings: Entry[] }>([
+    const through = await counted(name);
+    const set = await through.cli.json<{ settings: Entry[] }>([
       "plugins",
       "settings",
       name,
@@ -109,6 +132,14 @@ describe("a connector's settings from the terminal", () => {
       "pictures=true",
       "--set",
       "code=0042",
+    ]);
+    expect(through.patches).toEqual([
+      {
+        feed_url: "https://cli.example.test/feed?a=b",
+        every: 12.5,
+        pictures: true,
+        code: "0042",
+      },
     ]);
     expect(set.settings.find((held) => held.name === "every")?.value).toBe(
       12.5,
@@ -131,7 +162,7 @@ describe("a connector's settings from the terminal", () => {
     expect((await settingOf(name, "every")).value).toBe(12.5);
 
     const secret = `argument-${randomUUID()}`;
-    const named = await cli.run([
+    const named = await through.cli.run([
       "--json",
       "plugins",
       "settings",
@@ -146,7 +177,96 @@ describe("a connector's settings from the terminal", () => {
     expect(envelope.error.code).toBe("usage");
     expect(envelope.error.message).toContain("marfa plugins secret");
     expect(named.stdout + named.stderr).not.toContain(secret);
+    expect(through.patches).toHaveLength(1);
+  });
+
+  it("clears any setting with --clear, a secret too, in the one request that carries --set, and refuses a name not declared or given to both", async () => {
+    const name = await installed();
+    const set = await cli.run([
+      "plugins",
+      "settings",
+      name,
+      "--set",
+      "every=12",
+      "--set",
+      "code=0042",
+    ]);
+    expect(set.code, set.stderr).toBe(0);
+    const token = await cli.run(["plugins", "secret", name, "token"], {
+      stdin: `secret-${randomUUID()}\n`,
+    });
+    expect(token.code, token.stderr).toBe(0);
+    expect((await settingOf(name, "token")).set).toBe(true);
+
+    const through = await counted(name);
+    const cleared = await through.cli.run([
+      "plugins",
+      "settings",
+      name,
+      "--clear",
+      "every",
+      "--clear",
+      "code",
+      "--set",
+      "pictures=true",
+    ]);
+    expect(cleared.code, cleared.stderr).toBe(0);
+    expect(through.patches).toEqual([
+      { every: null, code: null, pictures: true },
+    ]);
+    expect(cleared.stdout).toContain("30 (default)");
+    expect(await settingOf(name, "every")).toMatchObject({
+      value: 30,
+      set: false,
+    });
+    expect(await settingOf(name, "code")).toMatchObject({
+      value: null,
+      set: false,
+    });
+    expect((await settingOf(name, "pictures")).value).toBe(true);
+
+    const secret = await through.cli.run([
+      "plugins",
+      "settings",
+      name,
+      "--clear",
+      "token",
+      "--set",
+      "code=0043",
+    ]);
+    expect(secret.code, secret.stderr).toBe(0);
+    expect(through.patches.slice(1)).toEqual([{ token: null, code: "0043" }]);
     expect((await settingOf(name, "token")).set).toBe(false);
+    expect((await settingOf(name, "code")).value).toBe("0043");
+
+    for (const undeclared of [
+      ["--clear", "often"],
+      ["--set", "often=5"],
+    ]) {
+      const refused = await through.cli.refused([
+        "plugins",
+        "settings",
+        name,
+        ...undeclared,
+      ]);
+      expect(refused.code).toBe(2);
+      expect(refused.envelope.error.code).toBe("usage");
+    }
+
+    const both = await through.cli.refused([
+      "plugins",
+      "settings",
+      name,
+      "--set",
+      "every=5",
+      "--set",
+      "pictures=false",
+      "--clear",
+      "every",
+    ]);
+    expect(both.code).toBe(2);
+    expect(both.envelope.error.code).toBe("usage");
+    expect(through.patches).toHaveLength(2);
   });
 
   it("sets a secret from standard input without printing it, clears it with --clear, and refuses one given as an argument", async () => {
