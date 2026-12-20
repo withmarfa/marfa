@@ -15,6 +15,7 @@ pub mod sweep;
 pub mod thinning;
 pub mod write;
 
+use arc_swap::ArcSwap;
 use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::conflict::ItemFields;
 use marfa_rules::fingerprint::{self, Digest};
@@ -24,7 +25,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::access::Caller;
-use super::catalog::Catalog;
+use super::catalog::{self, Catalog, Snapshot as Reading};
 use super::connectors::ReadOnly;
 use super::edges::{self, Reach};
 use super::item_links::Links;
@@ -743,6 +744,14 @@ pub fn held_names(tx: &Transaction<'_>, types: &[String], names: &[String]) -> R
         return Ok(Vec::new());
     }
     rows::held_names(tx, types, names)
+}
+
+pub fn settle_write(tx: &Transaction<'_>, cache: &ArcSwap<Catalog>) -> Result<()> {
+    if !index::any_pending(tx)? {
+        return Ok(());
+    }
+    let catalog = catalog::current(cache, tx, Reading::Pending)?;
+    index::settle(tx, &catalog.rules)
 }
 
 pub fn reindex_changed(tx: &Transaction<'_>, before: &Rules, after: &Rules) -> Result<()> {

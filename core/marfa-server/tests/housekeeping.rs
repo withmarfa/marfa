@@ -85,7 +85,7 @@ impl Instance {
         if let Some(key) = key {
             request = request.header("idempotency-key", key);
         }
-        let doors = if ["/items", "/types", "/edges", "/webhooks"]
+        let doors = if ["/items", "/types", "/edges", "/webhooks", "/search"]
             .iter()
             .any(|door| path.starts_with(door))
         {
@@ -1322,4 +1322,36 @@ async fn a_job_lists_the_interval_it_runs_at() {
         between.job("credential-cleanup").await["interval_seconds"],
         2
     );
+}
+
+#[tokio::test]
+async fn trash_purge_leaves_no_search_work_pending() {
+    let instance = Instance::start(&[("MARFA_TRASH_RETENTION_DAYS", "2")]).await;
+    instance.binned(2).await;
+    let pending = "SELECT count(*) FROM items_fts_pending";
+    assert_eq!(instance.count(pending), 0);
+
+    instance.forward(2 * DAY + SECOND);
+    assert_eq!(instance.run("trash-purge").await["deleted"], 2);
+    assert_eq!(instance.count(pending), 0);
+}
+
+#[tokio::test]
+async fn feed_expiry_takes_what_it_bins_out_of_search() {
+    let instance = Instance::start(&[]).await;
+    let type_id = expiring(&instance).await;
+    let id = instance.item(feed_item(type_id, "feed")).await;
+    let found = async |state: &str| {
+        let path = format!("/search?q=entry&state={state}");
+        let answer = instance.ok(Method::GET, &path, Value::Null).await;
+        answer["data"].as_array().unwrap().len()
+    };
+    assert_eq!(found("active").await, 1);
+
+    instance.forward(2 * DAY + SECOND);
+    assert_eq!(instance.run("feed-expiry").await["moved"], 1);
+    assert_eq!(instance.state(&id), "trashed");
+    assert_eq!(found("trashed").await, 0);
+    assert_eq!(found("any").await, 0);
+    assert_eq!(instance.count("SELECT count(*) FROM items_fts_pending"), 0);
 }

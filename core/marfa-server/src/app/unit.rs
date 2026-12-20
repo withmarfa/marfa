@@ -13,6 +13,7 @@ use super::connectors::{ReadOnly, Registry, read_only};
 use super::events::{self, Event};
 use super::faults::{FAIL_EVENT_STAMP, Faults};
 use super::item_links::Links;
+use super::items;
 use super::provenance::{self, Origin};
 use super::query::Secret;
 use super::refusal::Result;
@@ -167,6 +168,7 @@ impl App {
         let cursors = self.cursor_secret.clone();
         let links = self.item_links();
         let faults = self.faults.clone();
+        let cache = self.catalog_handle();
         let write = if matches!(caller, Caller::Server) {
             Write::server(action)
         } else {
@@ -177,7 +179,7 @@ impl App {
                 let instant = clock.instant();
                 let at = instant.text();
                 let caller = caller.current(tx, &at)?;
-                job(&Unit {
+                let done = job(&Unit {
                     tx,
                     action,
                     caller,
@@ -190,7 +192,9 @@ impl App {
                     links,
                     summarised: false,
                     faults,
-                })
+                })?;
+                items::settle_write(tx, &cache)?;
+                Ok(done)
             })
             .await
     }

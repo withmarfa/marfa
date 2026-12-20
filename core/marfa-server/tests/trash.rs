@@ -439,3 +439,18 @@ async fn a_key_no_host_minted_that_holds_a_registration_leaves_the_owners_commen
     assert_eq!(trashed, "active");
     assert!(kept);
 }
+
+#[tokio::test]
+async fn emptying_the_bin_leaves_no_search_work_pending() {
+    let instance = Instance::start().await;
+    let pending = "SELECT count(*) FROM items_fts_pending";
+    let first = instance.note(&["kept"]).await;
+    let second = instance.note(&[]).await;
+    instance.bin(&first).await;
+    instance.bin(&second).await;
+    assert_eq!(instance.count(pending), 0);
+
+    assert_eq!(instance.empty().await["purged"], 2);
+    assert_eq!(instance.count("SELECT count(*) FROM items"), 0);
+    assert_eq!(instance.count(pending), 0);
+}
