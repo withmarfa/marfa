@@ -16146,7 +16146,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The web addresses to look for, from 1 to 100, each an absolute URL that names its scheme and host. Surrounding white space, tabs and line breaks are ignored. */
+                    /** @description The web addresses to look for, from 1 to 100, each an absolute URL, such as `https://example.com/page`. Surrounding white space, tabs and line breaks are ignored. */
                     addresses: string[];
                     /**
                      * @description Only return items in these lifecycle states. Add `trashed` to find items in the bin.
