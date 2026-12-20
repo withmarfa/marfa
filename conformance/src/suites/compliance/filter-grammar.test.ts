@@ -305,6 +305,65 @@ describe("every door that takes a filter", () => {
     },
   );
 
+  const said = (error: unknown) => {
+    const { message, details } = (
+      error as {
+        error: {
+          message: string;
+          details?: { errors?: { message: string }[] };
+        };
+      }
+    ).error;
+    return [message, ...(details?.errors ?? []).map((e) => e.message)].join(
+      " ",
+    );
+  };
+  const GRAMMAR_PAGE = "docs.marfa.so/reference/filter-expressions";
+
+  it.each([
+    ["=", "eq"],
+    ["==", "eq"],
+    ["!=", "neq"],
+    ["<>", "neq"],
+    ["<", "lt"],
+    ["<=", "lte"],
+    [">", "gt"],
+    [">=", "gte"],
+  ])(
+    "refuses %s as an operator at each door, naming %s and the position",
+    async (symbol, word) => {
+      for (const door of doors()) {
+        const r = await door.send(`source ${symbol} "a"`);
+        expect(r.status, door.name).toBe(400);
+        expect(r.error?.error.code, door.name).toBe("validation_error");
+        const text = said(r.error);
+        expect(text, door.name).toContain(
+          `Use "${word}", not "${symbol}", at position 7.`,
+        );
+        expect(text, door.name).toContain(GRAMMAR_PAGE);
+      }
+      // The witness: the word itself is taken where the symbol was refused.
+      const taken = await client.rawRequest(
+        `/items?filter=${enc(`source ${word} "a"`)}`,
+      );
+      expect(taken.status).toBe(200);
+    },
+  );
+
+  it("refuses a character outside the grammar, naming it, its position and where the grammar is", async () => {
+    for (const filter of ['source eq "a" @', 'source ! "a"']) {
+      for (const door of doors()) {
+        const r = await door.send(filter);
+        expect(r.status, door.name).toBe(400);
+        const text = said(r.error);
+        expect(text, door.name).toMatch(
+          /Unexpected character '[@!]' at position \d+\./,
+        );
+        expect(text, door.name).toContain(GRAMMAR_PAGE);
+      }
+    }
+  });
+
   it("takes a backref term in a view and refuses it in a folder", async () => {
     const term = `backref[about] eq "01920000-0000-7000-8000-000000000000"`;
     const view = await client.createView({

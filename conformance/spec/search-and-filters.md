@@ -510,6 +510,20 @@ If a `filter` names an operator other than `eq`, `neq`, `gt`, `gte`, `lt`, `lte`
 
 **Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
 
+### `search-and-filters/filter-symbol-operator`
+
+If a `filter` writes `=`, `==`, `!=`, `<>`, `<`, `<=`, `>` or `>=` where an operator goes, then the server MUST answer `400 validation_error` with a message that names the symbol, its position and the operator to write in its place: `eq`, `neq`, `lt`, `lte`, `gt` or `gte`.
+
+**Reason:** people and agents reach for a symbol first, and the word to use turns the refusal into a one-step fix.
+
+**Tests:** `compliance/filter-grammar.test.ts › refuses %s as an operator at each door, naming %s and the position`.
+
+### `search-and-filters/filter-character-outside`
+
+If a `filter` holds a character outside the grammar where a field, an operator, a value or a join goes, then the server MUST answer `400 validation_error` with a message that names the character, its position and the page of Marfa's docs that describes the filter grammar.
+
+**Tests:** `compliance/filter-grammar.test.ts › refuses a character outside the grammar, naming it, its position and where the grammar is`, `› refuses %s as an operator at each door, naming %s and the position`.
+
 ### `search-and-filters/filter-malformed`
 
 If a `filter` holds a field with no operator, an operator that takes a value with none, a value after `exists` or `not_exists`, a value in a form `search-and-filters/filter-value-forms` does not name, a string with no closing quote, two conditions with no join, a join other than upper-case `AND` or `OR`, a join with no condition after it, a parenthesis that opens no group or closes none, a group with no condition in it, or a line break outside a string, then the server MUST answer `400 validation_error`.

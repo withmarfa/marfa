@@ -1179,7 +1179,7 @@
     {
       "description": "a byte order mark, which is not whitespace",
       "text": "﻿",
-      "message": "Unexpected character '﻿' at position 0",
+      "message": "Unexpected character '﻿' at position 0. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {
@@ -1251,7 +1251,7 @@
     {
       "description": "an edge with no type",
       "text": "edge[] exists",
-      "message": "Unexpected character '[' at position 4",
+      "message": "Unexpected character '[' at position 4. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {
@@ -1311,7 +1311,7 @@
     {
       "description": "a line break between tokens",
       "text": "state eq \"a\"\n",
-      "message": "Unexpected character '\n' at position 12",
+      "message": "Unexpected character '\n' at position 12. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {
@@ -1323,7 +1323,61 @@
     {
       "description": "a character outside the grammar after an emoji, at its position counted in characters",
       "text": "properties.x eq \"🎉\" @",
-      "message": "Unexpected character '@' at position 20",
+      "message": "Unexpected character '@' at position 20. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "= written where an operator goes",
+      "text": "status = \"open\"",
+      "message": "Use \"eq\", not \"=\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "== written where an operator goes",
+      "text": "status == \"open\"",
+      "message": "Use \"eq\", not \"==\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "!= written where an operator goes",
+      "text": "status != \"open\"",
+      "message": "Use \"neq\", not \"!=\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "<> written where an operator goes",
+      "text": "status <> \"open\"",
+      "message": "Use \"neq\", not \"<>\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "< written where an operator goes",
+      "text": "status < \"open\"",
+      "message": "Use \"lt\", not \"<\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "<= written where an operator goes",
+      "text": "status <= \"open\"",
+      "message": "Use \"lte\", not \"<=\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "> written where an operator goes",
+      "text": "status > \"open\"",
+      "message": "Use \"gt\", not \">\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": ">= written where an operator goes",
+      "text": "status >= \"open\"",
+      "message": "Use \"gte\", not \">=\", at position 7. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
+      "code": "validation_error"
+    },
+    {
+      "description": "an exclamation mark that is not part of !=",
+      "text": "state ! \"a\"",
+      "message": "Unexpected character '!' at position 6. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {
@@ -1451,7 +1505,7 @@
     {
       "description": "in with a list of lists",
       "text": "state in [[\"a\"]]",
-      "message": "Unexpected character '[' at position 10",
+      "message": "Unexpected character '[' at position 10. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {
@@ -1463,7 +1517,7 @@
     {
       "description": "a list after eq",
       "text": "state eq [\"a\"]",
-      "message": "Unexpected character '[' at position 9",
+      "message": "Unexpected character '[' at position 9. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {
@@ -1475,7 +1529,7 @@
     {
       "description": "in with a line break inside the list",
       "text": "state in [\"a\",\n\"b\"]",
-      "message": "Unexpected character '\n' at position 14",
+      "message": "Unexpected character '\n' at position 14. See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions",
       "code": "validation_error"
     },
     {

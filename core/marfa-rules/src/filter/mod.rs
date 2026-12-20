@@ -15,6 +15,9 @@ pub use model::{
 const MAX_INPUT_LENGTH: usize = 2048;
 const MAX_CONDITIONS: usize = 10;
 
+const GRAMMAR: &str =
+    "See Filter expressions in Marfa's docs: https://docs.marfa.so/reference/filter-expressions";
+
 pub const SYSTEM_FIELDS: [&str; 10] = [
     "state",
     "type",
@@ -394,12 +397,30 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
             });
             continue;
         }
+        if let Some((symbol, word)) = symbol_operator(ch, chars.get(i + 1).copied()) {
+            return Err(refused(format!(
+                "Use \"{word}\", not \"{symbol}\", at position {i}. {GRAMMAR}"
+            )));
+        }
         return Err(refused(format!(
-            "Unexpected character '{ch}' at position {}",
-            i
+            "Unexpected character '{ch}' at position {i}. {GRAMMAR}"
         )));
     }
     Ok(tokens)
+}
+
+fn symbol_operator(ch: char, next: Option<char>) -> Option<(&'static str, &'static str)> {
+    Some(match (ch, next) {
+        ('=', Some('=')) => ("==", "eq"),
+        ('=', _) => ("=", "eq"),
+        ('!', Some('=')) => ("!=", "neq"),
+        ('<', Some('>')) => ("<>", "neq"),
+        ('<', Some('=')) => ("<=", "lte"),
+        ('<', _) => ("<", "lt"),
+        ('>', Some('=')) => (">=", "gte"),
+        ('>', _) => (">", "gt"),
+        _ => return None,
+    })
 }
 
 pub(crate) enum Field {
@@ -1190,8 +1211,44 @@ mod tests {
         );
         assert_eq!(
             message("id eq \"\u{1F426}\" \u{e9}"),
-            "Unexpected character '\u{e9}' at position 10"
+            format!("Unexpected character '\u{e9}' at position 10. {GRAMMAR}")
         );
+        assert_eq!(
+            message("id eq \"\u{1F426}\" OR state = \"a\""),
+            format!("Use \"eq\", not \"=\", at position 19. {GRAMMAR}")
+        );
+    }
+
+    #[test]
+    fn names_the_word_for_a_symbol_written_as_an_operator() {
+        for (symbol, word) in [
+            ("=", "eq"),
+            ("==", "eq"),
+            ("!=", "neq"),
+            ("<>", "neq"),
+            ("<", "lt"),
+            ("<=", "lte"),
+            (">", "gt"),
+            (">=", "gte"),
+        ] {
+            assert_eq!(
+                message(&format!("status {symbol} \"open\"")),
+                format!("Use \"{word}\", not \"{symbol}\", at position 7. {GRAMMAR}"),
+                "{symbol}"
+            );
+            assert_eq!(
+                message(&format!("state eq \"a\" AND properties.n{symbol}1")),
+                format!("Use \"{word}\", not \"{symbol}\", at position 29. {GRAMMAR}"),
+                "{symbol}"
+            );
+            assert!(parse(&format!("properties.n eq \"a {symbol} b\"")).is_ok());
+        }
+        for (input, character, at) in [("state ! \"a\"", '!', 6), ("state eq \"a\" @", '@', 13)] {
+            assert_eq!(
+                message(input),
+                format!("Unexpected character '{character}' at position {at}. {GRAMMAR}")
+            );
+        }
     }
 
     #[test]
