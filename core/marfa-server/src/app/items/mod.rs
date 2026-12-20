@@ -1,5 +1,6 @@
 //! Only `rows` holds the SQL that writes the `items` table.
 
+mod addresses;
 mod archived;
 mod body_links;
 pub mod bulk;
@@ -35,10 +36,10 @@ pub(crate) use archived::{Archived, archived, versions};
 pub(crate) use body_links::copy_links;
 pub(crate) use plan::{require_version, state_moved};
 pub use read::{
-    Caption, Choosing, Detail, GoesWith, Going, Listing, Many, PurgePreview, Selector, bin,
-    bin_selection, bin_total, bulk_get, captions, counts_of_types, detail, extension, extensions,
-    history, holders, holds_type_under_vendor, lookup, purge_preview, summaries, tag_counts,
-    titles, trash_preview, types_under_vendor,
+    Address, AddressQuery, Caption, Choosing, Detail, GoesWith, Going, Listing, Many, PurgePreview,
+    Selector, bin, bin_selection, bin_total, bulk_get, captions, counts_of_types, detail,
+    extension, extensions, find_by_address, history, holders, holds_type_under_vendor, lookup,
+    purge_preview, summaries, tag_counts, titles, trash_preview, types_under_vendor,
 };
 pub(crate) use read::{
     Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
@@ -756,13 +757,16 @@ pub fn settle_write(tx: &Transaction<'_>, cache: &ArcSwap<Catalog>) -> Result<()
 
 pub fn reindex_changed(tx: &Transaction<'_>, before: &Rules, after: &Rules) -> Result<()> {
     index::queue_changed(tx, before, after)?;
-    index::reindex_page(tx, after, index::REINDEX_PAGE)?;
+    addresses::queue_changed(tx, before, after)?;
+    reindex_page(tx, after)?;
     sort_keys::drop_undeclared(tx, after)?;
     Ok(())
 }
 
 pub fn reindex_page(tx: &Transaction<'_>, rules: &Rules) -> Result<bool> {
-    index::reindex_page(tx, rules, index::REINDEX_PAGE)
+    let text = index::reindex_page(tx, rules, index::REINDEX_PAGE)?;
+    let addressed = addresses::reindex_page(tx, rules, addresses::REINDEX_PAGE)?;
+    Ok(text || addressed)
 }
 
 pub fn rekey_changed(

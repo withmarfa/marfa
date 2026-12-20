@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::plan::{self, Act, Asked, Gate};
 use super::{
-    Door, Item, Keys, Writer, check_links, extension_documents_text, extension_text,
+    Door, Item, Keys, Writer, addresses, check_links, extension_documents_text, extension_text,
     extensions_text, metadata_for, name_of, not_found, rows, summary_of, with_blocks,
 };
 use crate::app::App;
@@ -30,6 +30,7 @@ use crate::settings::registry::TRASH_RETENTION_DAYS;
 
 const TITLES_PER_NAME: i64 = 20;
 const HOLDERS_PER_HASH: i64 = 20;
+const ADDRESSED_PER_ADDRESS: usize = 20;
 const FIRST_PAGE: i64 = 50;
 const MAX_TAKES: usize = 100;
 const MAX_NEIGHBORS: usize = 100;
@@ -607,6 +608,97 @@ pub async fn holders(app: &App, caller: &Caller, hashes: Vec<Hash>) -> Result<St
             results.push(held);
         }
         Ok(json!({ "data": results }).to_string())
+    })
+    .await
+}
+
+/// An address as the request sent it, with the normalized form it is looked up by.
+#[derive(Clone, Debug)]
+pub struct Address {
+    pub sent: String,
+    pub normalized: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AddressQuery {
+    pub addresses: Vec<Address>,
+    pub states: Vec<String>,
+    pub fields: Option<Vec<String>>,
+    pub types: Option<Vec<String>>,
+    pub hidden: bool,
+}
+
+pub async fn find_by_address(app: &App, caller: &Caller, query: AddressQuery) -> Result<String> {
+    reading(app, caller, move |read| {
+        let rules = &read.catalog.rules;
+        let reach = query::Reach::of_own(read)?.narrowed(|type_id| {
+            (query.hidden || !super::is_hidden(type_id))
+                && query.types.as_ref().is_none_or(|types| {
+                    types
+                        .iter()
+                        .any(|declared| rules.matches(declared, type_id))
+                })
+        });
+        let mut wanted: Vec<String> = query
+            .addresses
+            .iter()
+            .map(|address| address.normalized.clone())
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        let mut found = if reach.is_empty() {
+            HashMap::new()
+        } else {
+            let wanting = addresses::Wanted {
+                states: &query.states,
+                fields: query.fields.as_deref(),
+            };
+            addresses::lookup(
+                read.tx,
+                rules,
+                &reach,
+                &wanting,
+                &wanted,
+                ADDRESSED_PER_ADDRESS,
+            )?
+        };
+        let mut properties = read
+            .tx
+            .prepare_cached("SELECT json(properties) FROM items WHERE seq = ?1")?;
+        let mut answered: HashMap<String, Value> = HashMap::new();
+        for normalized in &wanted {
+            let (held, more) = found.remove(normalized).unwrap_or_default();
+            let mut items = Vec::with_capacity(held.len());
+            for item in held {
+                let text: String = properties.query_row([item.seq], |row| row.get(0))?;
+                let parsed = super::parsed(&text)?;
+                items.push(json!({
+                    "id": item.id,
+                    "type": item.type_id,
+                    "title": title_text(rules, &item.type_id, &parsed),
+                    "state": item.state,
+                    "fields": item.fields,
+                }));
+            }
+            answered.insert(normalized.clone(), json!({ "items": items, "more": more }));
+        }
+        let data: Vec<Value> = query
+            .addresses
+            .iter()
+            .map(|address| {
+                let mut entry = json!({
+                    "address": address.sent,
+                    "normalized": address.normalized,
+                });
+                if let (Value::Object(entry), Some(Value::Object(held))) =
+                    (&mut entry, answered.get(&address.normalized))
+                {
+                    entry.extend(held.clone());
+                }
+                entry
+            })
+            .collect();
+        Ok(json!({ "data": data }).to_string())
     })
     .await
 }

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod body;
 pub mod builtin;
 pub mod catalog;

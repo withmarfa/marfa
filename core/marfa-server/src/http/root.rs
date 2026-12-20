@@ -35,6 +35,7 @@ const FEATURES: &[(&str, &str)] = &[
     ("export", "GET /export"),
     ("metrics", "GET /metrics"),
     ("restore", "POST /restore"),
+    ("addresses", "POST /items/addresses"),
 ];
 
 pub(super) const DOCUMENT: &str = include_str!("../../../../openapi.json");

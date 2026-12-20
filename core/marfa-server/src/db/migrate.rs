@@ -389,6 +389,14 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: Some(crate::app::webhooks::fill_sealed),
         vacuum: true,
     },
+    // Every statement names IF NOT EXISTS or OR IGNORE, so running it twice changes nothing.
+    Migration {
+        version: 43,
+        sql: include_str!("migrations/0043_item_addresses.sql"),
+        done: None,
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

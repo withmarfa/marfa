@@ -70,6 +70,10 @@ const BULK_GET_FIELDS: [&str; 2] = ["ids", "include"];
 const COUNT_FIELDS: [&str; 4] = ["ids", "backref", "edge", "table"];
 const TITLE_FIELDS: [&str; 1] = ["names"];
 const HOLDER_FIELDS: [&str; 1] = ["hashes"];
+const ADDRESS_FIELDS: [&str; 5] = ["addresses", "state", "fields", "type", "include"];
+const ADDRESS_STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
+const MAX_ADDRESSES: usize = 100;
+const MAX_ADDRESS_FIELDS: usize = 20;
 const MAX_BULK_IDS: usize = 100;
 const MAX_TITLE_NAMES: usize = 200;
 const MAX_HOLDER_HASHES: usize = 200;
@@ -1001,6 +1005,121 @@ pub async fn holders(
         })
         .collect::<Result<Vec<_>>>()?;
     let answer = items::holders(&app, &caller, hashes).await?;
+    Ok(text_answer(StatusCode::OK, answer))
+}
+
+pub async fn addresses(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    query::only(&uri, &[])?;
+    let sent = body.object(&ADDRESS_FIELDS).await?;
+    let Some(listed) = sent.get("addresses") else {
+        return Err(missing_field("addresses").into());
+    };
+    let listed = strings_of(listed, "addresses")?;
+    if listed.is_empty() || listed.len() > MAX_ADDRESSES {
+        return Err(invalid_field(
+            "addresses",
+            format!("Send from 1 to {MAX_ADDRESSES} addresses."),
+        )
+        .into());
+    }
+    let mut addresses = Vec::with_capacity(listed.len());
+    for (at, sent) in listed.into_iter().enumerate() {
+        let Some(normalized) = marfa_rules::address::normalized(&sent) else {
+            let path = format!("addresses[{at}]");
+            return Err(invalid_field(
+                &path,
+                format!(
+                    "{path} is not an absolute URL. Send the page's full address, such as \
+                     https://example.com/page."
+                ),
+            )
+            .into());
+        };
+        addresses.push(items::Address { sent, normalized });
+    }
+    let states = match sent.get("state") {
+        None => vec!["active".to_string(), "archived".to_string()],
+        Some(named) => {
+            let mut states = strings_of(named, "state")?;
+            if let Some(other) = states
+                .iter()
+                .find(|state| !ADDRESS_STATES.contains(&state.as_str()))
+            {
+                return Err(invalid_field(
+                    "state",
+                    format!("{other} is not a state: name active, archived, trashed or revoked."),
+                )
+                .into());
+            }
+            states.sort();
+            states.dedup();
+            if states.is_empty() {
+                return Err(invalid_field("state", "state names at least one state.").into());
+            }
+            states
+        }
+    };
+    let fields = match sent.get("fields") {
+        None => None,
+        Some(named) => {
+            let fields = strings_of(named, "fields")?;
+            if fields.is_empty()
+                || fields.len() > MAX_ADDRESS_FIELDS
+                || fields.iter().any(|field| field.trim().is_empty())
+            {
+                return Err(invalid_field(
+                    "fields",
+                    format!("fields names from 1 to {MAX_ADDRESS_FIELDS} fields, none blank."),
+                )
+                .into());
+            }
+            Some(fields)
+        }
+    };
+    let types = match sent.get("type") {
+        None => None,
+        Some(named) => {
+            let named = strings_of(named, "type")?;
+            let refused =
+                |error: marfa_rules::error::RuleError| invalid_field("type", error.message);
+            let entries = marfa_rules::query::type_entries(&named).map_err(refused)?;
+            let types = entries
+                .into_iter()
+                .map(|entry| {
+                    marfa_rules::query::list_entry(entry)
+                        .map(str::to_string)
+                        .map_err(refused)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Some(types)
+        }
+    };
+    let mut hidden = false;
+    if let Some(include) = sent.get("include") {
+        for token in strings_of(include, "include")? {
+            if token != "hidden" {
+                return Err(invalid_field(
+                    "include",
+                    format!("include does not take {token}: it takes hidden."),
+                )
+                .into());
+            }
+            hidden = true;
+        }
+    }
+    let query = items::AddressQuery {
+        addresses,
+        states,
+        fields,
+        types,
+        hidden,
+    };
+    let answer = items::find_by_address(&app, &caller, query).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 
