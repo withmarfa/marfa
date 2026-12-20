@@ -235,36 +235,20 @@ async fn by_address(
             "url is not an absolute URL. Send the page's full address, such as https://example.com/page.",
         ));
     };
-    let states: Vec<String> = match arguments.get("state") {
+    let states: Vec<String> = match text(arguments, "state").as_deref() {
         None => vec!["active".into(), "archived".into()],
-        Some(Value::String(state)) if state == "any" => {
-            ["active", "archived", "trashed", "revoked"]
-                .map(String::from)
-                .to_vec()
-        }
-        Some(Value::String(state))
-            if ["active", "archived", "trashed"].contains(&state.as_str()) =>
-        {
-            vec![state.clone()]
-        }
-        Some(_) => {
-            return Err(Stop::invalid(
-                "With url, state is active, archived, trashed or any.",
-            ));
-        }
+        Some("any") => ["active", "archived", "trashed", "revoked"]
+            .map(String::from)
+            .to_vec(),
+        Some(state) => vec![state.to_string()],
     };
-    let types = match arguments.get("type") {
-        None => None,
-        Some(Value::String(named)) => {
+    let types = match text(arguments, "type") {
+        Some(named) => {
             let entry = marfa_rules::query::list_entry(named.trim())
                 .map_err(|error| Stop::invalid(error.message))?;
             Some(vec![entry.to_string()])
         }
-        Some(_) => {
-            return Err(Stop::invalid(
-                "type is a type identifier, such as core.bookmark.",
-            ));
-        }
+        None => None,
     };
     let query = items::AddressQuery {
         addresses: vec![items::Address {
