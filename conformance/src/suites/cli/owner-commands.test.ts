@@ -1,4 +1,5 @@
 import { postSignInForm, signInOutcome } from "../../client/owner-session.js";
+import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -8,6 +9,8 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { png } from "../../utils/avatars.js";
+import { ownerOf } from "../../utils/backups.js";
+import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { issuerOrigin } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
 import { Cli, requireBinary, unique } from "./harness.js";
@@ -370,6 +373,26 @@ it("sets one setting by name as the kind it holds, and removes it", async () => 
   await keyed.json(["config", "set", "enrichment_ocr_enabled", "false"]);
   expect((await setting("enrichment_ocr_enabled")).stored).toBe(false);
 
+  await keyed.json(["config", "set", "otel_sample_ratio", "0.5"]);
+  expect((await setting("otel_sample_ratio")).stored).toBe(0.5);
+  expect(
+    (await keyed.json<{ otel_sample_ratio: unknown }>(["config", "get"]))
+      .otel_sample_ratio,
+  ).toBe(0.5);
+  await keyed.json(["config", "set", "max_request_bytes", "1099511627776"]);
+  expect((await setting("max_request_bytes")).stored).toBe(1099511627776);
+  const fraction = await keyed.refused([
+    "config",
+    "set",
+    "trash_retention_days",
+    "1.5",
+  ]);
+  expect(fraction.code).toBe(1);
+  expect(fraction.envelope.error.server?.code).toBe("validation_error");
+  expect(fraction.envelope.error.message).toContain(
+    "must be a whole number, from 0 to 36500",
+  );
+
   const region = ["config", "set", "object_store_region", "eu-west-2"];
   const keyedRegion = await keyed.run(region);
   expect(keyedRegion.code).toBe(1);
@@ -386,6 +409,7 @@ it("sets one setting by name as the kind it holds, and removes it", async () => 
   for (const [name, value] of [
     ["trash_retention_days", "many"],
     ["trash_retention_days", "-1"],
+    ["otel_sample_ratio", "half"],
     ["enrichment_ocr_enabled", "yes"],
     ["no_such_setting", "1"],
   ] as const) {
@@ -400,6 +424,8 @@ it("sets one setting by name as the kind it holds, and removes it", async () => 
   expect(after.stored).toBeNull();
   expect(after.value).toBe(before.value);
   await keyed.json(["config", "unset", "enrichment_ocr_enabled"]);
+  await keyed.json(["config", "unset", "otel_sample_ratio"]);
+  await keyed.json(["config", "unset", "max_request_bytes"]);
   await local.json(["config", "unset", "object_store_region"]);
   expect((await setting("object_store_region")).stored).toBeNull();
 });
@@ -431,6 +457,83 @@ it("reads a secret setting from standard input and refuses it as an argument", a
 
   await keyed.json(["config", "unset", name]);
   expect((await setting(name)).set).toBeFalsy();
+});
+
+it(
+  "shows in plain output whether a secret setting is set, and names a stored value it cannot read as unreadable",
+  async () => {
+    // Servers of their own: a restore replaces the instance this file's other tests use.
+    const env = { MARFA_POSTHOG_HOST: "", MARFA_POSTHOG_PROJECT_TOKEN: "" };
+    const origin = await bootFreshServer("cli-settings-secret-origin", env);
+    let own: FreshServer | undefined;
+    try {
+      own = await bootFreshServer("cli-settings-secret-plain", env);
+      const cli = new Cli(requireBinary(), own.apiUrl, own.managementKey);
+      const row = async (name: string) => {
+        const plain = await cli.run(["config", "settings"]);
+        expect(plain.code, plain.stderr).toBe(0);
+        const line = plain.stdout
+          .split("\n")
+          .find((text) => text.startsWith(`${name} `));
+        expect(line, plain.stdout).toBeDefined();
+        return line!.trim().split(/\s{2,}/);
+      };
+      const held = "heartbeat_url";
+      const lost = "posthog_project_token";
+      expect(await row(held)).toEqual([held, "(not set)", "default"]);
+      await cli.json(["config", "set", held], {
+        stdin: "https://heartbeat.example/received\n",
+      });
+      expect(await row(held)).toEqual([held, "(set)", "stored"]);
+      expect(await row(lost)).toEqual([lost, "(not set)", "default"]);
+
+      const set = await clientsFor(origin).operator.patchConfig({
+        posthog_host: `https://${randomUUID()}.example.test`,
+        [lost]: `phc_${randomUUID()}`,
+      });
+      expect(set.status, JSON.stringify(set.error)).toBe(200);
+      const archive = await (
+        await everythingClient(origin)
+      ).exportArchive({ state: "any", files: "false" });
+      expect(archive.status).toBe(200);
+      const restored = await ownerOf(own).restoreArchive(
+        new Uint8Array(archive.data),
+      );
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+
+      expect(await row(lost)).toEqual([lost, "(not set)", "unreadable"]);
+      expect(await row(held)).toEqual([held, "(set)", "stored"]);
+    } finally {
+      await own?.stop();
+      await origin.stop();
+    }
+  },
+  2 * FRESH_SERVER_TIMEOUT_MS,
+);
+
+it("lists in plain output every setting only the environment sets, and whether it is set", async () => {
+  const { start_only } = await keyed.json<{
+    start_only: { name: string; set: boolean }[];
+  }>(["config", "settings"]);
+  expect(start_only.some((setting) => setting.set)).toBe(true);
+  expect(start_only.some((setting) => !setting.set)).toBe(true);
+
+  const plain = await keyed.run(["config", "settings"]);
+  expect(plain.code, plain.stderr).toBe(0);
+  const lines = plain.stdout.split("\n").map((line) => line.trim());
+  const head = lines.findIndex((line) => /^start-only\s+value$/.test(line));
+  expect(head, plain.stdout).toBeGreaterThan(0);
+  expect(
+    lines
+      .slice(head + 1)
+      .filter((line) => line !== "")
+      .map((line) => line.split(/\s{2,}/)),
+  ).toEqual(
+    start_only.map((setting) => [
+      setting.name,
+      setting.set ? "(set)" : "(not set)",
+    ]),
+  );
 });
 
 it("refuses a mint through the private socket that names no access, and mints every permission and map for --all-access", async () => {

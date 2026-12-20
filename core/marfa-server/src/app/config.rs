@@ -1089,11 +1089,7 @@ pub async fn listing(app: &Arc<App>) -> Result<Value> {
             if unreadable {
                 line.insert("unreadable".into(), true.into());
             }
-            let together: Vec<_> = together::rules_of(entry.key)
-                .flat_map(|rule| rule.keys.iter().copied())
-                .filter(|key| *key != entry.key)
-                .collect();
-            line.insert("together".into(), together.into());
+            line.insert("together".into(), together::partners(entry.key).into());
             Value::Object(line)
         })
         .collect();
