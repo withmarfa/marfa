@@ -378,7 +378,8 @@ pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
     }
     raise(tx)?;
     let after = load(tx, generation(tx)?)?;
-    let ids: Vec<String> = replaced.into_iter().map(|(id, ..)| id).collect();
+    // A subtype inherits its title field, so every type is weighed, not only those replaced.
+    let ids: Vec<String> = after.rules.entries().keys().cloned().collect();
     items::rekey_changed(tx, &before.rules, &after.rules, &ids)?;
     items::reindex_changed(tx, &before.rules, &after.rules)
 }
