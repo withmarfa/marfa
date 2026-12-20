@@ -91,6 +91,7 @@ jobs:
   benchmarks:
     name: Performance, load and hydration
     needs: server
+    if: ${{ !cancelled() && needs.server.result == 'success' }}
     timeout-minutes: 105
     runs-on: ubuntu-latest
     env:
@@ -184,6 +185,7 @@ jobs:
   scale:
     name: Scale
     needs: server
+    if: ${{ !cancelled() && needs.server.result == 'success' }}
     timeout-minutes: 180
     runs-on: ubuntu-latest
     permissions:
