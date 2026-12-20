@@ -149,6 +149,103 @@ describe("a connector's settings from the terminal", () => {
     expect((await settingOf(name, "token")).set).toBe(false);
   });
 
+  it("clears a setting back to its default with --clear, in the one request that carries --set, and refuses a secret named with --clear", async () => {
+    const name = await installed();
+    const set = await cli.run([
+      "plugins",
+      "settings",
+      name,
+      "--set",
+      "every=12",
+      "--set",
+      "code=0042",
+    ]);
+    expect(set.code, set.stderr).toBe(0);
+    expect(await settingOf(name, "every")).toMatchObject({
+      value: 12,
+      set: true,
+    });
+
+    // The server refuses a text of 65537 characters and stores nothing it
+    // was sent, so `every` staying set shows the clear rode the same PATCH.
+    const together = await cli.refused([
+      "plugins",
+      "settings",
+      name,
+      "--set",
+      `code=${"x".repeat(65537)}`,
+      "--clear",
+      "every",
+    ]);
+    expect(together.envelope.error.server?.status).toBe(400);
+    expect(await settingOf(name, "every")).toMatchObject({
+      value: 12,
+      set: true,
+    });
+
+    const cleared = await cli.run([
+      "plugins",
+      "settings",
+      name,
+      "--clear",
+      "every",
+      "--clear",
+      "code",
+      "--set",
+      "pictures=true",
+    ]);
+    expect(cleared.code, cleared.stderr).toBe(0);
+    expect(cleared.stdout).toContain("30 (default)");
+    expect(await settingOf(name, "every")).toMatchObject({
+      value: 30,
+      set: false,
+    });
+    expect(await settingOf(name, "code")).toMatchObject({
+      value: null,
+      set: false,
+    });
+    expect((await settingOf(name, "pictures")).value).toBe(true);
+
+    const secret = await cli.refused([
+      "plugins",
+      "settings",
+      name,
+      "--clear",
+      "token",
+      "--set",
+      "pictures=false",
+    ]);
+    expect(secret.code).toBe(2);
+    expect(secret.envelope.error.code).toBe("usage");
+    expect(secret.envelope.error.message).toContain("marfa plugins secret");
+    expect((await settingOf(name, "pictures")).value).toBe(true);
+
+    const unknown = await cli.refused([
+      "plugins",
+      "settings",
+      name,
+      "--clear",
+      "often",
+    ]);
+    expect(unknown.code).toBe(2);
+    expect(unknown.envelope.error.code).toBe("usage");
+
+    const both = await cli.refused([
+      "plugins",
+      "settings",
+      name,
+      "--set",
+      "every=5",
+      "--set",
+      "pictures=false",
+      "--clear",
+      "every",
+    ]);
+    expect(both.code).toBe(2);
+    expect(both.envelope.error.code).toBe("usage");
+    expect((await settingOf(name, "pictures")).value).toBe(true);
+  });
+
   it("sets a secret from standard input without printing it, clears it with --clear, and refuses one given as an argument", async () => {
     const name = await installed();
     const secret = `stdin-${randomUUID()}`;

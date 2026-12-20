@@ -2148,7 +2148,7 @@ If the preview `marfa plugins mapping preview --wait` waits on is answered `fail
 
 ### `cli/plugins-settings-list`
 
-When `marfa plugins settings` is given a plugin and no `--set`, the CLI MUST send `GET /plugins/{name}/connector/settings` and print each setting's name, whether it is set, and the value of each setting that is not secret.
+When `marfa plugins settings` is given a plugin and neither `--set` nor `--clear`, the CLI MUST send `GET /plugins/{name}/connector/settings` and print each setting's name, whether it is set, and the value of each setting that is not secret.
 
 **Tests:** `cli/connector-settings.test.ts › lists and sets a connector's settings, each value sent as its kind, and refuses a secret named with --set`.
 
@@ -2158,6 +2158,14 @@ When `marfa plugins settings` is given `--set <name>=<value>` once or more, the 
 
 **Tests:** `cli/connector-settings.test.ts › lists and sets a connector's settings, each value sent as its kind, and refuses a secret named with --set`.
 
+### `cli/plugins-settings-clear`
+
+When `marfa plugins settings` is given `--clear <name>` once or more, the CLI MUST send one `PATCH /plugins/{name}/connector/settings` giving each named setting `null`, together with each value `--set` gives.
+
+**Reason:** a setting that is not secret goes back to its default only when its value is removed, and `marfa plugins secret --clear` takes only a secret.
+
+**Tests:** `cli/connector-settings.test.ts › clears a setting back to its default with --clear, in the one request that carries --set, and refuses a secret named with --clear`.
+
 ### `cli/plugins-settings-secret-refused`
 
 If `marfa plugins settings` is given `--set` naming a setting the server answers as secret, then the CLI MUST exit 2 with `usage`, name `marfa plugins secret`, print no part of the value and send no `PATCH /plugins/{name}/connector/settings`.
@@ -2165,6 +2173,14 @@ If `marfa plugins settings` is given `--set` naming a setting the server answers
 **Reason:** a value on a command line is kept in the shell's history and shown to other processes on the machine.
 
 **Tests:** `cli/connector-settings.test.ts › lists and sets a connector's settings, each value sent as its kind, and refuses a secret named with --set`.
+
+### `cli/plugins-settings-clear-secret`
+
+If `marfa plugins settings` is given `--clear` naming a setting the server answers as secret, then the CLI MUST exit 2 with `usage`, name `marfa plugins secret` and send no `PATCH /plugins/{name}/connector/settings`.
+
+**Reason:** `marfa plugins secret` sets and clears a secret, so `marfa plugins settings` changes only settings it can show.
+
+**Tests:** `cli/connector-settings.test.ts › clears a setting back to its default with --clear, in the one request that carries --set, and refuses a secret named with --clear`.
 
 ### `cli/plugins-secret-stdin`
 
