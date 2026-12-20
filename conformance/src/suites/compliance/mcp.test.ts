@@ -527,6 +527,94 @@ describe("marfa_find", () => {
   });
 });
 
+describe("marfa_find by url", () => {
+  it("finds the items that hold a web page's address however it is written, naming the fields that hold it", async () => {
+    const base = `https://mcp-${ctx.runId}-${randomUUID().slice(0, 8)}.example.com`;
+    const made = async (type: string, properties: Record<string, unknown>) => {
+      const r = await client.createItem({ type, properties });
+      expect(r.status, JSON.stringify(r.error)).toBe(201);
+      trackItem(ctx, r.data.item.id);
+      return r.data.item.id;
+    };
+    const saved = await made("core.bookmark", {
+      title: "Saved",
+      url: `${base}/page`,
+    });
+    const mentions = await made("core.bookmark", {
+      url: `${base}/other`,
+      source_url: `${base}/page?utm_source=x`,
+    });
+    const binned = await made("core.task", {
+      title: "Binned",
+      url: `${base}/page`,
+    });
+    expect((await client.deleteItem(binned)).status).toBe(200);
+    type Found = {
+      items: {
+        id: string;
+        fields: string[];
+        state?: string;
+        web_url: string;
+      }[];
+    };
+    const found = toolResult(
+      await callTool(mcp, "marfa_find", {
+        url: `http://www.${base.slice(8)}/page/#top`,
+      }),
+    ) as Found;
+    expect(
+      Object.fromEntries(found.items.map((item) => [item.id, item.fields])),
+    ).toEqual({ [saved]: ["url"], [mentions]: ["source_url"] });
+    expect(found.items.every((item) => item.web_url.length > 0)).toBe(true);
+    const inBin = toolResult(
+      await callTool(mcp, "marfa_find", {
+        url: `${base}/page`,
+        state: "trashed",
+      }),
+    ) as Found;
+    expect(inBin.items.map((item) => [item.id, item.state])).toEqual([
+      [binned, "trashed"],
+    ]);
+    const typed = toolResult(
+      await callTool(mcp, "marfa_find", {
+        url: `${base}/page`,
+        type: "core.bookmark",
+        state: "any",
+      }),
+    ) as Found;
+    expect(typed.items.map((item) => item.id).sort()).toEqual(
+      [saved, mentions].sort(),
+    );
+  });
+
+  it("refuses url with any argument but state and type, and an address that is not a URL", async () => {
+    for (const other of [
+      { query: "page" },
+      { tags: ["x"] },
+      { limit: 5 },
+      { filter: 'type eq "core.note"' },
+    ]) {
+      const error = toolError(
+        await callTool(mcp, "marfa_find", {
+          url: "https://example.com/",
+          ...other,
+        }),
+      );
+      expect(error.code, JSON.stringify(other)).toBe("validation_error");
+    }
+    const error = toolError(
+      await callTool(mcp, "marfa_find", { url: "example.com/page" }),
+    );
+    expect(error.code).toBe("validation_error");
+    toolResult(
+      await callTool(mcp, "marfa_find", {
+        url: "https://example.com/",
+        state: "active",
+      }),
+    );
+  });
+});
+
 describe("marfa_find when more items match than it returns", () => {
   it("names a next_cursor that reads the rest and a hint, and none of either once nothing is left", async () => {
     const tag = `mcp-more-${ctx.runId}`;

@@ -475,6 +475,36 @@ describe("starting on a database an earlier release wrote", () => {
   );
 
   it(
+    "finds the items of the release's database by the web addresses they hold, at once after the upgrade",
+    async () => {
+      // v0.0.90's witness type has no url field, so the dump is given one, and one item an address in it.
+      const alter = (db: Database) =>
+        db.exec(
+          `UPDATE types SET definition = json_set(definition, '$.fields.link', json('{"type":"url"}')) WHERE id = '${TYPE_ID}';
+           UPDATE items SET properties = jsonb_set(properties, '$.link', 'https://www.example.com/kept/?utm_source=x') WHERE id = '${ITEM_IDS[0]}';`,
+        );
+      await startedOn(
+        async ({ client }) => {
+          const found = await client.findItemsByAddress({
+            addresses: [
+              "https://example.com/kept",
+              "https://example.com/other",
+            ],
+          });
+          expect(found.status, JSON.stringify(found.error)).toBe(200);
+          expect(
+            found.data.data.map((entry) =>
+              entry.items.map((item) => [item.id, item.fields]),
+            ),
+          ).toEqual([[[ITEM_IDS[0], ["link"]]], []]);
+        },
+        { alter },
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "keeps only the copy from before the last upgrade",
     async () => {
       const state = tempFolder("marfa-upgrade-last-");

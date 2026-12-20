@@ -2,7 +2,7 @@
 
 use url::{Host, Url, form_urlencoded};
 
-const TRACKING: [&str; 27] = [
+const TRACKING: [&str; 28] = [
     "fbclid",
     "gclid",
     "gclsrc",
@@ -30,6 +30,7 @@ const TRACKING: [&str; 27] = [
     "mkt_tok",
     "oly_anon_id",
     "oly_enc_id",
+    "vero_id",
 ];
 
 /// The normalized form of an absolute URL, or `None` when `text` is not one.
@@ -153,6 +154,10 @@ mod tests {
         ),
         (
             "https://example.com/a?UTM_Source=x&fbclid=1&gclid=2",
+            "https://example.com/a",
+        ),
+        (
+            "https://example.com/a?vero_id=1&_hsenc=2&mc_eid=3",
             "https://example.com/a",
         ),
         (
