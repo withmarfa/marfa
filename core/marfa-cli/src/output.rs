@@ -941,6 +941,25 @@ fn finish(text: &mut Vec<String>, page: &serde_json::Map<String, Value>) {
     if text.is_empty() {
         text.push("(none)".into());
     }
+    if let Some(Value::Array(settings)) = page.get("start_only")
+        && !settings.is_empty()
+    {
+        let rows: Vec<Vec<String>> = settings
+            .iter()
+            .map(|setting| {
+                let set = setting.get("set").and_then(Value::as_bool) == Some(true);
+                vec![
+                    printable(field(setting, "name")),
+                    if set { "(set)" } else { "(not set)" }.to_string(),
+                ]
+            })
+            .collect();
+        text.push(String::new());
+        text.extend(table_with_head(
+            &["start-only".to_string(), "value".to_string()],
+            &rows,
+        ));
+    }
     if let Some(days) = page.get("retention_days").and_then(Value::as_u64) {
         text.push(if days == 0 {
             "retention: automatic deletion off".into()
@@ -2368,13 +2387,20 @@ pub(crate) mod tests {
         let settings = describe(&json!({"data": [
             {"key": "audit_retention_days", "value": 90, "default": 90, "stored": null, "rule": "r", "together": []},
             {"key": "cors_origins", "value": ["https://a.example"], "default": [], "stored": ["https://a.example"], "rule": "r", "together": []},
-        ], "rules": [], "start_only": []}))
+        ], "rules": [], "start_only": [
+            {"name": "MARFA_PORT", "description": "d", "secret": false, "set": true},
+            {"name": "MARFA_KEY_SALT", "description": "d", "secret": true, "set": false},
+        ]}))
         .unwrap();
         assert_eq!(
             settings,
             "key                   value              from\n\
              audit_retention_days  90                 default\n\
-             cors_origins          https://a.example  stored"
+             cors_origins          https://a.example  stored\n\
+             \n\
+             start-only      value\n\
+             MARFA_PORT      (set)\n\
+             MARFA_KEY_SALT  (not set)"
         );
         let secret = |key: &str, set: bool| json!({"key": key, "value": null, "default": null, "stored": null, "rule": "r", "secret": true, "set": set, "together": []});
         let mut unreadable = secret("backup_secret", false);

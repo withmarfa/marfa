@@ -40,9 +40,10 @@ pub enum ConfigCommand {
         #[arg(long)]
         confirm_address_change: bool,
     },
-    /// Every stored setting with its value, default and rule, and the
-    /// settings only the environment sets. Needs `config.manage` or
-    /// `instance.read`.
+    /// Every stored setting with the value in force and where it comes
+    /// from, and whether each setting only the environment sets is set.
+    /// `--json` adds each stored setting's default and rule, and the rules
+    /// across settings. Needs `config.manage` or `instance.read`.
     Settings,
     /// What changing the addresses would do, whether a write needs
     /// confirming, and whether a new sign-in address answers as this
