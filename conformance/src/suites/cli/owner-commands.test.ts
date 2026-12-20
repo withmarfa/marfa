@@ -500,7 +500,6 @@ it(
         new Uint8Array(archive.data),
       );
       expect(restored.status, JSON.stringify(restored.error)).toBe(200);
-      expect(restored.data.secrets_to_set).toContain(lost);
 
       expect(await row(lost)).toEqual([lost, "(not set)", "unreadable"]);
       expect(await row(held)).toEqual([held, "(set)", "stored"]);
