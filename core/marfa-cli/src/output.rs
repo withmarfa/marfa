@@ -941,6 +941,25 @@ fn finish(text: &mut Vec<String>, page: &serde_json::Map<String, Value>) {
     if text.is_empty() {
         text.push("(none)".into());
     }
+    if let Some(Value::Array(settings)) = page.get("start_only")
+        && !settings.is_empty()
+    {
+        let rows: Vec<Vec<String>> = settings
+            .iter()
+            .map(|setting| {
+                let set = setting.get("set").and_then(Value::as_bool) == Some(true);
+                vec![
+                    printable(field(setting, "name")),
+                    if set { "(set)" } else { "(not set)" }.to_string(),
+                ]
+            })
+            .collect();
+        text.push(String::new());
+        text.extend(table_with_head(
+            &["start-only".to_string(), "value".to_string()],
+            &rows,
+        ));
+    }
     if let Some(days) = page.get("retention_days").and_then(Value::as_u64) {
         text.push(if days == 0 {
             "retention: automatic deletion off".into()
@@ -1295,14 +1314,23 @@ fn record_columns(record: &Value) -> Cols {
         );
     }
     if record.get("rule").is_some() && record.get("default").is_some() {
-        let stored = record.get("stored").is_some_and(|stored| !stored.is_null());
+        let flag = |name: &str| record.get(name).and_then(Value::as_bool) == Some(true);
+        let set = flag("set");
+        let value = if flag("secret") {
+            if set { "(set)" } else { "(not set)" }.to_string()
+        } else {
+            scalar_text(&record["value"])
+        };
+        let from = if flag("unreadable") {
+            "unreadable"
+        } else if set || record.get("stored").is_some_and(|stored| !stored.is_null()) {
+            "stored"
+        } else {
+            "default"
+        };
         return Cols::new(
             &["key", "value", "from"],
-            vec![
-                owned("key"),
-                scalar_text(&record["value"]),
-                if stored { "stored" } else { "default" }.to_string(),
-            ],
+            vec![owned("key"), value, from.to_string()],
         );
     }
     if record.get("tag").is_some() && record.get("count").is_some() {
@@ -2359,13 +2387,38 @@ pub(crate) mod tests {
         let settings = describe(&json!({"data": [
             {"key": "audit_retention_days", "value": 90, "default": 90, "stored": null, "rule": "r", "together": []},
             {"key": "cors_origins", "value": ["https://a.example"], "default": [], "stored": ["https://a.example"], "rule": "r", "together": []},
-        ], "rules": [], "start_only": []}))
+        ], "rules": [], "start_only": [
+            {"name": "MARFA_PORT", "description": "d", "secret": false, "set": true},
+            {"name": "MARFA_KEY_SALT", "description": "d", "secret": true, "set": false},
+        ]}))
         .unwrap();
         assert_eq!(
             settings,
             "key                   value              from\n\
              audit_retention_days  90                 default\n\
-             cors_origins          https://a.example  stored"
+             cors_origins          https://a.example  stored\n\
+             \n\
+             start-only      value\n\
+             MARFA_PORT      (set)\n\
+             MARFA_KEY_SALT  (not set)"
+        );
+        let secret = |key: &str, set: bool| json!({"key": key, "value": null, "default": null, "stored": null, "rule": "r", "secret": true, "set": set, "together": []});
+        let mut unreadable = secret("backup_secret", false);
+        unreadable["unreadable"] = json!(true);
+        let settings = describe(&json!({"data": [
+            secret("webhook_secret", true),
+            secret("heartbeat_url", false),
+            unreadable,
+            {"key": "trash_retention_days", "value": 60, "default": 60, "stored": "soon", "rule": "r", "secret": false, "unreadable": true, "together": []},
+        ], "rules": [], "start_only": []}))
+        .unwrap();
+        assert_eq!(
+            settings,
+            "key                   value      from\n\
+             webhook_secret        (set)      stored\n\
+             heartbeat_url         (not set)  default\n\
+             backup_secret         (not set)  unreadable\n\
+             trash_retention_days  60         unreadable"
         );
         assert_eq!(
             describe(&json!({"data": [{"tag": "work", "count": 3}, {"tag": "home", "count": 12}], "next_cursor": null})).unwrap(),

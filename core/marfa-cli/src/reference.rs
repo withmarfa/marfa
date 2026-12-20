@@ -96,7 +96,7 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
         &["config update", "config replace"],
     ),
     (
-        "List every setting with its default and rule",
+        "List every setting and the value in force",
         &["config settings"],
     ),
     (

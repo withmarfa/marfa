@@ -89,7 +89,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Read the instance's name and enforcement | `marfa config get` |
 | Change one setting, or return it to its default | `marfa config set`, `marfa config unset` |
 | Change many settings at once | `marfa config update`, `marfa config replace` |
-| List every setting with its default and rule | `marfa config settings` |
+| List every setting and the value in force | `marfa config settings` |
 | Check what changing the addresses would do | `marfa config check-address` |
 | Make, list, change and revoke a key | `marfa keys create`, `marfa keys list`, `marfa keys update`, `marfa keys revoke` |
 | List the browsers, apps and keys that can sign in | `marfa sign-ins list` |
@@ -2977,7 +2977,7 @@ marfa config unset [OPTIONS] <NAME>
 
 ### marfa config settings
 
-Every stored setting with its value, default and rule, and the settings only the environment sets. Needs `config.manage` or `instance.read`.
+Every stored setting with the value in force and where it comes from, and whether each setting only the environment sets is set. `--json` adds each stored setting's default and rule, and the rules across settings. Needs `config.manage` or `instance.read`.
 
 ```text
 marfa config settings [OPTIONS]

@@ -380,7 +380,8 @@ pub fn run(
                 _ => None,
             };
             let answer = remote.json(&assign_request(&args.name, host.as_deref()))?;
-            return out.report(&answer, assigned_words);
+            let named = args.host.as_deref().map(str::trim);
+            return out.report(&answer, |answer| assigned_words(answer, named));
         }
         PluginsCommand::Settings(args) if args.set.is_empty() && args.clear.is_empty() => {
             settings_request(&args.name)
@@ -649,10 +650,10 @@ fn setting_words(setting: &Value) -> String {
     format!("{said}{required}")
 }
 
-fn assigned_words(answer: &Value) -> String {
+fn assigned_words(answer: &Value, named: Option<&str>) -> String {
     let name = answer["plugin"].as_str().unwrap_or_default();
     match answer["host"].as_str() {
-        Some(host) => format!("{name}'s connector runs on host {host}"),
+        Some(id) => format!("{name}'s connector runs on host {}", named.unwrap_or(id)),
         None => format!("{name}'s connector runs on no host"),
     }
 }
@@ -1551,6 +1552,21 @@ fn tag_version(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_assignment_names_the_host_as_the_person_named_it() {
+        let onto =
+            serde_json::json!({"plugin": "rss", "host": "01a29164-0000-7000-8000-000000000000"});
+        assert_eq!(
+            assigned_words(&onto, Some("feeds runner")),
+            "rss's connector runs on host feeds runner"
+        );
+        let off = serde_json::json!({"plugin": "rss", "host": null});
+        assert_eq!(
+            assigned_words(&off, None),
+            "rss's connector runs on no host"
+        );
+    }
 
     #[test]
     fn an_address_that_does_not_parse_is_refused_without_printing_it() {
