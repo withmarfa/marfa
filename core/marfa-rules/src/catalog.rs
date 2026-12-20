@@ -1524,7 +1524,6 @@ impl Catalog {
         None
     }
 
-    /// A type the catalog does not hold, or one whose parent it does not, resolves as far as the catalog reaches; an unknown type contributes its core properties alone.
     /// The fields an address lookup reads, own or inherited, in name order: each `url` field, and
     /// each array of `url` elements (`list`). A type whose chain does not resolve has none.
     pub fn address_fields(&self, type_id: &str) -> Vec<AddressField> {
@@ -1556,6 +1555,7 @@ impl Catalog {
         fields
     }
 
+    /// A type the catalog does not hold, or one whose parent it does not, resolves as far as the catalog reaches; an unknown type contributes its core properties alone.
     pub fn indexing(&self, type_id: &str) -> Indexing {
         let mut chain: Vec<&CatalogEntry> = Vec::new();
         let mut current = type_id;
