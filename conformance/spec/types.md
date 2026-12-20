@@ -2062,11 +2062,11 @@ The server MUST ship `core.highlight` requiring `text`, taking `note`, `color`, 
 
 ### `types/highlight-quote`
 
-The server MUST ship `core.highlight` with `exact`, `prefix` and `suffix` as optional `string` fields that declare `searchable: false`.
+The server MUST ship `core.highlight` with `exact`, `prefix`, `suffix`, `start_location` and `end_location` as optional `string` fields that declare `searchable: false`.
 
-**Reason:** the three fields are a W3C `TextQuoteSelector`, which finds a passage again on a page that changed. `text` already holds the passage, so the words around it would only match what the highlight does not say.
+**Reason:** `exact`, `prefix` and `suffix` are a W3C `TextQuoteSelector`, which finds a passage again in a source that changed. `text` already holds the passage, so the words around it would only match what the highlight does not say, and a position would make a search for a number find every highlight at that position.
 
-**Tests:** `compliance/highlight.test.ts › lists exact, prefix and suffix as optional strings that search leaves out`, `› is not found by a word only its prefix or suffix holds, though another highlight is found by the same word in its text`.
+**Tests:** `compliance/highlight.test.ts › lists exact, prefix, suffix, start_location and end_location as optional strings that search leaves out`, `› is not found by a word only its prefix or suffix holds, though another highlight is found by the same word in its text`, `› is not found by its start_location, though it is found by a word in its text and another highlight by the same number in its text`.
 
 ### `types/highlight-display`
 

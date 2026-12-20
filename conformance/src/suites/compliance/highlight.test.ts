@@ -51,10 +51,16 @@ describe("core.highlight property-level", () => {
     expect(props.suffix).toBe(" about distributed systems.");
   });
 
-  it("lists exact, prefix and suffix as optional strings that search leaves out", async () => {
+  it("lists exact, prefix, suffix, start_location and end_location as optional strings that search leaves out", async () => {
     const r = await client.getType("core.highlight");
     expect(r.ok).toBe(true);
-    for (const name of ["exact", "prefix", "suffix"]) {
+    for (const name of [
+      "exact",
+      "prefix",
+      "suffix",
+      "start_location",
+      "end_location",
+    ]) {
       const field = r.data.fields[name];
       expect(field, name).toMatchObject({ type: "string", searchable: false });
       expect(field.required, name).not.toBe(true);
@@ -115,6 +121,45 @@ describe("core.highlight property-level", () => {
       expect(ids, word).toContain(witness.data.item.id);
       expect(ids, word).not.toContain(anchored.data.item.id);
     }
+  });
+
+  it("is not found by its start_location, though it is found by a word in its text and another highlight by the same number in its text", async () => {
+    const word = `offsetword${ctx.runId.replace(/[^a-z0-9]/gi, "")}`;
+    const offset = String(
+      100_000_000 + Math.floor(Math.random() * 900_000_000),
+    );
+    const positioned = await client.createItem({
+      type: "core.highlight",
+      source: ctx.source,
+      properties: {
+        text: `the ${word} passage`,
+        locator_type: "offset",
+        start_location: offset,
+        end_location: String(Number(offset) + 20),
+      },
+    });
+    expect(positioned.ok).toBe(true);
+    trackItem(ctx, positioned.data.item.id);
+    // The witness: the same number is found where a highlight's text holds it.
+    const witness = await client.createItem({
+      type: "core.highlight",
+      source: ctx.source,
+      properties: { text: `page ${offset} of the book` },
+    });
+    expect(witness.ok).toBe(true);
+    trackItem(ctx, witness.data.item.id);
+
+    const byWord = await client.search(word, { limit: 50 });
+    expect(byWord.ok).toBe(true);
+    expect(byWord.data.data.map((hit) => hit.item.id)).toContain(
+      positioned.data.item.id,
+    );
+
+    const byOffset = await client.search(offset, { limit: 50 });
+    expect(byOffset.ok).toBe(true);
+    const ids = byOffset.data.data.map((hit) => hit.item.id);
+    expect(ids).toContain(witness.data.item.id);
+    expect(ids).not.toContain(positioned.data.item.id);
   });
 
   it("accepts an optional note alongside text", async () => {

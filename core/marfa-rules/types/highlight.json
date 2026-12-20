@@ -19,34 +19,36 @@
     },
     "locator_type": {
       "type": "enum",
-      "description": "How to read `start_location` and `end_location`. With `offset`, both count characters into the source's plain text, the position a W3C TextPositionSelector holds.",
+      "description": "How to read `start_location` and `end_location`. With `offset`, both count characters into the source's text; when the highlight carries `exact`, they count UTF-16 code units of the text the quote was taken from, as a browser counts.",
       "enum_values": ["offset", "page", "time", "cfi", "order", "none"]
     },
     "start_location": {
       "type": "string",
-      "description": "Where the highlight starts, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's plain text come before the passage."
+      "description": "Where the highlight starts, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's text come before the passage.",
+      "searchable": false
     },
     "end_location": {
       "type": "string",
-      "description": "Where the highlight ends, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's plain text come before the end of the passage."
+      "description": "Where the highlight ends, read as `locator_type` says. With `offset`, a whole number in decimal: how many characters of the source's text come before the end of the passage, so the end is exclusive.",
+      "searchable": false
     },
     "exact": {
       "type": "string",
       "label": "Exact Text",
       "searchable": false,
-      "description": "The passage as plain text, exactly as the source's text shows it, with no Markdown, so an app can find it again after the source changes. With `prefix` and `suffix`, a W3C TextQuoteSelector."
+      "description": "The passage as plain text, no Markdown; for a web page, from `document.body.textContent` with each `<br>` read as a space, and matched tolerantly. With it, a position is a hint: a reader checks the text there against `exact`, finds the passage by its quote otherwise, never by position alone."
     },
     "prefix": {
       "type": "string",
       "label": "Text Before",
       "searchable": false,
-      "description": "The plain text just before the passage, exactly as the source's text shows it, so an app can tell the passage from the same words elsewhere."
+      "description": "The plain text just before the passage, a short run of about 32 characters, so an app can tell the passage from the same words elsewhere."
     },
     "suffix": {
       "type": "string",
       "label": "Text After",
       "searchable": false,
-      "description": "The plain text just after the passage, exactly as the source's text shows it, so an app can tell the passage from the same words elsewhere."
+      "description": "The plain text just after the passage, a short run of about 32 characters, so an app can tell the passage from the same words elsewhere."
     }
   },
   "required": ["text"],
