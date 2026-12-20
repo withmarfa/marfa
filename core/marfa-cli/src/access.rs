@@ -1,4 +1,4 @@
-//! The words are the server's (`GLOSSARY.md`, "Access words"); `ci/access-words.test.ts` holds these tables to them.
+//! The words are the glossary's (`GLOSSARY.md`, "Access words"); `ci/access-words.test.ts` holds these tables to them.
 
 use serde_json::Value;
 
