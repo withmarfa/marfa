@@ -122,6 +122,9 @@ Access is read the same way wherever a person sees it: on the pages where they a
 | `metadata`            | Definitions on your server |
 | `metadata.types`      | Custom data types          |
 | `metadata.edge_types` | Custom relationship types  |
+| `extension *`         | Every extension            |
+
+A scope carries no extension map, so only the CLI prints an extension row: `extension *` for the map's wildcard, and `extension` and the namespace for any other entry (`extension app.cursor`). The space keeps the row apart from an item type, an edge type and a scope, none of which holds one.
 
 | Power               | The title                    |
 | ------------------- | ---------------------------- |

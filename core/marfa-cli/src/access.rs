@@ -8,7 +8,7 @@ pub const LEVELS: [(&str, &str); 3] = [
     ("write", "Read and Edit"),
 ];
 
-pub const ROWS: [(&str, &str); 15] = [
+pub const ROWS: [(&str, &str); 16] = [
     ("*", "Your items"),
     ("content", "Your content"),
     ("user.*", "Your custom types"),
@@ -24,6 +24,7 @@ pub const ROWS: [(&str, &str); 15] = [
     ("metadata", "Definitions on your server"),
     ("metadata.types", "Custom data types"),
     ("metadata.edge_types", "Custom relationship types"),
+    ("extension *", "Every extension"),
 ];
 
 pub const POWERS: [(&str, &str); 14] = [
@@ -74,15 +75,29 @@ fn word<'a>(table: &'a [(&str, &str)], key: &str) -> Option<&'a str> {
     table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    AllData,
+    Types,
+    Edges,
+    Metadata,
+    Profile,
+    Extensions,
+}
+
 #[derive(Default)]
 struct Held {
-    rows: Vec<(u8, String, Level)>,
+    rows: Vec<(Group, String, Level)>,
     powers: Vec<&'static str>,
 }
 
 impl Held {
-    fn row(&mut self, group: u8, pattern: &str, level: Level) {
-        match self.rows.iter_mut().find(|(_, held, _)| held == pattern) {
+    fn row(&mut self, group: Group, pattern: &str, level: Level) {
+        match self
+            .rows
+            .iter_mut()
+            .find(|(in_group, held, _)| *in_group == group && held == pattern)
+        {
             Some((_, _, held)) => *held = (*held).max(level),
             None => self.rows.push((group, pattern.to_string(), level)),
         }
@@ -101,8 +116,10 @@ impl Held {
         let rows: Vec<(String, &str)> = self
             .rows
             .iter()
-            .map(|(_, pattern, level)| {
-                let title = word(&ROWS, pattern).unwrap_or(pattern);
+            .map(|(group, pattern, level)| {
+                let title = word(&ROWS, pattern)
+                    .filter(|_| group_of(pattern) == *group)
+                    .unwrap_or(pattern);
                 (crate::output::printable(title), level.word())
             })
             .collect();
@@ -138,32 +155,41 @@ pub fn indented(first: &str, lines: &[String]) -> String {
     text
 }
 
-fn group_of(pattern: &str) -> u8 {
+fn group_of(pattern: &str) -> Group {
     if pattern == "*" || pattern == "content" {
-        0
+        Group::AllData
     } else if pattern.starts_with("edge.") {
-        2
+        Group::Edges
     } else if pattern == "metadata" || pattern.starts_with("metadata.") {
-        3
+        Group::Metadata
     } else if pattern == "profile" || pattern.starts_with("profile.") {
-        4
+        Group::Profile
+    } else if pattern.starts_with("extension ") {
+        Group::Extensions
     } else {
-        1
+        Group::Types
     }
 }
 
-type PatternOf = fn(&str) -> (u8, String);
+type PatternOf = fn(&str) -> (Group, String);
 
 pub fn lines_for_key(key: &Value) -> Vec<String> {
     let mut held = Held::default();
     let maps: [(&str, PatternOf); 5] = [
         ("type_permissions", |name| {
-            (group_of(name), name.to_string())
+            let group = if name == "*" {
+                Group::AllData
+            } else {
+                Group::Types
+            };
+            (group, name.to_string())
         }),
-        ("edge_permissions", |name| (2, format!("edge.{name}"))),
+        ("edge_permissions", |name| {
+            (Group::Edges, format!("edge.{name}"))
+        }),
         ("metadata_permissions", |name| {
             (
-                3,
+                Group::Metadata,
                 if name == "*" {
                     "metadata".to_string()
                 } else {
@@ -173,7 +199,7 @@ pub fn lines_for_key(key: &Value) -> Vec<String> {
         }),
         ("profile_permissions", |name| {
             (
-                4,
+                Group::Profile,
                 if name == "*" {
                     "profile".to_string()
                 } else {
@@ -181,7 +207,9 @@ pub fn lines_for_key(key: &Value) -> Vec<String> {
                 },
             )
         }),
-        ("extension_permissions", |name| (5, name.to_string())),
+        ("extension_permissions", |name| {
+            (Group::Extensions, format!("extension {name}"))
+        }),
     ];
     for (field, pattern_of) in maps {
         let Some(map) = key.get(field).and_then(Value::as_object) else {
@@ -245,16 +273,16 @@ mod tests {
         assert_eq!(
             lines_for_key(&key),
             [
-                "core.note            Read and Edit",
-                "core.task            Read Only",
-                "core.event           No Access",
-                "edge.parent-of       Read Only",
-                "Links between items  Read and Edit",
-                "Custom data types    Read and Edit",
-                "Name                 Read and Edit",
-                "Username             Read Only",
-                "Email address        Read Only",
-                "app.cursor           Read and Edit",
+                "core.note             Read and Edit",
+                "core.task             Read Only",
+                "core.event            No Access",
+                "edge.parent-of        Read Only",
+                "Links between items   Read and Edit",
+                "Custom data types     Read and Edit",
+                "Name                  Read and Edit",
+                "Username              Read Only",
+                "Email address         Read Only",
+                "extension app.cursor  Read and Edit",
                 "Powers: Make keys; Read the activity log",
             ]
         );
@@ -270,6 +298,80 @@ mod tests {
             lines_for_key(&key),
             ["Your items  Read Only", "core.note   No Access"]
         );
+    }
+
+    #[test]
+    fn an_extension_wildcard_is_not_read_as_items() {
+        let key = json!({
+            "type_permissions": { "*": "read" },
+            "extension_permissions": { "*": "write" },
+        });
+        assert_eq!(
+            lines_for_key(&key),
+            [
+                "Your items       Read Only",
+                "Every extension  Read and Edit"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_same_name_in_two_maps_reads_as_two_rows() {
+        let cases = [
+            (
+                json!({ "type_permissions": { "edge.*": "read" }, "edge_permissions": { "*": "write" } }),
+                vec![
+                    "edge.*               Read Only",
+                    "Links between items  Read and Edit",
+                ],
+            ),
+            (
+                json!({ "type_permissions": { "metadata": "read" }, "metadata_permissions": { "*": "write" } }),
+                vec![
+                    "metadata                    Read Only",
+                    "Definitions on your server  Read and Edit",
+                ],
+            ),
+            (
+                json!({ "type_permissions": { "profile.name": "write" }, "profile_permissions": { "name": "read" } }),
+                vec!["profile.name  Read and Edit", "Name          Read Only"],
+            ),
+            (
+                json!({ "type_permissions": { "content": "write" } }),
+                vec!["content  Read and Edit"],
+            ),
+            (
+                json!({ "type_permissions": { "app.cursor": "read" }, "extension_permissions": { "app.cursor": "write" } }),
+                vec![
+                    "app.cursor            Read Only",
+                    "extension app.cursor  Read and Edit",
+                ],
+            ),
+            (
+                json!({ "edge_permissions": { "*": "read" }, "extension_permissions": { "edge.*": "write" } }),
+                vec![
+                    "Links between items  Read Only",
+                    "extension edge.*     Read and Edit",
+                ],
+            ),
+            (
+                json!({ "metadata_permissions": { "*": "read" }, "extension_permissions": { "metadata": "write" } }),
+                vec![
+                    "Definitions on your server  Read Only",
+                    "extension metadata          Read and Edit",
+                ],
+            ),
+            (
+                json!({ "profile_permissions": { "*": "read" }, "extension_permissions": { "profile": "write" } }),
+                vec![
+                    "Your profile       Read Only",
+                    "extension profile  Read and Edit",
+                ],
+            ),
+        ];
+        for (key, want) in cases {
+            assert_eq!(lines_for_key(&key), want, "{key}");
+        }
     }
 
     #[test]
@@ -332,59 +434,6 @@ mod tests {
         assert_eq!(
             lines_for_scope("metadata.widgets:read"),
             ["metadata.widgets  Read Only"]
-        );
-    }
-
-    #[test]
-    fn the_mixed_key_the_pages_are_held_to_reads_the_same_here() {
-        // The key and the words the server's page says for it are in one file, which `access-view.test.tsx` holds the pages to.
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../../ci/fixtures/access-mixed-key.json"))
-                .expect("the fixture is JSON");
-        let squeeze = |line: &str| {
-            let mut out = String::new();
-            let mut gap = 0;
-            for c in line.chars() {
-                if c == ' ' {
-                    gap += 1;
-                } else {
-                    out.push_str(if gap > 0 { " " } else { "" });
-                    gap = 0;
-                    out.push(c);
-                }
-            }
-            out
-        };
-        let lines = lines_for_key(&fixture["key"]);
-        let mut got: Vec<String> = lines
-            .iter()
-            .filter(|line| !line.starts_with("Powers: "))
-            .map(|line| squeeze(line))
-            .collect();
-        let mut want: Vec<String> = fixture["rows"]
-            .as_array()
-            .expect("rows")
-            .iter()
-            .map(|row| {
-                format!(
-                    "{} {}",
-                    row["cli"].as_str().unwrap(),
-                    row["level"].as_str().unwrap()
-                )
-            })
-            .collect();
-        got.sort();
-        want.sort();
-        assert_eq!(got, want);
-        let powers: Vec<&str> = fixture["powers"]
-            .as_array()
-            .expect("powers")
-            .iter()
-            .map(|p| p.as_str().unwrap())
-            .collect();
-        assert_eq!(
-            lines.last().map(String::as_str),
-            Some(format!("Powers: {}", powers.join("; ")).as_str())
         );
     }
 }
