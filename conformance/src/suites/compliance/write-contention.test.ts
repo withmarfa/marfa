@@ -15,6 +15,7 @@ import {
   withStreamAtCursor,
 } from "../../utils/stream.js";
 import { controlRequest } from "../../utils/control-request.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // The lock is a fault: the client serializes its own calls, so concurrent writes never reach contention, and `refuse:write-lock` makes a write wait as for a lock held elsewhere until the write wait is spent, then refuse it.
 // Two servers, because the claim is about a setting: one with the write wait at zero, one on the default; against the run's shared server this would change the budget for every other file.
@@ -440,7 +441,39 @@ describe("contention on the write lock", () => {
   }, 120_000);
 });
 
-it("serves a session read without waiting for renewal and keeps its durable idle expiry", async () => {
+// A clock move makes housekeeping jobs due, and a write one queues behind a held writer runs before a session renewal, which waits for no write.
+async function untilHousekeepingRests(
+  server: FreshServer,
+  signal: AbortSignal,
+): Promise<void> {
+  await pollUntil(
+    "the housekeeping jobs the clock move made due to finish",
+    async () => {
+      const clock = await controlRequest(
+        server.controlSocket,
+        "/_control/test/clock",
+      );
+      const jobs = await controlRequest(server.controlSocket, "/housekeeping");
+      const now = Date.parse(clock.body.now as string);
+      const busy = (
+        jobs.body.data as {
+          running_since: string | null;
+          next_run_at: string | null;
+        }[]
+      ).some(
+        (job) =>
+          job.running_since !== null ||
+          (job.next_run_at !== null && Date.parse(job.next_run_at) <= now),
+      );
+      return busy ? undefined : true;
+    },
+    signal,
+  );
+}
+
+it("serves a session read without waiting for renewal and keeps its durable idle expiry", async ({
+  signal,
+}) => {
   const server = await bootFreshServer("session-use-contention", {
     MARFA_TEST_TUNING: `housekeeping_poll_ms=${SCHEDULER_NEVER_POLLS_MS}`,
   });
@@ -470,6 +503,7 @@ it("serves a session read without waiting for renewal and keeps its durable idle
   };
   const before = await used();
   await server.advanceClock(61_000);
+  await untilHousekeepingRests(server, signal);
   const lock = await takeLock(server);
   try {
     const response = await read();
@@ -498,9 +532,7 @@ it(
   "serves a session read promptly while a bulk page holds the writer, and renews once it is let go",
   { retry: 0, timeout: 120_000 },
   async ({ signal }) => {
-    const server = await bootFreshServer("session-use-bulk", {
-      MARFA_HOUSEKEEPING_POLL_INTERVAL_MS: SCHEDULER_NEVER_POLLS_MS,
-    });
+    const server = await bootFreshServer("session-use-bulk");
     const read = () =>
       fetch(`${server.apiUrl}/owner/passkeys`, {
         headers: { cookie: server.ownerCookie },
@@ -520,6 +552,7 @@ it(
     };
     const before = await lastUsed();
     await server.advanceClock(61_000);
+    await untilHousekeepingRests(server, signal);
     await server.setFault("hold:bulk-page=2");
     const page = fetch(`${server.apiUrl}/items/bulk`, {
       method: "POST",
