@@ -181,7 +181,7 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
 
 pub enum Reason {
     Failed(Option<String>),
-    Problems(usize),
+    Problems(Vec<String>),
     Quiet,
 }
 
@@ -200,8 +200,16 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
             reasons.push(Reason::Failed(run.error.clone()));
         }
-        let problems = store::problems(tx, &registration.source)?.len();
-        if problems > 0 {
+        let problems: Vec<String> = store::problems(tx, &registration.source)?
+            .into_iter()
+            .map(|(key, said)| {
+                let said = said.as_str().unwrap_or_default().split_whitespace();
+                Some(said.collect::<Vec<_>>().join(" "))
+                    .filter(|said| !said.is_empty())
+                    .unwrap_or(key)
+            })
+            .collect();
+        if !problems.is_empty() {
             reasons.push(Reason::Problems(problems));
         }
         let mut heard = [

@@ -254,7 +254,7 @@ it(
     });
     expect(byReference.get(troubled.id)).toMatchObject({
       kind: "connector",
-      description: expect.stringContaining("1 problem"),
+      description: expect.stringContaining("Feed unavailable"),
     });
     expect(byReference.has(quiet.id)).toBe(false);
     await expectMatchesSchema("GET", "/attention", 200, concerns);
@@ -290,6 +290,51 @@ it(
     expect(references).not.toContain(later.id);
   },
 );
+
+it("names a connector's problems in its attention entry, up to three, and says how many more", async () => {
+  const reporting = async (label: string, problems: object) => {
+    const made = await connectorOn(server, label);
+    const as = new Cli(requireBinary(), server.apiUrl, made.key);
+    await as.json(["connectors", "hold", made.id, "--process", "attention"]);
+    await as.json([
+      "connectors",
+      "state",
+      "put",
+      made.id,
+      "--process",
+      "attention",
+      "--body",
+      "{}",
+      "--problems",
+      JSON.stringify(problems),
+    ]);
+    return made.id;
+  };
+  const lone = await reporting("Lone", { feed: "Feed unavailable." });
+  const many = await reporting("Many", {
+    token: "Token expired",
+    feed: "Feed\nunavailable",
+    quota: "",
+    rate: "Rate limited",
+    other: "Something else",
+  });
+
+  const listed = await local.json<Inventory>(["attention"]);
+  const byReference = new Map(
+    listed.data.map((concern) => [concern.reference, concern]),
+  );
+  expect(byReference.get(lone)).toMatchObject({
+    kind: "connector",
+    title: "Lone reports a problem",
+    description: "It reports a problem: Feed unavailable.",
+  });
+  expect(byReference.get(many)).toMatchObject({
+    kind: "connector",
+    title: "Many reports problems",
+    description:
+      "It reports 5 problems: Token expired; Feed unavailable; quota; and 2 more.",
+  });
+});
 
 it(
   "tells the owner in plain words that no backups are kept, and how to set one",

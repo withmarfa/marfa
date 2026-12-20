@@ -38,6 +38,14 @@ When `GET /attention` completes its checks, the server MUST include degraded or 
 
 **Tests:** `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
 
+### `instance/attention-connector-problems`
+
+Where a connector reports problems, when `GET /attention` completes its checks, the server MUST give the description of that connector's entry the text of each of its first three problems, in the order the connector stored them, and the number of problems past those three.
+
+**Reason:** a problem whose text is empty is named by its key, and a text longer than 200 characters is cut at a character with an ellipsis.
+
+**Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`.
+
 ### `instance/attention-no-backup`
 
 Where neither `object_store_bucket` nor `backup_path` is set, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `no_backup_destination`, the title `No backups are kept`, and a description that names `backup_path`, `object_store_bucket` and `PATCH /config`.
