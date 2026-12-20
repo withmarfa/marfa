@@ -208,8 +208,8 @@ describe("POST /items/addresses", () => {
       [`${base}/post?source=rss`, `${base}/post`],
       [`${base}/post?feature=share`, `${base}/post`],
       [
-        `https://open.spotify.com/track/${video}?source=a`,
-        `https://open.spotify.com/track/${video}`,
+        `https://open.spotify.com/track/${video}0?source=a`,
+        `https://open.spotify.com/track/${video}0`,
       ],
     ]);
   });
@@ -245,7 +245,7 @@ describe("POST /items/addresses", () => {
       [`${base}/app#/inbox`, `${base}/app`],
       [`${base}/app#!/sent`, `${base}/app#!/drafts`],
       [`${base}/mail/u/0/#inbox/FMfcgzA`, `${base}/mail/u/0/#inbox/FMfcgzB`],
-      [`${base}/mail/u/0/#inbox/FMfcgzA`, `${base}/mail/u/0`],
+      [`${base}/mail/u/0/#inbox/FMfcgzC`, `${base}/mail/u/0`],
       [`${base}/keep/#NOTE/1a2b`, `${base}/keep`],
       [`${base}/d/1/edit#gid=0`, `${base}/d/1/edit#gid=1`],
       [`${base}/d/1/edit#heading=h.x1`, `${base}/d/1/edit`],
@@ -270,7 +270,7 @@ describe("POST /items/addresses", () => {
 
   it("keeps query values apart by their bytes, even where they are not UTF-8", async () => {
     const base = site();
-    await sameAs(`${base}/q?q=%E9`, [`${base}/q?q=%e9`]);
+    await sameAs(`${base}/p?q=%E9`, [`${base}/p?q=%e9`]);
     await apart([
       [`${base}/q?q=%E9`, `${base}/q?q=%E8`],
       [`${base}/r?q=%E9`, `${base}/r?q=%FF`],
