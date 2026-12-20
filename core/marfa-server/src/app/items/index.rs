@@ -99,6 +99,12 @@ fn refresh(tx: &Transaction<'_>, indexings: &mut Indexings<'_>, seq: i64) -> Res
     sized(tx, seq)
 }
 
+pub(super) fn any_pending(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM items_fts_pending)")?
+        .query_row([], |row| row.get(0))?)
+}
+
 pub(super) fn settle(tx: &Transaction<'_>, rules: &Rules) -> Result<()> {
     let pending: Vec<i64> = tx
         .prepare_cached("SELECT seq FROM items_fts_pending")?

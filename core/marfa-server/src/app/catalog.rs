@@ -13,6 +13,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use super::App;
+use super::items;
 use super::refusal::{Refusal, Result};
 
 const GENERATION: &str = "catalog_generation";
@@ -329,13 +330,12 @@ pub fn current(
 pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
     let shipped = builtin::shipped_types()
         .map_err(|error| Refusal::internal(&format!("the shipped types do not read: {error}")))?;
-    let mut changed = false;
+    let mut replaced = Vec::new();
     for definition in shipped {
         let id = definition
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| Refusal::internal("a shipped type has no id"))?;
-        let parent = definition.get("parent").and_then(Value::as_str);
         let text = Value::Object(definition.clone()).to_string();
         let held: Option<(String, String)> = tx
             .query_row(
@@ -346,28 +346,42 @@ pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
             .optional()?;
         match held {
             Some((definition, origin)) if definition == text && origin == "platform" => {}
-            Some(_) => {
-                tx.execute(
-                    "UPDATE types SET definition = ?2, parent = ?3, origin = 'platform', \
-                     created_by = NULL, updated_at = ?4 WHERE id = ?1",
-                    params![id, text, parent, at],
-                )?;
-                changed = true;
-            }
-            None => {
-                tx.execute(
-                    "INSERT INTO types (id, parent, origin, definition, created_at, updated_at) \
-                     VALUES (?1, ?2, 'platform', ?3, ?4, ?4)",
-                    params![id, parent, text, at],
-                )?;
-                changed = true;
-            }
+            held => replaced.push((
+                id.to_string(),
+                definition
+                    .get("parent")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                text,
+                held.is_some(),
+            )),
         }
     }
-    if changed {
-        raise(tx)?;
+    if replaced.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let before = load(tx, generation(tx)?)?;
+    for (id, parent, text, held) in &replaced {
+        if *held {
+            tx.execute(
+                "UPDATE types SET definition = ?2, parent = ?3, origin = 'platform', \
+                 created_by = NULL, updated_at = ?4 WHERE id = ?1",
+                params![id, text, parent, at],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO types (id, parent, origin, definition, created_at, updated_at) \
+                 VALUES (?1, ?2, 'platform', ?3, ?4, ?4)",
+                params![id, parent, text, at],
+            )?;
+        }
+    }
+    raise(tx)?;
+    let after = load(tx, generation(tx)?)?;
+    // A subtype inherits its title field, so every type is weighed, not only those replaced.
+    let ids: Vec<String> = after.rules.entries().keys().cloned().collect();
+    items::rekey_changed(tx, &before.rules, &after.rules, &ids)?;
+    items::reindex_changed(tx, &before.rules, &after.rules)
 }
 
 impl App {

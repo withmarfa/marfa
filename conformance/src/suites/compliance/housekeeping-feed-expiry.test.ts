@@ -469,6 +469,31 @@ describe("what the move to the bin is", () => {
     expect(await stateOf(type, id)).toBe("active");
   });
 
+  it("takes an expired item out of search, which matched it before the move", async ({
+    signal,
+  }) => {
+    const type = await register({ feed_days: 1 });
+    const word = `expiring${String(Date.now())}`;
+    const created = await writer.createItem({
+      type,
+      tier: "feed",
+      properties: { title: `entry ${word}` },
+    } as Parameters<MarfaClient["createItem"]>[0]);
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    const matched = async (state: string) => {
+      const found = await writer.search(word, { type, state, tier: "all" });
+      expect(found.status, JSON.stringify(found.error)).toBe(200);
+      return found.data.data.map((hit) => hit.item.id);
+    };
+    expect(await matched("active")).toEqual([created.data.item.id]);
+
+    await clock.advance(3 * DAY_MS);
+    await expire(signal);
+    expect(await stateOf(type, created.data.item.id)).toBe("trashed");
+    expect(await matched("trashed")).toEqual([]);
+    expect(await matched("any")).toEqual([]);
+  });
+
   it("records no mover on an item it moved to the bin, where a key's delete records one", async ({
     signal,
   }) => {

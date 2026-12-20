@@ -1270,3 +1270,96 @@ async fn a_column_read_back_holds_the_kind_its_format_names() {
         json!({ "type": "email", "label": "To" })
     );
 }
+
+#[tokio::test]
+async fn a_shipped_type_replaced_at_start_reindexes_and_retitles_what_it_holds() {
+    let instance = Instance::start().await;
+    let key = instance
+        .key(json!({
+            "label": "writer",
+            "source": "writer",
+            "permissions": [],
+            "type_permissions": { "core.note": "write" },
+        }))
+        .await;
+    let body = json!({
+        "type": "core.note",
+        "properties": { "title": "Zebra heading", "body": "quagga words" },
+    });
+    let made = instance
+        .call(&key, Method::POST, "/items", Some(body))
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let found = async |instance: &Instance| {
+        let searched = instance
+            .call(&key, Method::GET, "/search?q=quagga", None)
+            .await;
+        let names = json!({ "names": ["Zebra heading"] });
+        let titled = instance
+            .call(&key, Method::POST, "/items/titles", Some(names))
+            .await;
+        (
+            searched.body["data"].as_array().unwrap().len(),
+            titled.body["data"][0]["items"].as_array().unwrap().len(),
+        )
+    };
+    assert_eq!(found(&instance).await, (1, 1));
+
+    // What an older release wrote: a definition whose body is not searched and titles by the body, with the item indexed by it.
+    let older = |db: &rusqlite::Connection| {
+        db.execute_batch(
+            "UPDATE types SET definition = json_set(definition, \
+               '$.fields.body.searchable', json('false'), \
+               '$.display_hints.title_field', 'body') WHERE id = 'core.note'; \
+             UPDATE items_fts SET body = '' \
+               WHERE rowid = (SELECT seq FROM items WHERE type = 'core.note'); \
+             UPDATE items SET title_key = NULL WHERE type = 'core.note';",
+        )
+        .unwrap();
+    };
+    let instance = instance.restart(older).await;
+    assert_eq!(found(&instance).await, (1, 1));
+}
+
+#[tokio::test]
+async fn a_subtype_of_a_shipped_type_replaced_at_start_is_retitled() {
+    let instance = Instance::start().await;
+    let journal = child("acme.journal", "core.note", json!({}));
+    assert_eq!(instance.register(journal).await.status, StatusCode::CREATED);
+    let key = instance
+        .key(json!({
+            "label": "writer",
+            "source": "writer",
+            "permissions": [],
+            "type_permissions": { "acme.journal": "write" },
+        }))
+        .await;
+    let body = json!({
+        "type": "acme.journal",
+        "properties": { "title": "Zebra heading", "body": "quagga words" },
+    });
+    let made = instance
+        .call(&key, Method::POST, "/items", Some(body))
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let titled = async |instance: &Instance| {
+        let names = json!({ "names": ["Zebra heading"] });
+        let found = instance
+            .call(&key, Method::POST, "/items/titles", Some(names))
+            .await;
+        found.body["data"][0]["items"].as_array().unwrap().len()
+    };
+    assert_eq!(titled(&instance).await, 1);
+
+    // What an older release wrote: core.note titled by its body, and the subtype keyed by it.
+    let older = |db: &rusqlite::Connection| {
+        db.execute_batch(
+            "UPDATE types SET definition = json_set(definition, \
+               '$.display_hints.title_field', 'body') WHERE id = 'core.note'; \
+             UPDATE items SET title_key = 'quagga words' WHERE type = 'acme.journal';",
+        )
+        .unwrap();
+    };
+    let instance = instance.restart(older).await;
+    assert_eq!(titled(&instance).await, 1);
+}

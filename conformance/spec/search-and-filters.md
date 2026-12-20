@@ -290,7 +290,7 @@ The server MUST NOT match an item in the bin on `GET /search`, whatever `state` 
 
 **Reason:** the index holds no entry for an item in the bin, so `state=trashed` and `state=any` alike leave it unmatched, however the item came to be there.
 
-**Tests:** `compliance/state-default.test.ts › a search reads across states under the sentinel, except the bin`, `› a search does not reach an item born in the bin either`, `compliance/enrichment-search.test.ts › leaves a file in the bin unmatched, and matches it again once restored`, `compliance/filter-lists.test.ts › never matches the bin on the search door, even when the list names it`.
+**Tests:** `compliance/state-default.test.ts › a search reads across states under the sentinel, except the bin`, `› a search does not reach an item born in the bin either`, `compliance/enrichment-search.test.ts › leaves a file in the bin unmatched, and matches it again once restored`, `compliance/filter-lists.test.ts › never matches the bin on the search door, even when the list names it`, `compliance/housekeeping-feed-expiry.test.ts › takes an expired item out of search, which matched it before the move`.
 
 ### `search-and-filters/state-invalid`
 
