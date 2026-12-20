@@ -1,6 +1,7 @@
 import { postSignInForm, signInOutcome } from "../../client/owner-session.js";
+import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   bootFreshServer,
@@ -8,6 +9,8 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { png } from "../../utils/avatars.js";
+import { ownerOf } from "../../utils/backups.js";
+import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { issuerOrigin } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
 import { Cli, requireBinary, unique } from "./harness.js";
@@ -459,13 +462,15 @@ it("reads a secret setting from standard input and refuses it as an argument", a
 it(
   "shows in plain output whether a secret setting is set, and names a stored value it cannot read as unreadable",
   async () => {
-    // A server of its own: the restart below moves the address this file's clients hold.
-    const own = await bootFreshServer("cli-settings-secret-plain");
+    // Servers of their own: a restore replaces the instance this file's other tests use.
+    const env = { MARFA_POSTHOG_HOST: "", MARFA_POSTHOG_PROJECT_TOKEN: "" };
+    const origin = await bootFreshServer("cli-settings-secret-origin", env);
+    let own: FreshServer | undefined;
     try {
-      const name = "heartbeat_url";
-      const at = () => new Cli(requireBinary(), own.apiUrl, own.managementKey);
-      const row = async () => {
-        const plain = await at().run(["config", "settings"]);
+      own = await bootFreshServer("cli-settings-secret-plain", env);
+      const cli = new Cli(requireBinary(), own.apiUrl, own.managementKey);
+      const row = async (name: string) => {
+        const plain = await cli.run(["config", "settings"]);
         expect(plain.code, plain.stderr).toBe(0);
         const line = plain.stdout
           .split("\n")
@@ -473,21 +478,64 @@ it(
         expect(line, plain.stdout).toBeDefined();
         return line!.trim().split(/\s{2,}/);
       };
-      expect(await row()).toEqual([name, "(not set)", "default"]);
-      await at().json(["config", "set", name], {
+      const held = "heartbeat_url";
+      const lost = "posthog_project_token";
+      expect(await row(held)).toEqual([held, "(not set)", "default"]);
+      await cli.json(["config", "set", held], {
         stdin: "https://heartbeat.example/received\n",
       });
-      expect(await row()).toEqual([name, "(set)", "stored"]);
+      expect(await row(held)).toEqual([held, "(set)", "stored"]);
+      expect(await row(lost)).toEqual([lost, "(not set)", "default"]);
 
-      const key = join(dirname(own.sqlitePath), "marfa.settings.key");
-      await own.restart(() => rm(key));
-      expect(await row()).toEqual([name, "(not set)", "unreadable"]);
+      const set = await clientsFor(origin).operator.patchConfig({
+        posthog_host: `https://${randomUUID()}.example.test`,
+        [lost]: `phc_${randomUUID()}`,
+      });
+      expect(set.status, JSON.stringify(set.error)).toBe(200);
+      const archive = await (
+        await everythingClient(origin)
+      ).exportArchive({ state: "any", files: "false" });
+      expect(archive.status).toBe(200);
+      const restored = await ownerOf(own).restoreArchive(
+        new Uint8Array(archive.data),
+      );
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(restored.data.secrets_to_set).toContain(lost);
+
+      expect(await row(lost)).toEqual([lost, "(not set)", "unreadable"]);
+      expect(await row(held)).toEqual([held, "(set)", "stored"]);
     } finally {
-      await own.stop();
+      await own?.stop();
+      await origin.stop();
     }
   },
-  FRESH_SERVER_TIMEOUT_MS,
+  2 * FRESH_SERVER_TIMEOUT_MS,
 );
+
+it("lists in plain output every setting only the environment sets, and whether it is set", async () => {
+  const { start_only } = await keyed.json<{
+    start_only: { name: string; set: boolean }[];
+  }>(["config", "settings"]);
+  expect(start_only.some((setting) => setting.set)).toBe(true);
+  expect(start_only.some((setting) => !setting.set)).toBe(true);
+
+  const plain = await keyed.run(["config", "settings"]);
+  expect(plain.code, plain.stderr).toBe(0);
+  const lines = plain.stdout.split("\n").map((line) => line.trim());
+  const head = lines.findIndex((line) => /^start-only\s+value$/.test(line));
+  expect(head, plain.stdout).toBeGreaterThan(0);
+  expect(
+    lines
+      .slice(head + 1)
+      .filter((line) => line !== "")
+      .map((line) => line.split(/\s{2,}/)),
+  ).toEqual(
+    start_only.map((setting) => [
+      setting.name,
+      setting.set ? "(set)" : "(not set)",
+    ]),
+  );
+});
 
 it("refuses a mint through the private socket that names no access, and mints every permission and map for --all-access", async () => {
   const mint = (...flags: string[]) => [

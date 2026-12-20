@@ -2546,11 +2546,19 @@ When `config settings` prints without `--json`, the CLI MUST show a secret setti
 
 ### `cli/config-settings-unreadable-plain`
 
-When `config settings` prints without `--json`, the CLI MUST show `unreadable` as the source of each setting that the listing marks `unreadable`.
+When `config settings` prints without `--json`, the CLI MUST print `unreadable` in the `from` column of each setting that the listing marks `unreadable`.
 
 **Reason:** a stored value the server cannot read is not in force, so the owner needs to set it again.
 
 **Tests:** `cli/owner-commands.test.ts › shows in plain output whether a secret setting is set, and names a stored value it cannot read as unreadable`.
+
+### `cli/config-settings-start-only-plain`
+
+When `config settings` prints without `--json`, the CLI MUST list each setting that the listing names in `start_only`, as `(set)` while the listing marks it `set` and as `(not set)` otherwise.
+
+**Reason:** the listing holds no value for these settings, and an owner reads from it whether the environment sets one, such as `MARFA_KEY_SALT`.
+
+**Tests:** `cli/owner-commands.test.ts › lists in plain output every setting only the environment sets, and whether it is set`.
 
 ## Bin commands
 
