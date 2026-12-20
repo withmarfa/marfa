@@ -53,7 +53,34 @@ async fn send(
 
 impl Instance {
     async fn start() -> Instance {
-        let dir = TempDir::new().unwrap();
+        let mut instance = Instance::open(TempDir::new().unwrap()).await;
+        instance.writer = instance
+            .key(json!({
+                "label": "writer",
+                "source": "writer",
+                "permissions": ["schema.write", "items.purge"],
+                "type_permissions": { "*": "write" },
+                "metadata_permissions": { "types": "write" },
+            }))
+            .await;
+        instance
+    }
+
+    // Stops the server, lets `change` write to its database as an older release would have, and starts it again.
+    async fn restart(self, change: &str) -> Instance {
+        self.app.close().await;
+        let Instance {
+            _dir: dir, writer, ..
+        } = self;
+        let database = rusqlite::Connection::open(dir.path().join("marfa.db")).unwrap();
+        database.execute_batch(change).unwrap();
+        drop(database);
+        let mut instance = Instance::open(dir).await;
+        instance.writer = writer;
+        instance
+    }
+
+    async fn open(dir: TempDir) -> Instance {
         let database = dir.path().join("marfa.db");
         let blobs = dir.path().join("blobs");
         let socket = dir.path().join("s.sock");
@@ -65,23 +92,13 @@ impl Instance {
         ];
         let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
         let app = App::start(settings).await.unwrap();
-        let mut instance = Instance {
+        Instance {
             _dir: dir,
             public: public(app.clone()),
             control: control(app.clone()),
             app,
             writer: String::new(),
-        };
-        instance.writer = instance
-            .key(json!({
-                "label": "writer",
-                "source": "writer",
-                "permissions": ["schema.write", "items.purge"],
-                "type_permissions": { "*": "write" },
-                "metadata_permissions": { "types": "write" },
-            }))
-            .await;
-        instance
+        }
     }
 
     async fn key(&self, body: Value) -> String {
@@ -177,10 +194,11 @@ impl Instance {
         ids
     }
 
-    async fn sql(&self, statements: &'static str) {
+    async fn sql(&self, statements: impl Into<String>) {
+        let statements = statements.into();
         self.app
             .db
-            .write(Write::own(), move |tx| Ok(tx.execute_batch(statements)?))
+            .write(Write::own(), move |tx| Ok(tx.execute_batch(&statements)?))
             .await
             .unwrap();
     }
@@ -478,7 +496,7 @@ async fn answers_are_exact_while_existing_items_are_indexed_and_after() {
     let expected = sorted(vec![first.clone(), second.clone()]);
     assert_eq!(instance.ids(asked, json!({})).await, expected);
 
-    // As the migration leaves a database it upgrades: no rows, and every type and state queued.
+    // As an upgrade leaves a database: no rows, and every type and state queued.
     instance
         .sql(
             "DELETE FROM item_addresses; \
@@ -624,4 +642,133 @@ async fn a_key_finds_only_what_it_may_read_and_type_and_hidden_types_narrow() {
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     assert_eq!(refused.body["error"]["code"], "type_not_permitted");
+}
+
+#[tokio::test]
+async fn a_type_that_is_mistyped_or_unreadable_is_refused_as_a_listing_refuses_it() {
+    let instance = Instance::start().await;
+    instance
+        .bookmark(json!({ "url": "https://example.com/typed" }))
+        .await;
+    let tasks_only = instance
+        .key(json!({ "label": "tasks", "source": "tasks", "permissions": [], "type_permissions": { "core.task": "read" } }))
+        .await;
+    for (token, type_id) in [
+        (&instance.writer, "core.bookmrk"),
+        (&tasks_only, "core.bookmark"),
+    ] {
+        let listed = send(
+            &instance.public,
+            Some(token),
+            Method::GET,
+            &format!("/items?type={type_id}"),
+            None,
+        )
+        .await;
+        assert!(listed.status.is_client_error(), "{}", listed.body);
+        let found = instance
+            .find_as(
+                token,
+                json!({ "addresses": ["https://example.com/typed"], "type": [type_id] }),
+            )
+            .await;
+        assert_eq!(
+            (found.status, &found.body["error"]["code"]),
+            (listed.status, &listed.body["error"]["code"]),
+            "{type_id}: {}",
+            found.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn rows_of_a_type_queued_and_not_yet_walked_do_not_answer() {
+    let instance = Instance::start().await;
+    let page = json!({ "id": "acme.page", "fields": { "link": { "type": "url" } } });
+    instance.ok(Method::POST, "/types", Some(page)).await;
+    let linked = instance
+        .item("acme.page", json!({ "link": "https://example.com/queued" }))
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let asked = "https://example.com/queued";
+    assert_eq!(instance.ids(asked, json!({})).await, vec![linked]);
+
+    // The type's field stops being `url` with its rows still in place and the type queued, as a reindex
+    // leaves a type between pages. Nothing wakes the reindex, so the queue stays as written.
+    instance
+        .sql(
+            "UPDATE types SET definition = json_set(definition, '$.fields.link.type', 'string') \
+               WHERE id = 'acme.page'; \
+             UPDATE instance SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) \
+               WHERE key = 'catalog_generation'; \
+             INSERT INTO item_addresses_stale (type, state) VALUES ('acme.page', 'active');",
+        )
+        .await;
+    assert_eq!(
+        instance
+            .count("SELECT count(*) FROM item_addresses WHERE field = 'link'")
+            .await,
+        1
+    );
+    assert!(instance.ids(asked, json!({})).await.is_empty());
+}
+
+#[tokio::test]
+async fn rows_written_under_older_address_rules_never_answer_after_an_upgrade() {
+    use sha2::{Digest as _, Sha256};
+    let instance = Instance::start().await;
+    let sheet = instance
+        .bookmark(json!({ "url": "https://example.com/sheet#gid=0" }))
+        .await;
+    // Rules that dropped every fragment keyed this item by the page without it.
+    let older = hex::encode(Sha256::digest(b"https://example.com/sheet"));
+    instance
+        .sql(format!(
+            "DELETE FROM item_addresses; \
+             INSERT INTO item_addresses (digest, field, seq) \
+               SELECT X'{older}', 'url', seq FROM items WHERE type = 'core.bookmark'; \
+             UPDATE instance SET value = '0' WHERE key = 'address_rules_version';"
+        ))
+        .await;
+    assert_eq!(
+        instance.ids("https://example.com/sheet", json!({})).await,
+        vec![sheet.clone()],
+        "the older row answers until the server starts again"
+    );
+
+    let instance = instance.restart("").await;
+    assert!(
+        instance
+            .ids("https://example.com/sheet", json!({}))
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        instance
+            .ids("https://example.com/sheet#gid=0", json!({}))
+            .await,
+        vec![sheet]
+    );
+}
+
+#[tokio::test]
+async fn a_shipped_type_whose_field_becomes_url_at_start_is_found_by_it() {
+    let instance = Instance::start().await;
+    let bookmark = instance
+        .bookmark(json!({ "url": "https://example.com/shipped" }))
+        .await;
+    let asked = "https://example.com/shipped";
+    assert_eq!(instance.ids(asked, json!({})).await, vec![bookmark.clone()]);
+
+    // What an older release wrote: `url` held as a string, so no address rows.
+    let instance = instance
+        .restart(
+            "UPDATE types SET definition = json_set(definition, '$.fields.url.type', 'string') \
+               WHERE id = 'core.bookmark'; \
+             DELETE FROM item_addresses;",
+        )
+        .await;
+    assert_eq!(instance.ids(asked, json!({})).await, vec![bookmark]);
 }

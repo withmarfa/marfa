@@ -10,14 +10,11 @@ CREATE TABLE IF NOT EXISTS item_addresses (
 
 CREATE INDEX IF NOT EXISTS item_addresses_item ON item_addresses (seq);
 
--- The types whose address fields changed, each state's rows walked by `seq` in pages. A lookup
--- reads the rows not yet walked itself, so its answer is exact while the queue drains.
+-- The types whose address fields or address rules changed, each state's rows walked by `seq` in
+-- pages. A lookup reads the rows not yet walked itself, so its answer is exact while the queue drains.
 CREATE TABLE IF NOT EXISTS item_addresses_stale (
     type TEXT NOT NULL,
     state TEXT NOT NULL,
     after_seq INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (type, state)
 ) STRICT, WITHOUT ROWID;
-
-INSERT OR IGNORE INTO item_addresses_stale (type, state)
-SELECT DISTINCT type, state FROM items;

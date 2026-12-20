@@ -261,9 +261,12 @@ impl App {
                 blocking(move || kept.blobs_opened(&opened)).await?;
             }
         }
-        db.write(Write::own(), move |tx| catalog::reconcile(tx, &at))
-            .await
-            .map_err(|refused| Failure::start(refused.to_string()))?;
+        db.write(Write::own(), move |tx| {
+            catalog::reconcile(tx, &at)?;
+            items::follow_address_rules(tx)
+        })
+        .await
+        .map_err(|refused| Failure::start(refused.to_string()))?;
         let catalog = Arc::new(ArcSwap::from_pointee(Catalog::empty()));
         let shared = catalog.clone();
         let loaded = db

@@ -635,7 +635,11 @@ pub async fn find_by_address(
 ) -> Result<String> {
     reading(app, caller, move |read| {
         let rules = &read.catalog.rules;
-        let reach = query::Reach::of_own(read)?.narrowed(|type_id| {
+        let reach = query::Reach::of_own(read)?;
+        for entry in query.types.iter().flatten() {
+            query::judge_type_within(read, entry, &|type_id| read.caller.reads_mapped(type_id))?;
+        }
+        let reach = reach.narrowed(|type_id| {
             (query.hidden || !super::is_hidden(type_id))
                 && query.types.as_ref().is_none_or(|types| {
                     types

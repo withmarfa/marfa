@@ -763,6 +763,10 @@ pub fn reindex_changed(tx: &Transaction<'_>, before: &Rules, after: &Rules) -> R
     Ok(())
 }
 
+pub fn follow_address_rules(tx: &Transaction<'_>) -> Result<()> {
+    addresses::follow_rules(tx)
+}
+
 pub fn reindex_page(tx: &Transaction<'_>, rules: &Rules) -> Result<bool> {
     let text = index::reindex_page(tx, rules, index::REINDEX_PAGE)?;
     let addressed = addresses::reindex_page(tx, rules, addresses::REINDEX_PAGE)?;

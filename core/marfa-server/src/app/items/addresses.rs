@@ -17,6 +17,8 @@ const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
 
 pub(super) const REINDEX_PAGE: usize = 1_000;
 
+const RULES_KEY: &str = "address_rules_version";
+
 pub(super) struct Fields<'a> {
     rules: &'a Rules,
     held: HashMap<String, Vec<AddressField>>,
@@ -106,6 +108,33 @@ pub(super) fn queue_changed(tx: &Transaction<'_>, before: &Rules, after: &Rules)
     Ok(())
 }
 
+// Rows written under other rules may key an item by a form these rules no longer give it, so every item is walked again.
+pub(super) fn follow_rules(tx: &Transaction<'_>) -> Result<()> {
+    let current = address::RULES_VERSION.to_string();
+    let held: Option<String> = tx
+        .query_row(
+            "SELECT value FROM instance WHERE key = ?1",
+            [RULES_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if held.as_deref() == Some(current.as_str()) {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO item_addresses_stale (type, state, after_seq) \
+         SELECT DISTINCT type, state, 0 FROM items WHERE true \
+         ON CONFLICT (type, state) DO UPDATE SET after_seq = 0",
+        [],
+    )?;
+    tx.execute(
+        "INSERT INTO instance (key, value) VALUES (?1, ?2) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![RULES_KEY, current],
+    )?;
+    Ok(())
+}
+
 fn stale(tx: &Transaction<'_>) -> Result<Vec<(String, String, i64)>> {
     let mut statement =
         tx.prepare_cached("SELECT type, state, after_seq FROM item_addresses_stale")?;
@@ -174,6 +203,10 @@ pub(super) fn lookup(
 ) -> Result<HashMap<String, (Vec<Found>, bool)>> {
     let queued = stale(tx)?;
     let exact = queued.is_empty();
+    let walked: HashMap<(&str, &str), i64> = queued
+        .iter()
+        .map(|(type_id, state, after)| ((type_id.as_str(), state.as_str()), *after))
+        .collect();
     let sql = indexed_sql(reach, wanted, exact.then_some(cap + 1));
     let mut statement = tx.prepare(&sql.text)?;
     for (at, value) in sql.values.iter().enumerate() {
@@ -187,7 +220,7 @@ pub(super) fn lookup(
         let mut found = HashMap::new();
         while let Some(row) = rows.next()? {
             let named: String = row.get(4)?;
-            let mut held = Found {
+            let held = Found {
                 seq: row.get(0)?,
                 id: row.get(1)?,
                 type_id: row.get(2)?,
@@ -195,13 +228,10 @@ pub(super) fn lookup(
                 fields: serde_json::from_str(&named)
                     .map_err(|_| Refusal::internal("an address lookup's fields do not read"))?,
             };
-            if !exact {
-                let current = fields.of(&held.type_id);
-                held.fields
-                    .retain(|field| current.iter().any(|kept| kept.name == *field));
-                if held.fields.is_empty() {
-                    continue;
-                }
+            // `unwalked` reads these items under the current rules instead.
+            let pending = walked.get(&(held.type_id.as_str(), held.state.as_str()));
+            if pending.is_some_and(|after| held.seq > *after) {
+                continue;
             }
             found.insert(held.seq, held);
         }
