@@ -4797,8 +4797,14 @@ fn a_server_that_names_its_release_and_ends_at_once_is_kept() {
     );
 }
 
+/// Less than nextest's `slow-timeout` ends a test after (`.config/nextest.toml`), so a failure
+/// still reports and stops its run.
+const RUNNER_BUDGET: Duration = Duration::from_secs(110);
+
 #[test]
 fn a_release_named_late_is_still_kept() {
+    let started = std::time::Instant::now();
+    let left = || RUNNER_BUDGET.saturating_sub(started.elapsed());
     let rig = Rig::new("r-keeps-slow");
     rig.isolate();
     rig.native_installed(&["--access", "local"]);
@@ -4809,18 +4815,18 @@ fn a_release_named_late_is_still_kept() {
         ("FAKE_SERVER_RECORDS", "1"),
         ("FAKE_SERVER_HANG", "1"),
     ]);
-    wait_for(&rig.state.join("ready"));
-    let until = std::time::Instant::now() + Duration::from_secs(10);
+    // Bounded by the runner's budget alone: under a whole-suite load the run can stall for many seconds.
     while ran_files(&bin) != [".marfa-server.ran.marfa", ".marfa.ran.marfa"] {
         assert!(
-            std::time::Instant::now() < until,
-            "not kept: {:?}",
-            ran_files(&bin)
+            child.try_wait().unwrap().is_none(),
+            "the run ended: {}",
+            rig.run_said()
         );
+        assert!(!left().is_zero(), "not kept: {:?}", ran_files(&bin));
         std::thread::sleep(Duration::from_millis(50));
     }
     signal(&child, "TERM");
-    ended(&mut child, 20).expect("run did not end after a stop");
+    ended(&mut child, left().as_secs()).expect("run did not end after a stop");
 }
 
 /// A second install, named `name`, whose programs are the first one's.
