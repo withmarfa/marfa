@@ -291,25 +291,26 @@ it(
   },
 );
 
+const reporting = async (label: string, problems: object) => {
+  const made = await connectorOn(server, label);
+  const as = new Cli(requireBinary(), server.apiUrl, made.key);
+  await as.json(["connectors", "hold", made.id, "--process", "attention"]);
+  await as.json([
+    "connectors",
+    "state",
+    "put",
+    made.id,
+    "--process",
+    "attention",
+    "--body",
+    "{}",
+    "--problems",
+    JSON.stringify(problems),
+  ]);
+  return made.id;
+};
+
 it("names a connector's problems in its attention entry, up to three, and says how many more", async () => {
-  const reporting = async (label: string, problems: object) => {
-    const made = await connectorOn(server, label);
-    const as = new Cli(requireBinary(), server.apiUrl, made.key);
-    await as.json(["connectors", "hold", made.id, "--process", "attention"]);
-    await as.json([
-      "connectors",
-      "state",
-      "put",
-      made.id,
-      "--process",
-      "attention",
-      "--body",
-      "{}",
-      "--problems",
-      JSON.stringify(problems),
-    ]);
-    return made.id;
-  };
   const lone = await reporting("Lone", { feed: "Feed unavailable." });
   const many = await reporting("Many", {
     token: "Token expired",
@@ -317,6 +318,11 @@ it("names a connector's problems in its attention entry, up to three, and says h
     quota: "",
     rate: "Rate limited",
     other: "Something else",
+  });
+  const unworded = await reporting("Unworded", {
+    stop: ".",
+    code: "404",
+    arrow: " → ",
   });
 
   const listed = await local.json<Inventory>(["attention"]);
@@ -333,6 +339,23 @@ it("names a connector's problems in its attention entry, up to three, and says h
     title: "Many reports problems",
     description:
       "It reports 5 problems: Token expired; Feed unavailable; quota; and 2 more.",
+  });
+  expect(byReference.get(unworded)).toMatchObject({
+    description: "It reports 3 problems: stop; 404; arrow.",
+  });
+});
+
+it("cuts a connector's problem longer than 200 characters to its first 200 in its attention entry", async () => {
+  // 300 characters once laid out; the emoji is one character and two UTF-16 units.
+  const head = "The feed refused the request: 😀";
+  const sent = `${head}${"a".repeat(269)}`.replace("refused ", "refused \n\t ");
+  const long = await reporting("Long", { feed: sent });
+
+  const listed = await local.json<Inventory>(["attention"]);
+  expect(
+    listed.data.find((concern) => concern.reference === long),
+  ).toMatchObject({
+    description: `It reports a problem: ${head}${"a".repeat(169)}…`,
   });
 });
 
