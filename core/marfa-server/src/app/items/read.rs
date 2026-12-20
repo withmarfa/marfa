@@ -612,7 +612,6 @@ pub async fn holders(app: &App, caller: &Caller, hashes: Vec<Hash>) -> Result<St
     .await
 }
 
-/// An address as the request sent it, with the normalized form it is looked up by.
 #[derive(Clone, Debug)]
 pub struct Address {
     pub sent: String,
@@ -628,7 +627,12 @@ pub struct AddressQuery {
     pub hidden: bool,
 }
 
-pub async fn find_by_address(app: &App, caller: &Caller, query: AddressQuery) -> Result<String> {
+pub async fn find_by_address(
+    app: &App,
+    caller: &Caller,
+    query: AddressQuery,
+    whole: bool,
+) -> Result<String> {
     reading(app, caller, move |read| {
         let rules = &read.catalog.rules;
         let reach = query::Reach::of_own(read)?.narrowed(|type_id| {
@@ -670,6 +674,17 @@ pub async fn find_by_address(app: &App, caller: &Caller, query: AddressQuery) ->
             let (held, more) = found.remove(normalized).unwrap_or_default();
             let mut items = Vec::with_capacity(held.len());
             for item in held {
+                if whole {
+                    let row = rows::by_id(read.tx, &item.id)?.ok_or_else(not_found)?;
+                    let text = row.answered(&read.read_only, &read.caller, &read.links)?;
+                    let mut answered: Value = serde_json::from_str(&text)
+                        .map_err(|_| Refusal::internal("an item's answer does not read"))?;
+                    if let Value::Object(answered) = &mut answered {
+                        answered.insert("fields".into(), json!(item.fields));
+                    }
+                    items.push(answered);
+                    continue;
+                }
                 let text: String = properties.query_row([item.seq], |row| row.get(0))?;
                 let parsed = super::parsed(&text)?;
                 items.push(json!({

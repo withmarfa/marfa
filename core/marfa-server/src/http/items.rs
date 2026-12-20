@@ -1119,7 +1119,7 @@ pub async fn addresses(
         types,
         hidden,
     };
-    let answer = items::find_by_address(&app, &caller, query).await?;
+    let answer = items::find_by_address(&app, &caller, query, false).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 

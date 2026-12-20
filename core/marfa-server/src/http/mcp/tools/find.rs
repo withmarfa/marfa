@@ -21,10 +21,12 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Find items",
-        description: "Use to find notes, tasks, records, files and other items: search by words, or list by type, tags, source, dates or a `filter` expression, as `GET /items` takes it. Returns short entries (id, type, title, snippet, and the table row a search matched); read the full items with marfa_get and a row with marfa_read_rows. Give the person an entry's web_url when you point at that item.",
+        description: "Use to find notes, tasks, records, files and other items: search by words, list by type, tags, source, dates or a `filter` expression, as `GET /items` takes it, or find the items that hold a web page's address with `url`. Returns short entries (id, type, title, snippet, and the table row a search matched); read the full items with marfa_get and a row with marfa_read_rows. Give the person an entry's web_url when you point at that item.",
         input: json!({
             "type": "object",
             "properties": {
+                "url": { "type": "string", "minLength": 1,
+                    "description": "A web page's address, such as https://example.com/page: find the items that hold it in a URL field, however it is written. Each entry names the fields that hold it; `url` means the page itself was saved. Takes only `state` and `type` beside it, and `state` is active and archived when left out." },
                 "query": { "type": "string", "minLength": 1,
                     "description": format!("Words to search for, at most {} characters and {} distinct words. Leave out to list items in order instead.", search::MAX_QUERY_CHARS, search::MAX_QUERY_TERMS) },
                 "type": { "type": "string", "minLength": 1,
@@ -70,6 +72,8 @@ pub fn definition() -> Definition {
                         "title": { "type": "string" },
                         "snippet": { "type": "string" },
                         "state": { "type": "string" },
+                        "fields": { "type": "array", "items": { "type": "string" },
+                            "description": "With `url`, the fields that hold the address." },
                         "updated_at": { "type": "string" },
                         "occurred_at": { "type": "string" },
                         "row": {
@@ -210,7 +214,87 @@ fn short(entry: &Entry, caption: Option<&items::Caption>) -> Value {
     Value::Object(row)
 }
 
+const WITH_URL: [&str; 3] = ["url", "state", "type"];
+
+async fn by_address(
+    app: &Arc<App>,
+    caller: &Caller,
+    arguments: &Map<String, Value>,
+    url: String,
+) -> Outcome {
+    if let Some(other) = arguments
+        .keys()
+        .find(|name| !WITH_URL.contains(&name.as_str()))
+    {
+        return Err(Stop::invalid(format!(
+            "url takes only state and type beside it. Leave out {other}, or leave out url."
+        )));
+    }
+    let Some(normalized) = marfa_rules::address::normalized(&url) else {
+        return Err(Stop::invalid(
+            "url is not an absolute URL. Send the page's full address, such as https://example.com/page.",
+        ));
+    };
+    let states: Vec<String> = match text(arguments, "state").as_deref() {
+        None => vec!["active".into(), "archived".into()],
+        Some("any") => ["active", "archived", "trashed", "revoked"]
+            .map(String::from)
+            .to_vec(),
+        Some(state) => vec![state.to_string()],
+    };
+    let query = items::AddressQuery {
+        addresses: vec![items::Address {
+            sent: url,
+            normalized,
+        }],
+        states,
+        fields: None,
+        types: text(arguments, "type").map(|type_id| vec![type_id]),
+        hidden: false,
+    };
+    let answer = parsed(&items::find_by_address(app, caller, query, true).await?)?;
+    let found = &answer["data"][0];
+    let held: Vec<Value> = found["items"].as_array().cloned().unwrap_or_default();
+    let ids: Vec<String> = held
+        .iter()
+        .filter_map(|item| item.get("id").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let captions = items::captions(app, caller, ids).await?;
+    let rows: Vec<Value> = held
+        .into_iter()
+        .map(|item| {
+            let caption = item
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| captions.get(id));
+            let fields = item.get("fields").cloned().unwrap_or_else(|| json!([]));
+            let entry = Entry {
+                item,
+                snippet_html: None,
+                row: None,
+            };
+            let mut row = short(&entry, caption);
+            row["fields"] = fields;
+            row
+        })
+        .collect();
+    let mut answer = Map::new();
+    answer.insert("items".into(), Value::Array(rows));
+    answer.insert("next_cursor".into(), Value::Null);
+    if found["more"] == true {
+        answer.insert(
+            "hint".into(),
+            "More than 20 items hold this address. Narrow with type or state.".into(),
+        );
+    }
+    Ok(Value::Object(answer))
+}
+
 pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
+    if let Some(url) = text(&arguments, "url") {
+        return by_address(app, caller, &arguments, url).await;
+    }
     let limit = arguments
         .get("limit")
         .and_then(Value::as_i64)

@@ -1160,6 +1160,25 @@ marfa items blobs [OPTIONS] <HASHES>...
 | --- | --- |
 | `<HASHES>...` | The hashes to look for, each `sha256:` and 64 lowercase hexadecimal digits, at most 200. |
 
+### marfa items addresses
+
+Find the items that hold each web address in a `url` field, however the address is written, in one request. Each item names the fields that hold it: `url` for a page saved as itself, another field such as `source_url` for one that mentions it.
+
+```text
+marfa items addresses [OPTIONS] <ADDRESS>...
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ADDRESS>...` | The web addresses to look for, each an absolute URL, at most 100. |
+
+| Option | Description |
+| --- | --- |
+| `--state <STATE>` | A state to answer; repeat it for more. Unset answers active and archived items; name `trashed` to find items in the bin. One of `active`, `archived`, `trashed`, `revoked`. |
+| `--field <FIELD>` | Match only this field, such as `url`; repeat it for more. |
+| `--type <TYPE>` | Answer only items of this type and its subtypes; repeat it for more, at most 10. |
+| `--include <NAME>` | `hidden` also answers `system.*` and `app.*` items. |
+
 ### marfa items lookup
 
 Items by link, natural key or id, in every state, with the tombstones purges left for the keys named.
