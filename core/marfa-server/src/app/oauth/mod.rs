@@ -21,6 +21,7 @@ pub mod sweep;
 pub mod token;
 pub mod tokens;
 pub(crate) mod upgrade;
+pub mod words;
 
 use serde_json::{Value, json};
 

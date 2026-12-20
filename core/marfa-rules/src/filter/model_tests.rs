@@ -3,6 +3,7 @@ use serde_json::json;
 
 use super::*;
 use crate::error::Code;
+use crate::filter::GRAMMAR;
 
 const SHARED: &str = include_str!("../../../../conformance/fixtures/filter-expressions.json");
 
@@ -248,7 +249,10 @@ fn refuses_names_the_grammar_would_read_as_something_else() {
             "edge[{edge_type}] exists"
         )));
         assert_eq!(message, parsed, "{edge_type:?}");
-        assert_eq!(message, "Unexpected character '[' at position 4");
+        assert_eq!(
+            message,
+            format!("Unexpected character '[' at position 4. {GRAMMAR}")
+        );
     }
 }
 

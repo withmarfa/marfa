@@ -383,11 +383,7 @@ pub fn gives(
             },
         ),
         _ => (
-            if level == Level::Write {
-                "Read and edit"
-            } else {
-                "Read"
-            },
+            reads(level),
             match (reach, pattern) {
                 (Reach::Type, "*") => "all your items".to_string(),
                 (Reach::Type, _) if pattern.contains('*') => lower_first(&own),
@@ -402,6 +398,22 @@ pub fn gives(
         ),
     };
     (verb, object)
+}
+
+pub fn extension_gives(name: &str, level: Level) -> (&'static str, String) {
+    let object = match name {
+        "*" => "every extension".to_string(),
+        _ => format!("the {name} extension"),
+    };
+    (reads(level), object)
+}
+
+fn reads(level: Level) -> &'static str {
+    if level == Level::Write {
+        "Read and edit"
+    } else {
+        "Read"
+    }
 }
 
 pub fn symbol(reach: Reach) -> &'static str {

@@ -625,17 +625,15 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
                 said.push(match reason {
                     Reason::Failed(Some(error)) => format!("The last run failed: {error}"),
                     Reason::Failed(None) => "The last run failed.".to_string(),
-                    Reason::Problems(count) => {
-                        format!(
-                            "It reports {}.",
-                            plural(*count as i64, "problem", "problems")
-                        )
-                    }
+                    Reason::Problems(problems) => reported(problems),
                     Reason::Quiet => "Nothing heard from it for more than a day.".to_string(),
                 });
             }
             let title = match concern.reasons.first() {
                 Some(Reason::Failed(_)) => format!("{} failed its last run", concern.name),
+                Some(Reason::Problems(problems)) if problems.len() == 1 => {
+                    format!("{} reports a problem", concern.name)
+                }
                 Some(Reason::Problems(_)) => format!("{} reports problems", concern.name),
                 _ => format!("{} has gone quiet", concern.name),
             };
@@ -648,6 +646,38 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
             }
         })
         .collect())
+}
+
+const PROBLEMS_NAMED: usize = 3;
+const PROBLEM_CHARACTERS_NAMED: usize = 200;
+
+fn reported(problems: &[String]) -> String {
+    let named: Vec<String> = problems
+        .iter()
+        .take(PROBLEMS_NAMED)
+        .map(|problem| {
+            let problem = problem
+                .strip_suffix('.')
+                .filter(|before| !before.ends_with('.'))
+                .unwrap_or(problem);
+            match problem.char_indices().nth(PROBLEM_CHARACTERS_NAMED) {
+                Some((cut, _)) => format!("{}…", problem[..cut].trim_end()),
+                None => problem.to_string(),
+            }
+        })
+        .collect();
+    let mut said = match problems.len() {
+        1 => format!("It reports a problem: {}", named.join("")),
+        count => format!("It reports {count} problems: {}", named.join("; ")),
+    };
+    let more = problems.len().saturating_sub(PROBLEMS_NAMED);
+    if more > 0 {
+        said.push_str(&format!("; and {more} more"));
+    }
+    if !said.ends_with(['.', '!', '?', '…']) {
+        said.push('.');
+    }
+    said
 }
 
 async fn synced(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
@@ -1244,6 +1274,33 @@ mod tests {
         assert!(at("same secret, set it again") < at("clear signing_secret first"));
         assert!(at("clear signing_secret first") < at("then set the new secret"));
         assert!(text.contains("rejects every held delivery signed with the old one"));
+    }
+
+    #[test]
+    fn a_connector_entry_names_its_problems_up_to_three() {
+        let said = |problems: &[&str]| {
+            reported(&problems.iter().map(|p| p.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            said(&["Feed unavailable."]),
+            "It reports a problem: Feed unavailable."
+        );
+        assert_eq!(
+            said(&["Token expired", "Is the feed gone?"]),
+            "It reports 2 problems: Token expired; Is the feed gone?"
+        );
+        assert_eq!(
+            said(&["a.", "b", "c", "d", "e"]),
+            "It reports 5 problems: a; b; c; and 2 more."
+        );
+        assert_eq!(
+            said(&["Retrying...", "Done."]),
+            "It reports 2 problems: Retrying...; Done."
+        );
+        assert_eq!(said(&["Retrying..."]), "It reports a problem: Retrying...");
+        let long = "é".repeat(PROBLEM_CHARACTERS_NAMED + 1);
+        let cut = said(&[&long]);
+        assert!(cut.ends_with(&format!("{}…", "é".repeat(PROBLEM_CHARACTERS_NAMED))));
     }
 
     async fn started() -> (tempfile::TempDir, Arc<App>) {

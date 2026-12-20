@@ -55,7 +55,7 @@ function serverWords(): {
   rows: Map<string, string>;
 } {
   const source = readFileSync(
-    new URL("../core/marfa-server/src/http/pages/words.rs", import.meta.url),
+    new URL("../core/marfa-server/src/app/oauth/words.rs", import.meta.url),
     "utf8",
   );
   const levels = new Map(

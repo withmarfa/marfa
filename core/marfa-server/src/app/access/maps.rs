@@ -312,22 +312,25 @@ impl Axis {
         names
     }
 
-    fn scope(self, name: &str, level: Level) -> String {
-        let level = level.word();
+    pub fn pattern(self, name: &str) -> String {
         match self {
-            Axis::Type | Axis::Extension => format!("{name}:{level}"),
-            Axis::Edge => format!("edge.{name}:{level}"),
-            Axis::Metadata if name == "*" => format!("metadata:{level}"),
-            Axis::Metadata => format!("metadata.{name}:{level}"),
-            Axis::Profile => format!("profile.{name}:{level}"),
+            Axis::Type | Axis::Extension => name.to_string(),
+            Axis::Edge => format!("edge.{name}"),
+            Axis::Metadata if name == "*" => "metadata".to_string(),
+            Axis::Metadata => format!("metadata.{name}"),
+            Axis::Profile => format!("profile.{name}"),
         }
     }
 
+    pub fn scope(self, name: &str, level: Level) -> String {
+        format!("{}:{}", self.pattern(name), level.word())
+    }
+
     /// A denial in `held` beside its wildcard counts: `wanted` must carry it.
-    pub fn first_beyond(self, held: &Map, wanted: &Map) -> Option<String> {
+    pub fn first_beyond(self, held: &Map, wanted: &Map) -> Option<(String, Level)> {
         self.witnesses(held, wanted).into_iter().find_map(|name| {
             let want = self.level(wanted, &name);
-            (want > self.level(held, &name)).then(|| self.scope(&name, want))
+            (want > self.level(held, &name)).then_some((name, want))
         })
     }
 
@@ -588,6 +591,7 @@ mod tests {
         ] {
             assert_eq!(
                 axis.first_beyond(&map(held.clone()), &map(wanted.clone()))
+                    .map(|(name, level)| axis.scope(&name, level))
                     .as_deref(),
                 beyond,
                 "{held} against {wanted}"

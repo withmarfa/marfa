@@ -38,6 +38,28 @@ When `GET /attention` completes its checks, the server MUST include degraded or 
 
 **Tests:** `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
 
+### `instance/attention-connector-problems`
+
+Where a connector reports problems, when `GET /attention` completes its checks, the server MUST give in the description of that connector's entry the words of each of its first three problems, in the order the connector stored them, except as `instance/attention-problem-cut` and `instance/attention-problem-no-text` say, and the number of problems past those three.
+
+**Reason:** the owner reads what is wrong from the entry itself, without asking the connector, and three problems keep the entry short enough to read at a glance. The description is a sentence for a person, so the server lays out a problem's white space and final full stop to fit it, and the words are what the entry keeps.
+
+**Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`.
+
+### `instance/attention-problem-no-text`
+
+Where a connector reports a problem whose text holds no letter or digit, that is no character with the Unicode property `Alphabetic` or in a Unicode number category (`Nd`, `Nl` or `No`), when `GET /attention` completes its checks, the server MUST name that problem by its key in the description of that connector's entry.
+
+**Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`.
+
+### `instance/attention-problem-cut`
+
+When `GET /attention` completes its checks, if the text of one of a connector's first three problems, with white space trimmed from its ends, each run of white space inside it made one space, and a final full stop that does not follow another dropped, is longer than 200 characters, then, except as `instance/attention-problem-no-text` says, the server MUST give in the description of that connector's entry the first 200 characters of that text, less a space they end with, followed by `…`.
+
+**Reason:** a connector may store up to 500 characters in one problem (`connectors/problems-bounds`), and three of those would make one entry too long to read at a glance.
+
+**Tests:** `cli/attention.test.ts › cuts a connector's problem longer than 200 characters to its first 200 in its attention entry`.
+
 ### `instance/attention-no-backup`
 
 Where neither `object_store_bucket` nor `backup_path` is set, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `no_backup_destination`, the title `No backups are kept`, and a description that names `backup_path`, `object_store_bucket` and `PATCH /config`.

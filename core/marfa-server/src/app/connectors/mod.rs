@@ -181,7 +181,7 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
 
 pub enum Reason {
     Failed(Option<String>),
-    Problems(usize),
+    Problems(Vec<String>),
     Quiet,
 }
 
@@ -200,8 +200,11 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
             reasons.push(Reason::Failed(run.error.clone()));
         }
-        let problems = store::problems(tx, &registration.source)?.len();
-        if problems > 0 {
+        let problems: Vec<String> = store::problems(tx, &registration.source)?
+            .into_iter()
+            .map(|(key, said)| problem_named(&registration.source, key, &said))
+            .collect();
+        if !problems.is_empty() {
             reasons.push(Reason::Problems(problems));
         }
         let mut heard = [
@@ -225,6 +228,21 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         }
     }
     Ok(found)
+}
+
+fn problem_named(source: &str, key: String, said: &Value) -> String {
+    let Some(said) = said.as_str() else {
+        tracing::warn!(
+            source,
+            problem = %key,
+            "A connector's stored problem does not read as text"
+        );
+        return key;
+    };
+    if !said.chars().any(char::is_alphanumeric) {
+        return key;
+    }
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
@@ -778,4 +796,20 @@ pub fn restore_agreement(
     let record = serde_json::Value::Object(record.clone()).to_string();
     store::put_agreement(tx, source, item_id, waiting, &record, at)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::problem_named;
+
+    #[test]
+    fn a_problem_with_no_words_or_no_text_is_named_by_its_key() {
+        let named = |said| problem_named("s", "quota".to_string(), &said);
+        assert_eq!(named(json!("Feed\n  unavailable")), "Feed unavailable");
+        for nothing in [json!(""), json!("  "), json!("."), json!("?!"), json!(7)] {
+            assert_eq!(named(nothing), "quota");
+        }
+    }
 }

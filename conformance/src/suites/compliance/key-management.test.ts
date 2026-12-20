@@ -531,6 +531,81 @@ describe("key management", () => {
     expect(widerNamespace.error?.error.code).toBe("forbidden");
   });
 
+  it("names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it", async () => {
+    const label = `km-words-${ctx.runId}`;
+    const callerKey = await client.createKey({
+      label,
+      source: `${ctx.source}-${label}`,
+      permissions: ["keys.mint"],
+      type_permissions: { "core.bookmark": "read" },
+    });
+    expect(callerKey.ok).toBe(true);
+    trackKey(ctx, callerKey.data.id);
+    const caller = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: callerKey.data.key,
+    });
+    const then = "Ask for less, or use a key that holds it.";
+    // The witness: a mint within what the caller holds is made.
+    const within = await caller.createKey({
+      label: `${label}-within`,
+      source: `${ctx.source}-${label}-within`,
+      type_permissions: { "core.bookmark": "read" },
+    });
+    expect(within.ok).toBe(true);
+    trackKey(ctx, within.data.id);
+
+    for (const [asked, words, scope] of [
+      [
+        { type_permissions: { "app.*": "write" } },
+        "Read and edit every app’s own data",
+        "app.*:write",
+      ],
+      [
+        { type_permissions: { "*": "write" } },
+        "Read and edit all your items",
+        "*:write",
+      ],
+      [
+        { edge_permissions: { "*": "write" } },
+        "Read and edit links between items",
+        "edge.*:write",
+      ],
+      [
+        { extension_permissions: { "*": "write" } },
+        "Read and edit every extension",
+        "*:write",
+      ],
+      [
+        { metadata_permissions: { "*": "write" } },
+        "Read and edit definitions on your server",
+        "metadata:write",
+      ],
+      [
+        { profile_permissions: { "*": "write" } },
+        "See and edit your name",
+        "profile.name:write",
+      ],
+      [
+        { permissions: ["schema.write"] },
+        "Replace or remove types",
+        "schema.write",
+      ],
+    ] as const) {
+      const refused = await caller.createKey({
+        label: `${label}-wider`,
+        source: `${ctx.source}-${label}-wider`,
+        ...asked,
+      });
+      expect(refused.status, scope).toBe(403);
+      expect(refused.error?.error.code).toBe("forbidden");
+      expect(refused.error?.error.message, scope).toBe(
+        `This reaches "${words}" (${scope}), which you do not hold. ${then}`,
+      );
+      expect(refused.error?.error.details?.required_scope).toBe(scope);
+    }
+  });
+
   it("refuses a second key naming as its own a source already in use", async () => {
     const label = `km-source-taken-${ctx.runId}`;
     const source = `${ctx.source}-${label}`;
