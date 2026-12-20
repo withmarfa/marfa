@@ -7,13 +7,13 @@ mod passkeys;
 mod setup;
 mod sign_in;
 mod wait;
-mod words;
 
 use askama::Template;
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::app::oauth::words;
 use crate::app::refusal::{Refusal, Result};
 
 pub use consent::{Answering, Consent, consent};

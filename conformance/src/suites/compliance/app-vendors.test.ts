@@ -263,7 +263,11 @@ async function appKey(
 
 function forbidden(got: { status: number; body: Record<string, unknown> }) {
   expect(got.status, JSON.stringify(got.body)).toBe(403);
-  return got.body.error as { code: string; details?: Record<string, unknown> };
+  return got.body.error as {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
 }
 
 function vendorArchive(
@@ -974,6 +978,39 @@ describe("what a key an app made reaches", () => {
     expect(widened.details?.required_scope).toEqual(
       expect.stringContaining(vT),
     );
+  });
+});
+
+describe("an app minting past its sign-in", () => {
+  it("tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access", async () => {
+    const app = await signedIn("content:read keys.mint");
+    const mint = (asked: Record<string, unknown>) =>
+      answer(app.token, "/keys", {
+        method: "POST",
+        body: {
+          label: "child",
+          source: `child-${randomUUID().slice(0, 8)}`,
+          ...asked,
+        },
+      });
+    // The witness: a mint within the sign-in is made.
+    const within = await mint({ type_permissions: { "core.note": "read" } });
+    expect(within.status, JSON.stringify(within.body)).toBe(201);
+
+    const apps = forbidden(
+      await mint({ type_permissions: { "app.*": "write" } }),
+    );
+    expect(apps.message).toBe(
+      'This reaches "Read and edit every app’s own data" (app.*:write), which you do not hold. Ask for less, or sign in again and allow it.',
+    );
+    expect(apps.details?.required_scope).toBe("app.*:write");
+    const extensions = forbidden(
+      await mint({ extension_permissions: { "*": "read" } }),
+    );
+    expect(extensions.message).toBe(
+      'This reaches "Read every extension" (*:read), which you do not hold. Ask for less: a sign-in gives no extension access.',
+    );
+    expect(extensions.details?.required_scope).toBe("*:read");
   });
 });
 

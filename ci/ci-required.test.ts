@@ -110,7 +110,7 @@ describe("what a change runs", () => {
     ],
     [
       "the server's access words, which the same test reads",
-      ["core/marfa-server/src/http/pages/words.rs"],
+      ["core/marfa-server/src/app/oauth/words.rs"],
       ["quick-checks", "workspace", "core-checks-linux", ...RUST_SERVER],
     ],
     [

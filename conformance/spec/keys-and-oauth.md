@@ -400,6 +400,34 @@ If a working key's mint or update names an extension namespace at a level the ca
 
 **Tests:** `compliance/key-management.test.ts › refuses a mint reaching past what the caller holds`, `compliance/keys-update.test.ts › refuses a key widening itself past what it holds`, `compliance/extension-permission-levels.test.ts › keeps an exact read ceiling when minting or updating wildcard write`.
 
+### `keys-and-oauth/mint-ceiling-words`
+
+If a key's mint names a permission or a map entry that the caller does not hold, then the server MUST give in `error.message` the first one it refuses in access words, such as `Read and edit every app’s own data`, followed by its scope in parentheses.
+
+**Reason:** a scope literal alone, such as `*:write`, does not say which of the five maps it is in, and it is not the words the owner approved on the approval page (`GLOSSARY.md`, Access words).
+
+**Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`.
+
+### `keys-and-oauth/mint-ceiling-what-to-do`
+
+If a key's mint names a permission or a map entry that the caller does not hold, then the server MUST say in `error.message` to ask for less or to use a key that holds it.
+
+**Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`.
+
+### `keys-and-oauth/app-mint-ceiling-what-to-do`
+
+If an app's sign-in mints a key naming a permission or a type, edge, metadata or profile map entry that the sign-in does not hold, then the server MUST say in `error.message` to ask for less or to sign in again and allow it.
+
+**Tests:** `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
+
+### `keys-and-oauth/app-mint-extension-what-to-do`
+
+If an app's sign-in mints a key naming an extension namespace, then the server MUST say in `error.message` to ask for less and that a sign-in gives no extension access.
+
+**Reason:** a sign-in's scopes fill no extension map, so signing in again cannot give one.
+
+**Tests:** `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
+
 ### `keys-and-oauth/plaintext-once`
 
 The server MUST carry a key's plaintext `key` only in the answer to the mint that created it.

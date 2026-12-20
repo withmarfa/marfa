@@ -440,7 +440,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   ],
   // `ci/access-words.test.ts` holds the approval pages' access words to the glossary.
   [
-    /^core\/marfa-server\/src\/http\/pages\/words\.rs$/,
+    /^core\/marfa-server\/src\/app\/oauth\/words\.rs$/,
     ["workspace", "core-checks-linux", ...RUST_SERVER],
   ],
   // `coverage-unpublished.test.ts` reads this list of routes.

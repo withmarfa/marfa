@@ -26,6 +26,7 @@ use super::clock::Stamp;
 use super::config;
 use super::keys::{self, Key};
 use super::oauth;
+use super::oauth::offer::Reach;
 use super::refusal::{Code, Refusal, Result};
 use super::sources;
 pub use connectors::Mapped;
@@ -97,20 +98,46 @@ pub struct Grants {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Beyond {
-    Scope(String),
+    Scope(Part),
     Source(String),
 }
 
-impl From<Beyond> for Refusal {
-    fn from(beyond: Beyond) -> Refusal {
-        match beyond {
-            Beyond::Scope(scope) => Refusal::new(
-                Code::Forbidden,
-                format!("This reaches {scope}, which you do not hold."),
-            )
-            .with_detail("required_scope", scope),
-            Beyond::Source(source) => source_refused(source),
+#[derive(Debug, PartialEq, Eq)]
+pub enum Part {
+    Map {
+        axis: Axis,
+        name: String,
+        level: Level,
+    },
+    Permission(Permission),
+}
+
+impl Part {
+    pub fn scope(&self) -> String {
+        match self {
+            Part::Map { axis, name, level } => axis.scope(name, *level),
+            Part::Permission(permission) => permission.word().to_string(),
         }
+    }
+
+    fn named(&self) -> String {
+        let words = match self {
+            Part::Permission(permission) => oauth::words::power(permission.word())
+                .map_or(permission.word(), |power| power.title)
+                .to_string(),
+            Part::Map { axis, name, level } => {
+                let gives = |reach| oauth::words::gives(reach, &axis.pattern(name), None, *level);
+                let (verb, object) = match axis {
+                    Axis::Type => gives(Reach::Type),
+                    Axis::Edge => gives(Reach::Edge),
+                    Axis::Metadata => gives(Reach::Metadata),
+                    Axis::Profile => gives(Reach::Profile),
+                    Axis::Extension => oauth::words::extension_gives(name, *level),
+                };
+                format!("{verb} {object}")
+            }
+        };
+        format!("\"{words}\" ({})", self.scope())
     }
 }
 
@@ -149,7 +176,7 @@ impl Grants {
         self.permissions.contains(&permission)
     }
 
-    pub fn first_scope_beyond(&self, wanted: &Grants) -> Option<String> {
+    pub fn first_scope_beyond(&self, wanted: &Grants) -> Option<Part> {
         [
             Axis::Extension,
             Axis::Type,
@@ -158,13 +185,16 @@ impl Grants {
             Axis::Profile,
         ]
         .into_iter()
-        .find_map(|axis| axis.first_beyond(self.map(axis), wanted.map(axis)))
+        .find_map(|axis| {
+            axis.first_beyond(self.map(axis), wanted.map(axis))
+                .map(|(name, level)| Part::Map { axis, name, level })
+        })
         .or_else(|| {
             wanted
                 .permissions
                 .iter()
                 .find(|permission| !self.holds(**permission))
-                .map(|permission| permission.word().to_string())
+                .map(|permission| Part::Permission(*permission))
         })
     }
 
@@ -189,11 +219,14 @@ fn first_source(wanted: &Grants, granted: impl Fn(&str) -> bool) -> Option<Beyon
 
 fn narrows_only(beyond: Beyond, why: &str) -> Refusal {
     match beyond {
-        Beyond::Scope(scope) => Refusal::new(
+        Beyond::Scope(part) => Refusal::new(
             Code::Forbidden,
-            format!("This gives the key {scope}, which it does not hold, and {why}"),
+            format!(
+                "This gives the key {}, which it does not hold, and {why}",
+                part.named()
+            ),
         )
-        .with_detail("required_scope", scope),
+        .with_detail("required_scope", part.scope()),
         Beyond::Source(source) => Refusal::new(
             Code::Forbidden,
             format!("This gives the key the source {source}, which it does not hold, and {why}"),
@@ -509,7 +542,7 @@ impl Caller {
             Caller::App { key, .. } => key.grants.clone(),
         };
         match held.first_scope_beyond(wanted) {
-            Some(scope) => Err(Beyond::Scope(scope).into()),
+            Some(part) => Err(self.refused(Beyond::Scope(part))),
             None => Ok(()),
         }
     }
@@ -525,7 +558,38 @@ impl Caller {
             .first_scope_beyond(wanted)
             .map(Beyond::Scope)
             .or_else(|| first_source(wanted, |source| self.may_grant(source)));
-        beyond.map_or(Ok(()), |beyond| Err(beyond.into()))
+        beyond.map_or(Ok(()), |beyond| Err(self.refused(beyond)))
+    }
+
+    fn refused(&self, beyond: Beyond) -> Refusal {
+        let part = match beyond {
+            Beyond::Scope(part) => part,
+            Beyond::Source(source) => return source_refused(source),
+        };
+        let then = match self {
+            Caller::App { .. }
+                if matches!(
+                    part,
+                    Part::Map {
+                        axis: Axis::Extension,
+                        ..
+                    }
+                ) =>
+            {
+                "Ask for less: a sign-in gives no extension access."
+            }
+            Caller::App { .. } => "Ask for less, or sign in again and allow it.",
+            Caller::Key(_) => "Ask for less, or use a key that holds it.",
+            Caller::Local(_) | Caller::Owner(_) | Caller::Server => "Ask for less.",
+        };
+        Refusal::new(
+            Code::Forbidden,
+            format!(
+                "This reaches {}, which you do not hold. {then}",
+                part.named()
+            ),
+        )
+        .with_detail("required_scope", part.scope())
     }
 
     pub fn check_life(&self, wanted: Option<&str>) -> Result<()> {
@@ -1254,6 +1318,82 @@ mod tests {
                 refused,
                 "{wanted}"
             );
+        }
+    }
+
+    #[test]
+    fn a_ceiling_refusal_names_the_part_in_the_approval_pages_words_and_what_to_do() {
+        let held = key("k", "mine", &[], &[]);
+        let (as_key, as_app) = (Caller::Key(Box::new(held.clone())), app(held));
+        let wanting = |axis: Axis, name: &str| {
+            let mut wanted = Grants::default();
+            wanted.maps[axis as usize] = map(axis, json!({ name: "write" }));
+            wanted
+        };
+        let make_keys = Grants {
+            permissions: vec![Permission::KeysMint],
+            ..Grants::default()
+        };
+        for (wanted, named, scope, from_an_app) in [
+            (
+                wanting(Axis::Type, "app.*"),
+                "\"Read and edit every app’s own data\" (app.*:write)",
+                "app.*:write",
+                "Ask for less, or sign in again and allow it.",
+            ),
+            (
+                wanting(Axis::Type, "*"),
+                "\"Read and edit all your items\" (*:write)",
+                "*:write",
+                "Ask for less, or sign in again and allow it.",
+            ),
+            (
+                wanting(Axis::Edge, "*"),
+                "\"Read and edit links between items\" (edge.*:write)",
+                "edge.*:write",
+                "Ask for less, or sign in again and allow it.",
+            ),
+            (
+                wanting(Axis::Extension, "*"),
+                "\"Read and edit every extension\" (*:write)",
+                "*:write",
+                "Ask for less: a sign-in gives no extension access.",
+            ),
+            (
+                wanting(Axis::Metadata, "*"),
+                "\"Read and edit definitions on your server\" (metadata:write)",
+                "metadata:write",
+                "Ask for less, or sign in again and allow it.",
+            ),
+            (
+                wanting(Axis::Profile, "*"),
+                "\"See and edit your name\" (profile.name:write)",
+                "profile.name:write",
+                "Ask for less, or sign in again and allow it.",
+            ),
+            (
+                make_keys,
+                "\"Make keys\" (keys.mint)",
+                "keys.mint",
+                "Ask for less, or sign in again and allow it.",
+            ),
+        ] {
+            for (caller, then) in [
+                (&as_key, "Ask for less, or use a key that holds it."),
+                (&as_app, from_an_app),
+            ] {
+                let refused = caller.check_ceiling(&wanted).unwrap_err();
+                assert_eq!(
+                    refused.message,
+                    format!("This reaches {named}, which you do not hold. {then}")
+                );
+                assert_eq!(
+                    refusal_detail(&refused, "required_scope"),
+                    Some(json!(scope))
+                );
+                let stored = caller.check_stored_ceiling(&wanted).unwrap_err();
+                assert_eq!(stored.message, refused.message);
+            }
         }
     }
 
