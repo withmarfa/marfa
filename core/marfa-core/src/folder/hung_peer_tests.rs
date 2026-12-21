@@ -477,3 +477,121 @@ fn forgetting_names_a_folder_that_does_not_answer_rather_than_waiting_on_it() {
     assert!(!not_read.contains(&from.path()), "{shown:?}");
     answer(&point, other.path());
 }
+
+#[test]
+fn forgetting_one_folder_a_hold_waits_on_keeps_it_waiting_for_the_folder_that_did_not_answer() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let (from, a, other, b) = missing_beside_a_listed_folder([
+        "01a00000-0000-7000-8000-000000421617",
+        "01a00000-0000-7000-8000-000000421618",
+    ]);
+    drop(b);
+    std::fs::rename(from.path().join("held.txt"), other.path().join("held.txt")).unwrap();
+    assert_eq!(a.scan().unwrap().missing, 1);
+    past_the_grace(&a, "held.txt");
+    let point = hang(other.path());
+    a.scan().unwrap();
+    let gone = other.path().with_file_name("never-answers-gone");
+    let waits = serde_json::to_string(&[other.path(), gone.as_path()]).unwrap();
+    let remembered: Vec<Registered> = [other.path(), gone.as_path()]
+        .iter()
+        .map(|dir| Registered {
+            dir: dir.to_path_buf(),
+            folder: "01a00000-0000-7000-8000-000000421619".into(),
+            store: None,
+            root: None,
+        })
+        .collect();
+    {
+        let conn = a.core.conn().unwrap();
+        conn.execute(
+            "UPDATE folder_journal SET waits_on = ?1 WHERE path = 'held.txt'",
+            [&waits],
+        )
+        .unwrap();
+        crate::store::meta_set(
+            &conn,
+            elsewhere::META_OTHERS,
+            &serde_json::to_string(&remembered).unwrap(),
+        )
+        .unwrap();
+    }
+    assert!(
+        matches!(test_support::kept(&a, "held.txt"), Some(state::Kept::Unsure(ref held)) if held.unanswered),
+        "the hold does not wait on a folder that did not answer"
+    );
+    let shown = Folder::remembering(&gone).unwrap();
+    drop(a);
+    let forgotten = Folder::forget_remembered(&shown).unwrap();
+    assert_eq!(
+        forgotten.forgotten[0].still_held,
+        [forget::StillHeld {
+            path: "held.txt".into(),
+            still_waits_on: vec![other.path().to_path_buf()],
+        }],
+    );
+
+    let a = Folder::open(from.path(), None).unwrap();
+    match test_support::kept(&a, "held.txt") {
+        Some(state::Kept::Unsure(held)) => {
+            assert!(
+                held.unanswered,
+                "the hold no longer waits on the folder: {held:?}"
+            );
+            assert!(
+                held.reason.contains("did not answer") && !held.reason.contains("remove"),
+                "{held:?}"
+            );
+        }
+        other => panic!("the hold was lost: {other:?}"),
+    }
+    answer(&point, other.path());
+    let answered = a.scan().unwrap();
+    assert_eq!(answered.deleted, 0, "{answered:?}");
+    assert_eq!(
+        test_support::kept(&a, "held.txt"),
+        Some(state::Kept::Arriving),
+        "{answered:?}"
+    );
+}
+
+#[test]
+fn a_quick_pass_that_meets_a_folder_not_answering_still_looks_again_at_the_holds_waiting_on_it() {
+    let (_registry, _own) = registry::tests::own_registry();
+    let (from, a, other, b) = missing_beside_a_listed_folder([
+        "01a00000-0000-7000-8000-000000421621",
+        "01a00000-0000-7000-8000-000000421622",
+    ]);
+    drop(b);
+    std::fs::rename(from.path().join("held.txt"), other.path().join("held.txt")).unwrap();
+    assert_eq!(a.scan().unwrap().missing, 1);
+    past_the_grace(&a, "held.txt");
+    let point = hang(other.path());
+    a.scan().unwrap();
+    assert!(
+        matches!(test_support::kept(&a, "held.txt"), Some(state::Kept::Unsure(ref held)) if held.unanswered),
+        "the move into the folder that did not answer was not held"
+    );
+    // A copy of a file the folder holds meets the folder while the pass reads arrivals.
+    std::fs::write(
+        from.path().join("Copied.md"),
+        "---\nid: 01a00000-0000-7000-8000-000000421699\n---\ncopy\n",
+    )
+    .unwrap();
+    a.core
+        .conn()
+        .unwrap()
+        .execute(
+            "UPDATE folder_journal SET reason = 'stale' WHERE path = 'held.txt'",
+            [],
+        )
+        .unwrap();
+    a.age_kept_look(KEPT_LOOK);
+    let quick = a.scan_watching(false, test_support::QUICK).unwrap();
+    let reason = held_reason(&quick, "held.txt").expect("the hold is reported");
+    assert_ne!(
+        reason, "stale",
+        "the pass did not look again at the hold: {quick:?}"
+    );
+    answer(&point, other.path());
+}

@@ -3925,11 +3925,6 @@ impl Folder {
     pub(super) fn met_unanswered(&self) {
         self.unanswered_met
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        if self.kept_look_due().unwrap_or(false)
-            && let Ok(mut looked) = self.kept_looked.lock()
-        {
-            *looked = Some(crate::clock::now());
-        }
     }
 
     pub(super) fn kept_look_at(&self) -> Result<Option<std::time::Instant>> {
@@ -3947,6 +3942,11 @@ impl Folder {
             .kept_looked
             .lock()
             .map_err(|_| CoreError::Store("the kept look's record was poisoned".into()))?;
+        // The pass has looked by now, so a look that was due is not due again
+        // until a later one, and the watch does not wake for it at once.
+        if unanswered && looked.is_none_or(|at| crate::clock::now() >= at + KEPT_LOOK) {
+            *looked = Some(crate::clock::now());
+        }
         let at = *looked.get_or_insert_with(crate::clock::now);
         Ok(Some(at + KEPT_LOOK))
     }
