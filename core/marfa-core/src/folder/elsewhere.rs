@@ -60,8 +60,10 @@ pub(super) fn remembered_dirs(folder: &Folder) -> Vec<PathBuf> {
 
 pub(super) struct Peer {
     root: PathBuf,
+    listed_for: String,
     remembered: bool,
     upgradable: bool,
+    unanswered: bool,
     root_dir: Option<Directory>,
     folder: Option<Folder>,
     members: OnceCell<Option<HashSet<String>>>,
@@ -109,7 +111,27 @@ impl OnDisk {
 
 impl Peer {
     fn open(entry: Registered, remembered: bool) -> Peer {
+        let (root, listed_for) = (entry.dir.clone(), entry.folder.clone());
+        super::bounded::look(&root, move || Peer::opened(entry, remembered)).unwrap_or_else(|| {
+            Peer {
+                root,
+                listed_for,
+                remembered,
+                upgradable: false,
+                unanswered: true,
+                root_dir: None,
+                folder: None,
+                members: OnceCell::new(),
+                walked: OnceCell::new(),
+                bound: OnceCell::new(),
+                catalog: OnceCell::new(),
+            }
+        })
+    }
+
+    fn opened(entry: Registered, remembered: bool) -> Peer {
         let root = entry.dir;
+        let listed_for = entry.folder.clone();
         let mut root_dir = Directory::open(&root)
             .ok()
             .filter(|root| super::admitted_root(root).is_ok());
@@ -155,6 +177,7 @@ impl Peer {
                 key: std::sync::Mutex::new(None),
                 unread_give_ways: std::sync::Mutex::new(Default::default()),
                 kept_looked: std::sync::Mutex::new(None),
+                unanswered_met: std::sync::atomic::AtomicBool::new(false),
                 released: std::sync::Mutex::default(),
                 permissions: std::sync::OnceLock::new(),
                 refused_renames: std::sync::Mutex::new(Default::default()),
@@ -172,8 +195,10 @@ impl Peer {
         }
         Peer {
             root,
+            listed_for,
             remembered,
             upgradable,
+            unanswered: false,
             root_dir,
             folder,
             members: OnceCell::new(),
@@ -300,6 +325,11 @@ impl Peer {
                     }
                     Err(error) => Some(error.to_string()),
                 }
+            } else if self.unanswered {
+                Some(format!(
+                    "the folder {} did not answer in time, so Marfa cannot tell its delete from a move into it until it does",
+                    self.root.display()
+                ))
             } else if self.upgradable {
                 Some(format!(
                     "the folder {} cannot be read until its next push, pull, scan or watch upgrades its saved state to this build's shape",
@@ -608,12 +638,16 @@ impl<'a> Peers<'a> {
                 }
                 store::meta_set(&conn, META_OTHERS, &json)
             });
+            let peers: Vec<Peer> = others
+                .into_iter()
+                .enumerate()
+                .map(|(at, entry)| Peer::open(entry, at >= listed))
+                .collect();
+            if peers.iter().any(|peer| peer.unanswered) {
+                self.of.met_unanswered();
+            }
             Loaded {
-                peers: others
-                    .into_iter()
-                    .enumerate()
-                    .map(|(at, entry)| Peer::open(entry, at >= listed))
-                    .collect(),
+                peers,
                 unreadable: None,
                 unrecorded: recorded.err().map(|error| error.to_string()),
             }
@@ -654,13 +688,14 @@ impl<'a> Peers<'a> {
             return delete().map(Ok);
         };
         let own = &self.of.root;
-        let alone = registry.while_listed(|listed| {
-            let remembered: Vec<Registered> = {
-                let conn = self.of.core.conn()?;
-                store::meta_get(&conn, META_OTHERS)?
-                    .and_then(|json| serde_json::from_str(&json).ok())
-                    .unwrap_or_default()
-            };
+        let remembered: Vec<Registered> = self
+            .of
+            .core
+            .conn()
+            .and_then(|conn| store::meta_get(&conn, META_OTHERS))?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let withheld = |listed: &[Registered]| {
             let roots: Vec<&Path> = listed
                 .iter()
                 .chain(&remembered)
@@ -669,13 +704,11 @@ impl<'a> Peers<'a> {
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            match others_withhold(&roots) {
-                Some(why) => Ok(Err(why)),
-                None => delete().map(Ok),
-            }
-        });
-        match alone {
-            Ok(decided) => decided,
+            others_withhold(&roots)
+        };
+        match registry.while_alone(withheld, delete) {
+            Ok(Ok(deleted)) => deleted.map(Ok),
+            Ok(Err(why)) => Ok(Err(why)),
             Err(error) => Ok(Err(state::Unsure::why(format!(
                 "the list of folders on this computer cannot be read ({error}), so Marfa cannot tell its delete from a move into another folder"
             )))),
@@ -692,16 +725,45 @@ impl<'a> Peers<'a> {
         self.loaded().unreadable.as_deref()
     }
 
-    pub(super) fn carry(&self, item_id: &str) -> bool {
-        self.other_folders().any(|peer| {
+    // Err when only a folder that did not answer could change the answer.
+    fn unless_unanswered<'p>(
+        found: bool,
+        asked: impl Iterator<Item = &'p Peer>,
+    ) -> std::result::Result<bool, state::Unsure> {
+        let roots: Vec<PathBuf> = asked
+            .filter(|peer| peer.unanswered)
+            .map(|peer| peer.root.clone())
+            .collect();
+        match roots.first() {
+            Some(first) if !found => Err(state::Unsure {
+                unanswered: true,
+                ..state::Unsure::on(
+                    format!(
+                        "the folder {} did not answer in time, and Marfa waits until it does to tell whether it holds this file",
+                        first.display()
+                    ),
+                    roots,
+                )
+            }),
+            _ => Ok(found),
+        }
+    }
+
+    pub(super) fn carry(&self, item_id: &str) -> std::result::Result<bool, state::Unsure> {
+        let found = self.other_folders().any(|peer| {
             peer.files()
                 .iter()
                 .any(|file| file.id.as_deref() == Some(item_id))
-        })
+        });
+        let own = &self.of.folder;
+        Self::unless_unanswered(
+            found,
+            self.all().iter().filter(|peer| &peer.listed_for != own),
+        )
     }
 
-    pub(super) fn arriving(&self, item_id: &str) -> bool {
-        self.all().iter().any(|peer| {
+    pub(super) fn arriving(&self, item_id: &str) -> std::result::Result<bool, state::Unsure> {
+        let found = self.all().iter().any(|peer| {
             peer.folder.is_some()
                 && peer.files().iter().any(|file| {
                     file.id.as_deref() == Some(item_id)
@@ -710,11 +772,12 @@ impl<'a> Peers<'a> {
                             .get(&file.key)
                             .is_none_or(|bound| bound.item != item_id)
                 })
-        })
+        });
+        Self::unless_unanswered(found, self.all().iter())
     }
 
-    pub(super) fn held_elsewhere(&self, item_id: &str) -> bool {
-        self.all().iter().any(|peer| {
+    pub(super) fn held_elsewhere(&self, item_id: &str) -> std::result::Result<bool, state::Unsure> {
+        let found = self.all().iter().any(|peer| {
             peer.folder.as_ref().is_some_and(|folder| {
                 folder
                     .core
@@ -723,7 +786,8 @@ impl<'a> Peers<'a> {
                     .flatten()
                     .is_some_and(|item| !marfa_rules::folder::is_hidden(&item.r#type))
             })
-        })
+        });
+        Self::unless_unanswered(found, self.all().iter())
     }
 
     pub(super) fn left_behind(
@@ -841,17 +905,21 @@ impl<'a> Peers<'a> {
     }
 
     // folder-files/unproven-copy-moved-handed: a directory of the folder this computer lists holds the file bound to the copy, or to its original once the copy was withdrawn there.
-    pub(super) fn taken(&self, bound: &state::Bound, same: &str) -> Option<Taken> {
-        let identity = bound.identity.as_deref()?;
-        self.all()
-            .iter()
-            .filter(|peer| {
-                !peer.remembered
-                    && peer
-                        .folder
-                        .as_ref()
-                        .is_some_and(|folder| folder.folder == same)
-            })
+    pub(super) fn taken(
+        &self,
+        bound: &state::Bound,
+        same: &str,
+    ) -> std::result::Result<Option<Taken>, state::Unsure> {
+        let Some(identity) = bound.identity.as_deref() else {
+            return Ok(None);
+        };
+        let listed = || {
+            self.all()
+                .iter()
+                .filter(|peer| !peer.remembered && peer.listed_for == same)
+        };
+        let taken = listed()
+            .filter(|peer| peer.folder.is_some())
             .find_map(|peer| {
                 peer.files()
                     .iter()
@@ -868,7 +936,8 @@ impl<'a> Peers<'a> {
                             && binding.held == Some(super::Hold::CopyWithdrawn))
                         .then_some(Taken::Withdrawn)
                     })
-            })
+            });
+        Self::unless_unanswered(taken.is_some(), listed()).map(|_| taken)
     }
 
     pub(super) fn moved_to(
@@ -902,7 +971,10 @@ impl<'a> Peers<'a> {
                     roots.push(peer.root.clone());
                 }
             }
-            Look::Unsure(state::Unsure::on(reason, roots))
+            Look::Unsure(state::Unsure {
+                unanswered: on.iter().any(|peer| peer.unanswered),
+                ..state::Unsure::on(reason, roots)
+            })
         };
         if let Some(peer) = peers.iter().find(|peer| peer.bindings().is_none()) {
             return unsure(
@@ -918,7 +990,11 @@ impl<'a> Peers<'a> {
             .copied()
             .filter(|peer| peer.walked().hidden.is_some())
             .collect();
-        if let Some(why) = hidden.first().and_then(|peer| peer.walked().hidden.clone()) {
+        let first = hidden
+            .iter()
+            .find(|peer| peer.unanswered)
+            .or(hidden.first());
+        if let Some(why) = first.and_then(|peer| peer.walked().hidden.clone()) {
             return unsure(why, &hidden);
         }
         let theirs = |peer: &Peer, file: &OnDisk| {
@@ -1179,8 +1255,10 @@ mod tests {
             .key();
         let peer = || Peer {
             root: to.clone(),
+            listed_for: String::new(),
             remembered: false,
             upgradable: false,
+            unanswered: false,
             root_dir: Some(Directory::open(&to).unwrap()),
             folder: None,
             members: OnceCell::new(),
@@ -1309,8 +1387,10 @@ mod tests {
         .unwrap();
         let peer = Peer {
             root: root.clone(),
+            listed_for: String::new(),
             remembered: false,
             upgradable: false,
+            unanswered: false,
             root_dir: Some(Directory::open(&root).unwrap()),
             folder: None,
             members: OnceCell::new(),
@@ -1358,8 +1438,10 @@ mod tests {
         let _sealed = crate::test_folders::locked(&shut, 0o000);
         let peer = Peer {
             root: root.clone(),
+            listed_for: String::new(),
             remembered: false,
             upgradable: false,
+            unanswered: false,
             root_dir: Some(Directory::open(&root).unwrap()),
             folder: None,
             members: OnceCell::new(),
