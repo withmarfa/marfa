@@ -4600,11 +4600,11 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.130, the first that ships version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`); a server older than that answers no fingerprint for a device to name or compare, refuses `conflicted_copy_of`, and refuses a `version` on a row `put` or `patch`, so a device could neither put back nor keep beside the server's what a restore lost. The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.160, the first that fingerprints each event (`events/fingerprint-frame`) and says whether it compared the fingerprint a device names when it resumes (`events/resume-checked`); a server older than that cannot say whether the event at a copy's cursor is the one the copy took, so a device would end every hydration and catch-up of it `stream_incomplete`. Release 0.0.130 and later also ship version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`), which a device needs to put back or keep beside the server's what a restore lost. The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
-If the root of a server names a release older than the oldest a device works with, 0.0.130, the first that serves version fingerprints, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
+If the root of a server names a release older than the oldest a device works with, 0.0.160, the first that checks a resume against an event fingerprint, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
 
 **Reason:** a server that old answers the copy's requests in shapes the device does not read, so a copy would fail partway with an error that names nothing the owner can fix.
 
