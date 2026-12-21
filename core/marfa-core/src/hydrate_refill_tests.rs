@@ -61,6 +61,17 @@ fn head_under(cursor: &str, fence: &str) -> Answer {
     )
 }
 
+// The log check at the cursor the copy kept when it expired, which the log has aged past.
+fn aged_log_under(fence: &str) -> Answer {
+    scripted::stream(
+        vec![
+            scripted::copy_marker_under("stream_cursor", "60", fence),
+            TOO_OLD.into(),
+        ],
+        Then::End,
+    )
+}
+
 pub(crate) fn replay(events: Vec<String>, live: &str) -> Answer {
     let mut frames = vec![scripted::copy_marker("stream_cursor", live)];
     frames.extend(events);
@@ -398,7 +409,10 @@ fn a_refill_under_another_reach_clears_the_copy_first() {
             scripted::refusal(503, "unavailable"),
         ],
     );
-    server.on("/events", vec![head_under("60", other)]);
+    server.on(
+        "/events",
+        vec![head_under("60", other), aged_log_under(other)],
+    );
     server.on("/items/bulk-get", vec![pinned_row_under(other)]);
 
     assert!(hydrate(&core).is_err());
@@ -788,7 +802,10 @@ fn a_narrowed_reach_after_the_cursor_aged_out_ends_the_stale_copy() {
             narrowed,
         )],
     );
-    server.on("/events", vec![head_under("60", narrowed)]);
+    server.on(
+        "/events",
+        vec![head_under("60", narrowed), aged_log_under(narrowed)],
+    );
 
     match hydrate(&core) {
         Err(CoreError::Forbidden { code, .. }) => assert_eq!(code, "type_not_permitted"),
@@ -1699,7 +1716,7 @@ fn a_restore_found_in_a_copy_with_nothing_to_set_aside_still_puts_back_a_removal
 }
 
 #[test]
-fn a_hydration_under_another_reach_keeps_nothing_its_reads_cannot_tell_lost() {
+fn a_hydration_under_another_reach_keeps_what_its_key_still_reads_and_the_server_lost() {
     let server = Scripted::start();
     let core = aged_out(&server);
     receipt(&core, "gone", 1, false, false);
@@ -1738,6 +1755,7 @@ fn a_hydration_under_another_reach_keeps_nothing_its_reads_cannot_tell_lost() {
         "/events",
         vec![
             head_under("60", other),
+            aged_log_under(other),
             scripted::stream(
                 vec![
                     scripted::copy_marker_under("stream_cursor", "60", other),
@@ -1750,13 +1768,19 @@ fn a_hydration_under_another_reach_keeps_nothing_its_reads_cannot_tell_lost() {
     let report = hydrate(&core).unwrap();
 
     assert!(!report.in_place);
-    assert!(
-        server.seen("/items/gone").is_empty(),
-        "a hydration under another reach read a receipt"
-    );
-    assert!(
-        core.queue().unwrap().is_empty(),
-        "a row the new reach cannot read was kept as lost"
+    assert!(!server.seen("/items/gone").is_empty());
+    let kept: Vec<_> = core
+        .queue()
+        .unwrap()
+        .into_iter()
+        .map(|write| (write.blocked_reason(), write.item_id))
+        .collect();
+    assert_eq!(
+        kept,
+        [(
+            Some(crate::BlockedReason::ReachChanged),
+            Some("gone".to_string()),
+        )]
     );
 }
 
