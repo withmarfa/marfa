@@ -4048,8 +4048,11 @@ impl Folder {
                 }
                 Look::Unsure(unsure) => {
                     let reason = unsure.reason.clone();
-                    let kept = state::Kept::Unsure(unsure);
-                    state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
+                    // A folder that did not answer is asked again by the next pass, so this one keeps no hold.
+                    if !peers.unanswered() {
+                        let kept = state::Kept::Unsure(unsure);
+                        state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
+                    }
                     return Ok(Missing::Unsure(reason));
                 }
                 Look::Nowhere if bound.as_ref().is_some_and(state::Bound::unproven) => {

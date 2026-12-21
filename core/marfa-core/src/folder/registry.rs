@@ -905,6 +905,11 @@ pub(crate) mod tests {
         (Registry::located().unwrap(), OwnRegistry { _dir: dir })
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn own_on_this_thread(registry: &Registry) {
+        OWN.with(|own| *own.borrow_mut() = Some(registry.path().to_path_buf()));
+    }
+
     fn add(registry: &Registry, dir: &Path, folder: &str, store: Option<&str>) -> Result<()> {
         registry.add(dir, &Directory::open(dir).unwrap(), folder, store)
     }

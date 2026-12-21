@@ -1848,6 +1848,8 @@ mod held_links_tests;
 mod held_tests;
 #[cfg(test)]
 mod hold_tests;
+#[cfg(all(test, unix, debug_assertions))]
+mod hung_peer_tests;
 #[cfg(test)]
 mod item_record_tests;
 #[cfg(test)]

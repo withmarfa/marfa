@@ -63,6 +63,11 @@ pub(super) fn look<T: Send + 'static>(
 }
 
 #[cfg(all(test, debug_assertions))]
+pub(super) fn out(dir: &Path) -> bool {
+    out_since(&asking(), dir).is_some()
+}
+
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
 
@@ -90,7 +95,7 @@ mod tests {
         assert_eq!(look(Path::new("/another"), || 4), Some(4));
         crate::fault::release(&point);
         let answered = Instant::now();
-        while out_since(&asking(), dir).is_some() {
+        while out(dir) {
             assert!(answered.elapsed() < WAIT * 10, "the held look never ended");
             std::thread::sleep(Duration::from_millis(5));
         }

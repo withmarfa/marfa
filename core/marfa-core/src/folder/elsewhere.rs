@@ -712,6 +712,10 @@ impl<'a> Peers<'a> {
             .filter(|peer| peer.follows_another(&self.of.folder))
     }
 
+    pub(super) fn unanswered(&self) -> bool {
+        self.all().iter().any(|peer| peer.unanswered)
+    }
+
     pub(super) fn unreadable(&self) -> Option<&str> {
         self.loaded().unreadable.as_deref()
     }
