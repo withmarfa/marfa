@@ -1416,6 +1416,7 @@ fn the_instance_doors_are_reached_where_the_document_puts_them() {
         types: vec!["core.note".into(), "core.task".into()],
         edges: Some(events::EdgeMode::None),
         cursor: Some("41".into()),
+        cursor_fingerprint: Some("0123456789abcdef0123456789abcdef".into()),
         for_seconds: None,
     });
     assert_eq!(streamed.path(), "/events");
@@ -1429,6 +1430,16 @@ fn the_instance_doors_are_reached_where_the_document_puts_them() {
         streamed
             .headers
             .contains(&("Last-Event-ID".to_string(), "41".to_string()))
+    );
+    assert!(streamed.headers.contains(&(
+        "X-Marfa-Cursor-Fingerprint".to_string(),
+        "0123456789abcdef0123456789abcdef".to_string()
+    )));
+    let unchecked = events::request(&events::EventsArgs::default());
+    assert!(
+        unchecked
+            .headers
+            .contains(&("X-Marfa-Cursor-Fingerprint".to_string(), "none".to_string()))
     );
     assert!(!status::root_request().credential);
     assert!(!status::health_request().credential);

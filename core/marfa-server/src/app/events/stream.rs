@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
+use super::fingerprint;
 use super::frame::{Filter, Judge, Verdict, marker};
 use super::page::{self, Next};
 use crate::app::App;
@@ -21,6 +22,7 @@ use crate::app::faults::{
     Faults, HOLD_STREAM_DRAIN, HOLD_STREAM_HEAD, HOLD_STREAM_REPLAY,
 };
 use crate::app::items::{Reader, reading_under};
+use crate::app::query::Secret;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::db::io_refusal;
 
@@ -74,7 +76,21 @@ pub struct Hangup {
 pub struct Opening {
     pub filter: Filter,
     pub resume: Option<i64>,
+    pub markers: Markers,
     pub reach: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Markers {
+    // Released devices expire their copy on a copy stream marker with a member they do not know.
+    Bare,
+    Fingerprinted { resume_checked: Option<bool> },
+}
+
+impl Markers {
+    fn fingerprinted(self) -> bool {
+        matches!(self, Markers::Fingerprinted { .. })
+    }
 }
 
 struct Copying {
@@ -109,11 +125,14 @@ pub fn open(
         caller,
         filter: opening.filter,
         resume: opening.resume,
+        markers: opening.markers,
         copy,
         frames,
         hangup,
         started: 0,
         position: 0,
+        fingerprint: None,
+        live: false,
         sent: None,
         torn: false,
         last_output: Instant::now(),
@@ -130,6 +149,7 @@ struct Run {
     caller: crate::app::access::Caller,
     filter: Filter,
     resume: Option<i64>,
+    markers: Markers,
     copy: Option<Copying>,
     frames: mpsc::Sender<Bytes>,
     hangup: Option<Hangup>,
@@ -137,6 +157,10 @@ struct Run {
     commits: watch::Receiver<u64>,
     started: i64,
     position: i64,
+    /// Of the row at `position`; `None` where the log holds none there or the markers are bare.
+    fingerprint: Option<String>,
+    /// `stream_live` was sent, so no page's closing fingerprint is read again.
+    live: bool,
     sent: Option<i64>,
     /// Part of a frame was handed over and the rest was not, so nothing may follow it.
     torn: bool,
@@ -164,6 +188,7 @@ enum Ending {
 struct Page {
     frames: Vec<(i64, String)>,
     position: i64,
+    fingerprint: Option<String>,
     more: bool,
     oldest: Option<i64>,
     gap: bool,
@@ -173,6 +198,8 @@ struct Page {
 
 fn read_page(
     read: &Reader<'_, '_>,
+    secret: &Secret,
+    marked: bool,
     filter: &Filter,
     after: i64,
     replay: Option<&Faults>,
@@ -200,6 +227,7 @@ fn read_page(
         filter,
         own: !filter.copy,
     };
+    let scope = fingerprint::scope(secret)?;
     let mut scanned = 0;
     let mut bytes = 0;
     page::scan(read.tx, after, PAGE_ROWS, |entry| {
@@ -220,7 +248,7 @@ fn read_page(
                 payload = without_item_type(payload);
             }
         }
-        match judge.render(&entry.head(), kind, &payload)? {
+        match judge.render(&entry.head(), kind, &payload, || entry.fingerprint(&scope))? {
             Verdict::Send(text) => {
                 bytes += text.len();
                 page.frames.push((entry.id, text));
@@ -245,7 +273,23 @@ fn read_page(
         page.position = bounds.head.max(after);
     }
     page.more = scanned > 0 && page.damaged.is_none() && page.position < bounds.head;
+    if marked {
+        page.fingerprint = fingerprint::at(read.tx, secret, page.position)?;
+    }
     Ok(page)
+}
+
+fn head(
+    read: &Reader<'_, '_>,
+    secret: &Secret,
+    marked: bool,
+) -> Result<(page::Bounds, Option<String>)> {
+    let bounds = page::bounds(read.tx)?;
+    let at_head = match marked {
+        true => fingerprint::at(read.tx, secret, bounds.head)?,
+        false => None,
+    };
+    Ok((bounds, at_head))
 }
 
 /// The viewer's slot is freed once the connection is closed, or `ack` after it was told to close.
@@ -280,9 +324,10 @@ impl Run {
 
     async fn run(&mut self) -> std::result::Result<(), Ending> {
         self.check_stop()?;
-        let head = self.opening().await?;
+        let (head, at_head) = self.opening().await?;
         self.check_stop()?;
-        self.announce("stream_cursor", head).await?;
+        self.announce("stream_cursor", head, at_head.clone())
+            .await?;
         // Retention may have passed the cursor since the head was read.
         let mut resumed = self.resume.is_some();
         if resumed {
@@ -303,9 +348,14 @@ impl Run {
             self.drain().await?;
             self.certify().await?;
         }
-        self.announce("stream_live", self.position.max(head))
+        if self.position < head {
+            self.position = head;
+            self.fingerprint = at_head;
+        }
+        let at_position = self.fingerprint.take();
+        self.announce("stream_live", self.position, at_position)
             .await?;
-        self.position = self.position.max(head);
+        self.live = true;
         let mut stopping = self.stopping.clone();
         loop {
             self.drain().await?;
@@ -331,8 +381,19 @@ impl Run {
         }
     }
 
-    async fn announce(&mut self, name: &str, cursor: i64) -> std::result::Result<(), Ending> {
+    async fn announce(
+        &mut self,
+        name: &str,
+        cursor: i64,
+        fingerprint: Option<String>,
+    ) -> std::result::Result<(), Ending> {
         let mut fields: Vec<(&str, Value)> = vec![("cursor", cursor.to_string().into())];
+        if let Markers::Fingerprinted { resume_checked } = self.markers {
+            fields.push(("cursor_fingerprint", fingerprint.into()));
+            if let (Some(checked), "stream_cursor") = (resume_checked, name) {
+                fields.push(("resume_checked", checked.into()));
+            }
+        }
         if let Some(copy) = &self.copy {
             let reach = copy.reach.clone().ok_or(Ending::Gone)?;
             fields.push(("instance_id", copy.judge.instance_id().into()));
@@ -341,12 +402,13 @@ impl Run {
         self.send(frame(marker(name, fields))?).await
     }
 
-    /// Reads the head, in the snapshot that settles the reach of a copy stream.
-    async fn head(&mut self) -> std::result::Result<page::Bounds, Ending> {
+    /// Reads the head and its row's fingerprint, in the snapshot that settles the reach of a copy stream.
+    async fn head(&mut self) -> std::result::Result<(page::Bounds, Option<String>), Ending> {
+        let (secret, marked) = (self.app.cursor_secret.clone(), self.markers.fingerprinted());
         let read = match &self.copy {
             None => {
-                reading_under(&self.app, &self.caller, None, |read| {
-                    Ok((page::bounds(read.tx)?, None))
+                reading_under(&self.app, &self.caller, None, move |read| {
+                    Ok((head(read, &secret, marked)?, None))
                 })
                 .await
             }
@@ -360,23 +422,23 @@ impl Run {
                         }
                         None => judge.reach(read.tx, &read.caller)?,
                     };
-                    Ok((page::bounds(read.tx)?, Some(reach)))
+                    Ok((head(read, &secret, marked)?, Some(reach)))
                 })
                 .await
             }
         };
         match read {
-            Ok((bounds, reach)) => {
+            Ok((head, reach)) => {
                 if let (Some(copy), Some(reach)) = (self.copy.as_mut(), reach) {
                     copy.reach = Some(reach);
                 }
-                Ok(bounds)
+                Ok(head)
             }
             Err(refusal) => Err(self.failure(&refusal)),
         }
     }
 
-    async fn opening(&mut self) -> std::result::Result<i64, Ending> {
+    async fn opening(&mut self) -> std::result::Result<(i64, Option<String>), Ending> {
         if self
             .app
             .faults
@@ -384,19 +446,21 @@ impl Run {
         {
             return Err(self.failure(&io_refusal()));
         }
-        let bounds = self.head().await?;
+        let (bounds, at_head) = self.head().await?;
         self.app.faults.hold(HOLD_STREAM_HEAD, None).await;
         let Some(cursor) = self.resume else {
             self.started = bounds.head;
             self.position = bounds.head;
-            return Ok(bounds.head);
+            self.fingerprint = at_head.clone();
+            return Ok((bounds.head, at_head));
         };
         self.started = cursor;
         let too_old = bounds
             .oldest
             .filter(|oldest| *oldest > cursor.saturating_add(1));
         if cursor > bounds.head || too_old.is_some() {
-            self.announce("stream_cursor", bounds.head).await?;
+            self.announce("stream_cursor", bounds.head, at_head.clone())
+                .await?;
         }
         if cursor > bounds.head {
             return Err(ending(marker(
@@ -411,7 +475,7 @@ impl Run {
             return Err(self.too_old(oldest));
         }
         self.position = cursor;
-        Ok(bounds.head)
+        Ok((bounds.head, at_head))
     }
 
     async fn drain(&mut self) -> std::result::Result<(), Ending> {
@@ -430,9 +494,11 @@ impl Run {
             return Err(self.failure(&io_refusal()));
         }
         let (filter, after) = (self.filter.clone(), self.position);
+        let secret = self.app.cursor_secret.clone();
+        let marked = self.markers.fingerprinted() && !self.live;
         let demand = self.copy.as_ref().and_then(Copying::demand);
         let read = reading_under(&self.app, &self.caller, demand, move |read| {
-            read_page(read, &filter, after, replay.as_deref())
+            read_page(read, &secret, marked, &filter, after, replay.as_deref())
         })
         .await;
         let mut page = match read {
@@ -445,6 +511,7 @@ impl Run {
         }
         self.send_frames(std::mem::take(&mut page.frames)).await?;
         self.position = page.position;
+        self.fingerprint = page.fingerprint.take();
         if let Some(id) = page.damaged {
             tracing::error!(
                 event_id = id,
@@ -863,6 +930,7 @@ mod tests {
                 copy: true,
             },
             resume: None,
+            markers: Markers::Bare,
             copy: Some(Copying {
                 judge,
                 reach: Some(reach),
@@ -871,6 +939,8 @@ mod tests {
             hangup: None,
             started: 0,
             position: 0,
+            fingerprint: None,
+            live: false,
             sent: None,
             torn: false,
             last_output: Instant::now(),
@@ -935,7 +1005,7 @@ mod tests {
             .unwrap_or_else(|_| panic!("the reach had not moved"));
         move_reach(&run).await;
         assert_eq!(feed.recv().await.as_deref(), Some(&b"held"[..]));
-        let closing = closed_by(run.announce("stream_live", 0).await);
+        let closing = closed_by(run.announce("stream_live", 0, None).await);
         assert!(closing.contains("reach_changed"), "{closing}");
         assert!(feed.try_recv().is_err(), "stream_live was sent");
     }
@@ -955,7 +1025,7 @@ mod tests {
             .await
             .unwrap_or_else(|_| panic!("the reach had not moved"));
         assert_eq!(feed.recv().await.as_deref(), Some(&b"held"[..]));
-        run.announce("stream_live", 0)
+        run.announce("stream_live", 0, None)
             .await
             .unwrap_or_else(|_| panic!("stream_live was not announced"));
         let sent = feed.recv().await.unwrap();

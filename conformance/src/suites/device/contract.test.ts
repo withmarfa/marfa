@@ -539,6 +539,85 @@ describe("the contract the binary was built for", () => {
     },
   );
 
+  it("sends the cursor's fingerprint with it, or none without one, and ends the command conflict with exit 1 on log_went_back, naming the restore", async () => {
+    const fingerprint = "0123456789abcdef0123456789abcdef";
+    server = await ScriptedServer.start();
+    server.copyAnswer(
+      "GET",
+      "/events",
+      refused(
+        409,
+        "log_went_back",
+        "The event log holds another event at this cursor.",
+        { head: "7" },
+      ),
+    );
+    const args = [
+      "--url",
+      server.url,
+      "--key",
+      KEY,
+      "events",
+      "--cursor",
+      "9",
+      "--cursor-fingerprint",
+      fingerprint,
+      "--for-seconds",
+      "5",
+    ];
+    const wentBack = await marfa(["--json", ...args]);
+    expect(wentBack.code, wentBack.stderr).toBe(1);
+    expect(server.requests[0]!.headers["last-event-id"]).toBe("9");
+    expect(server.requests[0]!.headers["x-marfa-cursor-fingerprint"]).toBe(
+      fingerprint,
+    );
+    const { error, exit } = JSON.parse(wentBack.stderr) as {
+      error: {
+        code: string;
+        message: string;
+        server: { status: number; code: string };
+      };
+      exit: number;
+    };
+    expect(error.code).toBe("conflict");
+    expect(error.server).toMatchObject({ status: 409, code: "log_went_back" });
+    expect(error.message).toContain("put back to an earlier copy of its data");
+    expect(error.message).toContain("the cursor 9");
+    expect(exit).toBe(1);
+    // Without the option the request asks for fingerprinted markers.
+    const alone = await marfa([
+      "--json",
+      "--url",
+      server.url,
+      "--key",
+      KEY,
+      "events",
+      "--cursor",
+      "9",
+      "--for-seconds",
+      "1",
+    ]);
+    expect(alone.code, alone.stderr).toBe(1);
+    expect(server.requests[1]!.headers["last-event-id"]).toBe("9");
+    expect(server.requests[1]!.headers["x-marfa-cursor-fingerprint"]).toBe(
+      "none",
+    );
+  });
+
+  it("refuses --cursor-fingerprint without --cursor as a usage error", async () => {
+    const refusedUsage = await marfa([
+      "--url",
+      "http://127.0.0.1:9",
+      "--key",
+      KEY,
+      "events",
+      "--cursor-fingerprint",
+      "0123456789abcdef0123456789abcdef",
+    ]);
+    expect(refusedUsage.code, refusedUsage.stderr).toBe(2);
+    expect(refusedUsage.stderr).toContain("--cursor");
+  });
+
   const endedStreams = [
     { reason: "read_failed", exit: 3, code: "stream_incomplete" },
     { reason: "server_stopping", exit: 3, code: "stream_incomplete" },

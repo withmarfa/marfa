@@ -104,12 +104,21 @@ impl Judge<'_> {
         self.levers.lists(self.rules, entry.type_id, entry.source)
     }
 
-    pub(super) fn render(&self, entry: &Head<'_>, kind: Kind, payload: &str) -> Result<Verdict> {
+    pub(super) fn render(
+        &self,
+        entry: &Head<'_>,
+        kind: Kind,
+        payload: &str,
+        fingerprint: impl FnOnce() -> Result<String>,
+    ) -> Result<Verdict> {
         Ok(match self.judged(entry, kind, payload)? {
-            Judged::Shown(data) => match marfa_rules::number::to_vec(&Value::Object(data)) {
-                Ok(json) => Verdict::Send(event_text(entry.id, entry.event_type, &json)),
-                Err(_) => Verdict::Unreadable,
-            },
+            Judged::Shown(mut data) => {
+                data.insert("event_fingerprint".into(), fingerprint()?.into());
+                match marfa_rules::number::to_vec(&Value::Object(data)) {
+                    Ok(json) => Verdict::Send(event_text(entry.id, entry.event_type, &json)),
+                    Err(_) => Verdict::Unreadable,
+                }
+            }
             Judged::Withheld => Verdict::Withhold,
             Judged::Unreadable => Verdict::Unreadable,
         })

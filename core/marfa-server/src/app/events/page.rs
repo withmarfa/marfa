@@ -1,6 +1,8 @@
 use rusqlite::{Row, Transaction, params};
 
+use super::fingerprint::{self, COLUMNS};
 use super::frame::Head;
+use crate::app::query::Scoped;
 use crate::app::refusal::Result;
 
 pub(super) struct Bounds {
@@ -43,6 +45,10 @@ impl Entry<'_, '_> {
     pub fn payload(&self) -> Result<String> {
         Ok(self.row.get(4)?)
     }
+
+    pub fn fingerprint(&self, scope: &Scoped) -> Result<String> {
+        fingerprint::stored(scope, self.row)
+    }
 }
 
 pub(super) enum Next {
@@ -56,10 +62,9 @@ pub(super) fn scan(
     limit: usize,
     mut each: impl FnMut(&Entry<'_, '_>) -> Result<Next>,
 ) -> Result<()> {
-    let mut statement = tx.prepare_cached(
-        "SELECT id, event_type, type, source, payload FROM event_log \
-         WHERE id > ?1 ORDER BY id LIMIT ?2",
-    )?;
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM event_log WHERE id > ?1 ORDER BY id LIMIT ?2"
+    ))?;
     let mut rows = statement.query(params![after, limit as i64])?;
     while let Some(row) = rows.next()? {
         let entry = Entry {

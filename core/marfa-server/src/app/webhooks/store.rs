@@ -393,6 +393,7 @@ pub struct Queued<'a> {
     pub type_id: &'a str,
     pub source: &'a str,
     pub payload: &'a str,
+    pub event_fingerprint: &'a str,
     pub due_at: i64,
     pub at: &'a str,
 }
@@ -400,8 +401,8 @@ pub struct Queued<'a> {
 pub fn queue(tx: &Transaction<'_>, queued: &Queued<'_>) -> Result<bool> {
     let added = tx.execute(
         "INSERT INTO webhook_deliveries (id, webhook_id, event_id, event_type, type, source, \
-         payload, status, error, due_at, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?10 IS NULL THEN ?7 END, \
+         payload, event_fingerprint, status, error, due_at, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?10 IS NULL THEN ?7 END, ?11, \
          CASE WHEN ?10 IS NULL THEN 'pending' ELSE 'canceled' END, ?10, ?8, ?9, ?9) \
          ON CONFLICT (webhook_id, event_id) DO NOTHING",
         params![
@@ -415,6 +416,7 @@ pub fn queue(tx: &Transaction<'_>, queued: &Queued<'_>) -> Result<bool> {
             Stamp::from_ms(queued.due_at)?,
             queued.at,
             queued.unsent,
+            queued.event_fingerprint,
         ],
     )?;
     Ok(added == 1)
@@ -445,15 +447,27 @@ pub fn delivery(tx: &Transaction<'_>, webhook_id: &str, id: &str) -> Result<Opti
         .optional()?)
 }
 
-pub fn pending(tx: &Transaction<'_>, id: &str) -> Result<Option<(Delivery, String)>> {
+pub struct Pending {
+    pub delivery: Delivery,
+    pub payload: String,
+    pub event_fingerprint: String,
+}
+
+pub fn pending(tx: &Transaction<'_>, id: &str) -> Result<Option<Pending>> {
     Ok(tx
         .query_row(
             &format!(
-                "SELECT {DELIVERY_COLUMNS}, payload FROM webhook_deliveries \
+                "SELECT {DELIVERY_COLUMNS}, payload, event_fingerprint FROM webhook_deliveries \
                  WHERE id = ?1 AND status = 'pending'"
             ),
             [id],
-            |row| Ok((delivery_of(row)?, row.get(13)?)),
+            |row| {
+                Ok(Pending {
+                    delivery: delivery_of(row)?,
+                    payload: row.get(13)?,
+                    event_fingerprint: row.get(14)?,
+                })
+            },
         )
         .optional()?)
 }
@@ -889,6 +903,7 @@ mod tests {
                     type_id: "core.note",
                     source: "test",
                     payload,
+                    event_fingerprint: "0123456789abcdef0123456789abcdef",
                     due_at: 0,
                     at,
                 },
@@ -947,6 +962,11 @@ mod tests {
             db.execute_batch(migration.sql).unwrap();
         }
         db.execute_batch(KEY).unwrap();
+        db.execute(
+            "INSERT INTO instance (key, value) VALUES ('cursor_secret', 'the secret')",
+            [],
+        )
+        .unwrap();
         db
     }
 

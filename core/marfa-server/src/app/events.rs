@@ -3,6 +3,7 @@
 
 mod expiry;
 pub mod fanout;
+pub mod fingerprint;
 mod frame;
 mod page;
 mod stream;
@@ -19,7 +20,7 @@ use super::refusal::{Refusal, Result};
 
 pub use expiry::{UNREAD, expire};
 pub use frame::{Filter, Head, Judge, Judged, Kind};
-pub use stream::{Hangup, Opening, PING, Viewer, Viewers, open};
+pub use stream::{Hangup, Markers, Opening, PING, Viewer, Viewers, open};
 
 /// Judge each entry's syntax and access in turn, counting a connector key's mapped types as read.
 pub async fn judge_types(app: &App, caller: &Caller, entries: Vec<String>) -> Result<()> {
@@ -49,6 +50,8 @@ pub struct Event<'a> {
 }
 
 /// Fan-out controls webhooks only; streams still read every event.
+// A logged row never changes: its fingerprint is what a resuming reader compares, so a
+// migration that rewrites event rows makes every device take its server for one put back.
 pub(super) fn append(
     tx: &Transaction<'_>,
     at: &str,

@@ -1,4 +1,5 @@
 mod deferred;
+mod fingerprinted;
 mod held;
 mod request;
 mod roster;
@@ -30,6 +31,7 @@ use crate::settings::sealed::{Sealer, Secret};
 use request::invalid;
 use store::{Delivery, Status};
 
+pub(crate) use fingerprinted::fill_fingerprints;
 pub(crate) use held::fill_held;
 pub use request::{
     Address, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,

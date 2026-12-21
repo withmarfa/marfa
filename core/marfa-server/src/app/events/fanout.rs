@@ -1,6 +1,8 @@
 use rusqlite::{Row, Transaction, params};
 
+use super::fingerprint::{self, COLUMNS};
 use super::frame::Head;
+use crate::app::query::Secret;
 use crate::app::refusal::Result;
 
 pub struct Logged<'a, 'r> {
@@ -23,7 +25,11 @@ impl Logged<'_, '_> {
     }
 
     pub fn payload(&self) -> Result<String> {
-        Ok(self.row.get(5)?)
+        Ok(self.row.get(4)?)
+    }
+
+    pub fn fingerprint(&self, secret: &Secret) -> Result<String> {
+        fingerprint::stored(&fingerprint::scope(secret)?, self.row)
     }
 }
 
@@ -49,10 +55,9 @@ pub fn walk(
     limit: usize,
     mut each: impl FnMut(&Logged<'_, '_>) -> Result<bool>,
 ) -> Result<()> {
-    let mut statement = tx.prepare_cached(
-        "SELECT id, event_type, type, source, fanout, payload FROM event_log \
-         WHERE id > ?1 ORDER BY id LIMIT ?2",
-    )?;
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT {COLUMNS}, fanout FROM event_log WHERE id > ?1 ORDER BY id LIMIT ?2"
+    ))?;
     let mut rows = statement.query(params![after, limit as i64])?;
     while let Some(row) = rows.next()? {
         let logged = Logged {
@@ -60,7 +65,7 @@ pub fn walk(
             event_type: row.get(1)?,
             type_id: row.get(2)?,
             source: row.get(3)?,
-            fanout: row.get(4)?,
+            fanout: row.get(7)?,
             row,
         };
         if !each(&logged)? {
