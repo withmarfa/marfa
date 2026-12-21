@@ -321,7 +321,7 @@ pub struct FolderRemoval {
     pub removed: bool,
     /// Why nothing was deleted, where `removed` is false.
     pub reason: Option<String>,
-    /// The id of the `system.folder` it followed, where its state went: what `Folders.add` takes to follow that folder again.
+    /// The id of the `system.folder` it followed: what `Folders.add` takes to follow that folder again.
     pub folder: Option<String>,
     /// Writes that waited unsent, because another Marfa instance answers at the folder's server.
     pub unsent: u64,
@@ -391,15 +391,22 @@ impl From<marfa_core::Removal> for FolderRemoval {
                     })
                     .collect(),
             },
-            marfa_core::Removal::Unlisted { dir, reason } => FolderRemoval {
+            marfa_core::Removal::Unlisted {
+                dir,
+                reason,
+                folder,
+                copy,
+            } => FolderRemoval {
                 dir: dir.display().to_string(),
                 removed: false,
                 reason: Some(reason),
-                folder: None,
+                folder: Some(folder),
                 unsent: 0,
                 files: Vec::new(),
-                copy: None,
-                report_kept: None,
+                report_kept: copy
+                    .is_some()
+                    .then(|| marfa_core::folder::UNLISTED_REPORT_KEPT.to_string()),
+                copy,
             },
         }
     }
@@ -834,7 +841,7 @@ guarded! {
         /// Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach; the answer then names each file holding a change the folder could not send.
         /// Follows no symbolic link, and takes a path through one only where it is the path the registry lists. Where that path is gone, passes through a link, or holds state the registry does not show to be the folder's own, the folder is only taken off the registry. A watch that holds the folder then ends with `Removed` or `Unlisted`.
         pub fn remove(&self, dir: String) -> Result<FolderRemoval, MarfaError> {
-            marfa_core::Folder::remove_at_asking(&dir, self.server())
+            marfa_core::Folder::remove_at_asking(&dir, self.server(), self.renew())
                 .map(FolderRemoval::from)
                 .map_err(asked(&dir))
         }

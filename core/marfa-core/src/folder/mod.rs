@@ -87,7 +87,7 @@ pub use status::{FileStatus, FirstSyncStatus, Paused, StatusReport};
 pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
-pub use sync::{CaughtPull, Removal, SendReport, SyncReport};
+pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{

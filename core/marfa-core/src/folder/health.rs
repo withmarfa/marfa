@@ -105,6 +105,11 @@ struct State {
     retry_at: u64,
 }
 
+#[derive(Deserialize)]
+struct Withdrawal {
+    remaining: u64,
+}
+
 #[derive(Debug, Deserialize)]
 struct Ack {
     sequence: u64,
@@ -982,31 +987,39 @@ impl Folder {
             };
         }
         let asked = (|| {
-            let http = self.core.http()?.for_reporting()?;
-            crate::catch_up::write_naming_instance(&self.core, &http, |http| {
-                let reply = http.call(Call {
-                    method: Method::Delete,
-                    segments: &["folders", &self.folder, "status", &copy],
-                    params: &[],
-                    headers: &[],
-                    body: CallBody::None,
-                    credential: true,
-                    stream: false,
+            let reply =
+                crate::catch_up::write_naming_instance(&self.core, self.core.http()?, |http| {
+                    let reply = http.call(Call {
+                        method: Method::Delete,
+                        segments: &["folders", &self.folder, "status", &copy],
+                        params: &[],
+                        headers: &[],
+                        body: CallBody::None,
+                        credential: true,
+                        stream: false,
+                    })?;
+                    if (200..300).contains(&reply.status) {
+                        return Ok(reply);
+                    }
+                    Err(http.refused(
+                        reply.status,
+                        reply.contract.is_some(),
+                        &reply.body,
+                        reply.retry_after_seconds,
+                        reply.request_id,
+                    ))
                 })?;
-                if (200..300).contains(&reply.status) {
-                    return Ok(());
-                }
-                Err(http.refused(
-                    reply.status,
-                    reply.contract.is_some(),
-                    &reply.body,
-                    reply.retry_after_seconds,
-                    reply.request_id,
-                ))
-            })
+            Ok::<_, CoreError>(serde_json::from_str::<Withdrawal>(&reply.body)?.remaining)
         })();
         match asked {
-            Ok(()) => CopyReport::Withdrawn { copy },
+            Ok(0) => CopyReport::Withdrawn { copy },
+            Ok(remaining) => CopyReport::Kept {
+                copy,
+                reason: match remaining {
+                    1 => "another sign-in's report of it remains".to_string(),
+                    _ => format!("{remaining} other sign-ins' reports of it remain"),
+                } + ", which only a credential that writes `system.folder` withdraws",
+            },
             Err(CoreError::NotFound {
                 code,
                 server: Some(_),
@@ -2440,7 +2453,16 @@ pub(in crate::folder) mod tests {
     fn a_removed_copy_asks_its_own_server_to_drop_its_report_and_says_what_it_holds() {
         use crate::scripted::{Scripted, json, refusal};
         for (answer, another_instance, expected) in [
-            (Some(json(200, r#"{"ok":true}"#)), false, "withdrawn"),
+            (
+                Some(json(200, r#"{"ok":true,"remaining":0}"#)),
+                false,
+                "withdrawn",
+            ),
+            (
+                Some(json(200, r#"{"ok":true,"remaining":1}"#)),
+                false,
+                "kept",
+            ),
             (Some(refusal(404, FOLDER_COPY_NOT_FOUND)), false, "none"),
             (Some(refusal(404, "item_not_found")), false, "kept"),
             (Some(refusal(503, "write_contention")), false, "kept"),
@@ -2487,5 +2509,40 @@ pub(in crate::folder) mod tests {
                 Some(crate::scripted::INSTANCE)
             );
         }
+    }
+
+    #[test]
+    fn a_removed_copy_renews_a_refused_token_to_drop_its_report() {
+        use crate::scripted::{Scripted, json, refusal};
+        let server = Scripted::start();
+        let (_dir, folder) = fixture(Some(crate::Server {
+            url: server.url(),
+            key: "stale".into(),
+        }));
+        folder
+            .core
+            .renew_credential_with(Box::new(|_| Ok("fresh".into())));
+        let copy = elsewhere::store_id(&folder.core).unwrap();
+        let path = format!("/folders/folder/status/{copy}");
+        server.on(
+            &path,
+            vec![
+                refusal(401, "unauthorized"),
+                json(200, r#"{"ok":true,"remaining":0}"#),
+            ],
+        );
+        assert_eq!(
+            folder.withdraw_report(false),
+            CopyReport::Withdrawn { copy: copy.clone() }
+        );
+        let sent: Vec<_> = server
+            .seen(&path)
+            .into_iter()
+            .map(|seen| seen.authorization)
+            .collect();
+        assert_eq!(
+            sent,
+            [Some("Bearer stale".into()), Some("Bearer fresh".into())]
+        );
     }
 }

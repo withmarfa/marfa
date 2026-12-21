@@ -12,6 +12,7 @@ use super::{elsewhere, state};
 use crate::directory::Directory;
 use crate::drain::Cut;
 use crate::error::CoreError;
+use crate::http::Renew;
 use crate::model::HydrateReport;
 use crate::{Result, Server};
 
@@ -347,13 +348,17 @@ impl Folder {
 
     /// Takes the folder at `dir` off this machine: its own state goes and its files stay. Refused while writes wait, unless the first sync still waits to be confirmed or another instance answered at the folder's server. No symbolic link is followed.
     pub fn remove_at(dir: impl AsRef<Path>) -> Result<Removal> {
-        Folder::remove_waiting(dir.as_ref(), None, None)
+        Folder::remove_waiting(dir.as_ref(), None, None, None)
     }
 
     /// As `remove_at`, but where another process holds the folder, asks it to let go and waits up to `HANDOVER_WAIT`.
-    /// With a `server`, first asks it to drop this copy's status report; the folder is removed whatever it answers.
-    pub fn remove_at_asking(dir: impl AsRef<Path>, server: Option<Server>) -> Result<Removal> {
-        Folder::remove_waiting(dir.as_ref(), server, Some(super::HANDOVER_WAIT))
+    /// With a `server`, first asks it to drop this copy's status report, renewing a refused token with `renew`; the folder is removed whatever it answers.
+    pub fn remove_at_asking(
+        dir: impl AsRef<Path>,
+        server: Option<Server>,
+        renew: Option<Renew>,
+    ) -> Result<Removal> {
+        Folder::remove_waiting(dir.as_ref(), server, renew, Some(super::HANDOVER_WAIT))
     }
 
     /// Whether `dir` holds a folder's store, read without opening it.
@@ -372,12 +377,13 @@ impl Folder {
     fn remove_waiting(
         dir: &Path,
         server: Option<Server>,
+        renew: Option<Renew>,
         wait: Option<Duration>,
     ) -> Result<Removal> {
         let spelled = registry::absolute(dir);
         let listed = registry::listing();
         if let Some(entry) = listed.iter().find(|entry| entry.dir == spelled) {
-            return Folder::remove_listed(entry.clone(), server, wait);
+            return Folder::remove_listed(entry.clone(), server, renew, wait);
         }
         if let Some(link) = registry::first_link(&spelled) {
             let instead = match registry::reach(dir)? {
@@ -395,9 +401,10 @@ impl Folder {
         }
         let root = registry::named(dir)?;
         match registry::listed_at(&root, &listed) {
-            Some(entry) => Folder::remove_listed(entry, server, wait),
+            Some(entry) => Folder::remove_listed(entry, server, renew, wait),
             None => {
-                let folder = Folder::open_without_listing(root.clone(), server, wait)?;
+                let folder =
+                    Folder::open_without_listing(root.clone(), server, wait)?.renewing(renew);
                 let id = folder.folder_id().to_string();
                 let (unsent, report) = folder.remove()?;
                 Ok(Removal::Deleted {
@@ -410,9 +417,17 @@ impl Folder {
         }
     }
 
+    fn renewing(self, renew: Option<Renew>) -> Folder {
+        if let Some(renew) = renew {
+            self.core.renew_credential_with(renew);
+        }
+        self
+    }
+
     fn remove_listed(
         entry: Registered,
         server: Option<Server>,
+        renew: Option<Renew>,
         wait: Option<Duration>,
     ) -> Result<Removal> {
         let reason = if let Some(link) = registry::first_link(&entry.dir) {
@@ -420,7 +435,8 @@ impl Folder {
         } else if !held(&entry.dir) {
             "no folder state is there".to_string()
         } else {
-            let folder = Folder::open_without_listing(entry.dir.clone(), server, wait)?;
+            let folder =
+                Folder::open_without_listing(entry.dir.clone(), server, wait)?.renewing(renew);
             match (&entry.store, elsewhere::listed_store(&folder.core)) {
                 (Some(listed), Some(found)) if *listed == found => {
                     let id = folder.folder_id().to_string();
@@ -444,9 +460,15 @@ impl Folder {
         Ok(Removal::Unlisted {
             dir: entry.dir,
             reason,
+            folder: entry.folder,
+            copy: entry.store,
         })
     }
 }
+
+/// Why the folder's server may still hold the status report of a copy only taken off the registry.
+pub const UNLISTED_REPORT_KEPT: &str =
+    "only the registry entry went, so the folder's server was not asked to drop it";
 
 /// What a removal did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -459,8 +481,14 @@ pub enum Removal {
         report: super::CopyReport,
     },
     /// Only the registry entry for this directory went, and nothing was
-    /// deleted, for the reason given.
-    Unlisted { dir: PathBuf, reason: String },
+    /// deleted, for the reason given. `copy` is the store the registry listed,
+    /// whose status report `marfa folders withdraw` drops once that copy is gone.
+    Unlisted {
+        dir: PathBuf,
+        reason: String,
+        folder: String,
+        copy: Option<String>,
+    },
 }
 
 fn whose(store: &str) -> String {

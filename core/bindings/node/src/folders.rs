@@ -1329,7 +1329,7 @@ impl Task for RemoveFolder {
         Err(rejected(env, self.failed.take(), error, &self.dir))
     }
     fn compute(&mut self) -> Result<Self::Output> {
-        marfa_core::Folder::remove_at_asking(&self.dir, self.server.take())
+        marfa_core::Folder::remove_at_asking(&self.dir, self.server.take(), None)
             .map(folder_removal)
             .map_err(|error| record(&mut self.failed, error))
     }
@@ -1370,15 +1370,22 @@ fn folder_removal(removal: marfa_core::Removal) -> FolderRemoval {
                 })
                 .collect(),
         },
-        marfa_core::Removal::Unlisted { dir, reason } => FolderRemoval {
+        marfa_core::Removal::Unlisted {
+            dir,
+            reason,
+            folder,
+            copy,
+        } => FolderRemoval {
             dir: dir.display().to_string(),
             removed: false,
             reason: Some(reason),
-            folder: None,
+            folder: Some(folder),
             unsent: 0,
             files: Vec::new(),
-            copy: None,
-            report_kept: None,
+            report_kept: copy
+                .is_some()
+                .then(|| marfa_core::folder::UNLISTED_REPORT_KEPT.to_string()),
+            copy,
         },
     }
 }
