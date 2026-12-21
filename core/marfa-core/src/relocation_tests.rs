@@ -51,7 +51,9 @@ fn ask(http: &Http, door: usize) -> crate::Result<()> {
                 idempotency_key: "kept-write",
             })
             .map(|_| ()),
-        2 => http.open_events(None, Duration::from_secs(1)).map(|_| ()),
+        2 => http
+            .open_events(None, None, Duration::from_secs(1))
+            .map(|_| ()),
         3..=6 => http
             .fetch(
                 Call {

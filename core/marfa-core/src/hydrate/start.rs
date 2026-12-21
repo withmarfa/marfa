@@ -124,13 +124,14 @@ pub(super) fn resume_point(
     listings: &[String],
     stop: &AtomicBool,
 ) -> Result<Start> {
-    let (reached, head, from_start) = {
+    let (reached, head, from_start, fingerprint) = {
         let conn = core.conn()?;
         if store::hydration_complete(&conn)? {
             return Ok(Start::Fresh(None));
         }
         let point = store::meta_get(&conn, store::META_HYDRATE_RESUME)?;
         let head = store::meta_get(&conn, store::META_EVENT_CURSOR)?;
+        let fingerprint = store::cursor_fingerprint(&conn)?;
         let (Some(point), Some(head)) = (point, head) else {
             return Ok(Start::Fresh(None));
         };
@@ -149,15 +150,17 @@ pub(super) fn resume_point(
         {
             return Ok(Start::Fresh(Some(HydrateRestart::SliceChanged)));
         }
-        (reached, head, from_start)
+        (reached, head, from_start, fingerprint)
     };
-    Ok(match log_held(http, &head, &head, None, stop)? {
-        Some(HydrateRestart::ReachChanged) => Start::Reread(HydrateRestart::ReachChanged),
-        Some(gap) => Start::Fresh(Some(gap)),
-        // `device/schema-upgrade-restarts-fill`.
-        None if from_start => Start::Fresh(None),
-        None => Start::Resume(reached),
-    })
+    Ok(
+        match log_held(http, &head, fingerprint.as_deref(), &head, None, stop)? {
+            Some(HydrateRestart::ReachChanged) => Start::Reread(HydrateRestart::ReachChanged),
+            Some(gap) => Start::Fresh(Some(gap)),
+            // `device/schema-upgrade-restarts-fill`.
+            None if from_start => Start::Fresh(None),
+            None => Start::Resume(reached),
+        },
+    )
 }
 
 /// `device/schema-upgrade-refill-compares`: `None` where the refill may fill in place, as far as the last event the copy took says.
@@ -175,16 +178,23 @@ pub(super) fn refill_compared(
             return Ok(None);
         }
         (
-            crate::restored::Opening::read(&conn, &refill.cursor, true)?,
+            crate::restored::Opening::refilled(&conn, &refill.cursor, refill.fingerprint)?,
             refill.cursor,
         )
     };
-    if !opening.anchored() {
+    if !opening.compares() {
         return Ok(None);
     }
-    let from = opening.from();
+    let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
     Ok(
-        match log_held(http, &from, &cursor, Some(&mut opening), stop)? {
+        match log_held(
+            http,
+            &from,
+            fingerprint.as_deref(),
+            &cursor,
+            Some(&mut opening),
+            stop,
+        )? {
             Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
             Some(HydrateRestart::HeadPastLog) => {
                 Some(Start::Fresh(Some(HydrateRestart::HeadPastLog)))

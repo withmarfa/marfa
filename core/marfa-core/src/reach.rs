@@ -48,6 +48,7 @@ pub(crate) fn event_payload(
         })?;
         return Ok(crate::wire::EventPayload {
             event_type: crate::tables::ROWS_CHANGED.into(),
+            event_fingerprint: rows.event_fingerprint.clone(),
             rows: Some(rows),
             ..Default::default()
         });
@@ -73,9 +74,13 @@ pub(crate) fn event_payload(
     {
         let fields: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(data).map_err(|_| invalid())?;
+        // `reach/marker-body`, or `reach/marker-body-fingerprinted` where the request's fingerprint reached the server.
+        let fingerprinted = fields.contains_key("cursor_fingerprint");
+        let checked = fields.contains_key("resume_checked");
         if id.is_some()
             || name != Some(payload.event_type.as_str())
-            || fields.len() != 4
+            || fields.len() != 4 + usize::from(fingerprinted) + usize::from(checked)
+            || (checked && !(fingerprinted && payload.event_type == "stream_cursor"))
             || !["event_type", "cursor", "instance_id", "reach"]
                 .iter()
                 .all(|key| fields.contains_key(*key))
@@ -235,6 +240,7 @@ impl Context {
                 == Some(crate::model::HydrateRestart::HeadAgedOut)
                 && (!self.building || store::refilling(tx)?);
             let cursor = store::meta_get(tx, store::META_EVENT_CURSOR)?;
+            let fingerprint = store::cursor_fingerprint(tx)?;
             if crate::catch_up::divergence(reason)
                 == Some(crate::model::HydrateRestart::HeadPastLog)
             {
@@ -254,6 +260,7 @@ impl Context {
                         instance: self.instance.clone(),
                         reach: self.fence.clone(),
                         cursor,
+                        fingerprint,
                     },
                 )?;
             }
@@ -356,7 +363,7 @@ pub(crate) fn expire(conn: &Connection) -> Result<()> {
     }
     advance_generation(conn)?;
     crate::tables::owe_again(conn)?;
-    store::meta_delete(conn, store::META_EVENT_CURSOR)?;
+    store::forget_cursor(conn)?;
     store::meta_delete(conn, store::META_HYDRATE_STATE)?;
     store::meta_delete(conn, store::META_ITEMS_EXPECTED)?;
     store::meta_delete(conn, store::META_ITEMS_LISTED)?;
@@ -388,6 +395,7 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
         return Ok(());
     };
     // `device/schema-upgrade-refill-compares`.
+    let fingerprint = store::cursor_fingerprint(conn)?;
     let anchor = store::restored::anchor(conn)?;
     expire(conn)?;
     if let Some((id, print)) = anchor {
@@ -399,6 +407,7 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
             instance,
             reach,
             cursor,
+            fingerprint,
         },
     )
 }

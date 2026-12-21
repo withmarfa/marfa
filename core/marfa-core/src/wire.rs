@@ -171,6 +171,12 @@ pub struct EventPayload {
     pub head: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default)]
+    pub event_fingerprint: Option<String>,
+    #[serde(default)]
+    pub cursor_fingerprint: Option<String>,
+    #[serde(default)]
+    pub resume_checked: Option<bool>,
     /// A `rows.changed`, read by its own shape rather than these fields.
     #[serde(skip)]
     pub rows: Option<RowsEvent>,
@@ -185,6 +191,8 @@ pub struct RowsEvent {
     pub rows: Vec<RowChange>,
     #[serde(default = "included")]
     pub values_included: bool,
+    #[serde(default)]
+    pub event_fingerprint: Option<String>,
 }
 
 fn included() -> bool {

@@ -1467,6 +1467,7 @@ fn a_complete_copy_upgraded_from_schema_17_owes_a_refill_in_place_with_its_queue
     assert!(hydrated(&conn).unwrap());
     assert_eq!(refill(&conn).unwrap(), None);
     crate::store::restored::set_anchor(&conn, "7", "item.created a 1 t").unwrap();
+    crate::store::set_cursor(&conn, "7", Some(&"7".repeat(32))).unwrap();
     drop(conn);
 
     as_schema_17(&path);
@@ -1477,9 +1478,11 @@ fn a_complete_copy_upgraded_from_schema_17_owes_a_refill_in_place_with_its_queue
             instance: "instance".into(),
             reach: "a".repeat(64),
             cursor: "7".into(),
+            fingerprint: Some("7".repeat(32)),
         })
     );
     assert_eq!(meta_get(&conn, META_EVENT_CURSOR).unwrap(), None);
+    assert_eq!(crate::store::cursor_fingerprint(&conn).unwrap(), None);
     assert_eq!(
         crate::store::restored::anchor(&conn).unwrap(),
         Some((7, "item.created a 1 t".into())),
@@ -1649,6 +1652,7 @@ fn a_complete_copy_upgraded_from_schema_20_stands_in_with_each_items_change_and_
             instance: "instance".into(),
             reach: "a".repeat(64),
             cursor: "7".into(),
+            fingerprint: None,
         })
     );
     assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
@@ -2180,6 +2184,7 @@ fn a_copy_upgraded_from_schema_22_keeps_each_items_read_only_and_owes_a_refill()
             instance: "instance".into(),
             reach: "a".repeat(64),
             cursor: "7".into(),
+            fingerprint: None,
         }),
         "a mark the server set while an older build ran would stay unread"
     );

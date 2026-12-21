@@ -11,10 +11,11 @@ use crate::sse::{Frame, Frames};
 const HEAD_ATTEMPTS: usize = 3;
 const HEAD_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Reads the log from `from` as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given.
+/// Reads the log from `from`, sending `fingerprint` for the event at it, as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given.
 pub(super) fn log_held(
     http: &Http,
     from: &str,
+    fingerprint: Option<&str>,
     head: &str,
     mut anchor: Option<&mut crate::restored::Opening>,
     stop: &AtomicBool,
@@ -22,13 +23,19 @@ pub(super) fn log_held(
     let mut renewed = false;
     for _ in 0..HEAD_ATTEMPTS {
         crate::catch_up::refuse_if_stopped(stop)?;
-        let asked = from.to_string();
+        let (asked, sent) = (from.to_string(), fingerprint.map(str::to_string));
         // `reach/copy-reach-refused`.
         let reader = match crate::catch_up::ask_unless_stopped(stop, http, move |http| {
-            http.open_events(Some(&asked), HEAD_READ_TIMEOUT)
+            http.open_events(Some(&asked), sent.as_deref(), HEAD_READ_TIMEOUT)
         }) {
             Err(CoreError::CopyExpired { reason, .. }) if reason == "reach_changed" => {
                 return Ok(Some(HydrateRestart::ReachChanged));
+            }
+            // `device/expire-log-went-back`.
+            Err(CoreError::CopyExpired { reason, .. })
+                if crate::catch_up::divergence(&reason) == Some(HydrateRestart::HeadPastLog) =>
+            {
+                return Ok(Some(HydrateRestart::HeadPastLog));
             }
             reader => reader?,
         };
@@ -45,10 +52,19 @@ pub(super) fn log_held(
                     let payload =
                         crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
                     let kind = name.as_deref().unwrap_or(&payload.event_type);
+                    if kind == "stream_cursor"
+                        && fingerprint.is_some()
+                        && payload.resume_checked.is_none()
+                    {
+                        return Err(crate::catch_up::resume_unchecked());
+                    }
                     if let Some(opening) = anchor.as_deref_mut() {
                         match opening.heard(kind, id.as_deref(), &payload) {
                             crate::restored::Heard::Went(_) => {
                                 return Ok(Some(HydrateRestart::HeadPastLog));
+                            }
+                            crate::restored::Heard::Unchecked => {
+                                return Err(crate::catch_up::resume_unchecked());
                             }
                             crate::restored::Heard::AgedOut => return Ok(None),
                             crate::restored::Heard::Take | crate::restored::Heard::Again => {}
@@ -98,14 +114,22 @@ pub(super) fn confirmed_as(http: &Http, instance: &str) -> Result<Http> {
     Ok(confirmed)
 }
 
+pub(super) struct Head {
+    pub(super) instance: String,
+    pub(super) cursor: String,
+    pub(super) fence: String,
+    /// The event fingerprint of the event at `cursor`, `None` on an empty log.
+    pub(super) fingerprint: Option<String>,
+}
+
 /// Read before the first page so the snapshot has a resume point from before
 /// it.
-pub(super) fn read_head(http: &Http, stop: &AtomicBool) -> Result<(String, String, String)> {
+pub(super) fn read_head(http: &Http, stop: &AtomicBool) -> Result<Head> {
     let mut renewed = false;
     for _ in 0..HEAD_ATTEMPTS {
         crate::catch_up::refuse_if_stopped(stop)?;
         let reader = crate::catch_up::ask_unless_stopped(stop, http, |http| {
-            http.open_events(None, HEAD_READ_TIMEOUT)
+            http.open_events(None, None, HEAD_READ_TIMEOUT)
         })?;
         let opened_under = http.authorization();
         let mut frames = Frames::new(BufReader::new(reader));
@@ -149,7 +173,12 @@ pub(super) fn read_head(http: &Http, stop: &AtomicBool) -> Result<(String, Strin
                         .filter(|s| crate::reach::valid_fence(s))
                         .ok_or_else(crate::reach::invalid)?;
                     crate::reach::cursor(&cursor).ok_or_else(crate::reach::invalid)?;
-                    return Ok((instance, cursor, fence));
+                    return Ok(Head {
+                        instance,
+                        cursor,
+                        fence,
+                        fingerprint: payload.cursor_fingerprint,
+                    });
                 }
                 Ok(None) | Err(_) => break,
             }

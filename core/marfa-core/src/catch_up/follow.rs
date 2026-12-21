@@ -147,7 +147,7 @@ pub(super) fn follow_paced(
             }
             asked = true;
             let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, true)?;
-            let Some(reached) = reach(&http, &opening.from(), stop) else {
+            let Some(reached) = reach(&http, &opening.from(), opening.fingerprint(), stop) else {
                 break;
             };
             let (fetched, frames) = match reached {
@@ -605,6 +605,7 @@ pub(super) fn read_stream(
             Heard::Take => {}
             Heard::Again => continue,
             Heard::Went(reason) => return Err(CoreError::expired(reason)),
+            Heard::Unchecked => return Err(super::resume_unchecked()),
             Heard::AgedOut => {
                 crate::restored::forget_anchor(core)?;
                 return Ok(Ended::Behind);
@@ -645,9 +646,7 @@ pub(super) fn read_stream(
                     }
                     other => other?,
                 }
-                if let Some(cursor) =
-                    pass_withheld(core, context, &report.cursor, payload.cursor.as_deref())?
-                {
+                if let Some(cursor) = pass_withheld(core, context, &report.cursor, &payload)? {
                     report.cursor = cursor;
                 }
                 unsettled = 0;
@@ -800,15 +799,20 @@ fn mark_synced_while_live(
 
 type Reached = Result<(WireCatalog, Receiver<io::Result<Frame>>)>;
 
-fn reach(http: &Http, cursor: &str, stop: &AtomicBool) -> Option<Reached> {
+fn reach(
+    http: &Http,
+    cursor: &str,
+    fingerprint: Option<&str>,
+    stop: &AtomicBool,
+) -> Option<Reached> {
     if stop.load(Ordering::Relaxed) {
         return None;
     }
-    let cursor = cursor.to_string();
+    let (cursor, fingerprint) = (cursor.to_string(), fingerprint.map(str::to_string));
     let reached = Pending::start(http, move |http| {
         http.confirm_again()?;
         let catalog = http.catalog()?;
-        let frames = open(http, &cursor, STREAM_HARD_BOUND)?;
+        let frames = open(http, &cursor, fingerprint.as_deref(), STREAM_HARD_BOUND)?;
         Ok((catalog, frames))
     })
     .answer(stop);

@@ -137,7 +137,7 @@ pub(super) fn take(
             store::restored::receipts_seen(&tx, kind, payload)?;
             let behind = leave_skipped && !moved.held && applied == crate::tables::Applied::Nothing;
             if !behind {
-                store::meta_set(&tx, store::META_EVENT_CURSOR, id)?;
+                store::set_cursor(&tx, id, payload.event_fingerprint.as_deref())?;
                 store::restored::set_anchor(&tx, id, &store::restored::event_print(kind, payload))?;
             }
             tx.commit()?;
@@ -212,7 +212,7 @@ pub(super) fn take(
         // applied, a high-water mark would step over it forever.
         let behind = leave_skipped && !applied && reread.is_empty();
         if !behind {
-            store::meta_set(&tx, store::META_EVENT_CURSOR, id)?;
+            store::set_cursor(&tx, id, payload.event_fingerprint.as_deref())?;
             store::restored::set_anchor(&tx, id, &store::restored::event_print(kind, payload))?;
         }
         tx.commit()?;

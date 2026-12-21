@@ -20,6 +20,9 @@ use marfa_rules::catalog::Catalog;
 
 pub(crate) struct Opening {
     cursor: u64,
+    /// The event fingerprint of the event at the cursor, which the server compares (`device/resume-names-fingerprint`).
+    fingerprint: Option<String>,
+    /// Compared here only where the copy holds no fingerprint (`device/fingerprint-missing-compared`).
     anchor: Option<(u64, String)>,
     settled: bool,
     /// When the stream was asked for, on the store's clock: a receipt
@@ -34,17 +37,38 @@ pub(crate) enum Heard {
     Again,
     Went(String),
     AgedOut,
+    /// The stream did not say it compared the fingerprint sent (`device/resume-checked-required`).
+    Unchecked,
 }
 
 impl Opening {
     /// A fill's own replay is not `anchored`: it compares what the copy set
     /// aside with the server instead, and asks from its cursor alone.
     pub(crate) fn read(conn: &Connection, cursor: &str, anchored: bool) -> Result<Self> {
+        Self::reading(conn, cursor, anchored, store::cursor_fingerprint(conn)?)
+    }
+
+    /// Compares the cursor a store upgrade owes a refill from, with the fingerprint kept beside it.
+    pub(crate) fn refilled(
+        conn: &Connection,
+        cursor: &str,
+        fingerprint: Option<String>,
+    ) -> Result<Self> {
+        Self::reading(conn, cursor, true, fingerprint)
+    }
+
+    fn reading(
+        conn: &Connection,
+        cursor: &str,
+        anchored: bool,
+        fingerprint: Option<String>,
+    ) -> Result<Self> {
         let cursor = crate::reach::cursor(cursor).ok_or_else(crate::reach::invalid)?;
-        let anchor =
-            store::restored::anchor(conn)?.filter(|(id, _)| anchored && (1..=cursor).contains(id));
+        let anchor = store::restored::anchor(conn)?
+            .filter(|(id, _)| fingerprint.is_none() && anchored && (1..=cursor).contains(id));
         Ok(Self {
             cursor,
+            fingerprint,
             settled: anchor.is_none(),
             anchor,
             opened: store::now_millis(),
@@ -56,6 +80,7 @@ impl Opening {
     pub(crate) fn unanchored() -> Self {
         Self {
             cursor: 0,
+            fingerprint: None,
             anchor: None,
             settled: true,
             opened: 0,
@@ -71,8 +96,8 @@ impl Opening {
         self.checked
     }
 
-    pub(crate) fn anchored(&self) -> bool {
-        self.anchor.is_some()
+    pub(crate) fn compares(&self) -> bool {
+        self.anchor.is_some() || self.fingerprint.is_some()
     }
 
     pub(crate) fn from(&self) -> String {
@@ -82,7 +107,15 @@ impl Opening {
         }
     }
 
+    pub(crate) fn fingerprint(&self) -> Option<&str> {
+        self.fingerprint.as_deref()
+    }
+
     pub(crate) fn heard(&mut self, kind: &str, id: Option<&str>, payload: &EventPayload) -> Heard {
+        if kind == "stream_cursor" && self.fingerprint.is_some() && payload.resume_checked.is_none()
+        {
+            return Heard::Unchecked;
+        }
         let Some((anchor, print)) = &self.anchor else {
             return match id.and_then(crate::reach::cursor) {
                 Some(at) if at <= self.cursor => Heard::Again,
@@ -830,7 +863,7 @@ fn read_log_naming(
         let mut held_shown = HashSet::new();
         let asked = (check.anchor - 1).to_string();
         let reader = ask_unless_stopped(stop, http, move |http| {
-            http.open_events(Some(&asked), LOG_READ_TIMEOUT)
+            http.open_events(Some(&asked), None, LOG_READ_TIMEOUT)
         })?;
         let opened_under = http.authorization();
         let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
@@ -1997,6 +2030,7 @@ mod tests {
     fn anchored(cursor: u64, anchor: u64, print: &str) -> Opening {
         Opening {
             cursor,
+            fingerprint: None,
             anchor: Some((anchor, print.into())),
             settled: false,
             opened: 0,
@@ -2004,8 +2038,58 @@ mod tests {
         }
     }
 
+    fn checked(resume_checked: Option<bool>) -> EventPayload {
+        EventPayload {
+            resume_checked,
+            ..payload(None)
+        }
+    }
+
     #[test]
-    fn a_stream_opened_at_the_anchor_skips_what_the_copy_took_and_tells_another_event_apart() {
+    fn a_stream_opened_at_the_cursor_with_its_fingerprint_needs_the_server_to_say_it_compared() {
+        let at = "2026-11-19T10:00:00.000Z";
+        let conn = store::testing::conn();
+        let print = "0".repeat(31) + "7";
+        store::set_cursor(&conn, "7", Some(&print)).unwrap();
+        store::restored::set_anchor(&conn, "7", "x").unwrap();
+        let mut opening = Opening::read(&conn, "7", true).unwrap();
+        assert_eq!(
+            (opening.from(), opening.fingerprint()),
+            ("7".into(), Some(print.as_str()))
+        );
+        assert_eq!(
+            opening.heard("stream_cursor", None, &checked(None)),
+            Heard::Unchecked
+        );
+        assert_eq!(
+            opening.heard("stream_cursor", None, &checked(Some(true))),
+            Heard::Take
+        );
+        assert_eq!(
+            opening.heard("item.updated", Some("7"), &payload(Some(("b", 1, at)))),
+            Heard::Again
+        );
+        assert_eq!(
+            opening.heard("item.updated", Some("8"), &payload(Some(("b", 1, at)))),
+            Heard::Take
+        );
+        // `resume_checked: false` is the server's word that it no longer holds the cursor's event.
+        let mut retired = Opening::read(&conn, "7", true).unwrap();
+        assert_eq!(
+            retired.heard("stream_cursor", None, &checked(Some(false))),
+            Heard::Take
+        );
+
+        store::set_cursor(&conn, "7", None).unwrap();
+        let unprinted = Opening::read(&conn, "7", true).unwrap();
+        assert_eq!(
+            (unprinted.from(), unprinted.fingerprint()),
+            ("6".into(), None)
+        );
+    }
+
+    #[test]
+    fn a_copy_with_no_fingerprint_asks_at_the_anchor_and_tells_another_event_apart() {
         let at = "2026-11-19T10:00:00.000Z";
         let taken = payload(Some(("a", 2, at)));
         let print = store::restored::event_print("item.updated", &taken);
