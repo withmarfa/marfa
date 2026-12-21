@@ -65,9 +65,6 @@ pub(crate) const KEYED_WRITE_DEADLINE: Duration = Duration::from_secs(300);
 // The server ends a body that sends no byte for this long (`blobs/upload-idle`); a body that keeps moving is never cut off.
 const WRITE_SILENCE: Duration = Duration::from_secs(60);
 
-// A watched body leaves in writes of at most this, so one that moves at least this much a minute is never cut off.
-const QUIET_PIECE: usize = 16 * 1024;
-
 // After the last byte the server syncs and places the whole file before it answers, so the wait grows with the file; an upload cut off sooner is sent again and taken as the same blob.
 const UPLOAD_ANSWER_WAIT: Duration = Duration::from_secs(600);
 
@@ -149,7 +146,6 @@ pub fn origin_of(url: &str) -> Result<String, CoreError> {
 pub struct Http {
     agent: Agent,
     stream_agent: StreamAgent,
-    quiet_agent: QuietAgent,
     base: Url,
     authorization: Arc<RwLock<String>>,
     renew: Arc<OnceLock<Renew>>,
@@ -233,8 +229,6 @@ fn digest(authorization: &str) -> u64 {
 }
 
 type StreamAgent = Arc<dyn Fn(Arc<RwLock<Option<std::time::Instant>>>) -> Agent + Send + Sync>;
-
-type QuietAgent = Arc<dyn Fn(Arc<Writing>) -> Agent + Send + Sync>;
 
 /// Handed the refused bearer, so a caller that keeps the credential elsewhere
 /// can tell whether another process has rotated it already.
@@ -481,89 +475,6 @@ impl<T: Transport> Transport for RefusalTransport<T> {
     fn is_tls(&self) -> bool {
         self.transport.is_tls()
     }
-}
-
-// When the write in progress on a watched connection began.
-#[derive(Debug, Default)]
-struct Writing(Mutex<Option<Instant>>);
-
-// Times each write itself: a blocked send that takes a few bytes returns only at its timeout, and the next one waits again.
-#[derive(Debug)]
-struct WatchWrites(Arc<Writing>);
-
-impl<T: Transport> Connector<T> for WatchWrites {
-    type Out = WatchedTransport<T>;
-
-    fn connect(
-        &self,
-        _: &ConnectionDetails,
-        transport: Option<T>,
-    ) -> Result<Option<Self::Out>, ureq::Error> {
-        Ok(transport.map(|transport| WatchedTransport {
-            transport,
-            writing: Arc::clone(&self.0),
-        }))
-    }
-}
-
-#[derive(Debug)]
-struct WatchedTransport<T> {
-    transport: T,
-    writing: Arc<Writing>,
-}
-
-impl<T: Transport> Transport for WatchedTransport<T> {
-    fn buffers(&mut self) -> &mut dyn Buffers {
-        self.transport.buffers()
-    }
-
-    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
-        *self.writing.0.lock().expect("writing lock") = Some(Instant::now());
-        let sent = self.transport.transmit_output(amount, timeout);
-        *self.writing.0.lock().expect("writing lock") = None;
-        sent
-    }
-
-    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
-        self.transport.await_input(timeout)
-    }
-
-    fn is_open(&mut self) -> bool {
-        self.transport.is_open()
-    }
-
-    fn is_tls(&self) -> bool {
-        self.transport.is_tls()
-    }
-}
-
-// Shuts `agent`'s connections once one write has waited `silence`, until the sender it returns is dropped.
-fn watch_writes(
-    agent: Agent,
-    writing: Arc<Writing>,
-    silence: Duration,
-) -> std::sync::mpsc::Sender<()> {
-    let (watching, ended) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        loop {
-            let began = *writing.0.lock().expect("writing lock");
-            let wait = match began {
-                Some(began) => (began + silence).saturating_duration_since(Instant::now()),
-                None => silence,
-            };
-            if began.is_some() && wait.is_zero() {
-                agent.shutdown();
-                return;
-            }
-            if !matches!(
-                ended.recv_timeout(wait),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-            ) {
-                return;
-            }
-        }
-    });
-    watching
 }
 
 pub struct ItemsQuery<'a> {
@@ -845,28 +756,16 @@ impl Http {
             connector(),
             ureq::unversioned::resolver::DefaultResolver::default(),
         );
-        let connector = Arc::new(connector);
-        let stream_agent: StreamAgent = {
-            let (config, connector) = (config.clone(), Arc::clone(&connector));
-            Arc::new(move |deadline| {
-                Agent::with_parts(
-                    config.clone(),
-                    connector().chain(RefusalDeadline(deadline)),
-                    ureq::unversioned::resolver::DefaultResolver::default(),
-                )
-            })
-        };
-        let quiet_agent: QuietAgent = Arc::new(move |writing| {
+        let stream_agent: StreamAgent = Arc::new(move |deadline| {
             Agent::with_parts(
                 config.clone(),
-                connector().chain(WatchWrites(writing)),
+                connector().chain(RefusalDeadline(deadline)),
                 ureq::unversioned::resolver::DefaultResolver::default(),
             )
         });
         Ok(Http {
             agent,
             stream_agent,
-            quiet_agent,
             base,
             authorization: Arc::new(RwLock::new(format!("Bearer {key}"))),
             renew: Arc::new(OnceLock::new()),
@@ -2094,18 +1993,15 @@ impl Http {
                 CoreError::Invalid(format!("this write cannot be sent: {error}"))
             })?;
             let global = global_budget(None).map_err(|error| self.unreached(error))?;
-            // A keyed write ends by its deadline; a page has none, so its sending is watched.
-            if key.is_some() {
-                self.agent.run(
+            self.agent
+                .run(
                     self.agent
                         .configure_request(request)
+                        .timeout_per_write(Some(self.write_silence))
                         .timeout_global(global)
                         .build(),
                 )
-            } else {
-                self.watched(request, |request| request.timeout_global(global))
-            }
-            .map_err(|error| self.unreached(error))
+                .map_err(|error| self.unreached(error))
         })?;
         let status = response.status().as_u16();
         self.hold(&response, status, true)?;
@@ -2509,40 +2405,18 @@ impl Http {
                     .timeout_global(global_budget(None)?)
                     .build(),
             ),
-            Budget::Upload => {
-                let global = global_budget(None)?;
-                self.watched(request, |request| {
-                    request
-                        .timeout_recv_response(None)
-                        .timeout_recv_body(None)
-                        .timeout_await_100(Some(AWAIT_100))
-                        .timeout_per_read(Some(self.upload_answer_wait))
-                        .timeout_global(global)
-                })
-            }
-        }
-    }
-
-    // An agent of its own, because `Agent::shutdown` shuts every connection of an agent (ureq 3.6).
-    fn watched<S: ureq::AsSendBody>(
-        &self,
-        request: ureq::http::Request<S>,
-        configure: impl FnOnce(
-            ureq::config::ConfigBuilder<ureq::typestate::HttpCrateScope<S>>,
-        )
-            -> ureq::config::ConfigBuilder<ureq::typestate::HttpCrateScope<S>>,
-    ) -> Result<Response, ureq::Error> {
-        let writing = Arc::new(Writing::default());
-        let agent = (self.quiet_agent)(Arc::clone(&writing));
-        let _watching = watch_writes(agent.clone(), writing, self.write_silence);
-        agent.run(
-            configure(
-                agent
+            Budget::Upload => self.agent.run(
+                self.agent
                     .configure_request(request)
-                    .output_buffer_size(QUIET_PIECE),
-            )
-            .build(),
-        )
+                    .timeout_recv_response(None)
+                    .timeout_recv_body(None)
+                    .timeout_await_100(Some(AWAIT_100))
+                    .timeout_per_write(Some(self.write_silence))
+                    .timeout_per_read(Some(self.upload_answer_wait))
+                    .timeout_global(global_budget(None)?)
+                    .build(),
+            ),
+        }
     }
 
     /// A redirect is never followed: a followed one could carry the credential to another host.
@@ -4366,27 +4240,13 @@ mod tests {
         }
     }
 
-    // A blocked send that took a few bytes returns only at its timeout and the next one waits again, so a per-write timeout alone ends after two or three of them.
-    fn ended_by_the_silence<T: Send + 'static>(send: impl FnOnce(Http) -> T + Send + 'static) -> T {
-        let http = Http::with_timeouts(
-            &holding_the_connection(),
-            "k",
-            Duration::from_secs(5),
-            BODY_BUDGET,
-        )
-        .unwrap()
-        .with_quiet_bounds(Duration::from_secs(1), Duration::from_secs(5));
-        let started = Instant::now();
-        let answer = ended_within(Duration::from_secs(4), move || send(http))
-            .expect("a body the server stopped reading never ended");
-        let took = started.elapsed();
-        assert!(took < Duration::from_millis(1_600), "{took:?}");
-        answer
-    }
-
     #[test]
-    fn an_upload_that_stops_being_read_ends_as_a_network_failure_once_quiet_for_the_bound() {
-        let answer = ended_by_the_silence(|http| http.call(upload_of(64 * 1024 * 1024)));
+    fn an_upload_that_stops_being_read_ends_as_a_network_failure_without_a_deadline() {
+        let http = quiet_http(&holding_the_connection());
+        let answer = ended_within(Duration::from_secs(3), move || {
+            http.call(upload_of(64 * 1024 * 1024))
+        })
+        .expect("an upload to a server that stopped reading never ended");
         assert!(matches!(answer, Err(CoreError::Network(_))));
     }
 
@@ -4402,55 +4262,13 @@ mod tests {
     }
 
     #[test]
-    fn an_upload_the_server_reads_in_bursts_is_not_cut_off_by_the_silence_bound() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            use std::io::Write;
-            let (mut socket, _) = listener.accept().unwrap();
-            let mut chunk = vec![0u8; 64 * 1024];
-            let mut head = Vec::new();
-            while !head.ends_with(b"\r\n\r\n") {
-                let mut byte = [0u8];
-                Read::read_exact(&mut socket, &mut byte).unwrap();
-                head.push(byte[0]);
-            }
-            let mut tail = Vec::new();
-            let mut burst = 0;
-            while !tail.ends_with(b"\r\n0\r\n\r\n") {
-                let n = Read::read(&mut socket, &mut chunk).unwrap();
-                assert!(n > 0, "the upload ended before its last byte");
-                tail.extend_from_slice(&chunk[..n]);
-                tail.drain(..tail.len().saturating_sub(7));
-                burst += n;
-                if burst >= 1024 * 1024 {
-                    burst = 0;
-                    std::thread::sleep(Duration::from_millis(250));
-                }
-            }
-            let body = r#"{"hash":"sha256:h"}"#;
-            let _ = write!(
-                socket,
-                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n{CONTRACT_HEADER}: {CONTRACT_VERSION}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        });
-        // Each pause is well inside the bound, and the whole upload well outside it.
-        let http = Http::with_timeouts(&url, "k", Duration::from_secs(5), BODY_BUDGET)
-            .unwrap()
-            .with_quiet_bounds(Duration::from_millis(1_500), Duration::from_secs(5));
-        let answer = ended_within(Duration::from_secs(30), move || {
-            http.call(upload_of(24 * 1024 * 1024))
-        })
-        .expect("an upload the server kept reading never ended");
-        assert_eq!(answer.unwrap().status, 201);
-    }
-
-    #[test]
-    fn a_page_of_creates_that_stops_being_read_ends_as_a_network_failure_once_quiet_for_the_bound()
-    {
+    fn a_page_of_creates_that_stops_being_read_ends_as_a_network_failure() {
+        let http = quiet_http(&holding_the_connection());
         let body = "x".repeat(64 * 1024 * 1024);
-        let answer = ended_by_the_silence(move |http| http.send_page(&["items", "bulk"], &body));
+        let answer = ended_within(Duration::from_secs(3), move || {
+            http.send_page(&["items", "bulk"], &body)
+        })
+        .expect("a page sent to a server that stopped reading never ended");
         assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
     }
 
