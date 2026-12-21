@@ -773,6 +773,8 @@ impl Folder {
         let scan = self.scan_watching_within(full, SETTLE, reading)?;
         if scan.root_gone.is_some() {
             self.health_observe(false, full, None, None, false);
+            // The reporter ends with the watch, before its next send.
+            self.health_send();
             tell(WatchEvent::Waiting {
                 settings,
                 scan: Box::new(scan),
@@ -3418,6 +3420,27 @@ mod gate_tests {
             .iter()
             .filter(|seen| seen.method == "POST")
             .count()
+    }
+
+    #[test]
+    fn a_pass_that_finds_the_directory_gone_reports_it_before_the_watch_ends() {
+        let (dir, folder, server, mut passes) = watched_notes(&["a.md"]);
+        let status = format!("/folders/{}/status", folder.folder);
+        let away = dir.path().with_extension("away");
+        std::fs::rename(dir.path(), &away).unwrap();
+        let ran = passes.run(&folder, true);
+        std::fs::rename(&away, dir.path()).unwrap();
+        ran.unwrap();
+        assert!(
+            passes.telling.gone,
+            "the witness: the pass let the folder go"
+        );
+        let reported = server.seen(&status);
+        assert!(
+            reported.iter().any(|seen| seen.method == "PUT"
+                && String::from_utf8_lossy(&seen.body).contains("\"root_gone\"")),
+            "no report named root_gone: {reported:?}"
+        );
     }
 
     #[test]

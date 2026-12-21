@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::away::{Away, admitted_at};
+use super::away::{self, Away, admitted_at};
 use super::every::{RETRY_MISSING_MOST, RETRY_UNOPENED};
 use super::paused::{PAUSE_LOOK, resumed};
 use super::registry::Registry;
@@ -10,6 +10,7 @@ use super::taking_back::{TakeBack, Timing, taking_back};
 use super::watch::{WatchEnd, WatchError, WatchEvent};
 use super::{Folder, WatchRecord};
 use crate::Result;
+use crate::error::CoreError;
 use crate::priority::lowered;
 
 /// What a watch kept in step tells its caller, each when it happens.
@@ -194,15 +195,20 @@ fn returning(
         if !added && crate::clock::now() < due {
             continue;
         }
-        if away.back(root, Registry::located().as_ref())
-            && let Ok(folder) = reopen()
-        {
-            return TakeBack::Folder {
-                folder: Box::new(folder),
-                held: false,
-            };
-        }
-        wait = (wait * 2).min(most);
+        wait = match away.back(root, Registry::located().as_ref()) {
+            None => (wait * 2).min(most),
+            Some(back) => match away::expecting(back, &mut reopen) {
+                Some(Ok(folder)) => {
+                    return TakeBack::Folder {
+                        folder: Box::new(folder),
+                        held: false,
+                    };
+                }
+                None => (wait * 2).min(most),
+                Some(Err(CoreError::ReadingHandle)) => pace.taking.retry,
+                Some(Err(_)) => pace.away.0,
+            },
+        };
         due = crate::clock::now() + wait;
     }
 }
@@ -701,6 +707,104 @@ mod tests {
             assert_eq!(reopened.load(Ordering::SeqCst), 1);
             stop.store(true, Ordering::SeqCst);
             assert!(watching.join().unwrap().is_ok());
+        });
+    }
+
+    #[test]
+    fn a_directory_back_but_held_by_another_process_is_tried_again_without_waiting_longer() {
+        let (_temp, dir) = bound_folder();
+        let folder = Folder::open(&dir, None).unwrap();
+        let stop = AtomicBool::new(false);
+        let tried: std::sync::Mutex<Vec<Instant>> = std::sync::Mutex::new(Vec::new());
+        let (sender, told) = mpsc::channel();
+        let pace = Pace {
+            away: (Duration::from_millis(40), Duration::from_secs(10)),
+            ..PACE
+        };
+        std::thread::scope(|scope| {
+            let watching = scope.spawn(|| {
+                stepping(
+                    folder,
+                    &stop,
+                    pace,
+                    all_listed,
+                    gone_once(&stop),
+                    |root| {
+                        let mut tried = tried.lock().unwrap();
+                        tried.push(Instant::now());
+                        if tried.len() <= 4 {
+                            return Err(CoreError::ReadingHandle);
+                        }
+                        Folder::open(root, None)
+                    },
+                    told_by(sender),
+                )
+            });
+            until(&told, "WatchedAgain");
+            stop.store(true, Ordering::SeqCst);
+            assert!(watching.join().unwrap().is_ok());
+        });
+        let tried = tried.into_inner().unwrap();
+        assert_eq!(tried.len(), 5);
+        let longest = tried
+            .windows(2)
+            .map(|pair| pair[1].duration_since(pair[0]))
+            .max()
+            .unwrap();
+        assert!(
+            longest < Duration::from_millis(300),
+            "a held folder waited {longest:?} between tries"
+        );
+    }
+
+    #[test]
+    fn a_directory_swapped_in_as_it_is_opened_again_is_not_watched() {
+        let (temp, dir) = bound_folder();
+        let folder = Folder::open(&dir, None).unwrap();
+        let aside = temp.path().join("aside");
+        let swapped = AtomicBool::new(false);
+        let stop = AtomicBool::new(false);
+        let (sender, told) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let watching = scope.spawn(|| {
+                stepping(
+                    folder,
+                    &stop,
+                    PACE,
+                    all_listed,
+                    gone_once(&stop),
+                    |root| {
+                        if !swapped.swap(true, Ordering::SeqCst) {
+                            std::fs::rename(root, &aside).unwrap();
+                            std::fs::create_dir_all(root.join(STATE_DIR)).unwrap();
+                            let core =
+                                crate::Core::open(root.join(STATE_DIR).join("core.sqlite"), None)
+                                    .unwrap();
+                            crate::folder::settings_file::bind(
+                                &core,
+                                "01a00000-0000-7000-8000-000000000001",
+                            )
+                            .unwrap();
+                        }
+                        Folder::open(root, None)
+                    },
+                    told_by(sender),
+                )
+            });
+            until(&told, "Watching");
+            while !swapped.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(10 * PACE.away.1);
+            let watched_copy = told.try_iter().any(|event| event == "WatchedAgain");
+            if !watched_copy {
+                std::fs::remove_dir_all(&dir).unwrap();
+                std::fs::rename(&aside, &dir).unwrap();
+                until(&told, "WatchedAgain");
+            }
+            stop.store(true, Ordering::SeqCst);
+            assert!(watching.join().unwrap().is_ok());
+            assert!(!watched_copy, "the copy swapped in was watched");
         });
     }
 

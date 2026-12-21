@@ -562,6 +562,9 @@ impl Folder {
         let store = state_dir
             .entry_identity(Path::new("core.sqlite"))
             .map_err(|_| not_a_folder(&root))?;
+        if away::refuses(away::Seen::opened(&root_dir, &state_dir, store)) {
+            return Err(not_a_folder(&root));
+        }
         let lock = match wait {
             None => Core::claim_directory(&state_dir)?,
             Some(wait) => {
