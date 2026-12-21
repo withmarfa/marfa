@@ -6,7 +6,6 @@ use super::registry::Registry;
 use super::{Folder, STATE_DIR, elsewhere};
 use crate::directory::Directory;
 
-// A folder's directory, its state directory and its store file.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Seen {
     root: Identity,
@@ -62,7 +61,6 @@ impl Away {
         }
     }
 
-    // What is at `dir`, once it is what the watch opened or the registry lists another folder there.
     pub(super) fn back(&self, dir: &Path, registry: Option<&Registry>) -> Option<Seen> {
         let there = Seen::at(dir)?;
         if self
