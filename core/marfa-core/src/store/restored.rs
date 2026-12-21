@@ -6,7 +6,7 @@ use super::rows::WAITING;
 use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
 use crate::error::CoreError;
-use crate::model::{Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
+use crate::model::{BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
 use crate::wire::EventPayload;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -1181,6 +1181,8 @@ const META_LOG_CHECK: &str = "restore_check_log";
 
 const META_KEEPS_VERSION: &str = "restore_check_keeps_version";
 
+const META_OTHER_REACH: &str = "restore_check_other_reach";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LogCheck {
     pub(crate) cursor: u64,
@@ -1447,19 +1449,34 @@ pub(crate) fn written_here(conn: &Connection, id: &str) -> Result<bool, CoreErro
 }
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.
-pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
+///
+/// Under `other_reach`, only what that reach still reads is set aside, and what the comparison keeps is blocked `reach_changed`.
+pub(crate) fn hold_unseen(
+    conn: &Connection,
+    other_reach: Option<&crate::reach::Readable>,
+) -> Result<(), CoreError> {
     hold_states(conn)?;
     if restore_held(conn)? {
         return Ok(());
     }
-    let unseen = unseen_receipts(conn, i64::MAX)?;
+    let mut unseen = unseen_receipts(conn, i64::MAX)?;
+    if let Some(reach) = other_reach {
+        let mut readable = Vec::with_capacity(unseen.len());
+        for receipt in unseen {
+            if still_read(conn, reach, receipt.subject, &receipt.id)? {
+                readable.push(receipt);
+            }
+        }
+        unseen = readable;
+        super::meta_set(conn, META_OTHER_REACH, "true")?;
+    }
     hold_version_keeping(conn, &unseen)?;
     let named: Vec<(Subject, String)> = unseen
         .into_iter()
         .map(|receipt| (receipt.subject, receipt.id))
         .collect();
     hold_named(conn, &named)?;
-    crate::restored_rows::hold_unseen(conn)?;
+    crate::restored_rows::hold_unseen(conn, other_reach)?;
     // The first set-aside wins: a later fill's cursor is past events the copy never took, and its anchor is gone.
     if log_check(conn)?.is_none() {
         let cursor = match super::meta_get(conn, super::META_EVENT_CURSOR)? {
@@ -1514,6 +1531,42 @@ pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
         }
     }
     hold_named(conn, &ids)
+}
+
+// An item of a type the copy does not hold, or an edge whose from item it does not hold, is set aside: the comparison asks the server.
+fn still_read(
+    conn: &Connection,
+    reach: &crate::reach::Readable,
+    subject: Subject,
+    id: &str,
+) -> Result<bool, CoreError> {
+    let item_type = |id: &str| -> Result<Option<String>, CoreError> {
+        Ok(conn
+            .prepare_cached("SELECT type FROM items WHERE id = ?1")?
+            .query_row([id], |row| row.get(0))
+            .optional()?)
+    };
+    Ok(match subject {
+        Subject::Item => item_type(id)?.is_none_or(|held| reach.reads_type(&held)),
+        Subject::Edge => match super::reads::edge_by_id(conn, id)? {
+            Some(edge) => {
+                reach.reads_edge_type(&edge.edge_type)
+                    && item_type(&edge.from_id)?.is_none_or(|held| reach.reads_type(&held))
+            }
+            None => true,
+        },
+    })
+}
+
+/// The reason a write the comparison keeps is blocked with: `server_restored` once a restore was found, `reach_changed` where only a changed reach set the copy aside.
+pub(crate) fn kept_reason(conn: &Connection) -> Result<BlockedReason, CoreError> {
+    Ok(
+        if !restore_held(conn)? && super::meta_get(conn, META_OTHER_REACH)?.is_some() {
+            BlockedReason::ReachChanged
+        } else {
+            BlockedReason::ServerRestored
+        },
+    )
 }
 
 pub(crate) fn restore_held(conn: &Connection) -> Result<bool, CoreError> {
@@ -1665,6 +1718,7 @@ pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     super::meta_delete(conn, META_CHECKING)?;
     super::meta_delete(conn, META_LOG_CHECK)?;
     super::meta_delete(conn, META_KEEPS_VERSION)?;
+    super::meta_delete(conn, META_OTHER_REACH)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
 

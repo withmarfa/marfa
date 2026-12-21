@@ -423,6 +423,52 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
 
 const BUILT_UNDER: &str = "reach_built_under";
 
+/// What a credential reads under the reach a copy is about to be built under, for setting aside only what it can still compare.
+pub(crate) struct Readable {
+    key: Option<serde_json::Value>,
+    types: std::collections::HashSet<String>,
+    edge_types: std::collections::HashSet<String>,
+}
+
+impl Readable {
+    pub(crate) fn new(
+        key: Option<serde_json::Value>,
+        catalog: &marfa_rules::wire::WireCatalog,
+    ) -> Self {
+        Self {
+            key,
+            types: catalog.types.iter().map(|entry| entry.id.clone()).collect(),
+            edge_types: catalog
+                .edge_types
+                .iter()
+                .filter_map(|entry| entry.get("id").and_then(serde_json::Value::as_str))
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
+    // An `app.` grant can come from a vendor's rather than the key's own map, so such a type counts as read.
+    pub(crate) fn reads_type(&self, item_type: &str) -> bool {
+        self.types.contains(item_type)
+            && (item_type.starts_with("app.") || self.grants("type_permissions", item_type))
+    }
+
+    pub(crate) fn reads_edge_type(&self, edge_type: &str) -> bool {
+        self.edge_types.contains(edge_type) && self.grants("edge_permissions", edge_type)
+    }
+
+    // A credential that is not a key, or a key that states no such map, may read it: a false keep can be released, a missed one is lost.
+    fn grants(&self, map: &str, name: &str) -> bool {
+        match self.key.as_ref().and_then(|key| key.get(map)) {
+            Some(grants) => crate::folder::placement::reads(
+                &serde_json::json!({ "type_permissions": grants }),
+                name,
+            ),
+            None => true,
+        }
+    }
+}
+
 pub(crate) fn built_under(conn: &Connection) -> Result<Option<String>> {
     if let Some(fence) = store::meta_get(conn, FENCE)? {
         return Ok(Some(fence));

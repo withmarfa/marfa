@@ -596,7 +596,10 @@ pub fn release_tracking_instance_changes(
     let rows = kind.parse::<WriteKind>()?.rows();
     // `device/restored-release-fresh-key`: the server keeps the refusal under the key.
     if verdict == Some(Verdict::Blocked)
-        && reason.as_deref() == Some(BlockedReason::ServerRestored.as_str())
+        && reason
+            .as_deref()
+            .and_then(|reason| reason.parse::<BlockedReason>().ok())
+            .is_some_and(BlockedReason::kept)
         && sent
     {
         for write in &batch {

@@ -712,6 +712,8 @@ pub enum BlockedReason {
     RecordUnread,
     /// The device queued the write to put back what it held that a server restored to an earlier point no longer holds, and it is sent only once released.
     ServerRestored,
+    /// The device queued the write to put back what it held that the server no longer shows after the credential's reach changed, where no restore was found, and it is sent only once released.
+    ReachChanged,
 }
 
 /// Which handle this process holds on the store.

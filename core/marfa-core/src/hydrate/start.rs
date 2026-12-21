@@ -115,6 +115,19 @@ pub(super) fn expire_if_built_elsewhere(
     Ok(interrupted.then_some(reason))
 }
 
+// A copy of this instance built under another reach, or under one it never recorded, is checked only for what the new reach reads.
+pub(super) fn checks_another_reach(
+    conn: &rusqlite::Connection,
+    instance: &str,
+    fence: &str,
+) -> Result<bool> {
+    Ok(
+        store::meta_get(conn, store::META_INSTANCE_ID)?.as_deref() == Some(instance)
+            && crate::reach::built_under(conn)?.as_deref() != Some(fence)
+            && !store::restored::restore_held(conn)?,
+    )
+}
+
 /// `device/hydrate-log-checked`: `HeadPastLog` where the log no longer holds the last event the copy took before an expiry dropped its cursor.
 pub(super) fn position_checked(
     core: &Core,

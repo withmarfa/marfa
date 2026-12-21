@@ -314,8 +314,10 @@ pub enum DeviceCommand {
     /// an undo under its own. One blocked `key_spent`, `conflict_unresolved`
     /// or `ancestor_unavailable` goes under a fresh key instead. A write
     /// blocked `server_restored` was never sent: the copy queued it to put
-    /// back what the server lost when it was restored to an earlier point. A
-    /// write blocked `record_unread` whose copy is now built from another
+    /// back what the server lost when it was restored to an earlier point. One
+    /// blocked `reach_changed` was queued the same way where the server no
+    /// longer showed it after the credential's reach changed, and no restore
+    /// was found. A write blocked `record_unread` whose copy is now built from another
     /// instance than the one it was made for, or that was made for one the
     /// device cannot tell, is held `instance_changed` instead, and goes only
     /// when released again.
@@ -329,7 +331,8 @@ pub enum DeviceCommand {
     },
     /// Take a write that is `dead`, or blocked `key_spent`,
     /// `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`,
-    /// `instance_changed`, `record_unread` or `server_restored`, out of the
+    /// `instance_changed`, `record_unread`, `server_restored` or
+    /// `reach_changed`, out of the
     /// queue without sending it, and put the copy back to what the server
     /// holds.
     ///
@@ -2341,7 +2344,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             output::report(&withdrawn, json, || {
                 if withdrawn.is_empty() {
                     format!(
-                        "nothing to withdraw: {id} is not dead or blocked key_spent, ancestor_unavailable, conflict_unresolved, failing_alone, instance_changed, record_unread or server_restored"
+                        "nothing to withdraw: {id} is not dead or blocked key_spent, ancestor_unavailable, conflict_unresolved, failing_alone, instance_changed, record_unread, server_restored or reach_changed"
                     )
                 } else {
                     format!(

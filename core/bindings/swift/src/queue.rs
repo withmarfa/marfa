@@ -58,6 +58,7 @@ impl From<marfa_core::BlockedReason> for BlockedReason {
             R::InstanceChanged => BlockedReason::InstanceChanged,
             R::RecordUnread => BlockedReason::RecordUnread,
             R::ServerRestored => BlockedReason::ServerRestored,
+            R::ReachChanged => BlockedReason::ReachChanged,
         }
     }
 }
@@ -74,6 +75,7 @@ impl From<BlockedReason> for marfa_core::BlockedReason {
             BlockedReason::InstanceChanged => R::InstanceChanged,
             BlockedReason::RecordUnread => R::RecordUnread,
             BlockedReason::ServerRestored => R::ServerRestored,
+            BlockedReason::ReachChanged => R::ReachChanged,
         }
     }
 }

@@ -919,8 +919,14 @@ pub(crate) fn unanswered_ops(
 /// still send it whole.
 const KEPT_BYTES: usize = crate::http::REQUEST_LIMIT / 2;
 
-/// Queues `ops` as writes blocked `server_restored` (`device/restored-rows-kept`): sent before every unsent row write to the table. A write that follows one only orders behind it, so withdrawing a kept write refuses none.
-pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Result<Vec<String>> {
+/// Queues `ops` as writes blocked `reason` (`device/restored-rows-kept`): sent before every unsent row write to the table. A write that follows one only orders behind it, so withdrawing a kept write refuses none.
+pub(crate) fn keep(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    ops: &[Op],
+    reason: crate::model::BlockedReason,
+) -> Result<Vec<String>> {
     if ops.is_empty() {
         return Ok(Vec::new());
     }
@@ -1020,7 +1026,7 @@ pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Re
             &queued.id,
             &store::Answered {
                 verdict: Verdict::Blocked,
-                reason: Some(crate::model::BlockedReason::ServerRestored.as_str()),
+                reason: Some(reason.as_str()),
                 answer: None,
                 conflicted_copy_id: None,
             },
@@ -2094,7 +2100,14 @@ mod tests {
                     id: B.into(),
                     version: None,
                 };
-                keep(&conn, "item", "steps", &[delete]).unwrap();
+                keep(
+                    &conn,
+                    "item",
+                    "steps",
+                    &[delete],
+                    crate::model::BlockedReason::ServerRestored,
+                )
+                .unwrap();
             }
             let write = store::queued_write(&conn, "w").unwrap().unwrap();
             let results = [json!({ "id": A, "outcome": "patched" })];

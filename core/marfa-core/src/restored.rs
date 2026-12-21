@@ -7,8 +7,7 @@ use crate::catch_up::{RESTORED, ask_unless_stopped};
 use crate::error::CoreError;
 use crate::http::Http;
 use crate::model::{
-    BlockedReason, Draft, Edge, EdgeDraft, EdgeEdit, Edit, Item, ItemState, Subject, Verdict,
-    WriteKind,
+    Draft, Edge, EdgeDraft, EdgeEdit, Edit, Item, ItemState, Subject, Verdict, WriteKind,
 };
 use crate::store::{
     self, Stamp,
@@ -1377,6 +1376,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             kept.push(row.id);
         }
     }
+    let reason = store::restored::kept_reason(tx)?;
     for id in &kept {
         if store::restored::recovery(tx, id)?.is_none()
             && let Some(row) = store::queued_write(tx, id)?
@@ -1389,7 +1389,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             id,
             &store::Answered {
                 verdict: Verdict::Blocked,
-                reason: Some(BlockedReason::ServerRestored.as_str()),
+                reason: Some(reason.as_str()),
                 answer: None,
                 conflicted_copy_id: None,
             },

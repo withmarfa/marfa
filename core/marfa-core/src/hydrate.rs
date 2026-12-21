@@ -53,8 +53,8 @@ pub(crate) use rows::{
 use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
 use start::{
-    Built, Start, catalog_differs, expire_if_built_elsewhere, not_in_place, position_checked,
-    refill_compared, resume_point,
+    Built, Start, catalog_differs, checks_another_reach, expire_if_built_elsewhere, not_in_place,
+    position_checked, refill_compared, resume_point,
 };
 
 /// Whether a hydration may clear the copy to fill it.
@@ -186,7 +186,9 @@ fn attempt(
     let mut ended = expire_if_built_elsewhere(core, &instance, &fence)?;
     let mut under_reach = confirmed.for_reach(&fence).naming(&instance);
     let went_back = match position_checked(core, &under_reach, &instance, stop)? {
-        Some(HydrateRestart::ReachChanged) => return Ok(Attempt::Again(HydrateRestart::ReachChanged)),
+        Some(HydrateRestart::ReachChanged) => {
+            return Ok(Attempt::Again(HydrateRestart::ReachChanged));
+        }
         found => found,
     };
     crate::catch_up::refuse_if_stopped(stop)?;
@@ -276,6 +278,14 @@ fn attempt(
         None => {
             let counts = counted(plain, types, tier, query);
             let pinned = read_pins(core, http, stop)?;
+            let other_reach = if checks_another_reach(&*core.conn()?, &instance, &fence)? {
+                Some(crate::reach::Readable::new(
+                    http.current_key()?,
+                    &catalog_rows,
+                ))
+            } else {
+                None
+            };
             let built = Built {
                 instance: &instance,
                 cursor: &cursor,
@@ -318,10 +328,9 @@ fn attempt(
                 }
             } else if store::meta_get(&tx, store::META_INSTANCE_ID)?.as_deref()
                 == Some(instance.as_str())
-                && crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str())
             {
-                // `device/restored-checked-before-clear`; a copy built under another reach is not checked.
-                store::restored::hold_unseen(&tx)?;
+                // `device/restored-checked-before-clear`.
+                store::restored::hold_unseen(&tx, other_reach.as_ref())?;
             } else if !store::restored::restore_held(&tx)? {
                 store::restored::release_held_back(&tx)?;
                 crate::restored_rows::release(&tx)?;
