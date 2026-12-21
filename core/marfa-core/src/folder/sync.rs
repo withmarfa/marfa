@@ -9,11 +9,11 @@ use super::{
     SettingsFileReport, Synced,
 };
 use super::{elsewhere, state};
-use crate::Result;
 use crate::directory::Directory;
 use crate::drain::Cut;
 use crate::error::CoreError;
 use crate::model::HydrateReport;
+use crate::{Result, Server};
 
 /// What one sync of a folder did, step by step.
 #[derive(Debug, Clone)]
@@ -347,12 +347,13 @@ impl Folder {
 
     /// Takes the folder at `dir` off this machine: its own state goes and its files stay. Refused while writes wait, unless the first sync still waits to be confirmed or another instance answered at the folder's server. No symbolic link is followed.
     pub fn remove_at(dir: impl AsRef<Path>) -> Result<Removal> {
-        Folder::remove_waiting(dir.as_ref(), None)
+        Folder::remove_waiting(dir.as_ref(), None, None)
     }
 
     /// As `remove_at`, but where another process holds the folder, asks it to let go and waits up to `HANDOVER_WAIT`.
-    pub fn remove_at_asking(dir: impl AsRef<Path>) -> Result<Removal> {
-        Folder::remove_waiting(dir.as_ref(), Some(super::HANDOVER_WAIT))
+    /// With a `server`, first asks it to drop this copy's status report; the folder is removed whatever it answers.
+    pub fn remove_at_asking(dir: impl AsRef<Path>, server: Option<Server>) -> Result<Removal> {
+        Folder::remove_waiting(dir.as_ref(), server, Some(super::HANDOVER_WAIT))
     }
 
     /// Whether `dir` holds a folder's store, read without opening it.
@@ -368,11 +369,15 @@ impl Folder {
             .is_ok_and(|state| super::handover::asked_at(&state))
     }
 
-    fn remove_waiting(dir: &Path, wait: Option<Duration>) -> Result<Removal> {
+    fn remove_waiting(
+        dir: &Path,
+        server: Option<Server>,
+        wait: Option<Duration>,
+    ) -> Result<Removal> {
         let spelled = registry::absolute(dir);
         let listed = registry::listing();
         if let Some(entry) = listed.iter().find(|entry| entry.dir == spelled) {
-            return Folder::remove_listed(entry.clone(), wait);
+            return Folder::remove_listed(entry.clone(), server, wait);
         }
         if let Some(link) = registry::first_link(&spelled) {
             let instead = match registry::reach(dir)? {
@@ -390,9 +395,9 @@ impl Folder {
         }
         let root = registry::named(dir)?;
         match registry::listed_at(&root, &listed) {
-            Some(entry) => Folder::remove_listed(entry, wait),
+            Some(entry) => Folder::remove_listed(entry, server, wait),
             None => {
-                let folder = Folder::open_without_listing(root.clone(), None, wait)?;
+                let folder = Folder::open_without_listing(root.clone(), server, wait)?;
                 let id = folder.folder_id().to_string();
                 let (unsent, report) = folder.remove()?;
                 Ok(Removal::Deleted {
@@ -405,13 +410,17 @@ impl Folder {
         }
     }
 
-    fn remove_listed(entry: Registered, wait: Option<Duration>) -> Result<Removal> {
+    fn remove_listed(
+        entry: Registered,
+        server: Option<Server>,
+        wait: Option<Duration>,
+    ) -> Result<Removal> {
         let reason = if let Some(link) = registry::first_link(&entry.dir) {
             format!("{} is now a symbolic link", link.display())
         } else if !held(&entry.dir) {
             "no folder state is there".to_string()
         } else {
-            let folder = Folder::open_without_listing(entry.dir.clone(), None, wait)?;
+            let folder = Folder::open_without_listing(entry.dir.clone(), server, wait)?;
             match (&entry.store, elsewhere::listed_store(&folder.core)) {
                 (Some(listed), Some(found)) if *listed == found => {
                     let id = folder.folder_id().to_string();

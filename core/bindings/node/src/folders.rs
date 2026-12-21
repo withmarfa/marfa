@@ -557,7 +557,11 @@ impl Folders {
 
     #[napi(ts_return_type = "Promise<FolderRemoval>")]
     pub fn remove(&self, dir: String) -> AsyncTask<RemoveFolder> {
-        AsyncTask::new(RemoveFolder { dir, failed: None })
+        AsyncTask::new(RemoveFolder {
+            dir,
+            server: self.server.clone(),
+            failed: None,
+        })
     }
 
     /// Takes away the named unmatched files and never their items.
@@ -1314,6 +1318,7 @@ impl Task for SettleHeld {
 
 pub struct RemoveFolder {
     dir: String,
+    server: Option<marfa_core::Server>,
     failed: Option<CoreError>,
 }
 #[napi]
@@ -1324,7 +1329,7 @@ impl Task for RemoveFolder {
         Err(rejected(env, self.failed.take(), error, &self.dir))
     }
     fn compute(&mut self) -> Result<Self::Output> {
-        marfa_core::Folder::remove_at_asking(&self.dir)
+        marfa_core::Folder::remove_at_asking(&self.dir, self.server.take())
             .map(folder_removal)
             .map_err(|error| record(&mut self.failed, error))
     }

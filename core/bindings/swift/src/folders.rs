@@ -830,10 +830,11 @@ guarded! {
         }
 
         /// Takes the folder off this machine: its state under `.marfa` goes and its files stay.
+        /// First asks the folder's server to drop this copy's status report; `report_kept` says why it may still hold it.
         /// Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach; the answer then names each file holding a change the folder could not send.
         /// Follows no symbolic link, and takes a path through one only where it is the path the registry lists. Where that path is gone, passes through a link, or holds state the registry does not show to be the folder's own, the folder is only taken off the registry. A watch that holds the folder then ends with `Removed` or `Unlisted`.
         pub fn remove(&self, dir: String) -> Result<FolderRemoval, MarfaError> {
-            marfa_core::Folder::remove_at_asking(&dir)
+            marfa_core::Folder::remove_at_asking(&dir, self.server())
                 .map(FolderRemoval::from)
                 .map_err(asked(&dir))
         }

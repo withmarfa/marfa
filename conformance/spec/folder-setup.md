@@ -1256,6 +1256,34 @@ When `folders remove` removes a folder's state, the CLI MUST report the ID of th
 
 **Tests:** `cli/folder.test.ts › adds a folder named through a linked directory where it resolves, and follows no link inside it`, `device/folders.test.ts › says, removing a folder whose server answers as another instance, how many writes were not sent, each file holding a change by kind, and the folders add command with the directory and folder ID`.
 
+### `folder-setup/remove-withdraws-report`
+
+When a removal deletes a folder's state and no other Marfa instance answers at the folder's server, a device MUST send `DELETE /folders/{id}/status/{copy}` for the copy's `folder_store_id` to that server.
+
+**Reason:** a removed copy reports nothing more, so the report it last sent would otherwise stay in the folder's health and in attention (`folder-status/withdraw`). A directory added again is a new copy with a new `folder_store_id`.
+
+**Tests:** `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`, `cli/folder-copy-report.test.ts › leaves only the new copy's report when a directory is removed and added again`.
+
+### `folder-setup/remove-report-kept`
+
+If the folder's server does not delete the copy's report when a removal deletes a folder's state, then a device MUST still delete the state.
+
+**Reason:** the report is the server's record of the copy, and the owner withdraws it later with `marfa folders withdraw`; a server out of reach is no reason to keep a directory following a folder.
+
+**Tests:** `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+
+### `folder-setup/remove-report-said`
+
+When `folders remove` deletes a folder's state, the CLI MUST report the copy's `folder_store_id` as `copy`, and `report` as `withdrawn` where the server deleted its report, `none` where the server held none, or `kept` with the reason in `report_kept`.
+
+**Tests:** `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`, `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+
+### `folder-setup/remove-report-kept-said`
+
+When `folders remove` reports `report` as `kept`, the CLI MUST name, in its text, the `marfa folders withdraw` command with the folder's ID and the copy's `folder_store_id`.
+
+**Tests:** `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+
 ### `folder-setup/registry-one-directory`
 
 When the same admitted directory is registered through an equivalent absolute spelling or for another `system.folder`, a device MUST retain only its current registry entry.

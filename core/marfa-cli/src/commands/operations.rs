@@ -188,6 +188,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("updateFolder", "folders update"),
     reached("revokeFolder", "folders revoke"),
     reached("getFolderStatus", "folders health"),
+    reached("deleteFolderCopyReport", "folders withdraw"),
     reached("getFolderDirectories", "folders directories"),
     reached("reportFolderStatus", "folders push"),
     reached("registerOAuthClient", "login"),

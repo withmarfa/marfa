@@ -2435,4 +2435,57 @@ pub(in crate::folder) mod tests {
         assert_eq!(state.sequence, MAX_SAFE);
         assert!(state.pending.is_some());
     }
+
+    #[test]
+    fn a_removed_copy_asks_its_own_server_to_drop_its_report_and_says_what_it_holds() {
+        use crate::scripted::{Scripted, json, refusal};
+        for (answer, another_instance, expected) in [
+            (Some(json(200, r#"{"ok":true}"#)), false, "withdrawn"),
+            (Some(refusal(404, FOLDER_COPY_NOT_FOUND)), false, "none"),
+            (Some(refusal(404, "item_not_found")), false, "kept"),
+            (Some(refusal(503, "write_contention")), false, "kept"),
+            (None, true, "kept"),
+        ] {
+            let server = Scripted::start();
+            let (_dir, folder) = fixture(Some(crate::Server {
+                url: server.url(),
+                key: "k".into(),
+            }));
+            // The witness: a copy that never took a store id has nothing to withdraw, and asks nothing.
+            assert_eq!(folder.withdraw_report(false), CopyReport::NoneHeld);
+            assert!(server.paths().iter().all(|path| !path.contains("/status")));
+            let copy = elsewhere::store_id(&folder.core).unwrap();
+            let path = format!("/folders/folder/status/{copy}");
+            if let Some(answer) = answer {
+                server.on(&path, vec![answer]);
+            }
+            let report = folder.withdraw_report(another_instance);
+            let asked = server.seen(&path);
+            match expected {
+                "withdrawn" => assert_eq!(report, CopyReport::Withdrawn { copy: copy.clone() }),
+                "none" => assert_eq!(report, CopyReport::NoneHeld),
+                _ => {
+                    assert_eq!(report.copy(), Some(copy.as_str()), "{expected}");
+                    assert!(
+                        report
+                            .kept_because()
+                            .is_some_and(|reason| !reason.is_empty())
+                    );
+                }
+            }
+            if another_instance {
+                assert!(
+                    asked.is_empty(),
+                    "another instance was asked about this copy"
+                );
+                continue;
+            }
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].method, "DELETE");
+            assert_eq!(
+                asked[0].instance.as_deref(),
+                Some(crate::scripted::INSTANCE)
+            );
+        }
+    }
 }

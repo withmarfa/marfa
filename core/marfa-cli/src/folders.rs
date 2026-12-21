@@ -566,7 +566,9 @@ fn run_command(
             })
         }
         FoldersCommand::Remove { dir } => {
-            match Folder::remove_at_asking(&dir).map_err(asked(&dir))? {
+            // The directory goes even when no session can be read; the output then says the report stays.
+            let (server, _) = Session::split(named.session_if_named().unwrap_or(None));
+            match Folder::remove_at_asking(&dir, server).map_err(asked(&dir))? {
                 Removal::Deleted {
                     dir,
                     folder,
