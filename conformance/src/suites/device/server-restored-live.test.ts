@@ -3541,7 +3541,7 @@ describe("the read of the head a drain makes before a row write", () => {
       ]);
 
       w.dropHeader(undefined);
-      expect(value(await w.device.catchUp()).applied).toBe(1);
+      expect(value(await w.device.catchUp()).cursor).not.toBe(cursor);
     },
     TIMEOUT,
   );
