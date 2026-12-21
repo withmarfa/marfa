@@ -786,7 +786,7 @@ When a run of `blob-integrity` checks an object-store copy whose object is as lo
 
 When a run of `blob-integrity` finds a copy altered, or missing from a store it can reach, the server MUST remove the copy from the copy record.
 
-**Reason:** a store that cannot be reached is not evidence that its copies are missing (`stores/integrity-unreachable-keeps`).
+**Reason:** a store that cannot be reached is not evidence that its copies are missing (`stores/integrity-unreachable-keeps`). Removing the copy from the record does not always remove its bytes: those of an altered last copy stay (`stores/struck-last-kept`).
 
 **Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `› still strikes a copy missing from a folder that is there`.
 
@@ -1272,7 +1272,7 @@ When a digest sits in the filter, the tags or another input of a queued or in-pr
 
 If a store cannot delete the bytes of a copy the server dropped, struck or purged, then the server MUST retry the deletion on a later run once the store can.
 
-**Reason:** the copy left the copy record when it was dropped, struck or purged, so only the retry removes bytes that nothing names.
+**Reason:** the copy left the copy record when it was dropped, struck or purged, so only the retry removes bytes that nothing names. The bytes of a struck last copy that `stores/struck-last-kept` keeps are not deleted, so they have no deletion to retry until a new copy or a purge queues one.
 
 **Tests:** `compliance/blob-cleanup-faults.test.ts › are deleted on a later run once the store can, when it could not delete them at the drop`.
 
