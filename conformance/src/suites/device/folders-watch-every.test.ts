@@ -471,7 +471,8 @@ describe("a watch of every folder", () => {
     await vi.waitFor(() => expect(sentTitles(a)).toEqual(["Before"]), WAIT);
 
     rmSync(a.dir, { recursive: true });
-    const record = (): { watching: boolean; reason: string | null } | undefined =>
+    const record = ():
+      { watching: boolean; reason: string | null } | undefined =>
       (
         JSON.parse(
           readFileSync(join(a.registry, "..", "folder-watch.json"), "utf8"),
@@ -510,8 +511,7 @@ describe("a watch of every folder", () => {
       WAIT,
     );
     await vi.waitFor(
-      () =>
-        expect(record()).toMatchObject({ watching: true, reason: null }),
+      () => expect(record()).toMatchObject({ watching: true, reason: null }),
       WAIT,
     );
     expect(watch.running(), watch.stderr).toBe(true);

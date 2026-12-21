@@ -2849,8 +2849,11 @@ describe("what a folder never does to a person's text", () => {
     const dir = harness.dir;
     const away = `${dir}-away`;
     const watching = harness.folder.watch();
+    // A report spans lines; a line such as `{"watching":true}` stands alone.
     const reasonsSince = (offset: number) =>
-      [...watching.stdout.slice(offset).matchAll(/^\{[\s\S]*?^\}/gm)].map(
+      [
+        ...watching.stdout.slice(offset).matchAll(/^\{(?:.*\}$|[\s\S]*?^\})/gm),
+      ].map(
         (frame) =>
           (JSON.parse(frame[0]) as { scan?: { root_gone?: string | null } })
             .scan?.root_gone,
