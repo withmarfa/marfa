@@ -114,7 +114,12 @@ pub(crate) fn log_progressed(conn: &Connection, progress: LogProgress) -> Result
     let Some(mut position) = log_position(conn)? else {
         return Ok(());
     };
-    position.progress = Some(progress);
+    position.progress = Some(LogProgress {
+        fingerprint: progress
+            .fingerprint
+            .filter(|print| valid_event_fingerprint(print)),
+        ..progress
+    });
     meta_set(conn, META_LOG_POSITION, &serde_json::to_string(&position)?)
 }
 
