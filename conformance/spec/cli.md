@@ -846,7 +846,15 @@ If a `cursor_ahead`, `catchup_too_old` or `stream_incomplete` frame that `events
 
 When `events` is run with `--cursor-fingerprint`, the CLI MUST send its value as `X-Marfa-Cursor-Fingerprint` beside the `Last-Event-ID` that `--cursor` names.
 
-**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
+**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, or none without one, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
+
+### `cli/command-events-fingerprint-none`
+
+When `events` is run without `--cursor-fingerprint`, the CLI MUST send `X-Marfa-Cursor-Fingerprint: none`.
+
+**Reason:** the markers then carry `cursor_fingerprint` (`events/fingerprint-marker`), which a later `--cursor-fingerprint` takes.
+
+**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, or none without one, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
 
 ### `cli/command-events-fingerprint-alone`
 
@@ -862,7 +870,7 @@ If the server answers `events` with `409 log_went_back` (`events/resume-fingerpr
 
 **Reason:** the cursor came from a log the server no longer holds, so a script reads the state again rather than retry it. The envelope keeps the server's own code, `log_went_back`.
 
-**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
+**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, or none without one, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
 
 ### `cli/command-cleartext-warning`
 

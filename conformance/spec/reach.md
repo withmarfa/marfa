@@ -78,7 +78,7 @@ When a copy-stream request meets more than one of the answers this chapter gives
 
 ### `reach/log-checked-before-reach`
 
-If a copy stream resumes with `X-Marfa-Cursor-Fingerprint` from a cursor the log went back behind (`events/resume-fingerprint-other`, `events/resume-fingerprint-ahead`), then the server MUST answer `409 log_went_back` whether or not its reach differs from the credential's current one.
+If a copy stream resumes with an event fingerprint in `X-Marfa-Cursor-Fingerprint` from a cursor the log went back behind (`events/resume-fingerprint-other`, `events/resume-fingerprint-ahead`), then the server MUST answer `409 log_went_back` whether or not its reach differs from the credential's current one.
 
 **Reason:** a restore can move the reach too, and a client told only `reach_changed` rebuilds its copy and drops the writes the restored server lost.
 
@@ -110,9 +110,17 @@ The server MUST send `stream_cursor` and `stream_live` without an SSE `id`.
 
 ### `reach/marker-body`
 
-The server MUST send the body of `stream_cursor` and of `stream_live` on a copy stream as an object of exactly the members `event_type`, `cursor`, `cursor_fingerprint`, `instance_id` and `reach`, and `resume_checked` in a `stream_cursor` that `events/resume-checked` or `events/resume-fingerprint-retired` names.
+When a copy-stream request carries no `X-Marfa-Cursor-Fingerprint`, the server MUST send the body of `stream_cursor` and of `stream_live` as an object of exactly the string members `event_type`, `cursor`, `instance_id` and `reach`.
 
-**Tests:** `compliance/reach.test.ts › bootstraps and resumes with one instance, cursor and opaque reach`.
+**Reason:** a released device refuses a marker with any other member and expires its copy, so a new member reaches only a device that asks for it.
+
+**Tests:** `compliance/reach.test.ts › bootstraps and resumes with one instance, cursor and opaque reach`, `› adds cursor_fingerprint to the markers, and resume_checked to a resumed stream_cursor, only for a request that sends X-Marfa-Cursor-Fingerprint`, `device/hydrate-every-type-live.test.ts › holds every type registered before the hydration in one pass, and takes a later item of each by its event`.
+
+### `reach/marker-body-fingerprinted`
+
+When a copy-stream request carries `X-Marfa-Cursor-Fingerprint`, the server MUST send the body of `stream_cursor` and of `stream_live` as an object of exactly the members `event_type`, `cursor`, `cursor_fingerprint`, `instance_id` and `reach`, and `resume_checked` in a resumed `stream_cursor`.
+
+**Tests:** `compliance/reach.test.ts › adds cursor_fingerprint to the markers, and resume_checked to a resumed stream_cursor, only for a request that sends X-Marfa-Cursor-Fingerprint`.
 
 ### `reach/marker-event-type`
 
@@ -166,7 +174,7 @@ When a copy stream resumes under a matching reach, the server MUST repeat the `i
 
 ### `reach/resume-ahead`
 
-If a copy stream resumes from a cursor past the head of the log with no `X-Marfa-Cursor-Fingerprint`, then the server MUST send `stream_cursor` and then a `cursor_ahead` frame without an `id`, carrying `requested` and `head`.
+If a copy stream resumes from a cursor past the head of the log with no event fingerprint in `X-Marfa-Cursor-Fingerprint`, then the server MUST send `stream_cursor` and then a `cursor_ahead` frame without an `id`, carrying `requested` and `head`.
 
 **Tests:** `compliance/reach.test.ts › ends a copy stream resumed past the head with cursor_ahead and no live marker`.
 

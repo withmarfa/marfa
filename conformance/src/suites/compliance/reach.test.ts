@@ -242,7 +242,6 @@ function marker(event: SseEvent, name: string): Proof {
   const proof = event.data as Proof;
   expect(Object.keys(proof).sort()).toEqual([
     "cursor",
-    "cursor_fingerprint",
     "event_type",
     "instance_id",
     "reach",
@@ -1691,6 +1690,56 @@ describe("a copy stream resumed from a cursor and the frames it carries", () => 
         },
       );
     }
+  });
+
+  it("adds cursor_fingerprint to the markers, and resume_checked to a resumed stream_cursor, only for a request that sends X-Marfa-Cursor-Fingerprint", async () => {
+    await seed("fingerprinted marker witness");
+    // The witness: the same stream without the header has the four members `marker` checks.
+    const bare = await bootstrap();
+    const asked = (resume?: Proof) =>
+      withStream(
+        server.apiUrl,
+        server.workingKey,
+        {
+          query: COPY_QUERY,
+          headers: [["X-Marfa-Cursor-Fingerprint", "none"]],
+          ...(resume
+            ? { lastEventId: resume.cursor, reach: resume.reach }
+            : {}),
+        },
+        async (stream) => {
+          expect(stream.response.status).toBe(200);
+          const { events } = await collectUntil(
+            stream,
+            (frames) => frames.some((frame) => frame.event === "stream_live"),
+            "the copy stream's live marker",
+            AbortSignal.timeout(FRAME_BUDGET_MS),
+          );
+          expect(events[0]!.event).toBe("stream_cursor");
+          return [
+            events[0]!.data as Record<string, unknown>,
+            events.find((frame) => frame.event === "stream_live")!
+              .data as Record<string, unknown>,
+          ] as const;
+        },
+      );
+    const fingerprinted = [
+      "cursor",
+      "cursor_fingerprint",
+      "event_type",
+      "instance_id",
+      "reach",
+    ];
+    const [head, live] = await asked();
+    expect(Object.keys(head).sort()).toEqual(fingerprinted);
+    expect(Object.keys(live).sort()).toEqual(fingerprinted);
+    expect(head.cursor_fingerprint).toMatch(/^[0-9a-f]{32}$/);
+    const [resumed, resumedLive] = await asked(bare);
+    expect(Object.keys(resumed).sort()).toEqual(
+      [...fingerprinted, "resume_checked"].sort(),
+    );
+    expect(resumed.resume_checked).toBe(false);
+    expect(Object.keys(resumedLive).sort()).toEqual(fingerprinted);
   });
 
   it("sends listed on created, state changed and purged frames, live and replayed", async () => {

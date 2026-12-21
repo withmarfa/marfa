@@ -539,7 +539,7 @@ describe("the contract the binary was built for", () => {
     },
   );
 
-  it("sends the cursor's fingerprint with it, and ends the command conflict with exit 1 on log_went_back, naming the restore", async () => {
+  it("sends the cursor's fingerprint with it, or none without one, and ends the command conflict with exit 1 on log_went_back, naming the restore", async () => {
     const fingerprint = "0123456789abcdef0123456789abcdef";
     server = await ScriptedServer.start();
     server.copyAnswer(
@@ -584,7 +584,7 @@ describe("the contract the binary was built for", () => {
     expect(error.message).toContain("put back to an earlier copy of its data");
     expect(error.message).toContain("the cursor 9");
     expect(exit).toBe(1);
-    // The witness: without the option the request carries no fingerprint.
+    // Without the option the request asks for fingerprinted markers.
     const alone = await marfa([
       "--json",
       "--url",
@@ -599,8 +599,8 @@ describe("the contract the binary was built for", () => {
     ]);
     expect(alone.code, alone.stderr).toBe(1);
     expect(server.requests[1]!.headers["last-event-id"]).toBe("9");
-    expect(server.requests[1]!.headers).not.toHaveProperty(
-      "x-marfa-cursor-fingerprint",
+    expect(server.requests[1]!.headers["x-marfa-cursor-fingerprint"]).toBe(
+      "none",
     );
   });
 

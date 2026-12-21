@@ -8759,11 +8759,11 @@ export interface components {
             /** @description The ID of the latest event in the log, or `0` if it's empty. Read state after this frame, and you can resume from this ID without missing a change. */
             cursor: string;
             /**
-             * @description The `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.
+             * @description Only if you sent `X-Marfa-Cursor-Fingerprint`: the `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.
              * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
              */
-            cursor_fingerprint: string | null;
-            /** @description Only if you sent `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared it with the event at your cursor, and `false` if the log no longer holds that event, so Marfa compared nothing. */
+            cursor_fingerprint?: string | null;
+            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing. */
             resume_checked?: boolean;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.
@@ -8783,10 +8783,10 @@ export interface components {
             /** @description A position you can resume from without receiving again what the catch-up covered. `null` only on a copy stream, when Marfa couldn't read the log in time and had nothing to replay. */
             cursor: string | null;
             /**
-             * @description The `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.
+             * @description Only if you sent `X-Marfa-Cursor-Fingerprint`: the `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.
              * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
              */
-            cursor_fingerprint: string | null;
+            cursor_fingerprint?: string | null;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.
              * @example 01a1011e-87bd-7ab7-bbab-538453d75381
@@ -34887,7 +34887,7 @@ export interface operations {
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the last event you received. Marfa replays every event after it that the log still holds, then goes live. Send it as the stream wrote it. Empty means none, except on a copy stream. */
                 "Last-Event-ID"?: string;
-                /** @description The `event_fingerprint` of the event `Last-Event-ID` names, or the `cursor_fingerprint` that came with that cursor. Send it with `Last-Event-ID` to check that the log still holds that event. */
+                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the log still holds that event. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
                 "X-Marfa-Cursor-Fingerprint"?: string;
             };
             path?: never;
@@ -34911,10 +34911,10 @@ export interface operations {
                 content: {
                     /**
                      * @example event: stream_cursor
-                     *     data: {"event_type":"stream_cursor","cursor":"1041","cursor_fingerprint":"0f3e9a1c7b5d2e8f4a6c1b9d3e7f5a2c"}
+                     *     data: {"event_type":"stream_cursor","cursor":"1041"}
                      *
                      *     event: stream_live
-                     *     data: {"event_type":"stream_live","cursor":"1041","cursor_fingerprint":"0f3e9a1c7b5d2e8f4a6c1b9d3e7f5a2c"}
+                     *     data: {"event_type":"stream_live","cursor":"1041"}
                      *
                      *     id: 1042
                      *     event: item.created

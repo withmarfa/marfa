@@ -24,6 +24,8 @@ const COPY: Array<[string, string]> = [
   ["copy", "true"],
 ];
 const FINGERPRINT = /^[0-9a-f]{32}$/;
+// A request asks for `cursor_fingerprint` on the markers only with the header.
+const ASK: Array<[string, string]> = [[HEADER, "none"]];
 
 interface Marker {
   event_type: string;
@@ -82,7 +84,7 @@ function resumed(
   return {
     ...more,
     lastEventId: pair.cursor,
-    headers: [[HEADER, pair.cursor_fingerprint ?? ""]],
+    headers: [[HEADER, pair.cursor_fingerprint ?? "none"]],
   };
 }
 
@@ -102,14 +104,14 @@ async function written(
 ): Promise<Map<string, Logged>> {
   return withStreamAtCursor(url, key, { signal }, async (stream) => {
     const ids = new Map<string, string>();
-    for (const title of titles) ids.set((await note(client(), title)).id, title);
+    for (const title of titles)
+      ids.set((await note(client(), title)).id, title);
     const { events } = await collectUntil(
       stream,
       (seen) =>
         seen.filter(
           (event) =>
-            event.event === "item.created" &&
-            ids.has(itemOf(event)?.id ?? ""),
+            event.event === "item.created" && ids.has(itemOf(event)?.id ?? ""),
         ).length === titles.length,
       `the item.created frames of ${titles.join(", ")}`,
       signal,
@@ -123,7 +125,10 @@ async function written(
       expect(fingerprint, `${title}: ${JSON.stringify(event.data)}`).toMatch(
         FINGERPRINT,
       );
-      logged.set(title, { id: event.id ?? "", fingerprint: String(fingerprint) });
+      logged.set(title, {
+        id: event.id ?? "",
+        fingerprint: String(fingerprint),
+      });
     }
     return logged;
   });
@@ -154,7 +159,13 @@ async function delivered(
 
 async function headOf(w: World, signal: AbortSignal): Promise<string> {
   return marker(
-    await open(w.upstream(), w.original.workingKey, {}, "stream_cursor", signal),
+    await open(
+      w.upstream(),
+      w.original.workingKey,
+      {},
+      "stream_cursor",
+      signal,
+    ),
     "stream_cursor",
   ).cursor;
 }
@@ -239,7 +250,13 @@ describe("events a restored server writes again at the same ids", () => {
       const image = await w.image();
       await note(w.client(), `lost ${randomUUID()}`);
       const lost = marker(
-        await open(w.upstream(), key, {}, "stream_cursor", signal),
+        await open(
+          w.upstream(),
+          key,
+          { headers: ASK },
+          "stream_cursor",
+          signal,
+        ),
         "stream_cursor",
       );
       expect(lost.cursor_fingerprint).toMatch(FINGERPRINT);
@@ -308,7 +325,13 @@ describe("events a restored server writes again at the same ids", () => {
       expect(registered.status, JSON.stringify(registered.body)).toBe(201);
       await note(w.client(), `lost ${randomUUID()}`);
       const copy = marker(
-        await open(w.upstream(), key, { query: COPY }, "stream_live", signal),
+        await open(
+          w.upstream(),
+          key,
+          { query: COPY, headers: ASK },
+          "stream_live",
+          signal,
+        ),
         "stream_live",
       );
       expect(copy.cursor_fingerprint).toMatch(FINGERPRINT);
@@ -358,14 +381,20 @@ describe("a server that was not restored", () => {
     async ({ signal }) => {
       await note(client(), `before the restart ${randomUUID()}`);
       const plain = marker(
-        await open(server.apiUrl, server.workingKey, {}, "stream_cursor", signal),
+        await open(
+          server.apiUrl,
+          server.workingKey,
+          { headers: ASK },
+          "stream_cursor",
+          signal,
+        ),
         "stream_cursor",
       );
       const copy = marker(
         await open(
           server.apiUrl,
           server.workingKey,
-          { query: COPY },
+          { query: COPY, headers: ASK },
           "stream_live",
           signal,
         ),
@@ -421,7 +450,7 @@ describe("a server that was not restored", () => {
       const live = await withStream(
         server.apiUrl,
         server.workingKey,
-        { lastEventId: before.cursor },
+        { lastEventId: before.cursor, headers: ASK },
         async (stream) => {
           await server.waitForHold("hold:stream-replay", signal);
           await note(client(), `written while it replayed ${randomUUID()}`);
@@ -454,18 +483,70 @@ describe("a server that was not restored", () => {
     }
   });
 
+  it("sends cursor_fingerprint on the markers only to a request that asks with X-Marfa-Cursor-Fingerprint", async ({
+    signal,
+  }) => {
+    await note(client(), `asked ${randomUUID()}`);
+    const opened = (options: OpenEventStreamOptions, until = "stream_live") =>
+      open(server.apiUrl, server.workingKey, options, until, signal);
+    const keys = (found: Opened, name: string) =>
+      Object.keys(marker(found, name)).sort();
+    // The witness: the same requests with `none` carry the members.
+    for (const query of [[], COPY] as Array<Array<[string, string]>>) {
+      const bare = await opened({ query });
+      const asked = await opened({ query, headers: ASK });
+      for (const name of ["stream_cursor", "stream_live"]) {
+        expect(keys(asked, name)).toEqual(
+          [...keys(bare, name), "cursor_fingerprint"].sort(),
+        );
+        expect(marker(asked, name).cursor_fingerprint).toMatch(FINGERPRINT);
+      }
+      const head = marker(asked, "stream_cursor");
+      const from = {
+        query,
+        lastEventId: head.cursor,
+        ...(head.reach === undefined ? {} : { reach: head.reach }),
+      };
+      const resumedBare = await opened(from);
+      expect(keys(resumedBare, "stream_cursor")).toEqual(
+        keys(bare, "stream_cursor"),
+      );
+      const resumedAsked = await opened({ ...from, headers: ASK });
+      expect(resumedAsked.status, JSON.stringify(resumedAsked.body)).toBe(200);
+      expect(marker(resumedAsked, "stream_cursor").resume_checked).toBe(false);
+      expect(marker(resumedAsked, "stream_live").cursor_fingerprint).toMatch(
+        FINGERPRINT,
+      );
+    }
+    const ahead = await opened(
+      { lastEventId: "9223372036854775807", headers: ASK },
+      "cursor_ahead",
+    );
+    expect(ahead.status, JSON.stringify(ahead.body)).toBe(200);
+    expect(ahead.events.map((event) => event.event)).toEqual([
+      "stream_cursor",
+      "cursor_ahead",
+    ]);
+  });
+
   it("refuses a cursor fingerprint that is not 32 lowercase hexadecimal characters, or that comes without Last-Event-ID, with 400", async ({
     signal,
   }) => {
     const head = marker(
-      await open(server.apiUrl, server.workingKey, {}, "stream_cursor", signal),
+      await open(
+        server.apiUrl,
+        server.workingKey,
+        { headers: ASK },
+        "stream_cursor",
+        signal,
+      ),
       "stream_cursor",
     );
     const copy = marker(
       await open(
         server.apiUrl,
         server.workingKey,
-        { query: COPY },
+        { query: COPY, headers: ASK },
         "stream_live",
         signal,
       ),
@@ -522,7 +603,13 @@ describe("a server that was not restored", () => {
       expect(set.status, JSON.stringify(set.error)).toBe(200);
       await note(client(), `retired ${randomUUID()}`);
       const retired = marker(
-        await open(server.apiUrl, server.workingKey, {}, "stream_cursor", signal),
+        await open(
+          server.apiUrl,
+          server.workingKey,
+          { headers: ASK },
+          "stream_cursor",
+          signal,
+        ),
         "stream_cursor",
       );
       await advanceClock(server.stateDir, 2 * DAY_MS);
