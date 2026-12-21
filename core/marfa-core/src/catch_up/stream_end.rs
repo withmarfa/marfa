@@ -17,7 +17,7 @@ pub(crate) fn log_went_back() -> String {
     format!("the server's event log holds another event at the cursor this copy holds, {RESTORED}")
 }
 
-/// The server's word that it compared the fingerprint a resume sent (`events/resume-checked`).
+/// `device/resume-checked-required`.
 pub(crate) fn resume_unchecked() -> CoreError {
     CoreError::StreamIncomplete {
         reason: "resume_unchecked".into(),
