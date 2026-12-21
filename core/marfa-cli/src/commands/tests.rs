@@ -1435,6 +1435,12 @@ fn the_instance_doors_are_reached_where_the_document_puts_them() {
         "X-Marfa-Cursor-Fingerprint".to_string(),
         "0123456789abcdef0123456789abcdef".to_string()
     )));
+    let unchecked = events::request(&events::EventsArgs::default());
+    assert!(
+        unchecked
+            .headers
+            .contains(&("X-Marfa-Cursor-Fingerprint".to_string(), "none".to_string()))
+    );
     assert!(!status::root_request().credential);
     assert!(!status::health_request().credential);
     assert!(status::stats_request().credential);

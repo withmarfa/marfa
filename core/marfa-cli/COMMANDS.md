@@ -3403,7 +3403,7 @@ marfa events [OPTIONS]
 | `--type <TYPE>` | A type identifier to narrow to, repeatable up to ten; subtypes are included. |
 | `--edges <EDGES>` | Whether edge events ride along: `all` (the default) or `none`. One of `all`, `none`. |
 | `--cursor <CURSOR>` | Resume from this cursor, replaying what the log holds after it. |
-| `--cursor-fingerprint <FINGERPRINT>` | The fingerprint the stream gave with the cursor, as `cursor_fingerprint` on a marker or `event_fingerprint` on an event. The server then refuses the cursor with `log_went_back` if it was put back to an earlier copy of its data since. |
+| `--cursor-fingerprint <FINGERPRINT>` | The fingerprint the stream gave with the cursor, as `cursor_fingerprint` on a marker or `event_fingerprint` on an event. The server then refuses the cursor with `log_went_back` if it was put back to an earlier copy of its data since. Unset, the command sends `none`, which asks for `cursor_fingerprint` on the markers. |
 | `--for-seconds <SECONDS>` | Stop after this many seconds. Unset, it reads until you interrupt it or the stream ends. |
 
 ## attention

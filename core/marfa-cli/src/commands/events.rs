@@ -29,8 +29,13 @@ pub struct EventsArgs {
     pub cursor: Option<String>,
     /// The fingerprint the stream gave with the cursor, as `cursor_fingerprint` on a marker or
     /// `event_fingerprint` on an event. The server then refuses the cursor with `log_went_back`
-    /// if it was put back to an earlier copy of its data since.
-    #[arg(long = "cursor-fingerprint", value_name = "FINGERPRINT", requires = "cursor")]
+    /// if it was put back to an earlier copy of its data since. Unset, the command sends `none`,
+    /// which asks for `cursor_fingerprint` on the markers.
+    #[arg(
+        long = "cursor-fingerprint",
+        value_name = "FINGERPRINT",
+        requires = "cursor"
+    )]
     pub cursor_fingerprint: Option<String>,
     /// Stop after this many seconds. Unset, it reads until you interrupt it or the stream ends.
     #[arg(long = "for-seconds", value_name = "SECONDS")]
@@ -61,10 +66,8 @@ pub fn request(args: &EventsArgs) -> Request {
     if let Some(cursor) = &args.cursor {
         request = request.header("Last-Event-ID", cursor.clone());
     }
-    if let Some(fingerprint) = &args.cursor_fingerprint {
-        request = request.header("X-Marfa-Cursor-Fingerprint", fingerprint.clone());
-    }
-    request
+    let fingerprint = args.cursor_fingerprint.as_deref().unwrap_or("none");
+    request.header("X-Marfa-Cursor-Fingerprint", fingerprint)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
