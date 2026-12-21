@@ -113,9 +113,9 @@ pub(super) fn readiness(
     if row.kind.rows()
         && row.follows.as_deref().is_some_and(|ahead| {
             verdicts.get(ahead) == Some(&Some(Verdict::Blocked))
-                && rows
-                    .get(ahead)
-                    .is_some_and(|ahead| ahead.blocked_reason().is_some_and(BlockedReason::kept))
+                && rows.get(ahead).is_some_and(|ahead| {
+                    ahead.blocked_reason() == Some(BlockedReason::ServerRestored)
+                })
         })
     {
         return Readiness::Held;

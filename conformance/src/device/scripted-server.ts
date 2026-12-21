@@ -163,8 +163,6 @@ export class ScriptedServer {
   /** Rewrites the text of every answer, as a server that stores the same values spells them: a number written another way, keys in another order. */
   respelled?: (text: string) => string;
   private recorded: RecordedRequest[] = [];
-  /** The reach a `copyAnswer` read is certified under; a read sent under any other goes uncertified. */
-  reach = SCRIPTED_REACH;
   private unread = new Set<string>();
   private seq = 0;
   private unmatched: string[] = [];
@@ -241,13 +239,13 @@ export class ScriptedServer {
           typeof responder === "function" ? responder(request) : responder;
         if (
           method !== "GET" ||
-          request.headers["x-marfa-reach"] !== this.reach ||
+          request.headers["x-marfa-reach"] !== SCRIPTED_REACH ||
           !/^\/(items(?:\/[^/]+(?:\/edges)?)?|edges(?:\/[^/]+)?|types|edge-types|keys\/current)$/.test(
             request.pathname,
           )
         )
           return answer;
-        return certifiedRead(answer, BUILT_FOR, this.reach);
+        return certifiedRead(answer, BUILT_FOR);
       }),
     );
   }
@@ -406,8 +404,7 @@ export class ScriptedServer {
         reads.push(read);
       }
       return bulkGetOf(reads, {
-        withReach: recorded.headers["x-marfa-reach"] === this.reach,
-        reach: this.reach,
+        withReach: recorded.headers["x-marfa-reach"] === SCRIPTED_REACH,
         hidden: include?.includes("hidden") ?? false,
       });
     }

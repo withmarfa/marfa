@@ -44,15 +44,9 @@ fn copy(server: &Scripted) -> Arc<Core> {
 fn kept(core: &Core, op: Op, base: &Base) -> String {
     let conn = core.conn().unwrap();
     let id = op.id().to_string();
-    let write = crate::row_writes::keep(
-        &conn,
-        "item",
-        "steps",
-        &[op],
-        crate::model::BlockedReason::ServerRestored,
-    )
-    .unwrap()
-    .remove(0);
+    let write = crate::row_writes::keep(&conn, "item", "steps", &[op])
+        .unwrap()
+        .remove(0);
     kept_rows::record(&conn, &write, &id, base, false).unwrap();
     write
 }
@@ -372,15 +366,9 @@ fn a_partly_readable_row_a_404_records_absent_goes_in_a_kept_write_of_its_own_an
                 values: values(json!({ "count": 20 })),
             },
         ];
-        let write = crate::row_writes::keep(
-            &conn,
-            "item",
-            "steps",
-            &ops,
-            crate::model::BlockedReason::ServerRestored,
-        )
-        .unwrap()
-        .remove(0);
+        let write = crate::row_writes::keep(&conn, "item", "steps", &ops)
+            .unwrap()
+            .remove(0);
         kept_rows::record(&conn, &write, R, &partly, false).unwrap();
         kept_rows::record(&conn, &write, B, &proven(5, json!({ "count": 2 })), false).unwrap();
         write
@@ -465,15 +453,9 @@ fn a_kept_row_write_queued_before_the_store_kept_bases_names_the_row_the_copy_ho
                     values: values(json!({ "count": 2 })),
                 },
             ];
-            let write = crate::row_writes::keep(
-                &conn,
-                "item",
-                "steps",
-                &ops,
-                crate::model::BlockedReason::ServerRestored,
-            )
-            .unwrap()
-            .remove(0);
+            let write = crate::row_writes::keep(&conn, "item", "steps", &ops)
+                .unwrap()
+                .remove(0);
             crate::row_writes::flush(&conn).unwrap();
             if rebuilt {
                 let queued = store::queued_write(&conn, &write).unwrap().unwrap();

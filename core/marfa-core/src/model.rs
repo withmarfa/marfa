@@ -1209,8 +1209,6 @@ pub enum BlockedReason {
     RecordUnread,
     /// Queued to put back what a restored server no longer holds; sent only once released, as the owner may have restored it to undo that work.
     ServerRestored,
-    /// Queued to put back what the server no longer shows after the credential's reach changed, where no restore was found; sent only once released.
-    ReachChanged,
 }
 
 /// Stored under `blocked` for a write behind another with no answer; no `BlockedReason` (`queue-and-verdicts/held-reason`, `held-released-same-pass`, `binding-shows-waiting`).
@@ -1271,7 +1269,7 @@ fn grouped(number: usize) -> String {
 }
 
 impl BlockedReason {
-    pub const ALL: [BlockedReason; 9] = [
+    pub const ALL: [BlockedReason; 8] = [
         BlockedReason::CredentialRefused,
         BlockedReason::KeySpent,
         BlockedReason::AncestorUnavailable,
@@ -1280,7 +1278,6 @@ impl BlockedReason {
         BlockedReason::InstanceChanged,
         BlockedReason::RecordUnread,
         BlockedReason::ServerRestored,
-        BlockedReason::ReachChanged,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -1293,16 +1290,7 @@ impl BlockedReason {
             BlockedReason::InstanceChanged => "instance_changed",
             BlockedReason::RecordUnread => "record_unread",
             BlockedReason::ServerRestored => "server_restored",
-            BlockedReason::ReachChanged => "reach_changed",
         }
-    }
-
-    /// Whether a comparison after a hydration queued the write to put back what the server no longer shows.
-    pub const fn kept(self) -> bool {
-        matches!(
-            self,
-            BlockedReason::ServerRestored | BlockedReason::ReachChanged
-        )
     }
 }
 
@@ -1315,7 +1303,7 @@ impl FromStr for BlockedReason {
             .find(|reason| reason.as_str() == text)
             .ok_or_else(|| {
                 CoreError::Invalid(format!(
-                    "{text:?} is not one of the nine blocked reasons a caller can release by: {}",
+                    "{text:?} is not one of the eight blocked reasons a caller can release by: {}",
                     BlockedReason::ALL.map(BlockedReason::as_str).join(", ")
                 ))
             })
@@ -1480,7 +1468,6 @@ impl QueuedWrite {
                         | BlockedReason::InstanceChanged
                         | BlockedReason::RecordUnread
                         | BlockedReason::ServerRestored
-                        | BlockedReason::ReachChanged
                 )
             )
     }

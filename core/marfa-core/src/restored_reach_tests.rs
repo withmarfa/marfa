@@ -1,7 +1,6 @@
 use rusqlite::{Connection, params};
 use serde_json::json;
 
-use crate::model::BlockedReason;
 use crate::reach::Readable;
 use crate::store::{self, LogPosition, testing};
 use marfa_rules::wire::WireCatalog;
@@ -78,64 +77,95 @@ fn a_check_under_another_reach_sets_aside_only_what_the_new_key_reads() {
     let conn = copy();
     store::restored::hold_unseen(&conn, None).unwrap();
     assert_eq!(set_aside(&conn), ["b", "e1", "e2", "e3", "n"]);
-    assert_eq!(
-        store::restored::kept_reason(&conn).unwrap(),
-        BlockedReason::ServerRestored
-    );
 
     let conn = copy();
-    let key = json!({
-        "type_permissions": { "core.note": "write", "core.bookmark": "none" },
-        "edge_permissions": { "*": "read", "parent-of": "none" }
-    });
-    let reach = Readable::new(
-        Some(key),
-        &catalog(
-            &["core.note", "core.bookmark"],
-            &["references", "parent-of"],
-        ),
-    );
+    let reach = Readable::without(&["core.bookmark"], &["parent-of"]);
     store::restored::hold_unseen(&conn, Some(&reach)).unwrap();
     assert_eq!(
         set_aside(&conn),
         ["e1", "n"],
         "a bookmark the key no longer reads, an edge from it and an edge of a type the key no longer reads stay out"
     );
-    assert_eq!(
-        store::restored::kept_reason(&conn).unwrap(),
-        BlockedReason::ReachChanged
-    );
 }
 
 #[test]
-fn a_type_the_new_catalog_lacks_is_not_set_aside_and_an_app_type_counts_as_read() {
+fn the_types_to_ask_about_are_those_the_unseen_receipts_name() {
     let conn = copy();
-    let item = testing::wire_item("a", "app.thing", "active", AT, json!({}));
-    store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
-    unseen(&conn, "item", "a", "update_item");
-    let key = json!({ "type_permissions": { "core.*": "read" } });
-    let reach = Readable::new(
-        Some(key),
-        &catalog(&["core.note", "app.thing"], &["references", "parent-of"]),
+    let (types, edge_types) = store::restored::unseen_types(&conn).unwrap();
+    assert_eq!(
+        types.into_iter().collect::<Vec<_>>(),
+        ["core.bookmark", "core.note"]
     );
-    store::restored::hold_unseen(&conn, Some(&reach)).unwrap();
-    assert_eq!(set_aside(&conn), ["a", "e1", "e2", "n"]);
+    assert_eq!(
+        edge_types.into_iter().collect::<Vec<_>>(),
+        ["parent-of", "references"]
+    );
+    conn.execute("UPDATE answer_receipts SET seen = 1", [])
+        .unwrap();
+    let (types, edge_types) = store::restored::unseen_types(&conn).unwrap();
+    assert!(types.is_empty() && edge_types.is_empty());
 }
 
 #[test]
-fn a_found_restore_keeps_what_it_compares_blocked_server_restored_under_any_reach() {
-    let conn = copy();
-    store::restored::hold_copy(&conn).unwrap();
-    store::restored::hold_unseen(&conn, Some(&Readable::new(None, &catalog(&[], &[])))).unwrap();
-    assert_eq!(
-        store::restored::kept_reason(&conn).unwrap(),
-        BlockedReason::ServerRestored
+fn what_a_credential_reads_is_asked_of_the_server_not_its_key() {
+    use crate::scripted::*;
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::Core::open(
+        dir.path().join("copy.sqlite"),
+        Some(crate::Server {
+            url: server.url(),
+            key: "k".into(),
+        }),
+    )
+    .unwrap();
+    server.on_query(
+        "/items",
+        "type=core.bookmark",
+        vec![refusal(403, "type_not_permitted")],
+    );
+    server.on_query(
+        "/items",
+        "type=core.note",
+        vec![json(200, r#"{"data":[],"next_cursor":null}"#)],
+    );
+    server.on_query(
+        "/edge-types",
+        "include=counts",
+        vec![json(
+            200,
+            r#"{"data":[{"id":"references","count":3},{"id":"parent-of"}],"next_cursor":null}"#,
+        )],
+    );
+    let named = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let reach = Readable::asked(
+        core.http().unwrap(),
+        &catalog(&["core.note", "core.bookmark"], &[]),
+        &named(&["core.bookmark", "core.note", "app.gone"]),
+        &named(&["parent-of", "references"]),
+    )
+    .unwrap();
+    assert!(reach.reads_type("core.note"));
+    assert!(!reach.reads_type("core.bookmark"));
+    assert!(
+        !reach.reads_type("app.gone"),
+        "a type the catalog lacks is not asked"
+    );
+    assert!(reach.reads_edge_type("references"));
+    assert!(!reach.reads_edge_type("parent-of"));
+    assert!(server.seen("/keys/current").is_empty());
+    assert!(
+        server
+            .seen("/items")
+            .iter()
+            .all(|seen| !seen.query.contains("app.gone"))
     );
 }
 
 fn followed(conn: &Connection) {
     store::meta_set(conn, store::META_INSTANCE_ID, "instance").unwrap();
     store::set_cursor(conn, "41", Some("0123456789abcdef0123456789abcdef")).unwrap();
+    store::restored::set_anchor(conn, "41", "print").unwrap();
 }
 
 #[test]
@@ -152,6 +182,7 @@ fn an_expiry_keeps_the_cursor_it_drops_for_the_next_hydration() {
         instance: "instance".into(),
         cursor: "41".into(),
         fingerprint: Some("0123456789abcdef0123456789abcdef".into()),
+        anchor: Some((41, "print".into())),
     };
     assert_eq!(store::log_position(&conn).unwrap().as_ref(), Some(&kept));
     assert_eq!(
@@ -170,4 +201,37 @@ fn an_expiry_for_another_instance_keeps_no_cursor() {
     followed(&conn);
     crate::reach::expire_for_another_instance(&conn).unwrap();
     assert_eq!(store::log_position(&conn).unwrap(), None);
+}
+
+#[test]
+fn a_cursor_with_neither_fingerprint_nor_anchor_keeps_no_position() {
+    let conn = testing::conn();
+    followed(&conn);
+    crate::reach::expire(&conn).unwrap();
+    assert!(store::log_position(&conn).unwrap().is_some());
+    store::set_cursor(&conn, "50", None).unwrap();
+    crate::reach::expire(&conn).unwrap();
+    assert_eq!(
+        store::log_position(&conn).unwrap(),
+        None,
+        "the earlier position is behind the cursor the expiry dropped"
+    );
+}
+
+#[test]
+fn a_check_after_an_expiry_compares_purges_from_the_kept_position() {
+    // `device/restored-purge-read` reads from the anchor the expiry dropped.
+    let conn = copy();
+    followed(&conn);
+    crate::reach::expire(&conn).unwrap();
+    assert_eq!(store::restored::anchor(&conn).unwrap(), None);
+    store::restored::hold_unseen(&conn, None).unwrap();
+    assert_eq!(
+        store::restored::log_check(&conn).unwrap(),
+        Some(store::restored::LogCheck {
+            cursor: 41,
+            anchor: 41,
+            print: "print".into(),
+        })
+    );
 }

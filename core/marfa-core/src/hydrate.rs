@@ -54,7 +54,7 @@ use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
 use start::{
     Built, Start, catalog_differs, checks_another_reach, expire_if_built_elsewhere, not_in_place,
-    position_checked, refill_compared, resume_point,
+    position_checked, readable_now, refill_compared, resume_point,
 };
 
 /// Whether a hydration may clear the copy to fill it.
@@ -185,12 +185,6 @@ fn attempt(
     }
     let mut ended = expire_if_built_elsewhere(core, &instance, &fence)?;
     let mut under_reach = confirmed.for_reach(&fence).naming(&instance);
-    let went_back = match position_checked(core, &under_reach, &instance, stop)? {
-        Some(HydrateRestart::ReachChanged) => {
-            return Ok(Attempt::Again(HydrateRestart::ReachChanged));
-        }
-        found => found,
-    };
     crate::catch_up::refuse_if_stopped(stop)?;
     let mut catalog_rows = under_reach.catalog()?;
     let declared = declare_on_instance(core, &under_reach, &catalog_rows, stop)?;
@@ -213,7 +207,11 @@ fn attempt(
     let plain = &confirmed;
     let http = &under_reach;
     refuse_unheld(&catalog_rows, types, edge_types)?;
-    let start = match went_back.or(restart).or(ended) {
+    let checked = position_checked(core, http, &instance, &fence, stop)?;
+    if checked.went == Some(HydrateRestart::ReachChanged) {
+        return Ok(Attempt::Again(HydrateRestart::ReachChanged));
+    }
+    let start = match checked.went.or(restart).or(ended) {
         Some(reason) => Start::Fresh(Some(reason)),
         None => match refill_compared(core, http, stop)? {
             Some(start) => start,
@@ -278,14 +276,12 @@ fn attempt(
         None => {
             let counts = counted(plain, types, tier, query);
             let pinned = read_pins(core, http, stop)?;
-            let other_reach = if checks_another_reach(&*core.conn()?, &instance, &fence)? {
-                Some(crate::reach::Readable::new(
-                    http.current_key()?,
-                    &catalog_rows,
-                ))
-            } else {
-                None
-            };
+            let other_reach =
+                if checked.proven && checks_another_reach(&*core.conn()?, &instance, &fence)? {
+                    Some(readable_now(core, http, &catalog_rows)?)
+                } else {
+                    None
+                };
             let built = Built {
                 instance: &instance,
                 cursor: &cursor,
@@ -328,8 +324,10 @@ fn attempt(
                 }
             } else if store::meta_get(&tx, store::META_INSTANCE_ID)?.as_deref()
                 == Some(instance.as_str())
+                && (other_reach.is_some()
+                    || crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str()))
             {
-                // `device/restored-checked-before-clear`.
+                // `device/restored-checked-before-clear`; under another reach, only once the log showed what it could.
                 store::restored::hold_unseen(&tx, other_reach.as_ref())?;
             } else if !store::restored::restore_held(&tx)? {
                 store::restored::release_held_back(&tx)?;

@@ -480,10 +480,7 @@ pub(crate) fn kept_ahead(
     for ahead in ahead {
         let (id, verdict, reason) = ahead?;
         let kept = verdict.as_deref() == Some(Verdict::Blocked.as_str())
-            && reason
-                .as_deref()
-                .and_then(|reason| reason.parse::<BlockedReason>().ok())
-                .is_some_and(BlockedReason::kept);
+            && reason.as_deref() == Some(BlockedReason::ServerRestored.as_str());
         if kept || !read(&id) {
             return Ok(true);
         }
@@ -608,22 +605,7 @@ pub(crate) fn release(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DELETE FROM held_rows; DELETE FROM held_outcomes; DELETE FROM held_tables;",
     )?;
-    store::meta_delete(conn, META_OTHER_REACH)
-}
-
-// A table held without a restore found was held by a check under another reach.
-const META_OTHER_REACH: &str = "rows_check_other_reach";
-
-fn kept_reason(conn: &Connection, item: &str, table: &str) -> Result<BlockedReason> {
-    Ok(
-        if marked(conn, item, table)? != Some(true)
-            && store::meta_get(conn, META_OTHER_REACH)?.is_some()
-        {
-            BlockedReason::ReachChanged
-        } else {
-            BlockedReason::ServerRestored
-        },
-    )
+    Ok(())
 }
 
 fn mark(conn: &Connection, item: &str, table: &str, restored: bool) -> Result<()> {
@@ -756,12 +738,8 @@ pub(crate) fn hold_unseen(
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    match other_reach {
-        Some(reach) => {
-            store::meta_set(conn, META_OTHER_REACH, "true")?;
-            let_go_unread(conn, reach)?;
-        }
-        None => store::meta_delete(conn, META_OTHER_REACH)?,
+    if let Some(reach) = other_reach {
+        let_go_unread(conn, reach)?;
     }
     for (item, table, item_type) in named {
         if let (Some(reach), Some(item_type)) = (other_reach, item_type.as_deref())
@@ -797,6 +775,34 @@ fn let_go_unread(conn: &Connection, reach: &crate::reach::Readable) -> Result<()
             )?;
         }
     }
+    Ok(())
+}
+
+/// Lets go of each row an expiry set aside that the log has since shown every receipt of.
+pub(crate) fn let_go_seen(conn: &Connection) -> Result<()> {
+    for from in ["held_rows", "held_outcomes"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {from}
+                  WHERE EXISTS (SELECT 1 FROM held_tables h
+                                 WHERE h.item_id = {from}.item_id AND h.name = {from}.name
+                                   AND h.restored = 0)
+                    AND NOT EXISTS (SELECT 1 FROM row_receipts r
+                                     WHERE r.item_id = {from}.item_id AND r.name = {from}.name
+                                       AND r.id = {from}.id AND r.seen = 0)"
+            ),
+            [],
+        )?;
+    }
+    conn.execute(
+        "DELETE FROM held_tables
+          WHERE restored = 0
+            AND NOT EXISTS (SELECT 1 FROM held_rows r
+                             WHERE r.item_id = held_tables.item_id AND r.name = held_tables.name)
+            AND NOT EXISTS (SELECT 1 FROM held_outcomes o
+                             WHERE o.item_id = held_tables.item_id AND o.name = held_tables.name)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -997,10 +1003,9 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
     let (unsendable, sendable): (Vec<&(Op, kept_rows::Base)>, Vec<_>) = plan
         .values()
         .partition(|(_, base)| base.absent() && base.partial);
-    let reason = kept_reason(conn, item, table)?;
     for group in [unsendable, sendable] {
         let ops: Vec<Op> = group.iter().map(|(op, _)| op.clone()).collect();
-        for write in row_writes::keep(conn, item, table, &ops, reason)? {
+        for write in row_writes::keep(conn, item, table, &ops)? {
             let named: Vec<String> = conn
                 .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
                 .query_map([&write], |row| row.get(0))?
@@ -1391,24 +1396,18 @@ mod tests {
 
     #[test]
     fn a_check_under_another_reach_keeps_only_the_tables_of_items_the_new_key_reads() {
-        // The witness: a key that still reads the note keeps its lost row, blocked `reach_changed`.
-        for (grant, held) in [("read", 1), ("none", 0)] {
+        // The witness: a key that still reads the note keeps its lost row, blocked `server_restored`.
+        for (unread, held) in [(&[][..], 1), (&["core.note"][..], 0)] {
             let conn = copy();
             row(&conn, "a", 1, TEN);
             receipt(&conn, "a", TEN, false, false);
             crate::reach::expire(&conn).unwrap();
-            let reach = crate::reach::Readable::new(
-                Some(json!({ "type_permissions": { "core.note": grant } })),
-                &marfa_rules::wire::WireCatalog {
-                    types: vec![store::testing::wire_type("core.note", None, Some("title"))],
-                    edge_types: Vec::new(),
-                },
-            );
+            let reach = crate::reach::Readable::without(unread, &[]);
             hold_unseen(&conn, Some(&reach)).unwrap();
             let tables: i64 = conn
                 .query_row("SELECT count(*) FROM held_tables", [], |row| row.get(0))
                 .unwrap();
-            assert_eq!(tables, held, "{grant}");
+            assert_eq!(tables, held, "{unread:?}");
             if held == 0 {
                 continue;
             }
@@ -1421,8 +1420,36 @@ mod tests {
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            assert_eq!(reasons, [Some("reach_changed".to_string())]);
+            assert_eq!(reasons, [Some("server_restored".to_string())]);
         }
+    }
+
+    #[test]
+    fn a_row_the_log_showed_after_an_expiry_is_let_go_and_one_it_did_not_stays() {
+        let conn = copy();
+        row(&conn, "a", 1, TEN);
+        row(&conn, "b", 1, TEN);
+        receipt(&conn, "a", TEN, false, false);
+        receipt(&conn, "b", TEN, false, false);
+        crate::reach::expire(&conn).unwrap();
+        conn.execute("UPDATE row_receipts SET seen = 1 WHERE id = 'a'", [])
+            .unwrap();
+        let_go_seen(&conn).unwrap();
+        let held: Vec<String> = conn
+            .prepare("SELECT id FROM held_outcomes ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(held, ["b"]);
+        conn.execute("UPDATE row_receipts SET seen = 1", [])
+            .unwrap();
+        let_go_seen(&conn).unwrap();
+        let tables: i64 = conn
+            .query_row("SELECT count(*) FROM held_tables", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tables, 0);
     }
 
     #[test]
@@ -2208,7 +2235,6 @@ mod tests {
                 id: "a".into(),
                 values: json!({ "count": 1 }).as_object().unwrap().clone(),
             }],
-            crate::model::BlockedReason::ServerRestored,
         )
         .unwrap();
         let [kept_id] = ids.as_slice() else {
@@ -2300,8 +2326,7 @@ mod tests {
                 version: None,
             })
             .collect();
-        let ids =
-            row_writes::keep(&conn, "item", "steps", &ops, BlockedReason::ServerRestored).unwrap();
+        let ids = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
         assert_eq!(ids.len(), 2);
         let written = kept(&conn);
         assert_eq!(written[0].3.as_array().unwrap().len(), most);
@@ -2317,14 +2342,7 @@ mod tests {
             id: "b".into(),
             version: None,
         };
-        let ids = row_writes::keep(
-            &conn,
-            "item",
-            "steps",
-            &[delete],
-            crate::model::BlockedReason::ServerRestored,
-        )
-        .unwrap();
+        let ids = row_writes::keep(&conn, "item", "steps", &[delete]).unwrap();
         let order: Vec<(String, Option<String>)> = conn
             .prepare("SELECT id, follows FROM queue ORDER BY seq")
             .unwrap()
@@ -2355,8 +2373,7 @@ mod tests {
                 version: None,
             })
             .collect();
-        let kept =
-            row_writes::keep(&conn, "item", "steps", &ops, BlockedReason::ServerRestored).unwrap();
+        let kept = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
         let queue = store::queued_writes(&conn).unwrap();
         let sent_order: Vec<&str> = queue.iter().map(|write| write.id.as_str()).collect();
         // The witness: the kept writes go ahead of the two queued before them.

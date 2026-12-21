@@ -41,26 +41,29 @@ pub(crate) fn cursor_fingerprint(conn: &Connection) -> Result<Option<String>, Co
 
 const META_LOG_POSITION: &str = "log_position";
 
-/// The last event a copy took before an expiry dropped its cursor, kept for the next hydration to check the log against (`device/hydrate-log-checked`).
+/// The last event a copy took before an expiry dropped its cursor, kept for the next hydration to read the log from (`device/hydrate-log-checked`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LogPosition {
     pub(crate) instance: String,
     pub(crate) cursor: String,
     pub(crate) fingerprint: Option<String>,
+    pub(crate) anchor: Option<(u64, String)>,
 }
 
 /// Keeps the cursor about to be dropped; a copy with none keeps the position an earlier expiry kept.
 pub(crate) fn keep_log_position(conn: &Connection) -> Result<(), CoreError> {
     let instance = meta_get(conn, META_INSTANCE_ID)?.filter(|instance| !instance.is_empty());
+    let anchor = super::restored::anchor(conn)?;
     let held = match meta_get(conn, META_EVENT_CURSOR)? {
         Some(cursor) => Some((cursor, cursor_fingerprint(conn)?)),
-        None => super::refill(conn)?
-            .filter(|refill| refill.fingerprint.is_some())
-            .map(|refill| (refill.cursor, refill.fingerprint)),
+        None => super::refill(conn)?.map(|refill| (refill.cursor, refill.fingerprint)),
     };
     let (Some(instance), Some((cursor, fingerprint))) = (instance, held) else {
         return Ok(());
     };
+    if fingerprint.is_none() && anchor.is_none() {
+        return forget_log_position(conn);
+    }
     meta_set(
         conn,
         META_LOG_POSITION,
@@ -68,6 +71,7 @@ pub(crate) fn keep_log_position(conn: &Connection) -> Result<(), CoreError> {
             instance,
             cursor,
             fingerprint,
+            anchor,
         })?,
     )
 }

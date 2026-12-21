@@ -115,7 +115,7 @@ pub(super) fn expire_if_built_elsewhere(
     Ok(interrupted.then_some(reason))
 }
 
-// A copy of this instance built under another reach, or under one it never recorded, is checked only for what the new reach reads.
+/// A copy of this instance built under another reach, or under one it never recorded, with no restore found.
 pub(super) fn checks_another_reach(
     conn: &rusqlite::Connection,
     instance: &str,
@@ -128,37 +128,88 @@ pub(super) fn checks_another_reach(
     )
 }
 
-/// `device/hydrate-log-checked`: `HeadPastLog` where the log no longer holds the last event the copy took before an expiry dropped its cursor.
+/// What reading the log from the position an expiry kept found.
+pub(super) struct Checked {
+    pub(super) went: Option<HydrateRestart>,
+    /// The log still holds the position, and under another reach showed the receipts each event since it names.
+    pub(super) proven: bool,
+}
+
+/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to the log's end only while a receipt is unseen.
 pub(super) fn position_checked(
     core: &Core,
     http: &Http,
     instance: &str,
+    fence: &str,
     stop: &AtomicBool,
-) -> Result<Option<HydrateRestart>> {
-    let position = {
+) -> Result<Checked> {
+    let unproven = Checked {
+        went: None,
+        proven: false,
+    };
+    let (position, replays) = {
         let conn = core.conn()?;
         // A refill compares its own cursor, and a restore already found keeps the copy aside.
         if store::refilling(&conn)? || store::restored::restore_held(&conn)? {
-            return Ok(None);
+            return Ok(unproven);
         }
-        match store::log_position(&conn)? {
-            Some(position) if position.instance == instance => position,
-            _ => return Ok(None),
-        }
+        let Some(position) = store::log_position(&conn)?.filter(|kept| kept.instance == instance)
+        else {
+            return Ok(unproven);
+        };
+        let replays =
+            checks_another_reach(&conn, instance, fence)? && store::restored::any_unseen(&conn)?;
+        (position, replays)
     };
-    Ok(
-        match log_held(
-            http,
-            &position.cursor,
-            position.fingerprint.as_deref(),
-            &position.cursor,
-            None,
-            stop,
-        )? {
-            Some(HydrateRestart::HeadAgedOut) => None,
-            found => found,
+    let mut opening = crate::restored::Opening::compared(
+        &position.cursor,
+        position.fingerprint.clone(),
+        position.anchor.clone(),
+    )?;
+    if !opening.compares() {
+        return Ok(unproven);
+    }
+    let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
+    let mut seen = |kind: &str, payload: &crate::wire::EventPayload| {
+        crate::busy::retrying(&core.conn, stop, || {
+            store::restored::receipts_seen(&*core.conn()?, kind, payload)
+        })
+    };
+    let went = log_held(
+        http,
+        &from,
+        fingerprint.as_deref(),
+        &position.cursor,
+        Some(&mut opening),
+        replays.then_some(&mut seen as super::events::Replay<'_>),
+        stop,
+    )?;
+    Ok(match went {
+        None => {
+            if replays {
+                crate::restored_rows::let_go_seen(&*core.conn()?)?;
+            }
+            Checked {
+                went: None,
+                proven: true,
+            }
+        }
+        Some(HydrateRestart::HeadAgedOut) => unproven,
+        went => Checked {
+            went,
+            proven: false,
         },
-    )
+    })
+}
+
+/// What the credential reads of the types the receipts still unseen name, where a copy of this instance is built under another reach.
+pub(super) fn readable_now(
+    core: &Core,
+    http: &Http,
+    catalog: &WireCatalog,
+) -> Result<crate::reach::Readable> {
+    let (types, edge_types) = store::restored::unseen_types(&*core.conn()?)?;
+    crate::reach::Readable::asked(http, catalog, &types, &edge_types)
 }
 
 pub(super) fn resume_point(
@@ -199,7 +250,7 @@ pub(super) fn resume_point(
         (reached, head, from_start, fingerprint)
     };
     Ok(
-        match log_held(http, &head, fingerprint.as_deref(), &head, None, stop)? {
+        match log_held(http, &head, fingerprint.as_deref(), &head, None, None, stop)? {
             Some(HydrateRestart::ReachChanged) => Start::Reread(HydrateRestart::ReachChanged),
             Some(gap) => Start::Fresh(Some(gap)),
             // `device/schema-upgrade-restarts-fill`.
@@ -239,6 +290,7 @@ pub(super) fn refill_compared(
             fingerprint.as_deref(),
             &cursor,
             Some(&mut opening),
+            None,
             stop,
         )? {
             Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),

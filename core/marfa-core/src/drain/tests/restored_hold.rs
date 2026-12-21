@@ -102,7 +102,6 @@ fn keep(core: &Core) -> String {
             id: S.into(),
             values,
         }],
-        crate::model::BlockedReason::ServerRestored,
     )
     .unwrap();
     assert_eq!(kept.len(), 1);

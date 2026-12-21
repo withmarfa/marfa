@@ -244,10 +244,7 @@ fn set_apart(
     let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
         return Ok(());
     };
-    let reason = write
-        .blocked_reason()
-        .unwrap_or(crate::model::BlockedReason::ServerRestored);
-    for split in row_writes::keep(conn, item, table, alone, reason)? {
+    for split in row_writes::keep(conn, item, table, alone)? {
         let named: Vec<String> = conn
             .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
             .query_map([&split], |row| row.get(0))?
@@ -266,9 +263,7 @@ fn set_apart(
 /// A kept write queued before the store kept bases names the row the copy holds beneath it; a row the copy knows nothing of stays blocked in a kept write of its own (`device/write-unproven-blocked`).
 pub(crate) fn rebuild(conn: &Connection, write: &QueuedWrite) -> Result<()> {
     if write.kind != WriteKind::WriteRows
-        || !write
-            .blocked_reason()
-            .is_some_and(crate::model::BlockedReason::kept)
+        || write.blocked_reason() != Some(crate::model::BlockedReason::ServerRestored)
         || kept(conn, &write.id)?
     {
         return Ok(());

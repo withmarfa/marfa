@@ -7,17 +7,22 @@ use crate::error::CoreError;
 use crate::http::Http;
 use crate::model::HydrateRestart;
 use crate::sse::{Frame, Frames};
+use crate::wire::EventPayload;
 
 const HEAD_ATTEMPTS: usize = 3;
 const HEAD_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Reads the log from `from`, sending `fingerprint` for the event at it, as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given.
+/// An event the log shows past the position it was read from.
+pub(super) type Replay<'a> = &'a mut dyn FnMut(&str, &EventPayload) -> Result<()>;
+
+/// Reads the log from `from`, sending `fingerprint` for the event at it, as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given; with `replay`, reads on to the log's end and hands it each event past the cursor.
 pub(super) fn log_held(
     http: &Http,
     from: &str,
     fingerprint: Option<&str>,
     head: &str,
     mut anchor: Option<&mut crate::restored::Opening>,
+    mut replay: Option<Replay<'_>>,
     stop: &AtomicBool,
 ) -> Result<Option<HydrateRestart>> {
     let mut renewed = false;
@@ -58,6 +63,7 @@ pub(super) fn log_held(
                     {
                         return Err(crate::catch_up::resume_unchecked());
                     }
+                    let mut again = false;
                     if let Some(opening) = anchor.as_deref_mut() {
                         match opening.heard(kind, id.as_deref(), &payload) {
                             crate::restored::Heard::Went(_) => {
@@ -66,8 +72,11 @@ pub(super) fn log_held(
                             crate::restored::Heard::Unchecked => {
                                 return Err(crate::catch_up::resume_unchecked());
                             }
-                            crate::restored::Heard::AgedOut => return Ok(None),
-                            crate::restored::Heard::Take | crate::restored::Heard::Again => {}
+                            crate::restored::Heard::AgedOut => {
+                                return Ok(Some(HydrateRestart::HeadAgedOut));
+                            }
+                            crate::restored::Heard::Again => again = true,
+                            crate::restored::Heard::Take => {}
                         }
                     }
                     if let Some(reason) = crate::catch_up::diverged(kind, &payload, head) {
@@ -93,7 +102,12 @@ pub(super) fn log_held(
                             break;
                         }
                         "stream_cursor" if !opened => opened = true,
-                        _ if opened => return Ok(None),
+                        _ if opened => match replay.as_deref_mut() {
+                            None => return Ok(None),
+                            Some(_) if kind == "stream_live" => return Ok(None),
+                            Some(replay) if id.is_some() && !again => replay(kind, &payload)?,
+                            Some(_) => {}
+                        },
                         _ => return Err(crate::reach::invalid()),
                     }
                 }

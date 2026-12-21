@@ -43,8 +43,6 @@ pub enum BlockedReason {
     RecordUnread,
     /// The device queued the write to put back what it held that a server restored to an earlier point no longer holds, and it is sent only once released.
     ServerRestored,
-    /// The device queued the write to put back what it held that the server no longer shows after the credential's reach changed, where no restore was found, and it is sent only once released.
-    ReachChanged,
 }
 
 /// What the server made of a write: one of six, and absent while the write is unanswered.
@@ -284,7 +282,6 @@ impl From<marfa_core::BlockedReason> for BlockedReason {
             R::InstanceChanged => BlockedReason::InstanceChanged,
             R::RecordUnread => BlockedReason::RecordUnread,
             R::ServerRestored => BlockedReason::ServerRestored,
-            R::ReachChanged => BlockedReason::ReachChanged,
         }
     }
 }
@@ -301,7 +298,6 @@ impl From<BlockedReason> for marfa_core::BlockedReason {
             BlockedReason::InstanceChanged => R::InstanceChanged,
             BlockedReason::RecordUnread => R::RecordUnread,
             BlockedReason::ServerRestored => R::ServerRestored,
-            BlockedReason::ReachChanged => R::ReachChanged,
         }
     }
 }

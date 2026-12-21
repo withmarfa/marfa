@@ -332,14 +332,13 @@ export async function queue(device: CliDevice): Promise<QueuedWrite[]> {
 
 export async function keptBlocked(
   device: CliDevice,
-  reason = "server_restored",
 ): Promise<Array<[string, string]>> {
   const queued = await queue(device);
   for (const write of queued)
     expect(
       [write.verdict, write.reason],
       `${write.kind} of ${String(write.edge_id ?? write.item_id)} was not held for the person`,
-    ).toEqual(["blocked", reason]);
+    ).toEqual(["blocked", "server_restored"]);
   return queued
     .map((write): [string, string] => [
       write.kind,

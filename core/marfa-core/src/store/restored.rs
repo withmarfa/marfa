@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::Cached;
 use super::queue::{untaken_create_for_edge, untaken_creates_for_item};
@@ -6,7 +6,7 @@ use super::rows::WAITING;
 use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
 use crate::error::CoreError;
-use crate::model::{BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
+use crate::model::{Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
 use crate::wire::EventPayload;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -1002,6 +1002,49 @@ pub(crate) fn edge_answer(conn: &Connection, id: &str) -> Result<Option<Receipt>
     .pop())
 }
 
+/// Whether a receipt of an item, an edge or a row is still unseen.
+pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
+    let rows = conn
+        .prepare_cached("SELECT 1 FROM row_receipts WHERE seen = 0 LIMIT 1")?
+        .query_row([], |_| Ok(()))
+        .optional()?;
+    Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
+}
+
+/// The item types and edge types of the rows the unseen receipts name, as the copy holds them.
+pub(crate) fn unseen_types(
+    conn: &Connection,
+) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
+    let mut types: BTreeSet<String> = conn
+        .prepare_cached(
+            "SELECT DISTINCT items.type FROM row_receipts r
+               JOIN items ON items.id = r.item_id WHERE r.seen = 0",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut edge_types = BTreeSet::new();
+    let item_type = |id: &str| -> Result<Option<String>, CoreError> {
+        Ok(conn
+            .prepare_cached("SELECT type FROM items WHERE id = ?1")?
+            .query_row([id], |row| row.get(0))
+            .optional()?)
+    };
+    for receipt in unseen_receipts(conn, i64::MAX)? {
+        let from = match receipt.subject {
+            Subject::Item => receipt.id.clone(),
+            Subject::Edge => match super::reads::edge_by_id(conn, &receipt.id)? {
+                Some(edge) => {
+                    edge_types.insert(edge.edge_type);
+                    edge.from_id
+                }
+                None => continue,
+            },
+        };
+        types.extend(item_type(&from)?);
+    }
+    Ok((types, edge_types))
+}
+
 pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(
         conn,
@@ -1180,8 +1223,6 @@ const META_HELD_AT: &str = "held_states_at";
 const META_LOG_CHECK: &str = "restore_check_log";
 
 const META_KEEPS_VERSION: &str = "restore_check_keeps_version";
-
-const META_OTHER_REACH: &str = "restore_check_other_reach";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LogCheck {
@@ -1450,7 +1491,7 @@ pub(crate) fn written_here(conn: &Connection, id: &str) -> Result<bool, CoreErro
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.
 ///
-/// Under `other_reach`, only what that reach still reads is set aside, and what the comparison keeps is blocked `reach_changed`.
+/// Under `other_reach`, only what that reach still reads is set aside: the log withholds the events of the rest.
 pub(crate) fn hold_unseen(
     conn: &Connection,
     other_reach: Option<&crate::reach::Readable>,
@@ -1468,7 +1509,6 @@ pub(crate) fn hold_unseen(
             }
         }
         unseen = readable;
-        super::meta_set(conn, META_OTHER_REACH, "true")?;
     }
     hold_version_keeping(conn, &unseen)?;
     let named: Vec<(Subject, String)> = unseen
@@ -1479,13 +1519,18 @@ pub(crate) fn hold_unseen(
     crate::restored_rows::hold_unseen(conn, other_reach)?;
     // The first set-aside wins: a later fill's cursor is past events the copy never took, and its anchor is gone.
     if log_check(conn)?.is_none() {
-        let cursor = match super::meta_get(conn, super::META_EVENT_CURSOR)? {
-            Some(cursor) => Some(cursor),
-            None => super::refill(conn)?.map(|refill| refill.cursor),
-        }
-        .as_deref()
-        .and_then(crate::reach::cursor);
-        if let (Some(cursor), Some((anchor, print))) = (cursor, anchor(conn)?)
+        // An expiry dropped the cursor and anchor and kept them as the log position.
+        let (cursor, anchor) = match super::meta_get(conn, super::META_EVENT_CURSOR)? {
+            Some(cursor) => (Some(cursor), anchor(conn)?),
+            None => match super::refill(conn)? {
+                Some(refill) => (Some(refill.cursor), anchor(conn)?),
+                None => super::log_position(conn)?.map_or((None, None), |position| {
+                    (Some(position.cursor), position.anchor)
+                }),
+            },
+        };
+        if let (Some(cursor), Some((anchor, print))) =
+            (cursor.as_deref().and_then(crate::reach::cursor), anchor)
             && (1..=cursor).contains(&anchor)
         {
             super::meta_set(
@@ -1556,17 +1601,6 @@ fn still_read(
             None => true,
         },
     })
-}
-
-/// The reason a write the comparison keeps is blocked with: `server_restored` once a restore was found, `reach_changed` where only a changed reach set the copy aside.
-pub(crate) fn kept_reason(conn: &Connection) -> Result<BlockedReason, CoreError> {
-    Ok(
-        if !restore_held(conn)? && super::meta_get(conn, META_OTHER_REACH)?.is_some() {
-            BlockedReason::ReachChanged
-        } else {
-            BlockedReason::ServerRestored
-        },
-    )
 }
 
 pub(crate) fn restore_held(conn: &Connection) -> Result<bool, CoreError> {
@@ -1718,7 +1752,6 @@ pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     super::meta_delete(conn, META_CHECKING)?;
     super::meta_delete(conn, META_LOG_CHECK)?;
     super::meta_delete(conn, META_KEEPS_VERSION)?;
-    super::meta_delete(conn, META_OTHER_REACH)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
 
