@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   answers,
+  connected,
   copyItemEvent,
   copyReplay,
+  copyStreamCursor,
   refusal,
+  scriptedFingerprint,
   wireItem,
   withMetadata,
 } from "../../device/marfa-answers.js";
@@ -20,12 +23,6 @@ afterEach(async () => {
   await harness?.stop();
   harness = undefined;
 });
-
-function lastEventIds(h: Harness): string[] {
-  return h.server.requests
-    .filter((request) => request.pathname === "/events")
-    .map((request) => request.headers["last-event-id"] ?? "(none)");
-}
 
 async function tookEleven(label: string, next: () => Answer): Promise<Harness> {
   harness = await startHarness(label);
@@ -46,38 +43,72 @@ async function tookEleven(label: string, next: () => Answer): Promise<Harness> {
   return h;
 }
 
-describe("a log that holds another event where the copy's last one was", () => {
-  it("asks the stream from the event before the last one it took, and takes that one only to compare", async () => {
-    const h = await tookEleven("restored-anchor-same", () =>
-      copyReplay("11", [
-        copyItemEvent("11", "item.created", wireItem({ id: "n1" })),
-      ]),
+describe("a resume that names the last event the copy took", () => {
+  it("asks the stream from the last event it took, naming that event's fingerprint", async () => {
+    const h = await tookEleven("resume-fingerprint", () =>
+      copyReplay("11", []),
     );
     const again = await h.device.catchUp();
     expect(again.ok, JSON.stringify(again)).toBe(true);
+    const asked = h.server.requests.filter(
+      (request) => request.pathname === "/events",
+    );
     expect(
-      lastEventIds(h).at(-1),
-      "the stream was not asked for the event before the last one the copy took",
-    ).toBe("10");
-    expect(
-      again.ok && again.value.applied,
-      "the event the copy took already was applied again",
-    ).toBe(0);
-    expect(again.ok && again.value.cursor).toBe("11");
+      asked.map((request) => [
+        request.headers["last-event-id"] ?? "(none)",
+        request.headers["x-marfa-cursor-fingerprint"],
+      ]),
+      "a stream was not asked from the copy's cursor with the fingerprint of the event at it",
+    ).toEqual([
+      ["(none)", "none"],
+      ["10", scriptedFingerprint("10")],
+      ["10", scriptedFingerprint("10")],
+      ["11", scriptedFingerprint("11")],
+    ]);
+    expect(again.ok && [again.value.applied, again.value.cursor]).toEqual([
+      0,
+      "11",
+    ]);
   });
 
-  it("ends the catch-up where the log holds another event at the last one it took", async () => {
-    // The server was restored to 10 and has since written another item,
-    // which its log numbers 11 again.
-    const h = await tookEleven("restored-anchor-other", () =>
-      copyReplay("11", [
-        copyItemEvent("11", "item.created", wireItem({ id: "n2" })),
-      ]),
+  it("ends the catch-up and keeps the copy where the stream does not say it compared the fingerprint", async () => {
+    // A proxy that drops `X-Marfa-Cursor-Fingerprint` leaves a server that compares nothing.
+    const unchecked = copyStreamCursor("11");
+    const h = await tookEleven("resume-unchecked", () => ({
+      kind: "sse",
+      frames: [
+        connected,
+        {
+          ...unchecked,
+          data: {
+            ...(unchecked.data as Record<string, unknown>),
+            cursor_fingerprint: scriptedFingerprint("11"),
+          },
+        },
+        copyItemEvent("12", "item.created", wireItem({ id: "n2" })),
+      ],
+    }));
+    const again = await h.device.catchUp();
+    expect(
+      again.ok ? "caught up" : again.refusal.code,
+      "a resume the server did not say it compared was read as the same log",
+    ).toBe("stream_incomplete");
+    const status = await h.device.status();
+    expect(
+      status.ok && [status.value.hydration, status.value.event_cursor],
+      "a resume the server did not compare expired the copy or took what followed",
+    ).toEqual(["complete", "11"]);
+    expect((await h.device.get("n2")).ok).toBe(false);
+  });
+
+  it("expires the copy where the server holds another event at its cursor", async () => {
+    const h = await tookEleven("resume-log-went-back", () =>
+      refusal(409, "log_went_back", "another event", { head: "11" }),
     );
     const again = await h.device.catchUp();
     expect(
       again.ok ? "caught up" : again.refusal.code,
-      "a log that numbers another event as the one the copy took was read as the same log",
+      "a log that holds another event at the copy's cursor was read as the same log",
     ).toBe("copy_expired");
   });
 });

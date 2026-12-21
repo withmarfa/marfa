@@ -289,7 +289,7 @@ export function lastEventPrint(store: string): string {
   }
 }
 
-/** Leaves the last event the copy took held without its fingerprint, its last space-separated token, as a copy that took it before devices kept fingerprints holds it. The store stays at its schema, so no refill is owed. */
+/** Leaves the last event the copy took held without its fingerprint, its last space-separated token, and the cursor without its event fingerprint, as a copy that took it before devices kept fingerprints holds them. The store stays at its schema, so no refill is owed. */
 export function withoutLastEventFingerprint(store: string): string {
   const print = lastEventPrint(store);
   const tokens = print.split(" ");
@@ -301,6 +301,12 @@ export function withoutLastEventFingerprint(store: string): string {
   const db = new DatabaseSync(store);
   try {
     db.prepare("UPDATE event_anchor SET print = ?").run(stripped);
+    const dropped = db
+      .prepare("DELETE FROM meta WHERE key = 'event_cursor_fingerprint'")
+      .run();
+    if (dropped.changes !== 1) {
+      throw new Error("the cursor holds no event fingerprint");
+    }
   } finally {
     db.close();
   }

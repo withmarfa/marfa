@@ -142,11 +142,10 @@ describe("catch-up replays from the cursor", () => {
     ).toBe("11");
     await device.catchUp();
 
-    // The second replay asks from the event before 11, the last it took.
     expect(
       lastEventIds(harness),
       "the second replay resumed from the highest id seen rather than the last one applied, so every event between the two is skipped with nothing left to fetch it",
-    ).toEqual(["(none)", "10", "10", "10"]);
+    ).toEqual(["(none)", "10", "10", "11"]);
   });
 
   it("resumes from zero after hydrating an empty instance, and applies the first event", async () => {
@@ -718,11 +717,10 @@ describe("catch-up replays from the cursor", () => {
       ["item.updated", "row", "11"],
       ["item.created", "arrived", "13"],
     ]);
-    // Each stream after the first asks from the event before 12, the last the copy took.
     expect(
       resumedFrom,
       "the stream was opened again from somewhere other than the last event applied, so an event in between is lost or applied twice",
-    ).toEqual(["10", "11", "11"]);
+    ).toEqual(["10", "12", "12"]);
 
     const held = await device.get("row");
     expect(held.ok && held.value.properties.title).toBe("changed while held");
@@ -1518,8 +1516,7 @@ describe("catch-up replays from the cursor", () => {
       release();
       await follow.stop();
     }
-    // The second stream asks from the event before 11, the last the copy took.
-    expect(lastEventIds(harness)).toEqual(["(none)", "10", "10", "10"]);
+    expect(lastEventIds(harness)).toEqual(["(none)", "10", "10", "11"]);
     const held = await device.get("arrived");
     expect(held.ok && held.value).toMatchObject({ id: "arrived", version: 1 });
     expect(follow.stdout).not.toContain('"item_id":"arrived"');
@@ -1936,11 +1933,10 @@ describe("catch-up replays from the cursor", () => {
     expect(status.ok ? status.value.event_cursor : null).toBe("12");
 
     await device.catchUp();
-    // From the event before 12, the last it took.
     expect(
       lastEventIds(harness),
       "the next catch-up resumed from somewhere other than the last event applied, so a stream that ends early loses everything between",
-    ).toEqual(["(none)", "10", "10", "11"]);
+    ).toEqual(["(none)", "10", "10", "12"]);
   });
 
   it("never leaves its cursor before an applied event or past one it did not take when the stream ends among skipped events", async () => {
@@ -1976,11 +1972,10 @@ describe("catch-up replays from the cursor", () => {
     ).toBe(14);
 
     const resumed = await device.catchUp();
-    // The last event it took is 14, skipped, so it asks from the one before.
     expect(
       lastEventIds(harness).at(-1),
-      "the next catch-up resumed from somewhere other than the event before the last one the device took",
-    ).toBe(String(stored - 1));
+      "the next catch-up resumed from somewhere other than the last event the device took",
+    ).toBe(String(stored));
     expect(
       resumed.ok ? [resumed.value.applied, resumed.value.cursor] : undefined,
       "what the next catch-up replayed was not skipped again",
@@ -2101,11 +2096,10 @@ describe("catch-up ends on the replay's marker", () => {
       again.ok ? [again.value.applied, again.value.cursor] : again,
       "the next catch-up did not resume from the marker's cursor",
     ).toEqual([0, "14"]);
-    // 11 is the last event it took, so the next stream asks from the event before it.
     expect(
       lastEventIds(harness),
-      "the next catch-up did not ask from the event before the last one it took",
-    ).toEqual(["(none)", "10", "10", "10"]);
+      "the next catch-up did not ask from the marker's cursor",
+    ).toEqual(["(none)", "10", "10", "14"]);
   });
 
   it("moves a held stream's cursor past the items it withheld", async () => {
@@ -5057,8 +5051,7 @@ describe("what a held stream takes and tells", () => {
           .filter((change) => !change.event.startsWith("server."))
           .map((change) => change.cursor),
     ).toEqual(["11", "12"]);
-    // Opened again from the event before 11, the last it took.
-    expect(lastEventIds(harness).slice(2, 4)).toEqual(["10", "10"]);
+    expect(lastEventIds(harness).slice(2, 4)).toEqual(["10", "11"]);
   });
 
   it("names the edge a held stream's change was about", async () => {

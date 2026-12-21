@@ -608,8 +608,40 @@ export function refusal(
 export const connected: SseFrame = { comment: "connected" };
 
 /** A stand-in for the fingerprint the server gives the event at `id`, the same for one id across every scripted answer. */
-function scriptedFingerprint(id: string): string {
+export function scriptedFingerprint(id: string): string {
   return id.padStart(32, "0");
+}
+
+/** Marks a stream's markers as `events/fingerprint-marker` and `events/resume-checked` do for a request that sends `X-Marfa-Cursor-Fingerprint`; a marker a fixture wrote its own members on is left as it is. */
+export function resumeMarked(
+  request: RecordedRequest,
+): (frame: SseFrame) => SseFrame {
+  const sent = request.headers["x-marfa-cursor-fingerprint"];
+  if (request.pathname !== "/events" || sent === undefined)
+    return (frame) => frame;
+  let unchecked = request.headers["last-event-id"] !== undefined;
+  return (frame) => {
+    const data = frame.data;
+    if (data === null || typeof data !== "object") return frame;
+    const payload = data as Record<string, unknown>;
+    if (
+      (payload.event_type !== "stream_cursor" &&
+        payload.event_type !== "stream_live") ||
+      "cursor_fingerprint" in payload
+    )
+      return frame;
+    const cursor = typeof payload.cursor === "string" ? payload.cursor : null;
+    const marked: Record<string, unknown> = {
+      ...payload,
+      cursor_fingerprint:
+        cursor === null || cursor === "0" ? null : scriptedFingerprint(cursor),
+    };
+    if (payload.event_type === "stream_cursor" && unchecked) {
+      unchecked = false;
+      marked.resume_checked = sent !== "none";
+    }
+    return { ...frame, data: marked };
+  };
 }
 
 export function streamCursor(cursor: string): SseFrame {
