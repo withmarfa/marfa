@@ -83,7 +83,7 @@ fn went_back(head: i64) -> Refusal {
 }
 
 /// Whether the resume was compared: `false` where the log holds no event at the cursor.
-pub fn resume(tx: &Transaction<'_>, secret: &Secret, cursor: i64, sent: &str) -> Result<bool> {
+fn resume(tx: &Transaction<'_>, secret: &Secret, cursor: i64, sent: &str) -> Result<bool> {
     let head = super::page::bounds(tx)?.head;
     if cursor > head {
         return Err(went_back(head));
