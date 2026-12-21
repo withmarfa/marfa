@@ -81,48 +81,51 @@ async function binned(title: string): Promise<string> {
 }
 
 describe("a purge", () => {
-  it("keeps the reach across a requested purge and a sweep that purges an item", async ({
-    signal,
-  }) => {
-    const config = (await writer.getConfig()).data as Record<string, unknown>;
-    const set = await writer.updateConfig({
-      ...config,
-      trash_retention_days: 1,
-    });
-    expect(set.status, JSON.stringify(set.error)).toBe(200);
+  // retry: 0 because a failed try leaves a binned note that the rerun's sweep would also purge.
+  it(
+    "keeps the reach across a requested purge and a sweep that purges an item",
+    { retry: 0 },
+    async ({ signal }) => {
+      const config = (await writer.getConfig()).data as Record<string, unknown>;
+      const set = await writer.updateConfig({
+        ...config,
+        trash_retention_days: 1,
+      });
+      expect(set.status, JSON.stringify(set.error)).toBe(200);
 
-    const requested = await binned("a note that is binned and then purged");
-    const swept = await binned("a note that is binned and then swept");
-    const proof = await reach();
-    expect(await answer(proof)).toEqual({ status: 200, code: undefined });
+      const requested = await binned("a note that is binned and then purged");
+      const swept = await binned("a note that is binned and then swept");
+      const proof = await reach();
+      expect(await answer(proof)).toEqual({ status: 200, code: undefined });
 
-    expect((await writer.purgeItem(requested)).status).toBe(200);
-    expect((await writer.getItem(requested)).status).toBe(404);
-    expect(await answer(proof)).toEqual({ status: 200, code: undefined });
+      expect((await writer.purgeItem(requested)).status).toBe(200);
+      expect((await writer.getItem(requested)).status).toBe(404);
+      expect(await answer(proof)).toEqual({ status: 200, code: undefined });
 
-    await movedClock(server).advance(2 * DAY_MS);
-    const sweep = await runJob(server, "trash-purge", signal);
-    expect(sweep.outcome).toBe("succeeded");
-    expect(sweep.result).toMatchObject({ deleted: 1 });
-    expect((await writer.getItem(swept)).status).toBe(404);
-    expect(await answer(proof)).toEqual({ status: 200, code: undefined });
-    expect(await reach()).toBe(proof);
+      await movedClock(server).advance(2 * DAY_MS);
+      const sweep = await runJob(server, "trash-purge", signal);
+      expect(sweep.outcome).toBe("succeeded");
+      expect(sweep.result).toMatchObject({ deleted: 1 });
+      expect((await writer.getItem(swept)).status).toBe(404);
+      expect(await answer(proof)).toEqual({ status: 200, code: undefined });
+      expect(await reach()).toBe(proof);
 
-    // The witness: a write that changes the reach refuses the same proof.
-    const retyped = await writer.createItem({
-      type: "core.note",
-      properties: { title: "moved", body: "a note moved to another type" },
-    });
-    expect(retyped.status, JSON.stringify(retyped.error)).toBe(201);
-    const moved = await writer.updateItem(retyped.data.item.id, {
-      type: "core.task",
-      retype: true,
-      version: retyped.data.item.version,
-    });
-    expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
-    expect(await answer(proof)).toEqual({
-      status: 409,
-      code: "reach_changed",
-    });
-  });
+      // The witness: a write that changes the reach refuses the same proof.
+      const retyped = await writer.createItem({
+        type: "core.note",
+        properties: { title: "moved", body: "a note moved to another type" },
+      });
+      expect(retyped.status, JSON.stringify(retyped.error)).toBe(201);
+      const moved = await writer.updateItem(retyped.data.item.id, {
+        type: "core.task",
+        retype: true,
+        version: retyped.data.item.version,
+      });
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      expect(await answer(proof)).toEqual({
+        status: 409,
+        code: "reach_changed",
+      });
+    },
+  );
 });

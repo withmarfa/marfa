@@ -123,90 +123,95 @@ async function toldBy(
   return sentinel;
 }
 
-it("takes a sweep's purge as events, as a requested purge, without expiring a copy or reading a listing page", async ({
-  signal,
-}) => {
-  const config = (await writer.getConfig()).data as Record<string, unknown>;
-  const set = await writer.updateConfig({
-    ...config,
-    trash_retention_days: 1,
-  });
-  expect(set.status, JSON.stringify(set.error)).toBe(200);
+// retry: 0 because a failed try leaves its rows and a moved clock on the file's server.
+it(
+  "takes a sweep's purge as events, as a requested purge, without expiring a copy or reading a listing page",
+  { retry: 0 },
+  async ({ signal }) => {
+    const config = (await writer.getConfig()).data as Record<string, unknown>;
+    const set = await writer.updateConfig({
+      ...config,
+      trash_retention_days: 1,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
 
-  const kept = await made("core.note", "kept");
-  const requested = await made("core.note", "purged on request");
-  const swept = await made("core.note", "purged by the sweep");
-  const task = await made("core.task", "held by the other slice");
-  const requestedEdge = await referencing(requested, kept);
-  const sweptEdge = await referencing(swept, kept);
-  for (const id of [requested, swept])
-    expect((await writer.deleteItem(id)).status).toBe(200);
+    const kept = await made("core.note", "kept");
+    const requested = await made("core.note", "purged on request");
+    const swept = await made("core.note", "purged by the sweep");
+    const task = await made("core.task", "held by the other slice");
+    const requestedEdge = await referencing(requested, kept);
+    const sweptEdge = await referencing(swept, kept);
+    for (const id of [requested, swept])
+      expect((await writer.deleteItem(id)).status).toBe(200);
 
-  const following = device("sweep-purge-follow");
-  const catching = device("sweep-purge-catch-up");
-  const elsewhere = device("sweep-purge-elsewhere");
-  for (const copy of [following, catching])
-    value(
-      await copy.hydrate(["core.note"], "library", {
-        edgeTypes: ["references"],
-      }),
-    );
-  // The witness: a hydration reads listing pages, and the log records each.
-  const beforeOther = await listingPages();
-  value(await elsewhere.hydrate(["core.task"], "library"));
-  expect(await listingPages()).toBeGreaterThan(beforeOther);
-  expect(await held(elsewhere)).toEqual([task]);
-  for (const copy of [following, catching]) {
-    expect((await held(copy)).sort()).toEqual([kept, requested, swept].sort());
-    expect((await heldEdges(copy, kept)).sort()).toEqual(
-      [requestedEdge, sweptEdge].sort(),
-    );
-  }
-
-  const follow = following.holdFollow(120);
-  try {
-    expect((await writer.purgeItem(requested)).status).toBe(200);
-    const sentinels = [await toldBy(follow, requested, "item.purged")];
-
-    const before = await listingPages();
-    await movedClock(server).advance(2 * DAY_MS);
-    const sweep = await runJob(server, "trash-purge", signal);
-    expect(sweep.outcome).toBe("succeeded");
-    expect(sweep.result).toMatchObject({ deleted: 1 });
-    expect((await writer.getItem(swept)).status).toBe(404);
-    // The sentinel is written after the sweep, so the follow telling it shows the held stream outlived the sweep.
-    sentinels.push(await toldBy(follow, swept, "item.purged"));
-    follow.interrupt();
-    await follow.exited();
-    expect(follow.exitCode(), follow.stderr).toBe(0);
-    const report = JSON.parse(
-      follow.stdout.trim().split("\n").at(-1) ?? "null",
-    ) as FollowReport;
-    expect(report.reconnects).toBe(0);
-
-    value(await catching.catchUp());
-    value(await elsewhere.catchUp());
-    expect(
-      await listingPages(),
-      "a device read a listing page after the sweep",
-    ).toBe(before);
-
-    for (const copy of [following, catching]) {
-      expect(value(await copy.status()).hydration).toBe("complete");
-      expect((await held(copy)).sort()).toEqual([kept, ...sentinels].sort());
-      expect(await heldEdges(copy, kept)).toEqual([]);
-      const [byRequest, bySweep] = [
-        await copy.get(requested),
-        await copy.get(swept),
-      ];
-      expect(byRequest.ok).toBe(false);
-      expect(bySweep.ok).toBe(false);
-      if (!byRequest.ok && !bySweep.ok)
-        expect(bySweep.refusal.code).toBe(byRequest.refusal.code);
-    }
-    expect(value(await elsewhere.status()).hydration).toBe("complete");
+    const following = device("sweep-purge-follow");
+    const catching = device("sweep-purge-catch-up");
+    const elsewhere = device("sweep-purge-elsewhere");
+    for (const copy of [following, catching])
+      value(
+        await copy.hydrate(["core.note"], "library", {
+          edgeTypes: ["references"],
+        }),
+      );
+    // The witness: a hydration reads listing pages, and the log records each.
+    const beforeOther = await listingPages();
+    value(await elsewhere.hydrate(["core.task"], "library"));
+    expect(await listingPages()).toBeGreaterThan(beforeOther);
     expect(await held(elsewhere)).toEqual([task]);
-  } finally {
-    await follow.stop();
-  }
-});
+    for (const copy of [following, catching]) {
+      expect((await held(copy)).sort()).toEqual(
+        [kept, requested, swept].sort(),
+      );
+      expect((await heldEdges(copy, kept)).sort()).toEqual(
+        [requestedEdge, sweptEdge].sort(),
+      );
+    }
+
+    const follow = following.holdFollow(120);
+    try {
+      expect((await writer.purgeItem(requested)).status).toBe(200);
+      const sentinels = [await toldBy(follow, requested, "item.purged")];
+
+      const before = await listingPages();
+      await movedClock(server).advance(2 * DAY_MS);
+      const sweep = await runJob(server, "trash-purge", signal);
+      expect(sweep.outcome).toBe("succeeded");
+      expect(sweep.result).toMatchObject({ deleted: 1 });
+      expect((await writer.getItem(swept)).status).toBe(404);
+      // The sentinel is written after the sweep, so the follow telling it shows the held stream outlived the sweep.
+      sentinels.push(await toldBy(follow, swept, "item.purged"));
+      follow.interrupt();
+      await follow.exited();
+      expect(follow.exitCode(), follow.stderr).toBe(0);
+      const report = JSON.parse(
+        follow.stdout.trim().split("\n").at(-1) ?? "null",
+      ) as FollowReport;
+      expect(report.reconnects).toBe(0);
+
+      value(await catching.catchUp());
+      value(await elsewhere.catchUp());
+      expect(
+        await listingPages(),
+        "a device read a listing page after the sweep",
+      ).toBe(before);
+
+      for (const copy of [following, catching]) {
+        expect(value(await copy.status()).hydration).toBe("complete");
+        expect((await held(copy)).sort()).toEqual([kept, ...sentinels].sort());
+        expect(await heldEdges(copy, kept)).toEqual([]);
+        const [byRequest, bySweep] = [
+          await copy.get(requested),
+          await copy.get(swept),
+        ];
+        expect(byRequest.ok).toBe(false);
+        expect(bySweep.ok).toBe(false);
+        if (!byRequest.ok && !bySweep.ok)
+          expect(bySweep.refusal.code).toBe(byRequest.refusal.code);
+      }
+      expect(value(await elsewhere.status()).hydration).toBe("complete");
+      expect(await held(elsewhere)).toEqual([task]);
+    } finally {
+      await follow.stop();
+    }
+  },
+);

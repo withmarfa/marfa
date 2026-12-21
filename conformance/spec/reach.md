@@ -320,7 +320,7 @@ When an edge type is registered or deleted, the server MUST change the reach.
 
 When a request or a retention sweep purges an item, the server MUST leave the reach as it was.
 
-**Reason:** a purge reaches a working copy through its `item.purged` and `edge.deleted` events (`items/purge-announced`, `events/sweep-purge-announced`), so a copy that drops the item from them holds what the server holds.
+**Reason:** a purge reaches a working copy through its `item.purged` and `edge.deleted` events (`items/purge-announced`, `items/purge-edges`, `events/sweep-purge-announced`, `events/sweep-purge-edges`), so a copy that drops the item from them holds what the server holds.
 
 **Tests:** `compliance/reach-sweep.test.ts › keeps the reach across a requested purge and a sweep that purges an item`, `device/sweep-purge-live.test.ts › takes a sweep's purge as events, as a requested purge, without expiring a copy or reading a listing page`.
 
