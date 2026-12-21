@@ -26,7 +26,7 @@ import {
   whenCopied,
 } from "../../utils/own-blob-server.js";
 import { attentionOf } from "../../utils/backups.js";
-import { damageBlobs } from "../../utils/store-faults.js";
+import { damageBlobs, loseBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
 // Own servers: a bound is a setting and the run's server has the defaults. The integrity job's first run on its own clock is a minute after boot, and these tests finish well inside it.
@@ -759,6 +759,71 @@ describe("an object store's answer for an object it did not write", () => {
       const dropped = await operator.deleteBlobCopy(hash, disk.id);
       expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
       expect(await storesOf()).toEqual([s3.id]);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "strikes an object altered at the blob's length when an archive export reads it again without the store's name, and keeps its bytes",
+    async ({ signal }) => {
+      const { server, operator, working } = await boot(
+        "blob-store-export-unnamed",
+        { MARFA_BLOB_CLEANUP_ENABLED: "false" },
+      );
+      const s3 = await objectStoreOf(operator);
+      const bucket = process.env.MARFA_OBJECT_STORE_BUCKET!;
+      const size = 100;
+      const content = bytesOf("an object altered and then unnamed", size);
+      const upload = await working.uploadBlob(content, "text/plain");
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      const note = await working.createItem({
+        type: "core.note",
+        properties: { body: `![bytes](${hash})` },
+      });
+      expect(note.status, JSON.stringify(note.error)).toBe(201);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      const [object] = await s3.keysOf(hash);
+      const storesOf = async () =>
+        (await operator.listBlobCopies(hash)).data.data.map(
+          (row) => row.store_id,
+        );
+      expect(await storesOf()).toContain(s3.id);
+
+      const altered = content.slice();
+      altered[0] = altered[0]! ^ 0xff;
+      await s3.objects.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: object,
+          Body: altered,
+          Metadata: { "marfa-store": s3.id },
+        }),
+      );
+      // The disk file answers missing, so the export reads the object.
+      await loseBlobs(server, [hash]);
+      // The export waits before it reads the object again, and meanwhile the
+      // object loses its metadata, as it does behind a store that drops it.
+      await server.setFault("hold:blob-read=2");
+      const sent = fetch(`${server.apiUrl}/export?format=archive`, {
+        headers: { Authorization: `Bearer ${server.workingKey}` },
+      });
+      await server.waitForHold("hold:blob-read", signal);
+      await s3.objects.send(
+        new PutObjectCommand({ Bucket: bucket, Key: object, Body: altered }),
+      );
+      await server.clearFault("hold:blob-read");
+      const res = await sent;
+      expect(res.status).toBe(200);
+      await expect(res.arrayBuffer()).rejects.toThrow();
+
+      expect(await storesOf()).not.toContain(s3.id);
+      expect(await s3.keysOf(hash)).toEqual([object]);
+      const kept = await s3.objects.send(
+        new GetObjectCommand({ Bucket: bucket, Key: object }),
+      );
+      expect(await kept.Body!.transformToByteArray()).toEqual(altered);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

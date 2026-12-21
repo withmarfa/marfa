@@ -165,7 +165,6 @@ impl App {
         Err(gone(blob))
     }
 
-    // The copy is read again under the blob's lock and judged as `blob-integrity` judges it.
     pub async fn judge_damaged(&self, bytes: Bytes, blob: &Blob) -> Result<()> {
         let Bytes { store, object, .. } = bytes;
         let _held = self.lock_to_write(&blob.hash).await?;
@@ -228,10 +227,11 @@ impl App {
                 }
                 Store::S3(s3) => {
                     let size = match self.blobs.answer_of(store, &blob.hash, object).await {
-                        Ok(Answer::Holds(size)) => size,
-                        Ok(Answer::Foreign(size)) if size != blob.size_bytes => size,
-                        Ok(_) => {
-                            return Err(io::Error::other("the store holds no bytes of its own"));
+                        Ok(Answer::Holds(size) | Answer::Foreign(size)) => size,
+                        Ok(Answer::Missing | Answer::Archived(_)) => {
+                            return Err(io::Error::other(
+                                "the store answered with no bytes to read",
+                            ));
                         }
                         Err(Failed::Late) => return Err(io::ErrorKind::TimedOut.into()),
                         Err(Failed::Io(error)) => return Err(error),
