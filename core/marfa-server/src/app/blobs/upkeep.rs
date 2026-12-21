@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::sync::Arc;
 
+use rusqlite::Transaction;
 use serde_json::json;
 
 use super::rows::Held;
@@ -131,15 +132,20 @@ async fn copy_to(
         let (hash, size, mime_type) = (blob.hash.clone(), blob.size_bytes, blob.mime_type.clone());
         let (written, object) = match target {
             Store::Disk(disk) | Store::Folder(disk) => {
+                let (kept, store_id) = (hash.clone(), target.id().to_string());
+                let taking = app
+                    .db
+                    .read(move |tx| room_taken(tx, &kept, &store_id, size))
+                    .await?;
                 let short = match target {
                     Store::Folder(folder) => {
-                        folder_shortfall(app, folder.root(), shared, size).await
+                        folder_shortfall(app, folder.root(), shared, taking).await
                     }
                     _ => {
                         let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
                         let (faults, root) = (app.faults.clone(), disk.root().to_path_buf());
                         tokio::task::spawn_blocking(move || {
-                            shortfall(&faults, Volume::Blobs, &root, reserve, size)
+                            shortfall(&faults, Volume::Blobs, &root, reserve, taking)
                                 .map(|short| short.reason())
                         })
                         .await
@@ -208,6 +214,11 @@ async fn copy_to(
         Some(why) => Copy::Skipped(Some(why)),
         None => Copy::Unreadable,
     })
+}
+
+// The write renames over the bytes kept at the blob's place, so their room comes back.
+fn room_taken(tx: &Transaction<'_>, hash: &Hash, store_id: &str, size: u64) -> Result<u64> {
+    Ok(size.saturating_sub(rows::kept_bytes(tx, hash, store_id, "")?))
 }
 
 async fn written_by_target(app: &App, target: &Store, blob: &super::Blob, object: &str) -> bool {
@@ -855,7 +866,38 @@ pub async fn orphans(app: Arc<App>, run: Run) -> Result<Report> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use rusqlite::Connection;
+
     use super::*;
+    use crate::app::faults::Faults;
+
+    #[test]
+    fn the_bytes_kept_at_a_disk_place_count_as_room_its_copy_gets_back() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let at = "2026-01-01T00:00:00.000Z";
+        rows::attach(&tx, "disk", "disk", "/blobs", at).unwrap();
+        let (size, reserve) = (10 << 20, 128 << 20);
+        let blob = super::super::Blob {
+            hash: Hash::parse(&format!("sha256:{}", "e".repeat(64))).unwrap(),
+            mime_type: "text/plain".to_string(),
+            size_bytes: size,
+        };
+        rows::record_upload(&tx, &blob, "disk", None, at).unwrap();
+        let faults = Faults::default();
+        let free = reserve + size / 2;
+        faults.set("free:blobs", Some(&free.to_string())).unwrap();
+        let short = |taking| shortfall(&faults, Volume::Blobs, Path::new("."), reserve, taking);
+
+        // The witness: with nothing kept there, the copy would cross the reserve.
+        assert!(short(room_taken(&tx, &blob.hash, "disk", size).unwrap()).is_some());
+        rows::strike_copy(&tx, &blob.hash, "disk", "", Some(size), at).unwrap();
+        assert_eq!(room_taken(&tx, &blob.hash, "disk", size).unwrap(), 0);
+        assert!(short(room_taken(&tx, &blob.hash, "disk", size).unwrap()).is_none());
+    }
 
     #[test]
     fn what_a_run_writes_from_a_refusal_by_the_address_rules_is_known_as_one() {

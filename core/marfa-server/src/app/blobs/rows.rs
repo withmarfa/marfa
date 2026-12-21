@@ -724,6 +724,19 @@ pub fn strike_copy(
     Ok(true)
 }
 
+pub fn kept_bytes(tx: &Transaction<'_>, hash: &Hash, store_id: &str, object: &str) -> Result<u64> {
+    let found: Option<i64> = tx
+        .prepare_cached(
+            "SELECT size_bytes FROM blob_damaged_kept \
+             WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
+        )?
+        .query_row(params![hash.as_str(), store_id, object], |row| row.get(0))
+        .optional()?;
+    found.map_or(Ok(0), |size| {
+        u64::try_from(size).map_err(|_| unread("kept bytes size"))
+    })
+}
+
 pub struct DamagedKept {
     pub hash: Hash,
     pub size: u64,
