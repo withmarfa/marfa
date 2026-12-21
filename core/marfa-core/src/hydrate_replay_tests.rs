@@ -257,6 +257,152 @@ fn a_restore_behind_what_a_failed_hydration_replayed_is_found_by_the_next() {
     );
 }
 
+fn held_rows(core: &Core) -> i64 {
+    core.conn()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM held_rows", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// `expired`, with an unseen receipt of a row write to the table `steps` of `kept`, whose row the expiry set aside.
+fn with_row(server: &Scripted) -> Arc<Core> {
+    let core = copy(server);
+    put(&core, &[row("kept", 1, &[]), row("gone", 1, &[])]);
+    receipt(&core, "gone", 1, false, false);
+    let conn = core.conn().unwrap();
+    conn.execute(
+        "INSERT INTO item_tables (item_id, name, state) VALUES ('kept', 'steps', 'whole')",
+        [],
+    )
+    .unwrap();
+    crate::tables::hold_row(
+        &conn,
+        "kept",
+        "steps",
+        "r1",
+        &crate::tables::RowState {
+            values: serde_json::json!({ "count": 1 }).as_object().unwrap(),
+            withheld: &[],
+            updated_at: "2026-11-19T10:00:00.000Z",
+            version: Some(1),
+        },
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
+         VALUES ('w-r1', 'kept', 'steps', 'r1', 'b-r1', '2026-11-19T10:00:00.000Z', 0, ?1, 0)",
+        [store::now_millis()],
+    )
+    .unwrap();
+    store::set_cursor(&conn, "40", None).unwrap();
+    let payload: crate::wire::EventPayload = serde_json::from_str(&anchor_event()).unwrap();
+    let print = store::restored::event_print("item.updated", &payload);
+    store::restored::set_anchor(&conn, "40", &print).unwrap();
+    crate::reach::expire(&conn).unwrap();
+    drop(conn);
+    assert_eq!(held_rows(&core), 1, "the expiry set the row aside");
+    core
+}
+
+fn rows_event() -> String {
+    let payload = serde_json::json!({
+        "event_type": "rows.changed",
+        "item": { "id": "kept" },
+        "table": "steps",
+        "batch": "b-r1",
+        "last_activity_at": "2026-11-19T10:00:00.000Z",
+        "rows": [{ "id": "r1", "values": { "count": 1 }, "deleted": false }],
+    });
+    scripted::event("50", "rows.changed", &payload.to_string())
+}
+
+#[test]
+fn a_row_the_replay_showed_is_let_go_when_the_hydration_commits() {
+    let server = Scripted::start();
+    let core = with_row(&server);
+    under_other_reach(&server);
+    server.on(
+        "/events",
+        vec![
+            head_under("60", OTHER),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                scripted::event("40", "item.updated", &anchor_event()),
+                rows_event(),
+                marker("stream_live", "60"),
+            ]),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                marker("stream_live", "60"),
+            ]),
+        ],
+    );
+    hydrate(&core).unwrap();
+    assert_eq!(held_rows(&core), 0);
+}
+
+#[test]
+fn a_row_write_a_failed_hydration_replayed_is_kept_when_the_next_finds_a_restore_behind_it() {
+    let server = Scripted::start();
+    let core = with_row(&server);
+    under_other_reach(&server);
+    server.on(
+        "/keys/current",
+        vec![scripted::refusal(400, "invalid_request"), permissions()],
+    );
+    server.on(
+        "/events",
+        vec![
+            head_under("60", OTHER),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                scripted::event("40", "item.updated", &anchor_event()),
+                rows_event(),
+                marker("stream_live", "60"),
+            ]),
+        ],
+    );
+    hydrate(&core).unwrap_err();
+    assert_eq!(
+        held_rows(&core),
+        1,
+        "a hydration that failed let go of the row"
+    );
+
+    // Put back to a point between the kept position and the replayed write.
+    server.on(
+        "/events",
+        vec![
+            head_under("40", OTHER),
+            stream(vec![
+                marker("stream_cursor", "40"),
+                scripted::event("40", "item.updated", &anchor_event()),
+                marker("stream_live", "40"),
+            ]),
+        ],
+    );
+    hydrate(&core).unwrap();
+    // The table fills whole from a server that lacks the row.
+    crate::restored_rows::keep_lost(&core.conn().unwrap(), "kept", "steps").unwrap();
+    let rows: Vec<serde_json::Value> = core
+        .conn()
+        .unwrap()
+        .prepare(
+            "SELECT payload FROM queue WHERE kind = 'write_rows' AND reason = 'server_restored'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|payload| serde_json::from_str(&payload.unwrap()).unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        [serde_json::json!({
+            "operations": [{ "op": "put", "id": "r1", "values": { "count": 1 } }]
+        })]
+    );
+}
+
 #[test]
 fn a_replay_that_drops_starts_again_from_the_last_event_it_took() {
     let server = Scripted::start();
@@ -304,6 +450,51 @@ fn a_replay_that_drops_starts_again_from_the_last_event_it_took() {
     );
     hydrate(&core).unwrap();
     assert_eq!(asked_from(&server)[6], resumed);
+    assert!(kept(&core).is_empty());
+}
+
+#[test]
+fn a_replay_that_drops_after_a_malformed_fingerprint_starts_again_from_the_event_before_it() {
+    let server = Scripted::start();
+    let core = expired(&server);
+    under_other_reach(&server);
+    let mut malformed: serde_json::Value = serde_json::from_str(&scripted::item_payload(
+        "item.updated",
+        "gone",
+        "core.note",
+        1,
+    ))
+    .unwrap();
+    malformed["event_fingerprint"] = "NOT-A-FINGERPRINT".into();
+    server.on(
+        "/events",
+        vec![
+            head_under("60", OTHER),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                scripted::event("40", "item.updated", &anchor_event()),
+                scripted::event("50", "item.updated", &malformed.to_string()),
+            ]),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                scripted::event("50", "item.updated", &malformed.to_string()),
+                marker("stream_live", "60"),
+            ]),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                marker("stream_live", "60"),
+            ]),
+        ],
+    );
+    hydrate(&core).unwrap();
+    let asked = asked_from(&server);
+    assert_eq!(asked[2], from("49", None), "{asked:?}");
+    assert!(
+        asked
+            .iter()
+            .all(|(_, print)| print.as_deref() != Some("NOT-A-FINGERPRINT")),
+        "{asked:?}"
+    );
     assert!(kept(&core).is_empty());
 }
 

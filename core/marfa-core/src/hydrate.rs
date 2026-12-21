@@ -329,6 +329,9 @@ fn attempt(
                     || crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str()))
             {
                 // `device/restored-checked-before-clear`; under another reach, only once the log showed what it could.
+                if other_reach.is_some() && checked.replayed {
+                    crate::restored_rows::let_go_seen(&tx)?;
+                }
                 store::restored::hold_unseen(&tx, other_reach.as_ref())?;
             } else if !store::restored::restore_held(&tx)? {
                 store::restored::release_held_back(&tx)?;

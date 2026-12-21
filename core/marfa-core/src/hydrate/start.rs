@@ -133,6 +133,7 @@ pub(super) struct Checked {
     pub(super) went: Option<HydrateRestart>,
     /// The log still holds the position, and under another reach showed the receipts each event since it names.
     pub(super) proven: bool,
+    pub(super) replayed: bool,
 }
 
 /// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen.
@@ -147,6 +148,7 @@ pub(super) fn position_checked(
     let unproven = Checked {
         went: None,
         proven: false,
+        replayed: false,
     };
     let (position, replays) = {
         let conn = core.conn()?;
@@ -181,19 +183,16 @@ pub(super) fn position_checked(
         )?
     };
     Ok(match went {
-        None => {
-            if replays {
-                crate::restored_rows::let_go_seen(&*core.conn()?)?;
-            }
-            Checked {
-                went: None,
-                proven: true,
-            }
-        }
+        None => Checked {
+            went: None,
+            proven: true,
+            replayed: replays,
+        },
         Some(HydrateRestart::HeadAgedOut) => unproven,
         went => Checked {
             went,
             proven: false,
+            replayed: false,
         },
     })
 }
