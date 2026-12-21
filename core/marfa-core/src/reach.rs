@@ -240,7 +240,6 @@ impl Context {
                 == Some(crate::model::HydrateRestart::HeadAgedOut)
                 && (!self.building || store::refilling(tx)?);
             let cursor = store::meta_get(tx, store::META_EVENT_CURSOR)?;
-            let fingerprint = store::cursor_fingerprint(tx)?;
             if crate::catch_up::divergence(reason)
                 == Some(crate::model::HydrateRestart::HeadPastLog)
             {
@@ -260,7 +259,8 @@ impl Context {
                         instance: self.instance.clone(),
                         reach: self.fence.clone(),
                         cursor,
-                        fingerprint,
+                        // The server no longer holds an aged-out cursor's event to compare.
+                        fingerprint: None,
                     },
                 )?;
             }
