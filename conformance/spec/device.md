@@ -1358,7 +1358,7 @@ When an item leaves the copy, a device MUST keep the edges an item it holds draw
 
 When an event says an item was purged, a device MUST let go the item and every edge at either end of it.
 
-**Tests:** `device/catch-up.test.ts › drops the edges at both ends of a purged item`, `device/bin-held.test.ts › drops an item purged while the copy was offline, at its next catch-up`.
+**Tests:** `device/catch-up.test.ts › drops the edges at both ends of a purged item`, `device/bin-held.test.ts › drops an item purged while the copy was offline, at its next catch-up`, `device/sweep-purge-live.test.ts › takes a sweep's purge as events, as a requested purge, without expiring a copy or reading a listing page`.
 
 ### `device/catch-up-purged-pin`
 
