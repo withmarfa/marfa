@@ -487,7 +487,7 @@ impl<T: Transport> Transport for RefusalTransport<T> {
 #[derive(Debug, Default)]
 struct Writing(Mutex<Option<Instant>>);
 
-/// A blocked send that the system lets take a few bytes returns only when its timeout ends and the next send waits again, so a quiet connection can outlast any per-write timeout; this measures the silence itself.
+/// Times each write itself: a blocked send that takes a few bytes returns only at its timeout, and the next one waits again.
 #[derive(Debug)]
 struct WatchWrites(Arc<Writing>);
 
