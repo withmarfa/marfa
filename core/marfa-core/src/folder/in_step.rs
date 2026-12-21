@@ -1,8 +1,11 @@
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use super::away::{Away, admitted_at};
+use super::every::{RETRY_MISSING_MOST, RETRY_UNOPENED};
 use super::paused::{PAUSE_LOOK, resumed};
+use super::registry::Registry;
 use super::taking_back::{TakeBack, Timing, taking_back};
 use super::watch::{WatchEnd, WatchError, WatchEvent};
 use super::{Folder, WatchRecord};
@@ -24,11 +27,11 @@ pub enum StepEvent<'a> {
     HeldElsewhere,
     /// The folder is watched again after the command or call it was let go to ended.
     TakenBack,
-    /// The folder is watched again after a pause ended, or after another process that held it let it go.
+    /// The folder is watched again after a pause ended, after another process that held it let it go, or after its directory came back.
     WatchedAgain,
     /// The command the folder was let go to removed the folder, so the watch ends.
     Removed,
-    /// The command the folder was let go to took the folder off the registry and left its state, so the watch ends.
+    /// The folder was taken off the registry while the watch had let it go, so the watch ends.
     Unlisted,
 }
 
@@ -36,6 +39,8 @@ pub enum StepEvent<'a> {
 struct Pace {
     taking: Timing,
     look: Duration,
+    reread: Duration,
+    away: (Duration, Duration),
 }
 
 impl Folder {
@@ -54,6 +59,8 @@ impl Folder {
             Pace {
                 taking: Timing::HANDED,
                 look: PAUSE_LOOK,
+                reread: REREAD,
+                away: (RETRY_UNOPENED, RETRY_MISSING_MOST),
             },
             Folder::listed_at,
             |folder, tell| match record {
@@ -107,6 +114,22 @@ fn stepping<E>(
         // The path it was opened by, which reaches it however it was named.
         let root = folder.root().to_path_buf();
         let listed = listed_at(&root);
+        if end == WatchEnd::Gone {
+            let away = Away::of(&folder);
+            drop(folder);
+            folder = match returning(&root, &away, listed, stop, pace, &listed_at, || {
+                reopen(&root)
+            }) {
+                TakeBack::Folder { folder, .. } => {
+                    back = Some(StepEvent::WatchedAgain);
+                    *folder
+                }
+                TakeBack::Stopped => return Ok(()),
+                TakeBack::Removed => return tell(StepEvent::Removed).map_err(WatchError::Told),
+                TakeBack::Unlisted => return tell(StepEvent::Unlisted).map_err(WatchError::Told),
+            };
+            continue;
+        }
         drop(folder);
         if paused {
             let_go = true;
@@ -143,6 +166,48 @@ fn stepping<E>(
     }
 }
 
+const REREAD: Duration = Duration::from_secs(2);
+
+// Looks at the path at waits that double, and at once when the registry lists a folder there anew.
+fn returning(
+    root: &Path,
+    away: &Away,
+    listed_before: Option<bool>,
+    stop: &AtomicBool,
+    pace: Pace,
+    listed: &impl Fn(&Path) -> Option<bool>,
+    mut reopen: impl FnMut() -> Result<Folder>,
+) -> TakeBack {
+    let (mut wait, most) = pace.away;
+    let mut due = crate::clock::now() + wait;
+    let mut admitted = admitted_at(root);
+    loop {
+        crate::clock::wait(stop, pace.reread, pace.reread);
+        if stop.load(Ordering::SeqCst) {
+            return TakeBack::Stopped;
+        }
+        if listed_before == Some(true) && listed(root) == Some(false) {
+            return TakeBack::Unlisted;
+        }
+        let now = admitted_at(root);
+        let added = now != admitted;
+        admitted = now;
+        if !added && crate::clock::now() < due {
+            continue;
+        }
+        if away.back(root, Registry::located().as_ref())
+            && let Ok(folder) = reopen()
+        {
+            return TakeBack::Folder {
+                folder: Box::new(folder),
+                held: false,
+            };
+        }
+        wait = (wait * 2).min(most);
+        due = crate::clock::now() + wait;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -162,6 +227,8 @@ mod tests {
             held: Duration::from_millis(200),
         },
         look: Duration::from_millis(20),
+        reread: Duration::from_millis(20),
+        away: (Duration::from_millis(40), Duration::from_millis(160)),
     };
 
     type Told = mpsc::Receiver<&'static str>;
@@ -561,6 +628,104 @@ mod tests {
         assert_eq!(
             told.try_iter().collect::<Vec<_>>(),
             ["HandedOver", "Removed"]
+        );
+    }
+
+    // Tells `Watching`, then ends as a watch whose pass found its directory gone; once reopened, holds the folder as `holding` does.
+    fn gone_once(
+        stop: &AtomicBool,
+    ) -> impl FnMut(&Folder, &mut dyn FnMut(WatchEvent) -> Said) -> Watched {
+        let mut first = true;
+        let mut hold = holding(stop);
+        move |folder, tell| {
+            if !std::mem::replace(&mut first, false) {
+                return hold(folder, tell);
+            }
+            tell(WatchEvent::Watching {
+                dir: folder.root().to_path_buf(),
+                storage: None,
+            })
+            .map_err(WatchError::Told)?;
+            Ok(WatchEnd::Gone)
+        }
+    }
+
+    #[test]
+    fn a_directory_that_went_away_is_watched_again_once_it_is_back_and_a_copy_in_its_place_is_not()
+    {
+        let (temp, dir) = bound_folder();
+        let away = temp.path().join("away");
+        let folder = Folder::open(&dir, None).unwrap();
+        let stop = AtomicBool::new(false);
+        let reopened = AtomicUsize::new(0);
+        let (sender, told) = mpsc::channel();
+        std::fs::rename(&dir, &away).unwrap();
+        std::thread::scope(|scope| {
+            let watching = scope.spawn(|| {
+                stepping(
+                    folder,
+                    &stop,
+                    PACE,
+                    all_listed,
+                    gone_once(&stop),
+                    |root| {
+                        reopened.fetch_add(1, Ordering::SeqCst);
+                        Folder::open(root, None)
+                    },
+                    told_by(sender),
+                )
+            });
+            until(&told, "Watching");
+            std::thread::sleep(10 * PACE.away.1);
+            assert_eq!(
+                reopened.load(Ordering::SeqCst),
+                0,
+                "nothing was at its path"
+            );
+
+            std::fs::create_dir_all(dir.join(STATE_DIR)).unwrap();
+            let core = crate::Core::open(dir.join(STATE_DIR).join("core.sqlite"), None).unwrap();
+            crate::folder::settings_file::bind(&core, "01a00000-0000-7000-8000-000000000001")
+                .unwrap();
+            drop(core);
+            std::thread::sleep(10 * PACE.away.1);
+            assert_eq!(
+                reopened.load(Ordering::SeqCst),
+                0,
+                "a copy in its place was opened"
+            );
+            assert!(!watching.is_finished());
+
+            std::fs::remove_dir_all(&dir).unwrap();
+            std::fs::rename(&away, &dir).unwrap();
+            until(&told, "WatchedAgain");
+            assert_eq!(reopened.load(Ordering::SeqCst), 1);
+            stop.store(true, Ordering::SeqCst);
+            assert!(watching.join().unwrap().is_ok());
+        });
+    }
+
+    #[test]
+    fn a_directory_that_went_away_and_was_taken_off_the_registry_ends_the_watch() {
+        let (temp, dir) = bound_folder();
+        let stop = AtomicBool::new(false);
+        let calls = AtomicUsize::new(0);
+        let (sender, told) = mpsc::channel();
+        let folder = Folder::open(&dir, None).unwrap();
+        std::fs::rename(&dir, temp.path().join("away")).unwrap();
+        stepping(
+            folder,
+            &stop,
+            PACE,
+            |_| Some(calls.fetch_add(1, Ordering::SeqCst) < 3),
+            gone_once(&stop),
+            |_| panic!("a folder taken off the registry was opened again"),
+            told_by(sender),
+        )
+        .unwrap();
+        assert_eq!(
+            told.try_iter().collect::<Vec<_>>(),
+            ["Watching", "Unlisted"]
         );
     }
 

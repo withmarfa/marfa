@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
+use super::away::Away;
 use super::registry::Registry;
 use super::watch::{AddAgain, WatchEnd, WatchError, WatchEvent};
 use super::watch_record::{Observed, WatchRecord};
@@ -16,12 +17,12 @@ use crate::{Core, store};
 
 const REREAD: Duration = Duration::from_secs(2);
 
-const RETRY_UNOPENED: Duration = Duration::from_secs(5);
+pub(super) const RETRY_UNOPENED: Duration = Duration::from_secs(5);
 
 const RETRY_ENDED: Duration = Duration::from_secs(60);
 
 pub const RETRY_HANDED: Duration = Duration::from_secs(1);
-const RETRY_MISSING_MOST: Duration = Duration::from_secs(300);
+pub(super) const RETRY_MISSING_MOST: Duration = Duration::from_secs(300);
 
 const RECOVERED: Duration = Duration::from_secs(10);
 
@@ -213,7 +214,7 @@ pub fn watch_every<W: EveryFolder>(
     supervise(
         || read(registry),
         stop,
-        &Machine(every),
+        &Machine(every, registry),
         record,
         Timing::default(),
     )
@@ -253,7 +254,7 @@ fn read(registry: &Registry) -> Listing {
         Ok(Some(listed)) => Listing::Listed(
             listed
                 .into_iter()
-                .map(|entry| (entry.dir, entry.folder))
+                .map(|entry| (entry.dir, entry.folder, entry.root))
                 .collect(),
         ),
         Ok(None) => Listing::Absent(format!(
@@ -360,7 +361,8 @@ fn recorded(dir: &Path) -> crate::Result<Recorded> {
 
 #[derive(Clone)]
 enum Listing {
-    Listed(Vec<(PathBuf, String)>),
+    // Each folder's directory, its ID and the identity of the directory it was admitted at.
+    Listed(Vec<(PathBuf, String, Option<String>)>),
     Absent(String),
     Unread(String),
 }
@@ -405,6 +407,8 @@ impl Default for Timing {
 trait Watched: Observed {
     fn id(&self) -> &str;
 
+    fn away(&self) -> Away;
+
     fn watch<E>(
         &self,
         stop: &AtomicBool,
@@ -415,6 +419,10 @@ trait Watched: Observed {
 impl Watched for Folder {
     fn id(&self) -> &str {
         self.folder_id()
+    }
+
+    fn away(&self) -> Away {
+        Away::of(self)
     }
 
     fn watch<E>(
@@ -429,21 +437,23 @@ impl Watched for Folder {
 trait Supervised: Sync {
     type Folder: Watched;
     type Error: Send;
-    fn missing(&self, dir: &Path) -> bool;
+    // Also where a folder whose directory went away under its watch is not back at `dir`.
+    fn missing(&self, dir: &Path, away: Option<&Away>) -> bool;
     fn open(&self, dir: &Path) -> Result<Self::Folder, Unwatched>;
     fn tell(&self, event: Every<'_, Self::Folder>) -> Result<(), Self::Error>;
     fn ended(&self, dir: &Path, reason: &Unwatched);
 }
 
-struct Machine<'a, W>(&'a W);
+struct Machine<'a, W>(&'a W, &'a Registry);
 
 impl<W: EveryFolder> Supervised for Machine<'_, W> {
     type Folder = Folder;
     type Error = W::Error;
 
-    fn missing(&self, dir: &Path) -> bool {
+    fn missing(&self, dir: &Path, away: Option<&Away>) -> bool {
         std::fs::symlink_metadata(dir)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            || away.is_some_and(|away| !away.back(dir, Some(self.1)))
     }
 
     fn open(&self, dir: &Path) -> Result<Folder, Unwatched> {
@@ -489,6 +499,7 @@ enum Outcome<E> {
     Stopped,
     HandedOver,
     Missing,
+    Gone(Away),
     Unopened(Unwatched),
     Ended(Unwatched),
     Told(E),
@@ -512,6 +523,8 @@ struct Entry<'scope, E> {
     parked: bool,
     asked_at: Option<Instant>,
     missing: Option<Duration>,
+    away: Option<Away>,
+    admitted: Option<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -672,6 +685,11 @@ fn reap<S: Supervised>(
         if let Outcome::Told(error) = ended {
             return Err(error);
         }
+        match &ended {
+            Outcome::Gone(away) => entry.away = Some(away.clone()),
+            Outcome::Missing | Outcome::Unopened(_) => {}
+            _ => entry.away = None,
+        }
         if entry.leaving {
             entries.remove(&dir);
             record.left(&dir);
@@ -713,7 +731,7 @@ fn reap<S: Supervised>(
             continue;
         }
         entry.parked = false;
-        if let Outcome::Missing = ended {
+        if let Outcome::Missing | Outcome::Gone(_) = ended {
             let wait = entry
                 .missing
                 .map_or(timing.unopened, |wait| (wait * 2).min(timing.missing_most));
@@ -755,7 +773,9 @@ fn reap<S: Supervised>(
             }
             Outcome::Told(_) => unreachable!("a failed tell ended the watch above"),
             Outcome::HandedOver => unreachable!("a folder let go is parked above"),
-            Outcome::Missing => unreachable!("a missing directory is taken in above"),
+            Outcome::Missing | Outcome::Gone(_) => {
+                unreachable!("a missing directory is taken in above")
+            }
         };
         entry.run = Run::Waiting { until: now + wait };
         record.unwatched(&dir, Some(&reason.code));
@@ -793,11 +813,22 @@ fn reconcile<S: Supervised>(
         every.tell(Every::Registry(None))?;
     }
     let now = crate::clock::now();
-    for (dir, folder) in &listed {
+    for (dir, folder, admitted) in &listed {
         record.listed(dir, folder);
         entries
             .entry(dir.clone())
-            .and_modify(|entry| entry.leaving = false)
+            .and_modify(|entry| {
+                entry.leaving = false;
+                // A folder added again at a missing folder's path is looked for at once.
+                if entry.admitted != *admitted {
+                    entry.admitted.clone_from(admitted);
+                    if entry.missing.is_some()
+                        && let Run::Waiting { until } = &mut entry.run
+                    {
+                        *until = now;
+                    }
+                }
+            })
             .or_insert(Entry {
                 run: Run::Waiting { until: now },
                 told: None,
@@ -805,11 +836,13 @@ fn reconcile<S: Supervised>(
                 parked: false,
                 asked_at: None,
                 missing: None,
+                away: None,
+                admitted: admitted.clone(),
             });
     }
     let unlisted: Vec<PathBuf> = entries
         .keys()
-        .filter(|dir| !listed.iter().any(|(listed, _)| listed == *dir))
+        .filter(|dir| !listed.iter().any(|(listed, _, _)| listed == *dir))
         .cloned()
         .collect();
     for dir in unlisted {
@@ -856,7 +889,10 @@ fn start_due<'scope, 'env, S: Supervised>(
                 }));
                 let handle = {
                     let (dir, stop, start) = (dir.clone(), Arc::clone(&stop), Arc::clone(&start));
-                    scope.spawn(inheriting(move || run(every, record, &dir, &stop, &start)))
+                    let away = entry.away.clone();
+                    scope.spawn(inheriting(move || {
+                        run(every, record, &dir, away.as_ref(), &stop, &start)
+                    }))
                 };
                 entry.run = Run::Watching {
                     stop,
@@ -885,10 +921,11 @@ fn run<S: Supervised>(
     every: &S,
     record: &WatchRecord,
     dir: &Path,
+    away: Option<&Away>,
     stop: &AtomicBool,
     start: &Mutex<Start>,
 ) -> Outcome<S::Error> {
-    if every.missing(dir) {
+    if every.missing(dir, away) {
         return Outcome::Missing;
     }
     let folder = match every.open(dir) {
@@ -932,6 +969,7 @@ fn run<S: Supervised>(
     match watched {
         Ok(WatchEnd::Stopped) => Outcome::Stopped,
         Ok(WatchEnd::HandedOver) => Outcome::HandedOver,
+        Ok(WatchEnd::Gone) => Outcome::Gone(folder.away()),
         Err(error) => match Unwatched::ended(error, dir, folder.id()) {
             Ok(reason) => Outcome::Ended(reason),
             Err(told) => Outcome::Told(told),
@@ -958,6 +996,7 @@ mod tests {
         HandsOver,
         HandsOverAtOnce,
         RolledBack,
+        Gone,
     }
 
     struct Fake {
@@ -974,6 +1013,10 @@ mod tests {
     impl Watched for Fake {
         fn id(&self) -> &str {
             "01a00000-0000-7000-8000-000000000001"
+        }
+
+        fn away(&self) -> Away {
+            Away::default()
         }
 
         fn watch<E>(
@@ -993,6 +1036,7 @@ mod tests {
             .map_err(WatchError::Told)?;
             match &self.goes {
                 Goes::HandsOver | Goes::HandsOverAtOnce => return Ok(WatchEnd::HandedOver),
+                Goes::Gone => return Ok(WatchEnd::Gone),
                 Goes::Ends(reason) | Goes::EndsSynced(reason) => {
                     return Err(WatchError::Unwatchable(reason.message.clone()));
                 }
@@ -1056,6 +1100,7 @@ mod tests {
         hung: Mutex<Vec<PathBuf>>,
         hanging: AtomicBool,
         missing: Mutex<Vec<PathBuf>>,
+        replaced: Mutex<Vec<PathBuf>>,
         looked: Mutex<Vec<PathBuf>>,
     }
 
@@ -1071,7 +1116,7 @@ mod tests {
         fn read(&self, listed: &Mutex<Listing>) -> Listing {
             let listing = lock(listed).clone();
             if let Some((dir, _, gate)) = &self.open_gate
-                && matches!(&listing, Listing::Listed(dirs) if !dirs.iter().any(|(listed, _)| listed == dir))
+                && matches!(&listing, Listing::Listed(dirs) if !dirs.iter().any(|(listed, _, _)| listed == dir))
             {
                 gate.release();
             }
@@ -1090,9 +1135,10 @@ mod tests {
         type Folder = Fake;
         type Error = String;
 
-        fn missing(&self, dir: &Path) -> bool {
+        fn missing(&self, dir: &Path, away: Option<&Away>) -> bool {
             lock(&self.looked).push(dir.to_path_buf());
             lock(&self.missing).iter().any(|missing| missing == dir)
+                || (away.is_some() && lock(&self.replaced).iter().any(|replaced| replaced == dir))
         }
 
         fn open(&self, dir: &Path) -> Result<Fake, Unwatched> {
@@ -1239,7 +1285,7 @@ mod tests {
     fn listing_of(dirs: &[&str]) -> Listing {
         Listing::Listed(
             dirs.iter()
-                .map(|dir| (PathBuf::from(dir), format!("id{dir}")))
+                .map(|dir| (PathBuf::from(dir), format!("id{dir}"), None))
                 .collect(),
         )
     }
@@ -1335,6 +1381,66 @@ mod tests {
             count(machine, "watching /gone0") == 1 && count(machine, "missing 49") == 1
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_folder_whose_directory_goes_away_under_its_watch_is_missing_until_it_is_back() {
+        let machine = Machine::default();
+        machine.opens("/a", vec![Ok(Goes::Gone), Ok(Goes::Lasts)]);
+        lock(&machine.replaced).push(PathBuf::from("/a"));
+        let listing = listed(&["/a"]);
+        let temp = tempfile::tempdir().unwrap();
+        let record = WatchRecord::at(temp.path().join("record.json"), 1, Duration::from_secs(5));
+        let started = Instant::now();
+        let away: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+        supervised_with(&machine, &listing, &record, |machine| {
+            let mut away = lock(&away);
+            if away.is_none()
+                && count(machine, "missing 1") == 1
+                && started.elapsed() >= Duration::from_secs(1)
+            {
+                let looks = lock(&machine.looked)
+                    .iter()
+                    .filter(|looked| *looked == Path::new("/a"))
+                    .count();
+                *away = Some((machine.opened("/a"), looks));
+                lock(&machine.replaced).clear();
+            }
+            count(machine, "watching /a") == 2
+        })
+        .unwrap();
+        let (opened, looks) = lock(&away).take().unwrap();
+        assert_eq!(opened, 1, "a copy at its path was opened");
+        // One look at the start, then waits of 20 ms doubling to 160 ms over a second.
+        assert!((3..=12).contains(&looks), "looked at {looks} times");
+        assert_eq!(machine.opened("/a"), 2);
+    }
+
+    #[test]
+    fn a_folder_added_again_at_a_missing_folders_path_is_looked_for_at_once() {
+        let machine = Machine::default();
+        machine.opens("/a", vec![Ok(Goes::Gone), Ok(Goes::Lasts)]);
+        lock(&machine.replaced).push(PathBuf::from("/a"));
+        let listing = listed(&["/a"]);
+        let temp = tempfile::tempdir().unwrap();
+        let record = WatchRecord::at(temp.path().join("record.json"), 1, Duration::from_secs(5));
+        // Past the supervisor's bound, so only the change in the registry can start the look.
+        let long = Timing {
+            unopened: Duration::from_secs(60),
+            missing_most: Duration::from_secs(60),
+            ..quick()
+        };
+        let added = AtomicBool::new(false);
+        supervised_timed(&machine, &listing, &record, long, |machine| {
+            if count(machine, "missing 1") == 1 && !added.swap(true, Ordering::SeqCst) {
+                lock(&machine.replaced).clear();
+                *lock(&listing) =
+                    Listing::Listed(vec![("/a".into(), "id/a".into(), Some("1:2:3".into()))]);
+            }
+            count(machine, "watching /a") == 2
+        })
+        .unwrap();
+        assert_eq!(machine.opened("/a"), 2);
     }
 
     #[test]
@@ -2126,7 +2232,13 @@ mod tests {
         // On a thread of its own: a read that locks the store twice never returns.
         let (send, answered) = std::sync::mpsc::channel();
         let asked = dir.clone();
-        std::thread::spawn(move || send.send(Machine(&NeverOpens).open(&asked).err()));
+        std::thread::spawn(move || {
+            send.send(
+                Machine(&NeverOpens, &Registry::at(asked.join("folders.json")))
+                    .open(&asked)
+                    .err(),
+            )
+        });
         let said = answered
             .recv_timeout(Duration::from_secs(30))
             .expect("the open of a stopped folder never returned")
