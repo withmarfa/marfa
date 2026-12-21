@@ -680,7 +680,7 @@ it("replaces a store whose record of missing files has the same columns and othe
   const db = new DatabaseSync(folder.store);
   try {
     db.exec(`
-      CREATE TABLE journal_rows AS SELECT * FROM folder_journal;
+      CREATE TABLE journal_rows AS SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on FROM folder_journal;
       DROP TABLE folder_journal;
       CREATE TABLE folder_journal (
         path TEXT NOT NULL,
@@ -693,7 +693,7 @@ it("replaces a store whose record of missing files has the same columns and othe
         waits_on TEXT,
         PRIMARY KEY (path, item_id)
       ) WITHOUT ROWID;
-      INSERT INTO folder_journal SELECT * FROM journal_rows;
+      INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, identity, content_hash, waits_on) SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on FROM journal_rows;
       DROP TABLE journal_rows;
       PRAGMA user_version = 10;
     `);

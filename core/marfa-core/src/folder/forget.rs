@@ -504,7 +504,15 @@ fn forget_in(
                         changed.released.push(file.path.clone());
                     }
                 } else {
-                    let narrowed = state::Unsure::on(narrowed_reason(&rest, written), rest.clone());
+                    let narrowed = state::Unsure {
+                        reason: if unsure.unanswered {
+                            unanswered_reason(&rest)
+                        } else {
+                            narrowed_reason(&rest, written)
+                        },
+                        waits_on: Some(rest.clone()),
+                        unanswered: unsure.unanswered,
+                    };
                     state::journal_keep(
                         &tx,
                         &file.path,
@@ -557,6 +565,19 @@ fn without(unsure: &state::Unsure, target: &Path) -> Vec<PathBuf> {
         .filter(|dir| dir.as_path() != target)
         .cloned()
         .collect()
+}
+
+fn unanswered_reason(rest: &[PathBuf]) -> String {
+    match rest {
+        [dir] => format!(
+            "the folder {} did not answer in time, so Marfa cannot tell its delete from a move into it until it does",
+            dir.display()
+        ),
+        rest => format!(
+            "{} other folders did not answer in time, so Marfa cannot tell the delete from a move into one of them until they do",
+            rest.len()
+        ),
+    }
 }
 
 fn narrowed_reason(rest: &[PathBuf], written: &[Registered]) -> String {
