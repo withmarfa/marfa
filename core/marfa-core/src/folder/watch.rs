@@ -745,23 +745,6 @@ impl Folder {
         Ok(())
     }
 
-    fn let_go_if_gone<E>(
-        &self,
-        full: bool,
-        telling: &mut Telling,
-        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
-    ) -> Result<bool, WatchError<E>> {
-        let Some(gone) = self.root_gone() else {
-            return Ok(false);
-        };
-        let scan = ScanReport {
-            root_gone: Some(gone),
-            ..ScanReport::default()
-        };
-        self.let_go(full, SettingsFileReport::default(), scan, telling, tell)?;
-        Ok(true)
-    }
-
     fn reload<E>(
         &self,
         listening: &mut Listening<notify::RecommendedWatcher>,
@@ -786,15 +769,20 @@ impl Folder {
         tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
         health: &Mutex<FollowHealth>,
     ) -> Result<Option<Duration>, WatchError<E>> {
-        match self.pass_within(full, reading, flags, telling, tell, health) {
-            // SQLite cannot open a file in a state directory unlinked after the scan.
-            Err(WatchError::Core(_))
-                if !telling.gone && self.let_go_if_gone(full, telling, tell)? =>
-            {
-                Ok(None)
-            }
-            passed => passed,
+        let passed = self.pass_within(full, reading, flags, telling, tell, health);
+        // SQLite cannot open a file in a state directory unlinked after the scan.
+        if matches!(passed, Err(WatchError::Core(_)))
+            && !telling.gone
+            && let Some(gone) = self.root_gone()
+        {
+            let scan = ScanReport {
+                root_gone: Some(gone),
+                ..ScanReport::default()
+            };
+            self.let_go(full, SettingsFileReport::default(), scan, telling, tell)?;
+            return Ok(None);
         }
+        passed
     }
 
     fn pass_within<E>(
