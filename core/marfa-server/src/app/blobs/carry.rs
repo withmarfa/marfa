@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::disk::Scratch;
 use super::rows::{self, Held};
-use super::store::{self, Answer, ByteStream, Hasher, Store};
+use super::store::{self, Answer, ByteStream, Failed, Hasher, Store};
 use super::{App, Blob, Hash, unavailable};
 use crate::app::access::Caller;
 use crate::app::faults::{FAIL_BLOB_READ, FAIL_BLOB_READ_SHORT, HOLD_BLOB_READ, Lie};
@@ -165,25 +165,23 @@ impl App {
         Err(gone(blob))
     }
 
-    /// Strikes the copy `bytes` came from where, read again under the blob's lock, it is as
-    /// long as the blob and still does not hash to its name.
     pub async fn judge_damaged(&self, bytes: Bytes, blob: &Blob) -> Result<()> {
         let Bytes { store, object, .. } = bytes;
         let _held = self.lock_to_write(&blob.hash).await?;
         if self.blobs.gate.unfinished(&blob.hash) {
             return Ok(());
         }
-        match self.reread(&store, &object, blob).await {
-            Ok(false) => {}
-            Ok(true) => return Ok(()),
+        let found = match self.reread(&store, &object, blob).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(()),
             Err(error) => {
                 tracing::warn!(%error, store = store.kind(), "A copy was not read again");
                 return Ok(());
             }
-        }
+        };
         let (hash, id, kind) = (blob.hash.clone(), store.id().to_string(), store.kind());
         self.write(&Caller::Server, "blob.copy_struck", move |unit| {
-            if rows::remove_copy(unit.tx(), &hash, &id, &object, &unit.at)? {
+            if rows::strike_copy(unit.tx(), &hash, &id, &object, Some(found), &unit.at)? {
                 unit.audit(
                     "blob",
                     hash.as_str(),
@@ -199,15 +197,14 @@ impl App {
         Ok(())
     }
 
-    /// Whether the copy holds the blob whole. A read that fails or ends short is an error, not
-    /// an answer.
-    async fn reread(&self, store: &Store, object: &str, blob: &Blob) -> io::Result<bool> {
+    // A read that fails, or finds no bytes, is an error, not an answer.
+    async fn reread(&self, store: &Store, object: &str, blob: &Blob) -> io::Result<Option<u64>> {
         let read = async {
             self.faults.hold(HOLD_BLOB_READ, None).await;
             if self.faults.fail(FAIL_BLOB_READ, None) {
                 return Err(io::Error::other("the store failed the read"));
             }
-            let mut bytes = match store {
+            match store {
                 Store::Disk(disk) | Store::Folder(disk) => {
                     let lie = self.blobs.lie_for(store, &blob.hash);
                     match lie {
@@ -216,29 +213,49 @@ impl App {
                         Some(Lie::Damaged) | None => {}
                     }
                     let (disk, hash) = (disk.clone(), blob.hash.clone());
-                    let file = tokio::task::spawn_blocking(move || disk.open_blob(&hash))
+                    let changed = lie == Some(Lie::Damaged);
+                    let found = tokio::task::spawn_blocking(move || disk.rehash(&hash, changed))
                         .await
                         .map_err(io::Error::other)??;
-                    let bytes = store::file_stream(file, 0, blob.size_bytes);
-                    if lie == Some(Lie::Damaged) {
-                        store::first_byte_changed(bytes)
-                    } else {
-                        bytes
+                    match found {
+                        Some((size, hash)) if size == blob.size_bytes && hash == blob.hash => {
+                            Ok(None)
+                        }
+                        Some((size, _)) => Ok(Some(size)),
+                        None => Err(io::ErrorKind::NotFound.into()),
                     }
                 }
-                Store::S3(s3) => s3.read(object, 0, blob.size_bytes).await?,
-            };
-            let mut hasher = Hasher::default();
-            let mut size = 0u64;
-            while let Some(chunk) = bytes.next().await {
-                let chunk = chunk?;
-                size += chunk.len() as u64;
-                hasher.update(&chunk);
+                Store::S3(s3) => {
+                    let size = match self.blobs.answer_of(store, &blob.hash, object).await {
+                        Ok(Answer::Holds(size) | Answer::Foreign(size)) => size,
+                        Ok(Answer::Missing | Answer::Archived(_)) => {
+                            return Err(io::Error::other(
+                                "the store answered with no bytes to read",
+                            ));
+                        }
+                        Err(Failed::Late) => return Err(io::ErrorKind::TimedOut.into()),
+                        Err(Failed::Io(error)) => return Err(error),
+                    };
+                    if size != blob.size_bytes {
+                        return Ok(Some(size));
+                    }
+                    let mut bytes = s3.read(object, 0, blob.size_bytes).await?;
+                    let mut hasher = Hasher::default();
+                    let mut read = 0u64;
+                    while let Some(chunk) = bytes.next().await {
+                        let chunk = chunk?;
+                        read += chunk.len() as u64;
+                        hasher.update(&chunk);
+                    }
+                    if read < blob.size_bytes {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    Ok(hasher
+                        .matches(&blob.hash, blob.size_bytes)
+                        .is_err()
+                        .then_some(size))
+                }
             }
-            if size < blob.size_bytes {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
-            Ok(hasher.matches(&blob.hash, blob.size_bytes).is_ok())
         };
         let limit = store::stall_limit(store::write_deadline(self.blobs.check(), blob.size_bytes));
         match tokio::time::timeout(limit, read).await {

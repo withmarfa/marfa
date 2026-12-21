@@ -52,8 +52,8 @@ pub use restore::stored_size;
 pub use room::{Room, bytes_in_words, copy_shortfall, folder_shortfall, room, shortfall};
 use rows::Held;
 pub use rows::{
-    CopyRecord, Lender, OrphanPage, StoreRecord, archived_count, find as blob_record, held_in,
-    registered,
+    CopyRecord, Damaged, DamagedKept, Lender, OrphanPage, Place as KeptPlace, StoreRecord,
+    archived_count, find as blob_record, held_in, kept_damaged, registered,
 };
 pub use s3::ObjectStoreSettings;
 use s3::{Marker, S3, Unaddressable};

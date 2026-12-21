@@ -25,7 +25,8 @@ import {
   runJob,
   whenCopied,
 } from "../../utils/own-blob-server.js";
-import { damageBlobs } from "../../utils/store-faults.js";
+import { attentionOf } from "../../utils/backups.js";
+import { damageBlobs, loseBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
 // Own servers: a bound is a setting and the run's server has the defaults. The integrity job's first run on its own clock is a minute after boot, and these tests finish well inside it.
@@ -519,6 +520,137 @@ describe("an integrity run over the object store's copies", () => {
   );
 });
 
+describe("an integrity run over a blob's last copy, in the object store", () => {
+  it(
+    "keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again",
+    async ({ signal }) => {
+      const server = await bootFreshServer(
+        "blob-store-kept-object",
+        ownObjectStore(),
+      );
+      const { operator, working } = clientsFor(server);
+      const s3 = await objectStoreOf(operator);
+      const fileConcerns = async () =>
+        (await attentionOf(server)).filter(
+          (concern) => concern.kind === "file",
+        );
+      const size = 100;
+      const content = bytesOf("an object altered while it is the last", size);
+      const upload = await working.uploadBlob(content, "text/plain");
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      const disk = (await operator.listBlobStores()).data.data.find(
+        (store) => store.kind === "disk",
+      )!;
+      const dropped = await operator.deleteBlobCopy(hash, disk.id);
+      expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+      const [kept] = await s3.keysOf(hash);
+      expect(await s3.keysOf(hash)).toEqual([kept]);
+
+      const altered = new Uint8Array(size - 1).fill(0x41);
+      await s3.objects.send(
+        new PutObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+          Body: altered,
+        }),
+      );
+      const run = await runJob(operator, "blob-integrity", signal);
+      expect(run.result).toMatchObject({ struck: 1, unreachable: 0 });
+      expect((await operator.listBlobCopies(hash)).data.data).toEqual([]);
+      expect(await s3.keysOf(hash)).toEqual([kept]);
+      const read = await s3.objects.send(
+        new GetObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+        }),
+      );
+      expect(await read.Body!.transformToByteArray()).toEqual(altered);
+      const named = await fileConcerns();
+      expect(named).toEqual([
+        expect.objectContaining({
+          reference: "damaged",
+          title: "A file is damaged",
+        }),
+      ]);
+      expect(named[0]!.description).toContain(
+        `object ${kept!} in bucket ${process.env.MARFA_OBJECT_STORE_BUCKET!}, in store ${s3.id}, holds ${size - 1} bytes`,
+      );
+
+      const again = await working.uploadBlob(content, "text/plain");
+      expect(again.status, JSON.stringify(again.error)).toBe(201);
+      expect(await fileConcerns()).toEqual([]);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      await runJob(operator, "blob-integrity", signal);
+      const after = await s3.keysOf(hash);
+      expect(after).toHaveLength(1);
+      expect(after).not.toContain(kept);
+      const fetched = await operator.downloadBlob(hash);
+      expect(fetched.status, JSON.stringify(fetched.error)).toBe(200);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
+describe("an integrity run over an altered object while a good copy stands", () => {
+  it(
+    "keeps the object of an altered copy beside a good one, names it not in attention, and deletes it once replication writes a new one",
+    async ({ signal }) => {
+      const server = await bootFreshServer(
+        "blob-store-kept-beside-good",
+        ownObjectStore(),
+      );
+      const { operator, working } = clientsFor(server);
+      const s3 = await objectStoreOf(operator);
+      const size = 100;
+      const content = bytesOf("an object altered beside a good copy", size);
+      const upload = await working.uploadBlob(content, "text/plain");
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      const [kept] = await s3.keysOf(hash);
+
+      const altered = new Uint8Array(size - 1).fill(0x42);
+      await s3.objects.send(
+        new PutObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+          Body: altered,
+        }),
+      );
+      const run = await runJob(operator, "blob-integrity", signal);
+      expect(run.result).toMatchObject({ struck: 1, unreachable: 0 });
+      // Replication may write the new object at once, so the kept one is looked for among them.
+      expect(await s3.keysOf(hash)).toContain(kept);
+      const read = await s3.objects.send(
+        new GetObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+        }),
+      );
+      expect(await read.Body!.transformToByteArray()).toEqual(altered);
+      // The witness is the test before: a kept object with no good copy is named.
+      expect(
+        (await attentionOf(server)).filter(
+          (concern) => concern.kind === "file",
+        ),
+      ).toEqual([]);
+
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      await runJob(operator, "blob-integrity", signal);
+      const after = await s3.keysOf(hash);
+      expect(after).toHaveLength(1);
+      expect(after).not.toContain(kept);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
 describe("an object store's copies of one blob", () => {
   it(
     "writes each object-store copy of a blob to an object of its own",
@@ -627,6 +759,71 @@ describe("an object store's answer for an object it did not write", () => {
       const dropped = await operator.deleteBlobCopy(hash, disk.id);
       expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
       expect(await storesOf()).toEqual([s3.id]);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "strikes an object altered at the blob's length when an archive export reads it again without the store's name, and keeps its bytes",
+    async ({ signal }) => {
+      const { server, operator, working } = await boot(
+        "blob-store-export-unnamed",
+        { MARFA_BLOB_CLEANUP_ENABLED: "false" },
+      );
+      const s3 = await objectStoreOf(operator);
+      const bucket = process.env.MARFA_OBJECT_STORE_BUCKET!;
+      const size = 100;
+      const content = bytesOf("an object altered and then unnamed", size);
+      const upload = await working.uploadBlob(content, "text/plain");
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      const note = await working.createItem({
+        type: "core.note",
+        properties: { body: `![bytes](${hash})` },
+      });
+      expect(note.status, JSON.stringify(note.error)).toBe(201);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      const [object] = await s3.keysOf(hash);
+      const storesOf = async () =>
+        (await operator.listBlobCopies(hash)).data.data.map(
+          (row) => row.store_id,
+        );
+      expect(await storesOf()).toContain(s3.id);
+
+      const altered = content.slice();
+      altered[0] = altered[0]! ^ 0xff;
+      await s3.objects.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: object,
+          Body: altered,
+          Metadata: { "marfa-store": s3.id },
+        }),
+      );
+      // The disk file answers missing, so the export reads the object.
+      await loseBlobs(server, [hash]);
+      // The export waits before it reads the object again, and meanwhile the
+      // object loses its metadata, as it does behind a store that drops it.
+      await server.setFault("hold:blob-read=2");
+      const sent = fetch(`${server.apiUrl}/export?format=archive`, {
+        headers: { Authorization: `Bearer ${server.workingKey}` },
+      });
+      await server.waitForHold("hold:blob-read", signal);
+      await s3.objects.send(
+        new PutObjectCommand({ Bucket: bucket, Key: object, Body: altered }),
+      );
+      await server.clearFault("hold:blob-read");
+      const res = await sent;
+      expect(res.status).toBe(200);
+      await expect(res.arrayBuffer()).rejects.toThrow();
+
+      expect(await storesOf()).not.toContain(s3.id);
+      expect(await s3.keysOf(hash)).toEqual([object]);
+      const kept = await s3.objects.send(
+        new GetObjectCommand({ Bucket: bucket, Key: object }),
+      );
+      expect(await kept.Body!.transformToByteArray()).toEqual(altered);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

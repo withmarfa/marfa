@@ -19,7 +19,7 @@ import {
   replicationIdle,
   runJob,
 } from "../../utils/own-blob-server.js";
-import { damageBlobs } from "../../utils/store-faults.js";
+import { loseBlobs } from "../../utils/store-faults.js";
 import { pollUntil } from "../../utils/wait.js";
 import { faultWaiting } from "../../utils/armed-faults.js";
 
@@ -354,7 +354,7 @@ describe("a strike whose delete does not answer", () => {
       await replicated("struck while the disk's delete hangs, first", signal),
       await replicated("struck while the disk's delete hangs, second", signal),
     ];
-    await damageBlobs(server, hashes);
+    await loseBlobs(server, hashes);
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-delete");

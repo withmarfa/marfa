@@ -32,7 +32,7 @@ If `GET /attention` carries a query field, then the server MUST answer `400 vali
 
 ### `instance/attention-concerns`
 
-When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
+When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
 
 **Reason:** connector silence follows the latest registration, heartbeat, or received run; folder totals exclude historical sign-ins and do not claim that a copy is online.
 
@@ -219,6 +219,20 @@ While every recorded attempt to deliver to an active webhook subscription since 
 When a recorded attempt to deliver to a subscription succeeds, or the subscription is pointed at another URL, turned off or deleted, the server MUST NOT include a concern of kind `webhook` for it in `GET /attention`.
 
 **Tests:** `compliance/webhook-backlog.test.ts › clears a listed webhook from attention when it is pointed at another URL, turned off or deleted`, `› drains the backlog once the receiver answers, clears the webhook from attention and queues the next delivery`.
+
+### `instance/attention-file-damaged`
+
+While the server keeps altered bytes under `stores/struck-altered-kept` of a blob of which the copy record holds no copy the server wrote, when `GET /attention` completes its checks, the server MUST include one entry of kind `file` with the reference `damaged`, whose description says how many such blobs there are and names up to three of them, each by its hash and, for each place that keeps its bytes, the store's id, the file or the object's key, and how many bytes it holds.
+
+**Reason:** the server has no copy of its own to serve such a blob from, so only this entry tells the owner its bytes are still there to look at. One entry for every such blob keeps a failing disk from raising thousands. A blob that has a copy the server wrote is not counted: its kept bytes wait for `stores/kept-bytes-replaced`. A store named in the entry can since have been detached or stopped answering.
+
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of the altered one and names them in attention, and removes the file of the missing one`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`.
+
+### `instance/attention-file-clears`
+
+While the copy record holds a copy the server wrote of every blob whose altered bytes the server keeps under `stores/struck-altered-kept`, the server MUST NOT include an entry of kind `file` in `GET /attention`.
+
+**Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy beside a good one, names it not in attention, and deletes it once replication writes a new one`.
 
 ### `instance/attention-unavailable`
 

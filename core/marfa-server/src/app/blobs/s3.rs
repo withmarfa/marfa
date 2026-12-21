@@ -113,6 +113,15 @@ const PARTS_IN_FLIGHT: usize = 2;
 const ABORT_DEADLINE: Duration = Duration::from_secs(15);
 const MARKER: &str = ".marfa-store";
 pub const BLOBS: &str = "blobs";
+
+fn blob_path(prefix: &str, object: &str) -> Path {
+    Path::from(format!("{prefix}/{BLOBS}/{object}"))
+}
+
+pub fn blob_key(locator: &str, object: &str) -> Option<(String, String)> {
+    let (bucket, prefix) = locator.strip_prefix("s3://")?.split_once('/')?;
+    Some((bucket.to_string(), blob_path(prefix, object).to_string()))
+}
 const WRITER: &str = "marfa-store";
 
 #[derive(Debug)]
@@ -514,7 +523,7 @@ impl S3 {
     }
 
     fn blob_path(&self, object: &str) -> Path {
-        Path::from(format!("{}/{BLOBS}/{object}", self.prefix))
+        blob_path(&self.prefix, object)
     }
 
     fn path_of(&self, key: &str) -> Path {

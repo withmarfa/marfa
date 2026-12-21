@@ -26,9 +26,11 @@ import {
 } from "../../utils/archive.js";
 import {
   damageBlobs,
+  diskHolds,
   loseBlobs,
   unreadBlobs,
 } from "../../utils/store-faults.js";
+import { attentionOf } from "../../utils/backups.js";
 
 // A server of its own, so no other file's upload reaches the archive. The tests run in order: each leaves the blobs the next archive names.
 
@@ -134,7 +136,7 @@ describe("an archive export on an instance with one disk store", () => {
     expect(entries).not.toContain(blobEntry(hash));
   });
 
-  it("ends the response with an error when a copy's bytes do not hash to the blob's name, and strikes the copy", async () => {
+  it("ends the response with an error when a copy's bytes do not hash to the blob's name, strikes the copy, and keeps its bytes", async () => {
     const content = bytesOf("a blob whose bytes rot in place", 140);
     const hash = await upload(working, content);
     await noteNaming(working, hash);
@@ -158,6 +160,12 @@ describe("an archive export on an instance with one disk store", () => {
     expect((await operator.listBlobCopies(hash)).data.data).toEqual([]);
     const { missing } = await archiveOf(working);
     expect(Object.keys(missing)).toContain(hash);
+    expect(await diskHolds(server!.controlSocket, hash)).toBe(true);
+    const named = (await attentionOf(server!)).filter(
+      (concern) => concern.kind === "file",
+    );
+    expect(named).toEqual([expect.objectContaining({ reference: "damaged" })]);
+    expect(named[0]!.description).toContain(hash);
   });
 
   it("keeps a copy that hashes to the blob's name when the export reads it again, though its first read did not", async ({

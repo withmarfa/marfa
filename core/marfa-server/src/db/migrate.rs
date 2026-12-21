@@ -397,6 +397,14 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    // Every statement names IF NOT EXISTS, so running it twice changes nothing.
+    Migration {
+        version: 44,
+        sql: include_str!("migrations/0044_blob_damaged_kept.sql"),
+        done: None,
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

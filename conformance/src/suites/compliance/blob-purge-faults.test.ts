@@ -11,7 +11,8 @@ import {
   DISK_ONLY,
   runJob,
 } from "../../utils/own-blob-server.js";
-import { diskHolds } from "../../utils/store-faults.js";
+import { damageBlobs, diskHolds } from "../../utils/store-faults.js";
+import { attentionOf } from "../../utils/backups.js";
 import { pollUntil } from "../../utils/wait.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
@@ -104,6 +105,36 @@ describe("an orphan purge that nothing stops", () => {
     expect(run.result.purged).toBe(1);
     expect(await listed(blob.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(false);
+  });
+});
+
+describe("an orphan purge of a blob whose damaged bytes are kept", () => {
+  it("removes the damaged bytes it kept of the blob, and names them in attention no more", async ({
+    signal,
+  }) => {
+    const blob = await unreferenced("its last copy is damaged, then purged");
+    const named = async () =>
+      (await attentionOf(server))
+        .filter((concern) => concern.kind === "file")
+        .map((concern) => concern.description)
+        .join(" ");
+    await damageBlobs(server, [blob.hash]);
+    await runJob(operator, "blob-integrity", signal);
+    expect((await operator.listBlobCopies(blob.hash)).data.data).toEqual([]);
+    // The witness: the strike kept the bytes, so their going below is the purge's.
+    expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
+    expect(await named()).toContain(blob.hash);
+
+    await runJob(operator, "blob-orphans", signal);
+    expect(await reported()).toContain(blob.hash);
+    const run = await runJob<{ purged: number }>(
+      operator,
+      "blob-orphans",
+      signal,
+    );
+    expect(run.result.purged).toBe(1);
+    expect(await diskHolds(server.controlSocket, blob.hash)).toBe(false);
+    expect(await named()).not.toContain(blob.hash);
   });
 });
 
