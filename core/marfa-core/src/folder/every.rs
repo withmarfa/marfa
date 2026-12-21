@@ -819,7 +819,6 @@ fn reconcile<S: Supervised>(
             .entry(dir.clone())
             .and_modify(|entry| {
                 entry.leaving = false;
-                // A folder added again at a missing folder's path is looked for at once.
                 if entry.admitted != *admitted {
                     entry.admitted.clone_from(admitted);
                     if entry.missing.is_some()

@@ -45,7 +45,6 @@ impl Away {
     }
 }
 
-// The identity of the directory the registry lists at `dir`, where it lists one.
 pub(super) fn admitted_at(dir: &Path) -> Option<String> {
     Registry::located()?
         .read()

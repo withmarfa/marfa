@@ -168,7 +168,6 @@ fn stepping<E>(
 
 const REREAD: Duration = Duration::from_secs(2);
 
-// Looks at the path at waits that double, and at once when the registry lists a folder there anew.
 fn returning(
     root: &Path,
     away: &Away,
