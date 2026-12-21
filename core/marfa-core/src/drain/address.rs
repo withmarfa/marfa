@@ -446,6 +446,7 @@ pub(super) fn upload(
     let again = bytes
         .try_clone()
         .map_err(|error| CoreError::Store(format!("the upload's bytes cannot be read: {error}")))?;
+    let http = &http.storing_a_blob();
     let send = |bytes: File| {
         http.call(Call {
             method: Method::Post,

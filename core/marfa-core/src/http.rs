@@ -62,10 +62,10 @@ const BODY_BUDGET: Duration = Duration::from_secs(60);
 // The server claims the key only once it has read the whole body and sending has no overall budget, so without this a keyed write could be claimed long after the core stamped its send (`store::claim_lapse_millis`).
 pub(crate) const KEYED_WRITE_DEADLINE: Duration = Duration::from_secs(300);
 
-// The server ends a body that sends no byte for this long (`blobs/upload-idle`); a body that keeps moving is never cut off.
+// Set as the socket's send timeout, so a send that takes no byte for this long ends the request, as the server ends a body that sends none (`blobs/upload-idle`).
 const WRITE_SILENCE: Duration = Duration::from_secs(60);
 
-// After the last byte the server syncs and places the whole file before it answers, so the wait grows with the file; an upload cut off sooner is sent again and taken as the same blob.
+// After a blob's last byte the server syncs, renames and commits it before it answers; a blob cut off sooner is sent again and taken as the same blob.
 const UPLOAD_ANSWER_WAIT: Duration = Duration::from_secs(600);
 
 /// How long an upload that asked `Expect: 100-continue` waits for `100`, as RFC 9110 allows, before sending its body.
@@ -164,6 +164,7 @@ pub struct Http {
     keyed_write_deadline: Duration,
     write_silence: Duration,
     upload_answer_wait: Duration,
+    bounds_upload_answer: bool,
     stream_wait: Option<Duration>,
     working: Option<String>,
     renews: bool,
@@ -717,7 +718,7 @@ impl Http {
         Http::with_timeouts(url, key, RESPONSE_BUDGET, BODY_BUDGET)
     }
 
-    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending an upload has no overall budget, so a good upload on a slow link is not cut off.
+    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending an upload has no overall budget, only a bound on silence, so a long upload on a slow link can finish.
     pub fn with_timeouts(
         url: &str,
         key: &str,
@@ -782,6 +783,7 @@ impl Http {
             keyed_write_deadline: KEYED_WRITE_DEADLINE,
             write_silence: WRITE_SILENCE,
             upload_answer_wait: UPLOAD_ANSWER_WAIT,
+            bounds_upload_answer: false,
             stream_wait: None,
             working: None,
             renews: true,
@@ -815,6 +817,14 @@ impl Http {
     pub fn without_renewal(&self) -> Self {
         Self {
             renews: false,
+            ..self.clone()
+        }
+    }
+
+    /// This transport for a blob upload, whose answer after the last byte is awaited for at most `UPLOAD_ANSWER_WAIT`; any other upload, such as a restore's, waits as long as the connection holds.
+    pub(crate) fn storing_a_blob(&self) -> Self {
+        Self {
+            bounds_upload_answer: false,
             ..self.clone()
         }
     }
@@ -2412,7 +2422,7 @@ impl Http {
                     .timeout_recv_body(None)
                     .timeout_await_100(Some(AWAIT_100))
                     .timeout_per_write(Some(self.write_silence))
-                    .timeout_per_read(Some(self.upload_answer_wait))
+                    .timeout_per_read(self.bounds_upload_answer.then_some(self.upload_answer_wait))
                     .timeout_global(global_budget(None)?)
                     .build(),
             ),
@@ -4211,10 +4221,12 @@ mod tests {
         assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
     }
 
+    const QUIET: Duration = Duration::from_millis(400);
+
     fn quiet_http(url: &str) -> Http {
         Http::with_timeouts(url, "k", Duration::from_secs(5), BODY_BUDGET)
             .unwrap()
-            .with_quiet_bounds(Duration::from_millis(400), Duration::from_millis(800))
+            .with_quiet_bounds(QUIET, Duration::from_millis(800))
     }
 
     fn ended_within<T: Send + 'static>(
@@ -4228,10 +4240,10 @@ mod tests {
         waiting.recv_timeout(within).ok()
     }
 
-    fn upload_of(size: usize) -> Call<'static> {
+    fn upload_of(segments: &'static [&'static str], size: usize) -> Call<'static> {
         Call {
             method: Method::Post,
-            segments: &["blobs"],
+            segments,
             params: &[],
             headers: &[],
             body: CallBody::Reader(Box::new(std::io::repeat(b'x').take(size as u64))),
@@ -4240,25 +4252,90 @@ mod tests {
         }
     }
 
+    // A send blocked part-way returns only at its timeout and the next one waits again, so a quiet body ends after two or three bounds, never before one.
     #[test]
-    fn an_upload_that_stops_being_read_ends_as_a_network_failure_without_a_deadline() {
+    fn an_upload_that_stops_being_read_ends_as_a_network_failure_once_quiet_for_the_bound() {
         let http = quiet_http(&holding_the_connection());
+        let started = Instant::now();
         let answer = ended_within(Duration::from_secs(3), move || {
-            http.call(upload_of(64 * 1024 * 1024))
+            http.call(upload_of(&["restore"], 64 * 1024 * 1024))
         })
         .expect("an upload to a server that stopped reading never ended");
         assert!(matches!(answer, Err(CoreError::Network(_))));
+        assert!(started.elapsed() >= QUIET);
     }
 
     #[test]
-    fn an_upload_the_server_never_answers_ends_as_a_network_failure_once_the_answer_wait_has_passed()
-     {
-        let http = quiet_http(&holding_the_connection());
-        let started = std::time::Instant::now();
-        let answer = ended_within(Duration::from_secs(4), move || http.call(upload_of(5)))
-            .expect("an upload the server never answered never ended");
+    fn a_blob_the_server_never_answers_ends_as_a_network_failure_once_the_answer_wait_has_passed() {
+        let http = quiet_http(&holding_the_connection()).storing_a_blob();
+        let started = Instant::now();
+        let answer = ended_within(Duration::from_secs(4), move || {
+            http.call(upload_of(&["blobs"], 5))
+        })
+        .expect("a blob the server never answered never ended");
         assert!(matches!(answer, Err(CoreError::Network(_))));
         assert!(started.elapsed() >= Duration::from_millis(700));
+    }
+
+    #[test]
+    fn an_upload_that_is_not_a_blob_waits_for_its_answer_past_the_blob_answer_wait() {
+        let (url, serving) = works_for(Duration::from_millis(1_200), true);
+        let answer = quiet_http(&url).call(upload_of(&["restore"], 5));
+        assert_eq!(answer.unwrap().status, 200);
+        serving.join().unwrap();
+        // The witness: the same slow answer to a blob runs out of the wait.
+        let (url, serving) = works_for(Duration::from_millis(1_200), true);
+        let answer = quiet_http(&url)
+            .storing_a_blob()
+            .call(upload_of(&["blobs"], 5));
+        assert!(matches!(answer, Err(CoreError::Network(_))));
+        serving.join().unwrap();
+    }
+
+    #[test]
+    fn an_upload_the_server_reads_in_bursts_is_not_cut_off_by_the_silence_bound() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut chunk = vec![0u8; 64 * 1024];
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0u8];
+                Read::read_exact(&mut socket, &mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            let mut tail = Vec::new();
+            let mut burst = 0;
+            while !tail.ends_with(b"\r\n0\r\n\r\n") {
+                let n = Read::read(&mut socket, &mut chunk).unwrap();
+                assert!(n > 0, "the upload ended before its last byte");
+                tail.extend_from_slice(&chunk[..n]);
+                tail.drain(..tail.len().saturating_sub(7));
+                burst += n;
+                if burst >= 1024 * 1024 {
+                    burst = 0;
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+            let body = r#"{"hash":"sha256:h"}"#;
+            let _ = write!(
+                socket,
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n{CONTRACT_HEADER}: {CONTRACT_VERSION}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        // Each pause is well inside the bound, and the whole upload well outside it.
+        let http = Http::with_timeouts(&url, "k", Duration::from_secs(5), BODY_BUDGET)
+            .unwrap()
+            .with_quiet_bounds(Duration::from_millis(1_500), Duration::from_secs(5))
+            .storing_a_blob();
+        let answer = ended_within(Duration::from_secs(30), move || {
+            http.call(upload_of(&["blobs"], 24 * 1024 * 1024))
+        })
+        .expect("an upload the server kept reading never ended");
+        assert_eq!(answer.unwrap().status, 201);
     }
 
     #[test]
