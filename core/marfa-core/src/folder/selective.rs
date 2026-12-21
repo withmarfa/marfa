@@ -371,13 +371,6 @@ impl Selection {
         last.bound = pick.bound;
     }
 
-    /// What the files were rendered from says nothing of the disk once the folder's directory comes back.
-    pub(super) fn forget(&mut self) {
-        self.last = None;
-        self.owed.clear();
-        self.named.clear();
-    }
-
     pub(super) fn full_render_due(&self) -> bool {
         self.last.is_some()
             && self
