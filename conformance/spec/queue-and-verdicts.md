@@ -454,9 +454,25 @@ When a drain waits to apply the stream's events before a `write_rows` write, a d
 
 **Tests:** `device/table-writes-live.test.ts › sends the writes queued ahead of a row write before it waits, and sends the row write once 5 seconds pass without the stream's head`.
 
+### `queue-and-verdicts/rows-caught-up-restored`
+
+If the stream a device opens to read the head of the server's event log before a `write_rows` write ends `copy_expired` because the server was restored to an earlier point (`device/expire-log-went-back`), then a device MUST end the drain `copy_expired` without sending the write.
+
+**Reason:** the copy may hold what the restored server lost, and a write sent to it would be judged against content that is gone. The write stays queued, and the next hydration keeps what the server lost (`device/restored-kept`).
+
+**Tests:** `device/server-restored-live.test.ts › sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired`.
+
+### `queue-and-verdicts/rows-caught-up-unchecked`
+
+If the stream a device opens to read the head of the server's event log before a `write_rows` write ends under `device/resume-checked-required` or `device/marker-fingerprint-required`, then a device MUST end the drain `stream_incomplete` without sending the write.
+
+**Reason:** the device cannot tell whether the server was restored, so the write stays queued until a drain whose stream the server compared.
+
+**Tests:** `device/server-restored-live.test.ts › sends no row write where something on the way strips the fingerprint header from the stream that reads the head`.
+
 ### `queue-and-verdicts/rows-caught-up-unreached`
 
-If a device cannot read the head of the server's event log, or has not applied the events up to it 5 seconds after it began to read it, then a device MUST send the `write_rows` write that waits on it and judge it as `queue-and-verdicts/rows-conflicted` states, by what the copy has applied.
+If a device cannot read the head of the server's event log for a reason other than those `queue-and-verdicts/rows-caught-up-restored` and `queue-and-verdicts/rows-caught-up-unchecked` name, or has not applied the events up to it 5 seconds after it began to read it, then a device MUST send the `write_rows` write that waits on it and judge it as `queue-and-verdicts/rows-conflicted` states, by what the copy has applied.
 
 **Reason:** holding a person's edit until a slow or unreadable stream catches up would leave it, and every write queued behind it, unsent for as long as the stream stays so, and an unreported clash loses nothing: the value the write replaced stays in the batch's change log (`tables/undo`).
 

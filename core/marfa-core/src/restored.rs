@@ -22,7 +22,7 @@ pub(crate) struct Opening {
     cursor: u64,
     /// The event fingerprint of the event at the cursor, which the server compares (`device/resume-names-fingerprint`).
     fingerprint: Option<String>,
-    /// Compared here only where the copy holds no fingerprint (`device/fingerprint-missing-compared`).
+    /// Compared here only where the copy holds no fingerprint (`device/fingerprint-missing-last-event-other`).
     anchor: Option<(u64, String)>,
     settled: bool,
     /// When the stream was asked for, on the store's clock: a receipt
@@ -100,6 +100,7 @@ impl Opening {
         self.anchor.is_some() || self.fingerprint.is_some()
     }
 
+    /// `device/fingerprint-missing-resumes-before-last`.
     pub(crate) fn from(&self) -> String {
         match &self.anchor {
             Some((id, _)) => (id - 1).to_string(),

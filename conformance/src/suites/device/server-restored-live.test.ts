@@ -3457,3 +3457,92 @@ describe("a key that reads only some types, where other clients write the rest",
     },
   );
 });
+
+describe("the read of the head a drain makes before a row write", () => {
+  async function holding(label: string): Promise<{ w: World; item: string }> {
+    const w = await world(label);
+    const { type, items } = await steps(w.client(), label, [
+      [put(uuidv7(), 1)],
+    ]);
+    value(await w.device.hydrate([type], "library"));
+    value(await w.device.holdTable(type, "steps"));
+    value(await w.device.catchUp());
+    return { w, item: items[0] ?? "" };
+  }
+
+  it(
+    "sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired",
+    async () => {
+      const { w, item } = await holding("restored-rows-head");
+      // The witness: a row write goes out after the drain reads the head.
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 2)]));
+      expect((await sent(w.device)).answered).toBe(1);
+      const image = await w.original.image();
+      await note(w.client(), "taken by the copy, then lost");
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      await note(w.client(), "written after the restore");
+      await note(w.client(), "and again");
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 3)]));
+      const from = w.rowWrites.length;
+      expect(
+        expired(await w.device.drain()),
+        "a drain read a restored server's head as one the copy is in step with",
+      ).toBe("copy_expired");
+      expect(
+        w.rowWrites.length,
+        "the row write went to the restored server",
+      ).toBe(from);
+      expect((await queue(w.device)).map((write) => write.kind)).toEqual([
+        "write_rows",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no row write where something on the way strips the fingerprint header from the stream that reads the head",
+    async () => {
+      const { w, item } = await holding("unchecked-rows-head");
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 2)]));
+      w.dropHeader("X-Marfa-Cursor-Fingerprint");
+      const from = w.rowWrites.length;
+      expect(
+        expired(await w.device.drain()),
+        "a drain sent a row write past a stream the server did not compare",
+      ).toBe("stream_incomplete");
+      expect(w.rowWrites.length, "the row write was sent").toBe(from);
+      expect(value(await w.device.status()).hydration).toBe("complete");
+
+      // The witness: the same write goes once the header reaches the server.
+      w.dropHeader(undefined);
+      expect((await sent(w.device)).answered).toBe(1);
+      expect(w.rowWrites.length).toBe(from + 1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "ends the catch-up and keeps the copy where something on the way strips the fingerprint header",
+    async () => {
+      const { w } = await holding("unchecked-catch-up");
+      const cursor = value(await w.device.status()).event_cursor;
+      await note(w.client(), "held back while the header is stripped");
+      w.dropHeader("X-Marfa-Cursor-Fingerprint");
+      expect(
+        expired(await w.device.catchUp()),
+        "a catch-up took a stream the server did not compare",
+      ).toBe("stream_incomplete");
+      const status = value(await w.device.status());
+      expect([status.hydration, status.event_cursor]).toEqual([
+        "complete",
+        cursor,
+      ]);
+
+      w.dropHeader(undefined);
+      expect(value(await w.device.catchUp()).applied).toBe(1);
+    },
+    TIMEOUT,
+  );
+});

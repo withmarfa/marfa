@@ -5,16 +5,18 @@ import {
   copyItemEvent,
   copyReplay,
   copyStreamCursor,
+  copyStreamLive,
   refusal,
   scriptedFingerprint,
   wireItem,
   withMetadata,
 } from "../../device/marfa-answers.js";
-import type { Answer } from "../../device/scripted-server.js";
+import type { Answer, SseFrame } from "../../device/scripted-server.js";
 import {
   scriptHydration,
   scriptWrites,
   startHarness,
+  withoutLastEventFingerprint,
   type Harness,
 } from "./harness.js";
 
@@ -71,34 +73,99 @@ describe("a resume that names the last event the copy took", () => {
     ]);
   });
 
-  it("ends the catch-up and keeps the copy where the stream does not say it compared the fingerprint", async () => {
-    // A proxy that drops `X-Marfa-Cursor-Fingerprint` leaves a server that compares nothing.
-    const unchecked = copyStreamCursor("11");
-    const h = await tookEleven("resume-unchecked", () => ({
+  // A proxy that drops `X-Marfa-Cursor-Fingerprint` leaves a server that compares nothing.
+  function unchecked(): Answer {
+    const marker = copyStreamCursor("11");
+    return {
       kind: "sse",
       frames: [
         connected,
         {
-          ...unchecked,
+          ...marker,
           data: {
-            ...(unchecked.data as Record<string, unknown>),
+            ...(marker.data as Record<string, unknown>),
             cursor_fingerprint: scriptedFingerprint("11"),
           },
         },
         copyItemEvent("12", "item.created", wireItem({ id: "n2" })),
       ],
-    }));
-    const again = await h.device.catchUp();
-    expect(
-      again.ok ? "caught up" : again.refusal.code,
-      "a resume the server did not say it compared was read as the same log",
-    ).toBe("stream_incomplete");
+    };
+  }
+
+  async function kept(h: Harness): Promise<void> {
     const status = await h.device.status();
     expect(
       status.ok && [status.value.hydration, status.value.event_cursor],
       "a resume the server did not compare expired the copy or took what followed",
     ).toEqual(["complete", "11"]);
     expect((await h.device.get("n2")).ok).toBe(false);
+  }
+
+  it("ends the catch-up and keeps the copy where the stream does not say it compared the fingerprint", async () => {
+    const h = await tookEleven("resume-unchecked", unchecked);
+    const again = await h.device.catchUp();
+    expect(
+      again.ok ? "caught up" : again.refusal.code,
+      "a resume the server did not say it compared was read as the same log",
+    ).toBe("stream_incomplete");
+    await kept(h);
+  });
+
+  it("ends the held stream and keeps the copy where the stream does not say it compared the fingerprint", async () => {
+    const h = await tookEleven("resume-unchecked-held", unchecked);
+    const followed = await h.device.follow(3);
+    expect(
+      followed.ok ? "followed" : followed.refusal.code,
+      "a held stream the server did not say it compared was read as the same log",
+    ).toBe("stream_incomplete");
+    await kept(h);
+  });
+
+  it("ends the catch-up and keeps the copy where a marker carries no cursor_fingerprint", async () => {
+    // The shape a server sends to a request that reached it without `X-Marfa-Cursor-Fingerprint`.
+    const bare = (marker: SseFrame): SseFrame => ({
+      raw: `event: ${marker.event ?? ""}\ndata: ${JSON.stringify(marker.data)}\n\n`,
+    });
+    const h = await tookEleven("marker-unfingerprinted", () => ({
+      kind: "sse",
+      frames: [
+        connected,
+        bare(copyStreamCursor("12")),
+        copyItemEvent("12", "item.created", wireItem({ id: "n2" })),
+        bare(copyStreamLive("12")),
+      ],
+    }));
+    const again = await h.device.catchUp();
+    expect(
+      again.ok ? "caught up" : again.refusal.code,
+      "a stream whose markers say the header never reached the server was taken",
+    ).toBe("stream_incomplete");
+    await kept(h);
+  });
+
+  it("asks the stream from the event before the last one it took, naming no fingerprint, where the copy holds none for its cursor", async () => {
+    const h = await tookEleven("resume-before-last", () =>
+      copyReplay("11", [
+        copyItemEvent("11", "item.created", wireItem({ id: "n1" })),
+      ]),
+    );
+    withoutLastEventFingerprint(h.device.store);
+    const again = await h.device.catchUp();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    const asked = h.server.requests.filter(
+      (request) => request.pathname === "/events",
+    );
+    expect(
+      [
+        asked.at(-1)?.headers["last-event-id"],
+        asked.at(-1)?.headers["x-marfa-cursor-fingerprint"],
+      ],
+      "a copy with no fingerprint for its cursor did not ask from the event before the last one it took",
+    ).toEqual(["10", "none"]);
+    expect(
+      again.ok && [again.value.applied, again.value.cursor],
+      "the event the copy took already was applied again",
+    ).toEqual([0, "11"]);
   });
 
   it("expires the copy where the server holds another event at its cursor", async () => {

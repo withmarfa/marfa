@@ -555,7 +555,7 @@ impl Core {
     }
 }
 
-/// What a row write waits on rather than going out past: the copy may hold what the server lost.
+/// `queue-and-verdicts/rows-caught-up-restored`, `queue-and-verdicts/rows-caught-up-unchecked`, and another instance.
 fn passed_on(error: &CoreError) -> bool {
     matches!(error, CoreError::CopyExpired { reason, .. }
         if reason == http::INSTANCE_CHANGED || reason == http::SERVER_RESTORED)

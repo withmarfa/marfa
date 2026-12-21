@@ -90,7 +90,7 @@ pub(crate) fn event_payload(
         {
             return Err(invalid());
         }
-        // The four-member shape answers a request without the header, so something on the way dropped it.
+        // `device/marker-fingerprint-required`.
         if !fingerprinted {
             return Err(crate::catch_up::resume_unchecked());
         }
