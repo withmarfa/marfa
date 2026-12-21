@@ -114,13 +114,13 @@ When a copy-stream request carries no `X-Marfa-Cursor-Fingerprint`, the server M
 
 **Reason:** a released device refuses a marker with any other member and expires its copy, so a new member reaches only a device that asks for it.
 
-**Tests:** `compliance/reach.test.ts › bootstraps and resumes with one instance, cursor and opaque reach`, `› adds cursor_fingerprint to the markers, and resume_checked to a resumed stream_cursor, only for a request that sends X-Marfa-Cursor-Fingerprint`, `device/hydrate-every-type-live.test.ts › holds every type registered before the hydration in one pass, and takes a later item of each by its event`.
+**Tests:** `compliance/reach.test.ts › bootstraps and resumes with one instance, cursor and opaque reach`, `device/hydrate-every-type-live.test.ts › holds every type registered before the hydration in one pass, and takes a later item of each by its event`.
 
 ### `reach/marker-body-fingerprinted`
 
 When a copy-stream request carries `X-Marfa-Cursor-Fingerprint`, the server MUST send the body of `stream_cursor` and of `stream_live` as an object of exactly the members `event_type`, `cursor`, `cursor_fingerprint`, `instance_id` and `reach`, and `resume_checked` in a resumed `stream_cursor`.
 
-**Tests:** `compliance/reach.test.ts › adds cursor_fingerprint to the markers, and resume_checked to a resumed stream_cursor, only for a request that sends X-Marfa-Cursor-Fingerprint`.
+**Tests:** `compliance/server-restored-events.test.ts › sends cursor_fingerprint on the markers only to a request that asks with X-Marfa-Cursor-Fingerprint`.
 
 ### `reach/marker-event-type`
 

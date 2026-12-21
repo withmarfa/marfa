@@ -596,6 +596,9 @@ describe("a server that was not restored", () => {
       );
       const resumedAsked = await opened({ ...from, headers: ASK });
       expect(resumedAsked.status, JSON.stringify(resumedAsked.body)).toBe(200);
+      expect(keys(resumedAsked, "stream_cursor")).toEqual(
+        [...keys(asked, "stream_cursor"), "resume_checked"].sort(),
+      );
       expect(marker(resumedAsked, "stream_cursor").resume_checked).toBe(false);
       expect(marker(resumedAsked, "stream_live").cursor_fingerprint).toMatch(
         FINGERPRINT,
