@@ -522,7 +522,7 @@ describe("an integrity run over the object store's copies", () => {
 
 describe("an integrity run over a blob's last copy, in the object store", () => {
   it(
-    "keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again",
+    "keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again",
     async ({ signal }) => {
       const server = await bootFreshServer(
         "blob-store-kept-object",
@@ -569,11 +569,15 @@ describe("an integrity run over a blob's last copy, in the object store", () => 
       );
       expect(await read.Body!.transformToByteArray()).toEqual(altered);
       const named = await fileConcerns();
-      expect(named).toEqual([expect.objectContaining({ reference: hash })]);
+      expect(named).toEqual([
+        expect.objectContaining({
+          reference: "damaged",
+          title: "A file is damaged",
+        }),
+      ]);
       expect(named[0]!.description).toContain(
-        kept!.split("/").slice(-2).join("/"),
+        `object ${kept!} in bucket ${process.env.MARFA_OBJECT_STORE_BUCKET!}, in store ${s3.id}, holds ${size - 1} bytes`,
       );
-      expect(named[0]!.description).toContain(`holds ${size - 1} bytes`);
 
       const again = await working.uploadBlob(content, "text/plain");
       expect(again.status, JSON.stringify(again.error)).toBe(201);
@@ -586,6 +590,62 @@ describe("an integrity run over a blob's last copy, in the object store", () => 
       expect(after).not.toContain(kept);
       const fetched = await operator.downloadBlob(hash);
       expect(fetched.status, JSON.stringify(fetched.error)).toBe(200);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
+describe("an integrity run over an altered object while a good copy stands", () => {
+  it(
+    "keeps the object of an altered copy beside a good one, names it not in attention, and deletes it once replication writes a new one",
+    async ({ signal }) => {
+      const server = await bootFreshServer(
+        "blob-store-kept-beside-good",
+        ownObjectStore(),
+      );
+      const { operator, working } = clientsFor(server);
+      const s3 = await objectStoreOf(operator);
+      const size = 100;
+      const content = bytesOf("an object altered beside a good copy", size);
+      const upload = await working.uploadBlob(content, "text/plain");
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      const [kept] = await s3.keysOf(hash);
+
+      const altered = new Uint8Array(size - 1).fill(0x42);
+      await s3.objects.send(
+        new PutObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+          Body: altered,
+        }),
+      );
+      const run = await runJob(operator, "blob-integrity", signal);
+      expect(run.result).toMatchObject({ struck: 1, unreachable: 0 });
+      // Replication may write the new object at once, so the kept one is looked for among them.
+      expect(await s3.keysOf(hash)).toContain(kept);
+      const read = await s3.objects.send(
+        new GetObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+        }),
+      );
+      expect(await read.Body!.transformToByteArray()).toEqual(altered);
+      // The witness is the test before: a kept object with no good copy is named.
+      expect(
+        (await attentionOf(server)).filter(
+          (concern) => concern.kind === "file",
+        ),
+      ).toEqual([]);
+
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      await runJob(operator, "blob-integrity", signal);
+      const after = await s3.keysOf(hash);
+      expect(after).toHaveLength(1);
+      expect(after).not.toContain(kept);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

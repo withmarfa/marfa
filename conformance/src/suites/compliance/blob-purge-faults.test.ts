@@ -109,14 +109,15 @@ describe("an orphan purge that nothing stops", () => {
 });
 
 describe("an orphan purge of a blob whose damaged bytes are kept", () => {
-  it("removes the damaged bytes it kept of the blob's last copy, and names them in attention no more", async ({
+  it("removes the damaged bytes it kept of the blob, and names them in attention no more", async ({
     signal,
   }) => {
     const blob = await unreferenced("its last copy is damaged, then purged");
     const named = async () =>
       (await attentionOf(server))
         .filter((concern) => concern.kind === "file")
-        .map((concern) => concern.reference);
+        .map((concern) => concern.description)
+        .join(" ");
     await damageBlobs(server, [blob.hash]);
     await runJob(operator, "blob-integrity", signal);
     expect((await operator.listBlobCopies(blob.hash)).data.data).toEqual([]);

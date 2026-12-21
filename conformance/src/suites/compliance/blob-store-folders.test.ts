@@ -147,7 +147,7 @@ describe("the copy record on an instance with one disk store", () => {
     expect(await copies(hashes.first)).toEqual([before]);
   });
 
-  it("strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one", async ({
+  it("strikes a copy found altered or missing, counts it, keeps the bytes of the altered one and names them in attention, and removes the file of the missing one", async ({
     signal,
   }) => {
     await upload("altered");
@@ -203,12 +203,16 @@ describe("the copy record on an instance with one disk store", () => {
     const named = await fileConcerns();
     expect(named).toEqual([
       expect.objectContaining({
-        reference: hashes.altered,
-        title: "A file's only copy is damaged",
+        reference: "damaged",
+        title: "A file is damaged",
       }),
     ]);
-    expect(named[0]!.description).toContain(altered);
-    expect(named[0]!.description).toContain(`holds ${sizes.altered} bytes`);
+    expect(named[0]!.description).toContain(
+      `file ${hashes.altered}, of ${String(sizes.altered)} bytes: ${altered}, in store `,
+    );
+    expect(named[0]!.description).toContain(
+      `holds ${String(sizes.altered)} bytes`,
+    );
   });
 
   it("puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more", async ({
