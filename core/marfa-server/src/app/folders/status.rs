@@ -157,7 +157,7 @@ pub async fn report(
     .await
 }
 
-pub async fn withdraw(app: &App, caller: &Caller, folder_id: String, copy: String) -> Result<()> {
+pub async fn withdraw(app: &App, caller: &Caller, folder_id: String, copy: String) -> Result<i64> {
     app.write(caller, WITHDRAW, move |unit| {
         let tx = unit.tx();
         unit.caller.require_reach()?;
@@ -195,7 +195,11 @@ pub async fn withdraw(app: &App, caller: &Caller, folder_id: String, copy: Strin
                 params![folder_id, copy, by.kind, by.id],
             )?;
         }
-        Ok(())
+        Ok(tx.query_row(
+            "SELECT COUNT(*) FROM folder_status WHERE folder_id = ?1 AND folder_store_id = ?2",
+            params![folder_id, copy],
+            |row| row.get(0),
+        )?)
     })
     .await
 }

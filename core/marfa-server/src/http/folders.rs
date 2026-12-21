@@ -176,10 +176,10 @@ pub async fn withdraw(
     query::only(&uri, &[])?;
     check_item_id(&id)?;
     let copy = folders::copy_id(Some(&copy))?;
-    folders::withdraw(&app, &caller, id, copy).await?;
+    let remaining = folders::withdraw(&app, &caller, id, copy).await?;
     Ok(json_answer(
         StatusCode::OK,
-        &serde_json::json!({ "ok": true }),
+        &serde_json::json!({ "ok": true, "remaining": remaining }),
     ))
 }
 

@@ -314,7 +314,7 @@ async fn a_withdrawn_copy_leaves_the_totals_and_attention_and_every_other_report
 
     let withdrawn = instance.withdraw(&owner, &folder, "gone").await;
     assert_eq!(withdrawn.status, StatusCode::OK, "{}", withdrawn.text);
-    assert_eq!(withdrawn.body, json!({ "ok": true }));
+    assert_eq!(withdrawn.body, json!({ "ok": true, "remaining": 0 }));
 
     assert_eq!(
         instance.copies(&owner, &folder).await,
@@ -354,6 +354,7 @@ async fn a_reader_withdraws_only_its_own_report_of_a_copy() {
 
     let own = instance.withdraw(&follower, &folder, "shared").await;
     assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    assert_eq!(own.body, json!({ "ok": true, "remaining": 1 }));
     assert_eq!(
         instance.copies(&owner, &folder).await,
         vec![vec!["mine".to_string(), "shared".to_string()]]
@@ -394,4 +395,29 @@ async fn a_withdrawal_names_a_held_copy_by_a_valid_id() {
     assert_eq!(local.status, StatusCode::OK, "{}", local.text);
     let again = instance.withdraw(&owner, &folder, "held").await;
     assert_eq!(again.body["error"]["code"], "folder_copy_not_found");
+}
+
+#[tokio::test]
+async fn an_owner_withdraws_a_revoked_keys_kept_report_of_a_copy() {
+    let instance = Instance::start().await;
+    let (ended, ended_key) = instance.key("ended").await;
+    let (_, owner) = instance.key("owner").await;
+    let folder = instance.folder(&owner).await;
+    instance.report(&ended_key, &folder, "gone", 1).await;
+    instance.report(&ended_key, &folder, "kept", 1).await;
+    let revoked = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/keys/{ended}"));
+    let revoked = Instance::send(&instance.control, revoked, Value::Null).await;
+    assert!(revoked.status.is_success(), "{}", revoked.text);
+    let path = format!("/folders/{folder}/status");
+    let read = instance.call(&owner, Method::GET, &path, Value::Null).await;
+    assert_eq!(read.body["sign_ins"][0]["current"], false, "{}", read.text);
+
+    let withdrawn = instance.withdraw(&owner, &folder, "gone").await;
+    assert_eq!(withdrawn.body, json!({ "ok": true, "remaining": 0 }));
+    assert_eq!(
+        instance.copies(&owner, &folder).await,
+        vec![vec!["kept".to_string()]]
+    );
 }
