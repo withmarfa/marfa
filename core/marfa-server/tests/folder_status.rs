@@ -65,10 +65,14 @@ impl Instance {
     }
 
     async fn key(&self, label: &str) -> (String, String) {
+        self.key_at(label, "write").await
+    }
+
+    async fn key_at(&self, label: &str, level: &str) -> (String, String) {
         let body = json!({
             "label": label,
             "source": label,
-            "type_permissions": { "system.folder": "write" },
+            "type_permissions": { "system.folder": level },
         });
         let request = Request::builder().method(Method::POST).uri("/keys");
         let minted = Instance::send(&self.control, request, body).await;
@@ -127,6 +131,37 @@ impl Instance {
                 named
             })
             .collect()
+    }
+
+    async fn paused(&self, key: &str, folder: &str, copy: &str) -> Reply {
+        let body = json!({
+            "folder_store_id": copy,
+            "sequence": 1,
+            "last_success_at": null,
+            "pending_uploads": 0,
+            "pending_downloads": 0,
+            "paused_removals": 0,
+            "first_sync_waiting": false,
+            "problems": [{ "code": "paused", "count": 1 }],
+        });
+        let path = format!("/folders/{folder}/status");
+        self.call(key, Method::PUT, &path, body).await
+    }
+
+    async fn withdraw(&self, key: &str, folder: &str, copy: &str) -> Reply {
+        let path = format!("/folders/{folder}/status/{copy}");
+        self.call(key, Method::DELETE, &path, Value::Null).await
+    }
+
+    async fn needs_a_look(&self, folder: &str) -> bool {
+        let request = Request::builder().method(Method::GET).uri("/attention");
+        let read = Instance::send(&self.control, request, Value::Null).await;
+        assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+        read.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|concern| concern["kind"] == "folder" && concern["reference"] == folder)
     }
 
     fn count(&self, sql: &str) -> i64 {
@@ -258,4 +293,95 @@ async fn a_removed_key_takes_its_reports_and_no_other_sign_ins() {
         )),
         0
     );
+}
+
+#[tokio::test]
+async fn a_withdrawn_copy_leaves_the_totals_and_attention_and_every_other_report_stays() {
+    let instance = Instance::start().await;
+    let (_, owner) = instance.key("owner").await;
+    let (_, follower) = instance.key_at("follower", "read").await;
+    let folder = instance.folder(&owner).await;
+    let other_folder = instance.folder(&owner).await;
+    assert_eq!(
+        instance.paused(&owner, &folder, "gone").await.status,
+        StatusCode::OK
+    );
+    instance.report(&owner, &folder, "kept", 1).await;
+    instance.report(&follower, &folder, "gone", 1).await;
+    instance.report(&follower, &folder, "theirs", 1).await;
+    instance.paused(&owner, &other_folder, "gone").await;
+    assert!(instance.needs_a_look(&folder).await);
+
+    let withdrawn = instance.withdraw(&owner, &folder, "gone").await;
+    assert_eq!(withdrawn.status, StatusCode::OK, "{}", withdrawn.text);
+    assert_eq!(withdrawn.body, json!({ "ok": true }));
+
+    assert_eq!(
+        instance.copies(&owner, &folder).await,
+        vec![vec!["kept".to_string()], vec!["theirs".to_string()]]
+    );
+    let path = format!("/folders/{folder}/status");
+    let read = instance.call(&owner, Method::GET, &path, Value::Null).await;
+    assert_eq!(read.body["totals"]["problems"], json!([]));
+    assert_eq!(read.body["totals"]["pending_uploads"], 2);
+    assert!(!instance.needs_a_look(&folder).await);
+    assert!(instance.needs_a_look(&other_folder).await);
+}
+
+#[tokio::test]
+async fn a_reader_withdraws_only_its_own_report_of_a_copy() {
+    let instance = Instance::start().await;
+    let (_, owner) = instance.key("owner").await;
+    let (_, follower) = instance.key_at("follower", "read").await;
+    let folder = instance.folder(&owner).await;
+    instance.report(&owner, &folder, "mine", 1).await;
+    instance.report(&owner, &folder, "shared", 1).await;
+    instance.report(&follower, &folder, "shared", 1).await;
+
+    let refused = instance.withdraw(&follower, &folder, "mine").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(refused.body["error"]["code"], "forbidden");
+
+    let own = instance.withdraw(&follower, &folder, "shared").await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    assert_eq!(
+        instance.copies(&owner, &folder).await,
+        vec![vec!["mine".to_string(), "shared".to_string()]]
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawal_names_a_held_copy_by_a_valid_id() {
+    let instance = Instance::start().await;
+    let (_, owner) = instance.key("owner").await;
+    let folder = instance.folder(&owner).await;
+    instance.report(&owner, &folder, "held", 1).await;
+
+    let missing = instance.withdraw(&owner, &folder, "never").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.text);
+    assert_eq!(missing.body["error"]["code"], "folder_copy_not_found");
+    let malformed = instance.withdraw(&owner, &folder, "not.a.copy").await;
+    assert_eq!(
+        malformed.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        malformed.text
+    );
+    assert_eq!(malformed.body["error"]["code"], "validation_error");
+    let elsewhere = instance.withdraw(&owner, "not-an-id", "held").await;
+    assert_eq!(
+        elsewhere.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        elsewhere.text
+    );
+    assert_eq!(elsewhere.body["error"]["code"], "invalid_id");
+
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/folders/{folder}/status/held"));
+    let local = Instance::send(&instance.control, request, Value::Null).await;
+    assert_eq!(local.status, StatusCode::OK, "{}", local.text);
+    let again = instance.withdraw(&owner, &folder, "held").await;
+    assert_eq!(again.body["error"]["code"], "folder_copy_not_found");
 }
