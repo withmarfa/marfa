@@ -7066,11 +7066,11 @@ export interface components {
          */
         AttentionConcern: {
             /**
-             * @description health: degraded or down; job: run failed; connector: failing or quiet; folder: sync problems; key: expiring; webhook: failing a day; backup: none, off or failing; setting: secret to set; clock: ahead or behind; fault: recent; file: only copy damaged; unavailable: no answer.
+             * @description health: degraded or down; job: run failed; connector: failing or quiet; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer.
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "file" | "unavailable";
-            /** @description A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, a file's hash, or `other`. */
+            /** @description A component, job, connector, folder, key or webhook ID, an unanswered check, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, a file's hash, or `other`. */
             reference: string;
             /** @description A short name for the concern. */
             title: string;
