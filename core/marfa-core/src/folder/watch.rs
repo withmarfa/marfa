@@ -65,7 +65,7 @@ pub enum WatchEvent {
     Reach(Option<String>),
     /// The server limited requests; the watch waits the `wait` it named, or its own backoff. Not a loss of reach.
     Limited { wait: Option<Duration> },
-    /// The folder's directory is gone; told once while it stays gone.
+    /// The folder's directory is gone or replaced, and the watch ends with [`WatchEnd::Gone`].
     Waiting {
         settings: SettingsFileReport,
         scan: Box<ScanReport>,
@@ -111,6 +111,8 @@ pub enum WatchEnd {
     Stopped,
     /// A command asked for the folder and the watch stopped at the end of a step; the caller drops the folder, then opens it again.
     HandedOver,
+    /// A pass found the folder's directory gone or replaced, and told [`WatchEvent::Waiting`]; the caller drops the folder and opens it again once a folder is at its path.
+    Gone,
 }
 
 /// Why a watch ended other than by its stop.
@@ -308,7 +310,7 @@ enum Wake {
 }
 
 impl Folder {
-    /// Keeps the folder in step until `stop` is raised; a pass under way finishes first. On Apple platforms the calling thread and the watch's threads run at utility quality of service until it returns.
+    /// Keeps the folder in step until `stop` is raised or a pass finds its directory gone; a pass under way finishes first. On Apple platforms the calling thread and the watch's threads run at utility quality of service until it returns.
     pub fn watch<E>(
         &self,
         stop: &AtomicBool,
@@ -620,6 +622,9 @@ impl Folder {
                 tell,
                 health,
             );
+            if telling.gone {
+                return Ok(WatchEnd::Gone);
+            }
             if passed.is_ok() {
                 touched.taken();
             }
@@ -720,6 +725,26 @@ impl Folder {
         );
     }
 
+    fn let_go<E>(
+        &self,
+        full: bool,
+        settings: SettingsFileReport,
+        scan: ScanReport,
+        telling: &mut Telling,
+        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
+    ) -> Result<(), WatchError<E>> {
+        self.health_observe(false, full, None, None, false);
+        // The reporter ends with the watch, before its next send.
+        self.health_send();
+        tell(WatchEvent::Waiting {
+            settings,
+            scan: Box::new(scan),
+        })
+        .map_err(WatchError::Told)?;
+        telling.gone = true;
+        Ok(())
+    }
+
     fn reload<E>(
         &self,
         listening: &mut Listening<notify::RecommendedWatcher>,
@@ -736,6 +761,31 @@ impl Folder {
     }
 
     fn pass<E>(
+        &self,
+        full: bool,
+        reading: Reading<'_>,
+        flags: (&AtomicBool, &AtomicBool),
+        telling: &mut Telling,
+        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
+        health: &Mutex<FollowHealth>,
+    ) -> Result<Option<Duration>, WatchError<E>> {
+        let passed = self.pass_within(full, reading, flags, telling, tell, health);
+        // SQLite cannot open a file in a state directory unlinked after the scan.
+        if matches!(passed, Err(WatchError::Core(_)))
+            && !telling.gone
+            && let Some(gone) = self.root_gone()
+        {
+            let scan = ScanReport {
+                root_gone: Some(gone),
+                ..ScanReport::default()
+            };
+            self.let_go(full, SettingsFileReport::default(), scan, telling, tell)?;
+            return Ok(None);
+        }
+        passed
+    }
+
+    fn pass_within<E>(
         &self,
         full: bool,
         reading: Reading<'_>,
@@ -767,12 +817,7 @@ impl Folder {
         let before_sweep = crate::clock::system_time();
         let scan = self.scan_watching_within(full, SETTLE, reading)?;
         if scan.root_gone.is_some() {
-            telling.pulled = None;
-            telling.selection.forget();
-            self.health_observe(false, full, None, None, false);
-            if let Some(event) = telling.waiting(settings, scan) {
-                tell(event).map_err(WatchError::Told)?;
-            }
+            self.let_go(full, settings, scan, telling, tell)?;
             return Ok(None);
         }
         if asking() {
@@ -818,6 +863,8 @@ impl Folder {
             return Ok(None);
         }
         let generation = health.lock().expect("follow health lock").generation;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| "folder-pass-drain");
         let drain = self.drain_in(true)?;
         if drain.gave_way > 0 {
             self.forget_inventory();
@@ -1674,6 +1721,7 @@ pub(super) struct Telling {
     unreachable: bool,
     unsettled: Option<&'static str>,
     failing: bool,
+    gone: bool,
     rejudged: HashSet<String>,
     health_changed: bool,
     at_rest: bool,
@@ -1718,7 +1766,6 @@ impl Telling {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Standing {
-    root_gone: Option<String>,
     undelivered: usize,
     stopped: Option<String>,
     lost: usize,
@@ -1790,23 +1837,6 @@ impl Telling {
         }
     }
 
-    fn waiting(&mut self, settings: SettingsFileReport, scan: ScanReport) -> Option<WatchEvent> {
-        let now = Standing {
-            root_gone: scan.root_gone.clone(),
-            lookup_refused: self
-                .standing
-                .as_ref()
-                .and_then(|before| before.lookup_refused.clone()),
-            ..Standing::default()
-        };
-        let changed = self.standing.as_ref() != Some(&now);
-        self.standing = Some(now);
-        changed.then(|| WatchEvent::Waiting {
-            settings,
-            scan: Box::new(scan),
-        })
-    }
-
     fn passed(
         &mut self,
         full: bool,
@@ -1839,7 +1869,6 @@ impl Telling {
             }
         }
         let now = Standing {
-            root_gone: None,
             undelivered: drain.report.undelivered,
             stopped: drain.report.stopped.clone(),
             paused: (
@@ -2713,25 +2742,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_whose_directory_is_gone_keeps_the_refusal_it_had() {
-        let mut telling = Telling::default();
-        passed_with(&mut telling, true, refused()).unwrap();
-        telling.waiting(
-            SettingsFileReport::default(),
-            ScanReport {
-                root_gone: Some("gone".into()),
-                ..ScanReport::default()
-            },
-        );
-        assert!(
-            passed_with(&mut telling, true, heard_nothing()).is_some_and(|pass| {
-                !pass.lookup_changed
-                    && pass.scan.lookup_refused.as_deref() == Some("links by name wait")
-            })
-        );
-    }
-
-    #[test]
     fn a_paused_removal_is_not_a_change_at_every_pass() {
         let mut telling = Telling::default();
         let paused = ScanReport {
@@ -2872,31 +2882,6 @@ mod tests {
         assert!(telling.reach(Some("refused again".into())).is_none());
         assert!(matches!(telling.reach(None), Some(WatchEvent::Reach(None))));
         assert!(telling.reach(None).is_none());
-    }
-
-    #[test]
-    fn a_gone_directory_is_told_once_and_its_return_is_told() {
-        let mut telling = Telling::default();
-        let gone = ScanReport {
-            root_gone: Some("the folder's directory is gone".into()),
-            ..ScanReport::default()
-        };
-        assert!(
-            telling
-                .waiting(SettingsFileReport::default(), gone.clone())
-                .is_some()
-        );
-        assert!(
-            telling
-                .waiting(SettingsFileReport::default(), gone)
-                .is_none()
-        );
-        assert!(told(
-            &mut telling,
-            false,
-            ScanReport::default(),
-            PullReport::default()
-        ));
     }
 
     #[test]
@@ -3474,6 +3459,51 @@ mod gate_tests {
             .iter()
             .filter(|seen| seen.method == "POST")
             .count()
+    }
+
+    #[test]
+    fn a_pass_that_finds_the_directory_gone_reports_it_before_the_watch_ends() {
+        let (dir, folder, server, mut passes) = watched_notes(&["a.md"]);
+        let status = format!("/folders/{}/status", folder.folder);
+        let away = dir.path().with_extension("away");
+        std::fs::rename(dir.path(), &away).unwrap();
+        let ran = passes.run(&folder, true);
+        std::fs::rename(&away, dir.path()).unwrap();
+        ran.unwrap();
+        assert!(
+            passes.telling.gone,
+            "the witness: the pass let the folder go"
+        );
+        let reported = server.seen(&status);
+        assert!(
+            reported.iter().any(|seen| seen.method == "PUT"
+                && String::from_utf8_lossy(&seen.body).contains("\"root_gone\"")),
+            "no report named root_gone: {reported:?}"
+        );
+    }
+
+    #[test]
+    fn a_pass_whose_directory_is_deleted_after_its_scan_lets_the_folder_go() {
+        let (dir, folder, server, mut passes) = watched_notes(&["a.md"]);
+        let added = dir.path().join("b.md");
+        std::fs::write(&added, "a note sent as its directory goes\n").unwrap();
+        crate::fault::arm("folder-pass-drain");
+        let ran = std::thread::scope(|scope| {
+            let running = scope.spawn(|| passes.touching(&folder, &[added.as_path()]));
+            while crate::fault::waiting("folder-pass-drain") == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::fs::remove_dir_all(dir.path()).unwrap();
+            crate::fault::release("folder-pass-drain");
+            running.join().unwrap()
+        });
+        assert_eq!(
+            posted(&server),
+            1,
+            "the witness: the drain ran after the directory went"
+        );
+        assert!(ran.is_ok(), "the pass failed: {ran:?}");
+        assert!(passes.telling.gone, "the pass did not let the folder go");
     }
 
     #[test]

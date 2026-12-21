@@ -31,6 +31,11 @@ mod rule {
         pub fn key(&self) -> String {
             format!("{}:{}:{}", self.device, self.inode, self.born_at)
         }
+
+        /// The same file or directory, though its volume was mounted again under another device number.
+        pub fn same_remounted(&self, other: &Identity) -> bool {
+            self.inode == other.inode && self.born_at == other.born_at
+        }
     }
 }
 
