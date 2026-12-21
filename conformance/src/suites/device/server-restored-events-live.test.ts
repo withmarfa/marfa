@@ -192,7 +192,22 @@ describe("events a restored server writes again at the same ids", () => {
       const w = await world("events-live-ids");
       const receiver = await startReceiver();
       try {
-        const hook = await w.operator().createWebhook({
+        // The management key reads no type, so its webhook would hear of no note.
+        const minted = await controlRequest(w.socket(), "/keys", {
+          method: "POST",
+          body: {
+            label: "hook maker",
+            source: "hook-maker",
+            permissions: ["webhooks.manage"],
+            type_permissions: { "*": "read" },
+          },
+        });
+        expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+        const maker = new MarfaClient({
+          baseUrl: w.upstream(),
+          apiKey: (minted.body as { key: string }).key,
+        });
+        const hook = await maker.createWebhook({
           url: receiver.hookUrl("restored"),
           events: ["item.created"],
         });
