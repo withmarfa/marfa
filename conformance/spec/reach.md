@@ -74,7 +74,7 @@ If a key whose type map reaches no type sends `GET /events` naming `copy` and a 
 
 When a copy-stream request meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no valid credential, `401`; a request the copy grammar refuses, `403` where the credential's type map reaches no type and `400` otherwise; a log that went back behind the cursor, `409 log_went_back`; a reach that differs from the credential's current one, `409 reach_changed`; a credential whose type map reaches no type, `403`.
 
-**Tests:** `compliance/declared-refusals.test.ts › answers a copy stream request with a stray key 401, then 403 for a key that reads no type`, `compliance/reach-order.test.ts › answers 401 to a request with no credential before it asks the reach`, `› answers 400 to a request that is not well formed before it asks the reach`, `› answers 409 to a stale reach before it asks whether the key reaches any type, and 403 to the same key without one`, `device/server-restored-events-live.test.ts › tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
+**Tests:** `compliance/declared-refusals.test.ts › answers a copy stream request with a stray key 401, then 403 for a key that reads no type`, `compliance/reach-order.test.ts › answers 401 to a request with no credential before it asks the reach`, `› answers 400 to a request that is not well formed before it asks the reach`, `› answers 409 to a stale reach before it asks whether the key reaches any type, and 403 to the same key without one`, `compliance/server-restored-events.test.ts › tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
 
 ### `reach/log-checked-before-reach`
 
@@ -82,7 +82,7 @@ If a copy stream resumes with an event fingerprint in `X-Marfa-Cursor-Fingerprin
 
 **Reason:** a restore can move the reach too, and a client told only `reach_changed` rebuilds its copy and drops the writes the restored server lost.
 
-**Tests:** `device/server-restored-events-live.test.ts › tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
+**Tests:** `compliance/server-restored-events.test.ts › tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
 
 ## What a copy stream sends
 

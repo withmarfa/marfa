@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { controlRequest } from "../../utils/control-request.js";
@@ -7,7 +9,11 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { advanceClock } from "../../../scripts/marfa-server.js";
+import {
+  advanceClock,
+  bootServer,
+  stopServer,
+} from "../../../scripts/marfa-server.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
 import type { OpenEventStreamOptions, SseEvent } from "../../utils/sse.js";
 import {
@@ -15,8 +21,8 @@ import {
   withStream,
   withStreamAtCursor,
 } from "../../utils/stream.js";
+import { parseEnvFile } from "../../utils/target.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
-import { note, TIMEOUT, world, type World } from "./server-restored.shared.js";
 
 const HEADER = "X-Marfa-Cursor-Fingerprint";
 const COPY: Array<[string, string]> = [
@@ -26,6 +32,64 @@ const COPY: Array<[string, string]> = [
 const FINGERPRINT = /^[0-9a-f]{32}$/;
 // A request asks for `cursor_fingerprint` on the markers only with the header.
 const ASK: Array<[string, string]> = [[HEADER, "none"]];
+
+const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
+const servers: FreshServer[] = [];
+const restoredStates: string[] = [];
+
+afterAll(async () => {
+  for (const state of restoredStates.splice(0)) {
+    await stopServer({ state });
+    rmSync(state, { recursive: true, force: true });
+  }
+  for (const server of servers) await server.stop();
+}, FRESH_SERVER_TIMEOUT_MS);
+
+interface World {
+  original: FreshServer;
+  client(): MarfaClient;
+  /** The address of the server this world reaches now, the original or the restored one. */
+  upstream(): string;
+  image(): Promise<string>;
+  /** Stops the original and boots `image` in its place. */
+  restore(image: string): Promise<void>;
+}
+
+async function world(label: string): Promise<World> {
+  const original = await bootFreshServer(label);
+  servers.push(original);
+  let upstream = original.apiUrl;
+  return {
+    original,
+    client: () =>
+      new MarfaClient({ baseUrl: upstream, apiKey: original.workingKey }),
+    upstream: () => upstream,
+    image: () => original.image(),
+    async restore(image) {
+      await original.stop();
+      restoredStates.push(image);
+      await bootServer({ state: image });
+      const restored = parseEnvFile(
+        readFileSync(join(image, "env"), "utf8"),
+      ).MARFA_API_URL;
+      if (!restored) throw new Error("the restored boot wrote no address");
+      upstream = restored;
+    },
+  };
+}
+
+async function note(
+  client: MarfaClient,
+  title: string,
+): Promise<{ id: string }> {
+  const made = await client.createItem({
+    type: "core.note",
+    tier: "library",
+    properties: { title },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  return { id: made.data.item.id };
+}
 
 interface Marker {
   event_type: string;
@@ -193,7 +257,7 @@ describe("events a restored server writes again at the same ids", () => {
       const receiver = await startReceiver();
       try {
         // The management key reads no type, so its webhook would hear of no note.
-        const minted = await controlRequest(w.socket(), "/keys", {
+        const minted = await controlRequest(w.original.controlSocket, "/keys", {
           method: "POST",
           body: {
             label: "hook maker",
@@ -330,13 +394,17 @@ describe("events a restored server writes again at the same ids", () => {
       const key = w.original.workingKey;
       const image = await w.image();
       // A type registered after the image changes the reach, so the restored server's reach is not the copy's.
-      const registered = await controlRequest(w.socket(), "/types", {
-        method: "POST",
-        body: {
-          id: `user.reach-${randomUUID().slice(0, 8)}`,
-          fields: { title: { type: "string" } },
+      const registered = await controlRequest(
+        w.original.controlSocket,
+        "/types",
+        {
+          method: "POST",
+          body: {
+            id: `user.reach-${randomUUID().slice(0, 8)}`,
+            fields: { title: { type: "string" } },
+          },
         },
-      });
+      );
       expect(registered.status, JSON.stringify(registered.body)).toBe(201);
       await note(w.client(), `lost ${randomUUID()}`);
       const copy = marker(
