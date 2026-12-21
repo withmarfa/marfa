@@ -65,6 +65,7 @@ fn added_of(added: &marfa_core::Folder) -> AddedFolder {
 }
 /// What `remove` did: the folder's state went, or only its registry entry, for `reason`.
 /// Where another instance answers at the folder's server, `unsent` writes waited, and `files` hold changes the folder could not send.
+/// `reportKept` says why the server may still hold the status report of `copy`.
 #[napi(object)]
 pub struct FolderRemoval {
     pub dir: String,
@@ -73,6 +74,8 @@ pub struct FolderRemoval {
     pub folder: Option<String>,
     pub unsent: i64,
     pub files: Vec<UnsentFile>,
+    pub copy: Option<String>,
+    pub report_kept: Option<String>,
 }
 #[napi(string_enum = "snake_case")]
 pub enum UnsentChange {
@@ -1337,12 +1340,15 @@ fn folder_removal(removal: marfa_core::Removal) -> FolderRemoval {
             dir,
             folder,
             unsent,
+            report,
         } => FolderRemoval {
             dir: dir.display().to_string(),
             removed: true,
             reason: None,
             folder: Some(folder),
             unsent: i64::try_from(unsent.writes).unwrap_or(i64::MAX),
+            copy: report.copy().map(str::to_string),
+            report_kept: report.kept_because().map(str::to_string),
             files: unsent
                 .files
                 .into_iter()
@@ -1366,6 +1372,8 @@ fn folder_removal(removal: marfa_core::Removal) -> FolderRemoval {
             folder: None,
             unsent: 0,
             files: Vec::new(),
+            copy: None,
+            report_kept: None,
         },
     }
 }

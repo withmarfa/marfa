@@ -327,6 +327,10 @@ pub struct FolderRemoval {
     pub unsent: u64,
     /// The files that hold changes the folder could not send.
     pub files: Vec<UnsentFile>,
+    /// The copy's `folder_store_id`, where the folder's server held or may hold its status report.
+    pub copy: Option<String>,
+    /// Why the folder's server may still hold the copy's status report; `None` once it holds none.
+    pub report_kept: Option<String>,
 }
 
 /// How a file differs from what the folder's server last received.
@@ -362,12 +366,15 @@ impl From<marfa_core::Removal> for FolderRemoval {
                 dir,
                 folder,
                 unsent,
+                report,
             } => FolderRemoval {
                 dir: dir.display().to_string(),
                 removed: true,
                 reason: None,
                 folder: Some(folder),
                 unsent: unsent.writes as u64,
+                copy: report.copy().map(str::to_string),
+                report_kept: report.kept_because().map(str::to_string),
                 files: unsent
                     .files
                     .into_iter()
@@ -391,6 +398,8 @@ impl From<marfa_core::Removal> for FolderRemoval {
                 folder: None,
                 unsent: 0,
                 files: Vec::new(),
+                copy: None,
+                report_kept: None,
             },
         }
     }

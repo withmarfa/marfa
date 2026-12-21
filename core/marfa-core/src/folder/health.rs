@@ -28,6 +28,37 @@ pub(super) enum Code {
     Paused,
 }
 
+const FOLDER_COPY_NOT_FOUND: &str = "folder_copy_not_found";
+
+/// What became of this copy's status report on the folder's server when the folder's state was removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyReport {
+    /// The server no longer holds the report of `copy`.
+    Withdrawn { copy: String },
+    /// The server held no report of this copy.
+    NoneHeld,
+    /// The server may still hold the report of `copy`, for `reason`; `marfa folders withdraw` drops it.
+    Kept { copy: String, reason: String },
+}
+
+impl CopyReport {
+    /// The copy's `folder_store_id`, where the server held or may hold its report.
+    pub fn copy(&self) -> Option<&str> {
+        match self {
+            CopyReport::Withdrawn { copy } | CopyReport::Kept { copy, .. } => Some(copy),
+            CopyReport::NoneHeld => None,
+        }
+    }
+
+    /// Why the server may still hold the report.
+    pub fn kept_because(&self) -> Option<&str> {
+        match self {
+            CopyReport::Kept { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Problem {
     pub(super) code: Code,
@@ -936,6 +967,56 @@ impl Folder {
             state.save(&conn)?;
         }
         result
+    }
+
+    /// Asks the folder's server to drop this copy's status report, unless
+    /// `another_instance` answers there, which holds no report of it.
+    pub(super) fn withdraw_report(&self, another_instance: bool) -> CopyReport {
+        let Some(copy) = elsewhere::listed_store(&self.core) else {
+            return CopyReport::NoneHeld;
+        };
+        if another_instance {
+            return CopyReport::Kept {
+                copy,
+                reason: "another Marfa instance answers at the folder's server".into(),
+            };
+        }
+        let asked = (|| {
+            let http = self.core.http()?.for_reporting()?;
+            crate::catch_up::write_naming_instance(&self.core, &http, |http| {
+                let reply = http.call(Call {
+                    method: Method::Delete,
+                    segments: &["folders", &self.folder, "status", &copy],
+                    params: &[],
+                    headers: &[],
+                    body: CallBody::None,
+                    credential: true,
+                    stream: false,
+                })?;
+                if (200..300).contains(&reply.status) {
+                    return Ok(());
+                }
+                Err(http.refused(
+                    reply.status,
+                    reply.contract.is_some(),
+                    &reply.body,
+                    reply.retry_after_seconds,
+                    reply.request_id,
+                ))
+            })
+        })();
+        match asked {
+            Ok(()) => CopyReport::Withdrawn { copy },
+            Err(CoreError::NotFound {
+                code,
+                server: Some(_),
+                ..
+            }) if code == FOLDER_COPY_NOT_FOUND => CopyReport::NoneHeld,
+            Err(error) => CopyReport::Kept {
+                copy,
+                reason: error.to_string(),
+            },
+        }
     }
 
     pub(super) fn health_follow(&self, ended: &AtomicBool) {

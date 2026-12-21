@@ -78,6 +78,7 @@ pub use forget::{
     Forgotten, ForgottenIn, NotRead, Remembered, Remembering, StillHeld, WaitingHold,
 };
 pub use handover::{HANDOVER_WAIT, held_by_another, not_handed_over};
+pub use health::CopyReport;
 pub use held::{HeldFile, Settle, Settled};
 pub use hold::Hold;
 pub use in_step::StepEvent;
@@ -714,9 +715,10 @@ impl Folder {
     /// or another instance answered at its server, which no write from it can
     /// reach, and its server does not now answer as the copy's own instance.
     ///
-    /// Answers the writes that waited unsent there, and the files that hold
-    /// changes the server never received.
-    pub fn remove(self) -> Result<UnsentChanges> {
+    /// Answers the writes that waited unsent there, the files that hold
+    /// changes the server never received, and what became of the copy's
+    /// status report on the server, which is asked to drop it.
+    pub fn remove(self) -> Result<(UnsentChanges, CopyReport)> {
         let waiting = if self.awaiting_confirmation()? {
             Vec::new()
         } else {
@@ -751,6 +753,7 @@ impl Folder {
             registry.unregister(&self.root, elsewhere::listed_store(&self.core).as_deref())?;
         }
         self.refuse_if_gone()?;
+        let report = self.withdraw_report(stopped == Some(AddAgain::InstanceChanged));
         let Folder {
             root,
             state_dir,
@@ -765,7 +768,7 @@ impl Folder {
                 root.join(STATE_DIR).display()
             ))
         })?;
-        Ok(unsent)
+        Ok((unsent, report))
     }
 
     fn another_instance_answers(&self) -> Result<bool> {

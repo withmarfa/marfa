@@ -199,8 +199,8 @@ pub use filter::{
     FilterOperator, FilterValue, SystemField,
 };
 pub use folder::{
-    CaughtPull, CaughtUp, Confirmed, Drained, FOLDER_TYPE, FileStatus, FirstSync, Folder,
-    Forgotten, ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, NotForgotten,
+    CaughtPull, CaughtUp, Confirmed, CopyReport, Drained, FOLDER_TYPE, FileStatus, FirstSync,
+    Folder, Forgotten, ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, NotForgotten,
     NotRead, Paused, PullReport, Remembered, Remembering, Removal, Restored, ScanReport,
     SendReport, Settings, SettingsFileReport, Settle, Settled, StatusReport, StillHeld,
     StorageCause, SyncReport, Synced, Unmatched, UnmatchedRemoved, WaitingHold, WatchEnd,

@@ -394,11 +394,12 @@ impl Folder {
             None => {
                 let folder = Folder::open_without_listing(root.clone(), None, wait)?;
                 let id = folder.folder_id().to_string();
-                let unsent = folder.remove()?;
+                let (unsent, report) = folder.remove()?;
                 Ok(Removal::Deleted {
                     dir: root,
                     folder: id,
                     unsent,
+                    report,
                 })
             }
         }
@@ -414,11 +415,12 @@ impl Folder {
             match (&entry.store, elsewhere::listed_store(&folder.core)) {
                 (Some(listed), Some(found)) if *listed == found => {
                     let id = folder.folder_id().to_string();
-                    let unsent = folder.remove()?;
+                    let (unsent, report) = folder.remove()?;
                     return Ok(Removal::Deleted {
                         dir: entry.dir,
                         folder: id,
                         unsent,
+                        report,
                     });
                 }
                 (None, _) => "the registry lists no store for it, so the state there cannot be shown to be its own".to_string(),
@@ -445,6 +447,7 @@ pub enum Removal {
         dir: PathBuf,
         folder: String,
         unsent: super::UnsentChanges,
+        report: super::CopyReport,
     },
     /// Only the registry entry for this directory went, and nothing was
     /// deleted, for the reason given.

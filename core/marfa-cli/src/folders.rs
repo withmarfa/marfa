@@ -5,7 +5,9 @@ use std::time::Duration;
 use clap::Subcommand;
 use marfa_core::Confirmed;
 use marfa_core::folder::{AddAgain, Registry};
-use marfa_core::{CoreError, FirstSync, Folder, Removal, SendReport, SyncReport, Synced};
+use marfa_core::{
+    CopyReport, CoreError, FirstSync, Folder, Removal, SendReport, SyncReport, Synced,
+};
 
 use crate::autostart::{self, AutostartCommand};
 use crate::commands::folders as folder_settings;
@@ -105,6 +107,18 @@ pub enum FoldersCommand {
     Health {
         /// The folder's `system.folder` id.
         id: String,
+    },
+    /// Withdraw one copy's status report from a folder, such as that of a
+    /// copy removed from a machine while its server could not be reached. The
+    /// folder's health and the instance's attention then leave it out. A key
+    /// or app withdraws its own report of the copy; a key that writes
+    /// `system.folder`, or `--socket`, withdraws every sign-in's report of it.
+    /// A copy that still follows the folder reports again at its next sync.
+    Withdraw {
+        /// The folder's `system.folder` id.
+        id: String,
+        /// The copy's `folder_store_id`, as `folders health` shows it.
+        copy: String,
     },
     /// Pause a directory's sync until `folders resume`. A watch, of one
     /// directory or of every one, skips a paused directory, and `folders push`
@@ -557,6 +571,7 @@ fn run_command(
                     dir,
                     folder,
                     unsent,
+                    report,
                 } => output::report(
                     &serde_json::json!({
                         "dir": dir,
@@ -564,9 +579,27 @@ fn run_command(
                         "folder": folder,
                         "unsent": unsent.writes,
                         "files": unsent.files,
+                        "copy": report.copy(),
+                        "report": match report {
+                            CopyReport::Withdrawn { .. } => "withdrawn",
+                            CopyReport::NoneHeld => "none",
+                            CopyReport::Kept { .. } => "kept",
+                        },
+                        "report_kept": report.kept_because(),
                     }),
                     json,
-                    || removed_said(&dir, &folder, &unsent),
+                    || {
+                        let mut said = removed_said(&dir, &folder, &unsent);
+                        if let CopyReport::Kept { copy, reason } = &report {
+                            said.push_str(&format!(
+                                "\nThe server may still count this copy in the folder's health, because {}. Once the server answers, run `marfa folders withdraw {} {}`.",
+                                printable(reason),
+                                printable(&folder),
+                                printable(copy)
+                            ));
+                        }
+                        said
+                    },
                 ),
                 Removal::Unlisted { dir, reason } => output::report(
                     &serde_json::json!({ "dir": dir, "removed": false, "reason": reason }),
@@ -619,6 +652,16 @@ fn run_command(
                 "folders", &id, "status",
             ]))?;
             output::report(&report, json, || describe_health(&report))
+        }
+        FoldersCommand::Withdraw { id, copy } => {
+            let remote = match socket {
+                Some(path) => Remote::local(path)?,
+                None => Remote::resolve(named)?,
+            };
+            let answer = remote.json(&crate::remote::request::Request::delete(&[
+                "folders", &id, "status", &copy,
+            ]))?;
+            Printer { json }.value(&answer)
         }
         FoldersCommand::Directories { id, under } => {
             let request = crate::remote::request::Request::get(&["folders", &id, "directories"])

@@ -5446,6 +5446,19 @@ marfa folders health [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The folder's `system.folder` id. |
 
+### marfa folders withdraw
+
+Withdraw one copy's status report from a folder, such as that of a copy removed from a machine while its server could not be reached. The folder's health and the instance's attention then leave it out. A key or app withdraws its own report of the copy; a key that writes `system.folder`, or `--socket`, withdraws every sign-in's report of it. A copy that still follows the folder reports again at its next sync.
+
+```text
+marfa folders withdraw [OPTIONS] <ID> <COPY>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The folder's `system.folder` id. |
+| `<COPY>` | The copy's `folder_store_id`, as `folders health` shows it. |
+
 ### marfa folders pause
 
 Pause a directory's sync until `folders resume`. A watch, of one directory or of every one, skips a paused directory, and `folders push` and `folders pull` refuse it. The pause is kept in the directory's own state on this computer, so it lasts through a restart of the watch and of the computer, and nothing in the directory or in its saved state changes. A watch that holds the directory lets it go to this command. Pausing a directory that is paused changes nothing and says so.
