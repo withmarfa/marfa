@@ -113,7 +113,12 @@ pub enum FoldersCommand {
     /// folder's health and the instance's attention then leave it out. A key
     /// or app withdraws its own report of the copy; one that writes
     /// `system.folder`, or `--socket`, withdraws every sign-in's report of it.
-    /// A copy that still follows the folder reports again at its next sync.
+    /// The answer's `remaining` counts the reports of the copy that other
+    /// sign-ins still hold. Withdraw only a copy that is gone: a copy that a
+    /// watch follows reports again at its next full pass, but a paused copy
+    /// reports again only once it is resumed, a copy whose first sync waits
+    /// only at its next `folders sync`, and a copy stopped because its server
+    /// was restored never does.
     Withdraw {
         /// The folder's `system.folder` id.
         id: String,
@@ -566,52 +571,89 @@ fn run_command(
             })
         }
         FoldersCommand::Remove { dir } => {
-            // The directory goes even when no session can be read; the output then says the report stays.
-            let (server, _) = Session::split(named.session_if_named().unwrap_or(None));
-            match Folder::remove_at_asking(&dir, server).map_err(asked(&dir))? {
+            // The folder's own server, as a watch takes it; the directory goes even when no credential for it can be read.
+            let origin = marfa_core::folder::followed(&dir).and_then(|followed| followed.origin);
+            let (session, unreached) = match named.session_for(origin.as_deref()) {
+                Ok(session) => (Some(session), None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+            let (server, renew) = Session::split(session);
+            match Folder::remove_at_asking(&dir, server, renew).map_err(asked(&dir))? {
                 Removal::Deleted {
                     dir,
                     folder,
                     unsent,
                     report,
+                } => {
+                    let report = match (report, unreached) {
+                        (CopyReport::Kept { copy, reason }, Some(unreached))
+                            if reason == CoreError::NoServer.to_string() =>
+                        {
+                            CopyReport::Kept {
+                                copy,
+                                reason: unreached,
+                            }
+                        }
+                        (report, _) => report,
+                    };
+                    output::report(
+                        &serde_json::json!({
+                            "dir": dir,
+                            "removed": true,
+                            "folder": folder,
+                            "unsent": unsent.writes,
+                            "files": unsent.files,
+                            "copy": report.copy(),
+                            "report": match report {
+                                CopyReport::Withdrawn { .. } => "withdrawn",
+                                CopyReport::NoneHeld => "none",
+                                CopyReport::Kept { .. } => "kept",
+                            },
+                            "report_kept": report.kept_because(),
+                        }),
+                        json,
+                        || {
+                            let mut said = removed_said(&dir, &folder, &unsent);
+                            if let CopyReport::Kept { copy, reason } = &report {
+                                said.push_str(&format!(
+                                    "\nThe server may still count this copy in the folder's health, because {}. To withdraw its report, run `marfa folders withdraw {} {}` with a credential for the folder's server.",
+                                    printable(reason),
+                                    printable(&folder),
+                                    printable(copy)
+                                ));
+                            }
+                            said
+                        },
+                    )
+                }
+                Removal::Unlisted {
+                    dir,
+                    reason,
+                    folder,
+                    copy,
                 } => output::report(
                     &serde_json::json!({
                         "dir": dir,
-                        "removed": true,
+                        "removed": false,
+                        "reason": reason,
                         "folder": folder,
-                        "unsent": unsent.writes,
-                        "files": unsent.files,
-                        "copy": report.copy(),
-                        "report": match report {
-                            CopyReport::Withdrawn { .. } => "withdrawn",
-                            CopyReport::NoneHeld => "none",
-                            CopyReport::Kept { .. } => "kept",
-                        },
-                        "report_kept": report.kept_because(),
+                        "copy": copy,
                     }),
                     json,
                     || {
-                        let mut said = removed_said(&dir, &folder, &unsent);
-                        if let CopyReport::Kept { copy, reason } = &report {
+                        let mut said = format!(
+                            "{} was taken off the list; nothing was deleted because {}",
+                            dir.display(),
+                            printable(&reason)
+                        );
+                        if let Some(copy) = &copy {
                             said.push_str(&format!(
-                                "\nThe server may still count this copy in the folder's health, because {}. Once the server answers, run `marfa folders withdraw {} {}`.",
-                                printable(reason),
+                                "\nIf the copy it held is gone, its status report may still count in the folder's health. To withdraw it, run `marfa folders withdraw {} {}` with a credential for the folder's server.",
                                 printable(&folder),
                                 printable(copy)
                             ));
                         }
                         said
-                    },
-                ),
-                Removal::Unlisted { dir, reason } => output::report(
-                    &serde_json::json!({ "dir": dir, "removed": false, "reason": reason }),
-                    json,
-                    || {
-                        format!(
-                            "{} was taken off the list; nothing was deleted because {}",
-                            dir.display(),
-                            printable(&reason)
-                        )
                     },
                 ),
             }
