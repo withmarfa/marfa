@@ -115,6 +115,39 @@ pub(super) fn expire_if_built_elsewhere(
     Ok(interrupted.then_some(reason))
 }
 
+/// `device/hydrate-log-checked`: `HeadPastLog` where the log no longer holds the last event the copy took before an expiry dropped its cursor.
+pub(super) fn position_checked(
+    core: &Core,
+    http: &Http,
+    instance: &str,
+    stop: &AtomicBool,
+) -> Result<Option<HydrateRestart>> {
+    let position = {
+        let conn = core.conn()?;
+        // A refill compares its own cursor, and a restore already found keeps the copy aside.
+        if store::refilling(&conn)? || store::restored::restore_held(&conn)? {
+            return Ok(None);
+        }
+        match store::log_position(&conn)? {
+            Some(position) if position.instance == instance => position,
+            _ => return Ok(None),
+        }
+    };
+    Ok(
+        match log_held(
+            http,
+            &position.cursor,
+            position.fingerprint.as_deref(),
+            &position.cursor,
+            None,
+            stop,
+        )? {
+            Some(HydrateRestart::HeadAgedOut) => None,
+            found => found,
+        },
+    )
+}
+
 pub(super) fn resume_point(
     core: &Core,
     http: &Http,

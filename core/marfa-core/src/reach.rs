@@ -353,6 +353,7 @@ impl Before {
 
 pub(crate) fn expire_for_another_instance(conn: &Connection) -> Result<()> {
     expire(conn)?;
+    store::forget_log_position(conn)?;
     store::meta_set(conn, store::META_ANOTHER_INSTANCE, "1")
 }
 
@@ -370,6 +371,7 @@ pub(crate) fn expire(conn: &Connection) -> Result<()> {
     }
     advance_generation(conn)?;
     crate::tables::owe_again(conn)?;
+    store::keep_log_position(conn)?;
     store::forget_cursor(conn)?;
     store::meta_delete(conn, store::META_HYDRATE_STATE)?;
     store::meta_delete(conn, store::META_ITEMS_EXPECTED)?;

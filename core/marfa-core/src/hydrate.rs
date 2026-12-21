@@ -53,8 +53,8 @@ pub(crate) use rows::{
 use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
 use start::{
-    Built, Start, catalog_differs, expire_if_built_elsewhere, not_in_place, refill_compared,
-    resume_point,
+    Built, Start, catalog_differs, expire_if_built_elsewhere, not_in_place, position_checked,
+    refill_compared, resume_point,
 };
 
 /// Whether a hydration may clear the copy to fill it.
@@ -185,6 +185,10 @@ fn attempt(
     }
     let mut ended = expire_if_built_elsewhere(core, &instance, &fence)?;
     let mut under_reach = confirmed.for_reach(&fence).naming(&instance);
+    let went_back = match position_checked(core, &under_reach, &instance, stop)? {
+        Some(HydrateRestart::ReachChanged) => return Ok(Attempt::Again(HydrateRestart::ReachChanged)),
+        found => found,
+    };
     crate::catch_up::refuse_if_stopped(stop)?;
     let mut catalog_rows = under_reach.catalog()?;
     let declared = declare_on_instance(core, &under_reach, &catalog_rows, stop)?;
@@ -207,7 +211,7 @@ fn attempt(
     let plain = &confirmed;
     let http = &under_reach;
     refuse_unheld(&catalog_rows, types, edge_types)?;
-    let start = match restart.or(ended) {
+    let start = match went_back.or(restart).or(ended) {
         Some(reason) => Start::Fresh(Some(reason)),
         None => match refill_compared(core, http, stop)? {
             Some(start) => start,
@@ -263,6 +267,7 @@ fn attempt(
         let tx = conn.transaction()?;
         crate::reach::advance_generation(&tx)?;
         store::meta_set(&tx, store::META_SERVER_ORIGIN, &http.origin())?;
+        store::forget_log_position(&tx)?;
         tx.commit()?;
     }
     let resumed = reached.is_some();
@@ -322,6 +327,7 @@ fn attempt(
                 crate::restored_rows::release(&tx)?;
             }
             store::restored::forget_anchor(&tx)?;
+            store::forget_log_position(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_FROM_START)?;
             crate::reach::advance_generation(&tx)?;
             store::meta_set(&tx, store::META_HYDRATE_STATE, store::HYDRATE_IN_PROGRESS)?;
