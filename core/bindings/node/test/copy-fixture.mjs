@@ -29,9 +29,24 @@ export function readProof(req) {
   return { "x-marfa-reach": FENCE };
 }
 
-/** @param {"stream_cursor" | "stream_live"} type @param {string} cursor */
-export function marker(type, cursor) {
-  return `event: ${type}\ndata: ${JSON.stringify({ event_type: type, cursor, instance_id: INSTANCE, reach: FENCE })}\n\n`;
+/**
+ * A marker as a server that fingerprints its events sends it. A resumed
+ * `stream_cursor` also says whether the server compared the fingerprint the
+ * device sent.
+ * @param {"stream_cursor" | "stream_live"} type @param {string} cursor
+ * @param {boolean} [resumeChecked]
+ */
+export function marker(type, cursor, resumeChecked) {
+  const cursor_fingerprint = cursor === "0" ? null : cursor.padStart(32, "0");
+  const body = {
+    event_type: type,
+    cursor,
+    cursor_fingerprint,
+    instance_id: INSTANCE,
+    reach: FENCE,
+    ...(resumeChecked === undefined ? {} : { resume_checked: resumeChecked }),
+  };
+  return `event: ${type}\ndata: ${JSON.stringify(body)}\n\n`;
 }
 
 /**
@@ -49,7 +64,12 @@ export function streamHead(req, res) {
     "content-type": "text/event-stream",
     "x-marfa-contract": CONTRACT,
   });
-  res.write(": connected\n\n" + marker("stream_cursor", cursor ?? "10"));
+  const sent = req.headers["x-marfa-cursor-fingerprint"];
+  assert.equal(typeof sent, "string");
+  res.write(
+    ": connected\n\n" +
+      marker("stream_cursor", cursor ?? "10", cursor === undefined ? undefined : sent !== "none"),
+  );
   return cursor ?? null;
 }
 
