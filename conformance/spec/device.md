@@ -6874,7 +6874,7 @@ When a drain is stopped while an upload, or a write whose operation takes an ide
 
 If no byte of an upload's body leaves a device for 3 minutes, then a device MUST end the upload as a failure to reach the server.
 
-**Reason:** a connection can go quiet without closing, and a drain that is not stopped would wait on it for ever while holding the one drain a store allows. The device ends a body quiet for 60 seconds, as the server does (`blobs/upload-idle`), and the operating system can report it a minute or two late. A body that keeps leaving is never ended, however long it takes (`blobs/upload-duration`), and the wait for the answer after the last byte is 10 minutes, because the server hashes and places the whole file before it answers. The upload stays queued as sent with no verdict, and the next drain sends it again, as the server takes an upload's bytes as the same blob.
+**Reason:** a connection can go quiet without closing, and a drain that is not stopped would wait on it for ever while holding the one drain a store allows. A device ends a body that leaves nothing for 60 seconds, as the server does for a body that stops arriving (`blobs/upload-idle`), and a blocked send reports that within 120 seconds; a body that keeps leaving is never ended (`blobs/upload-duration`), the wait for the answer after the last byte is 10 minutes, and an upload ended sooner stays queued and is sent again as the same blob.
 
 **Tests:** `device/stop.test.ts › ends an upload the server stopped reading within 3 minutes as an unreachable server, leaving it queued for the next drain`.
 

@@ -59,13 +59,13 @@ pub const LOOKUP_BODY_BYTES: usize = 256 * 1024;
 const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 
-// The server claims the key only once it has read the whole body and sending has no budget, so without this a keyed write could be claimed long after the core stamped its send (`store::claim_lapse_millis`).
+// The server claims the key only once it has read the whole body and sending has no overall budget, so without this a keyed write could be claimed long after the core stamped its send (`store::claim_lapse_millis`).
 pub(crate) const KEYED_WRITE_DEADLINE: Duration = Duration::from_secs(300);
 
-/// How long a request may go without one byte of its body leaving: an upload that keeps moving is never cut off, however long it takes. It matches the server's own limit on a body that stops arriving (`blobs/upload-idle`).
+// The server ends a body that sends no byte for this long (`blobs/upload-idle`); a body that keeps moving is never cut off.
 const WRITE_SILENCE: Duration = Duration::from_secs(60);
 
-/// How long the answer to an upload may take after its last byte, and so how long its connection may be silent in the other direction. The server hashes and places the whole file before it answers, which takes longer the larger the file; ten minutes outlasts that at disk speed for a file of many gigabytes, and an upload that is cut off sooner is sent again and taken as the same blob.
+// After the last byte the server syncs and places the whole file before it answers, so the wait grows with the file; an upload cut off sooner is sent again and taken as the same blob.
 const UPLOAD_ANSWER_WAIT: Duration = Duration::from_secs(600);
 
 /// How long an upload that asked `Expect: 100-continue` waits for `100`, as RFC 9110 allows, before sending its body.
