@@ -140,6 +140,10 @@ mod tests {
                  ?1, ?2)",
                 params![AT, STANDING],
             )?;
+            tx.execute(
+                "INSERT INTO instance (key, value) VALUES ('cursor_secret', 'the secret')",
+                [],
+            )?;
             for n in 0..HOOKS {
                 tx.execute(
                     "INSERT INTO webhooks (id, url, events, secret, active, key_id, \

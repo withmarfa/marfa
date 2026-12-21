@@ -227,6 +227,7 @@ impl Sender {
                             links: &links,
                             faults: &app.faults,
                             pulse: &pulse,
+                            secret: &app.cursor_secret,
                             at: &at,
                             now_ms: app.clock.now_ms(),
                             backlog: Backlog::read(tx, &app.settings.seeds())?,
@@ -465,6 +466,8 @@ mod tests {
     use super::super::send::tests::{STANDING, seeded, stored};
     use super::super::started;
     use super::*;
+    use crate::app::events::fanout;
+    use crate::app::events::fingerprint;
     use crate::app::refusal::Refusal;
 
     const PROMPT: Duration = Duration::from_secs(2);
@@ -673,6 +676,37 @@ mod tests {
         })
         .await
         .expect("the due delivery was attempted");
+        app.webhooks.stop();
+    }
+
+    #[tokio::test]
+    async fn a_delivery_carries_the_fingerprint_of_the_logged_event_it_sends() {
+        let (_dir, app) = started().await;
+        seeded(&app, STANDING, true).await;
+        run_sql(
+            &app,
+            "DELETE FROM webhook_deliveries; INSERT INTO event_log (event_type, item_id, type, \
+             source, at, payload, fanout) VALUES ('item.created', 'i', 'core.note', 'test', \
+             '2026-01-01T00:00:00.000Z', '{\"item\":{\"type\":\"core.note\"}}', 1)",
+        )
+        .await;
+        let newest = app.db.read(fanout::newest).await.unwrap();
+        tokio::spawn(Sender::new(app.clone()).run());
+        reaches(&app, newest).await;
+        let secret = app.cursor_secret.clone();
+        let (stored, logged) = app
+            .db
+            .read(move |tx| {
+                let stored: String = tx.query_row(
+                    "SELECT event_fingerprint FROM webhook_deliveries WHERE event_id = ?1",
+                    [newest],
+                    |row| row.get(0),
+                )?;
+                Ok((stored, fingerprint::at(tx, &secret, newest)?))
+            })
+            .await
+            .unwrap();
+        assert_eq!(Some(stored), logged);
         app.webhooks.stop();
     }
 

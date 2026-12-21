@@ -118,7 +118,10 @@ impl Folder {
             if entry.dir == shown.dir || entry.root.is_some() && registry::gone(&entry) {
                 continue;
             }
-            match read(&entry, &shown.dir, listed) {
+            let (asked, target) = (entry.clone(), shown.dir.clone());
+            let read = super::bounded::look(&entry.dir, move || read(&asked, &target, listed))
+                .unwrap_or_else(|| Err(UNANSWERED.into()));
+            match read {
                 Ok((remembering, alike)) => {
                     shown.folders.extend(remembering);
                     for dir in alike {
@@ -257,10 +260,18 @@ fn because(what: &'static str) -> impl FnOnce(&dyn Display) -> String {
     move |error| format!("{what} ({error})")
 }
 
+const UNANSWERED: &str = "its directory did not answer in time";
+
 fn opened_state(
     entry_dir: &Path,
     admitted: Option<&str>,
 ) -> std::result::Result<Directory, String> {
+    let (dir, admitted) = (entry_dir.to_path_buf(), admitted.map(str::to_string));
+    super::bounded::look(entry_dir, move || open_state(&dir, admitted.as_deref()))
+        .unwrap_or_else(|| Err(UNANSWERED.into()))
+}
+
+fn open_state(entry_dir: &Path, admitted: Option<&str>) -> std::result::Result<Directory, String> {
     let root = Directory::open(entry_dir)
         .map_err(|error| because("its directory cannot be opened")(&error))?;
     admitted_root(&root).map_err(|error| because("its directory cannot be read")(&error))?;
@@ -297,7 +308,7 @@ fn read(
     target: &Path,
     listed: bool,
 ) -> std::result::Result<(Option<Remembering>, Vec<PathBuf>), String> {
-    let state_dir = opened_state(&entry.dir, entry.root.as_deref())?;
+    let state_dir = open_state(&entry.dir, entry.root.as_deref())?;
     let core = Core::read_directory(&state_dir, &entry.dir.join(STATE_DIR).join("core.sqlite"))
         .map_err(|error| because("its saved state cannot be read")(&error))?;
     let ((folder, store, store_id), others, held) = (|| -> Result<_> {
@@ -493,7 +504,15 @@ fn forget_in(
                         changed.released.push(file.path.clone());
                     }
                 } else {
-                    let narrowed = state::Unsure::on(narrowed_reason(&rest, written), rest.clone());
+                    let narrowed = state::Unsure {
+                        reason: if unsure.unanswered {
+                            unanswered_reason(&rest)
+                        } else {
+                            narrowed_reason(&rest, written)
+                        },
+                        waits_on: Some(rest.clone()),
+                        unanswered: unsure.unanswered,
+                    };
                     state::journal_keep(
                         &tx,
                         &file.path,
@@ -546,6 +565,19 @@ fn without(unsure: &state::Unsure, target: &Path) -> Vec<PathBuf> {
         .filter(|dir| dir.as_path() != target)
         .cloned()
         .collect()
+}
+
+fn unanswered_reason(rest: &[PathBuf]) -> String {
+    match rest {
+        [dir] => format!(
+            "the folder {} did not answer in time, so Marfa cannot tell its delete from a move into it until it does",
+            dir.display()
+        ),
+        rest => format!(
+            "{} other folders did not answer in time, so Marfa cannot tell the delete from a move into one of them until they do",
+            rest.len()
+        ),
+    }
 }
 
 fn narrowed_reason(rest: &[PathBuf], written: &[Registered]) -> String {

@@ -124,6 +124,7 @@ codes! {
     InstanceChanged = "instance_changed", 409;
     ItemExists = "item_exists", 409;
     LinkTaken = "link_taken", 409;
+    LogWentBack = "log_went_back", 409;
     NoBackupDestination = "no_backup_destination", 409;
     NoPublicListener = "no_public_listener", 409;
     OwnerExists = "owner_exists", 409;

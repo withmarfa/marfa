@@ -21,6 +21,19 @@ const KEYED_BYTES: usize = 16;
 #[derive(Clone)]
 pub struct Secret(pub Vec<u8>);
 
+/// A `Secret` keyed and fed one scope, which each `keyed` text continues from a copy.
+pub struct Scoped(Hmac<Sha256>);
+
+impl Scoped {
+    pub fn keyed(&self, text: &str) -> String {
+        let mut mac = self.0.clone();
+        mac.update(text.as_bytes());
+        let mut tag = mac.finalize().into_bytes().to_vec();
+        tag.truncate(KEYED_BYTES);
+        hex::encode(tag)
+    }
+}
+
 impl Secret {
     fn whole_tag(&self, scope: &str, payload: &[u8]) -> Result<Vec<u8>> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.0)
@@ -47,9 +60,16 @@ impl Secret {
 
     /// A stored id derives from this, so its length is its own and never the cursor tag's.
     pub fn keyed(&self, scope: &str, text: &str) -> Result<String> {
-        let mut tag = self.whole_tag(scope, text.as_bytes())?;
-        tag.truncate(KEYED_BYTES);
-        Ok(hex::encode(tag))
+        Ok(self.scoped(scope)?.keyed(text))
+    }
+
+    /// The keyed state `keyed` starts from, for many texts under one scope.
+    pub fn scoped(&self, scope: &str) -> Result<Scoped> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0)
+            .map_err(|_| Refusal::internal("the cursor secret was refused"))?;
+        mac.update(scope.as_bytes());
+        mac.update(&[0]);
+        Ok(Scoped(mac))
     }
 
     pub fn issue(&self, scope: &str, payload: &Json) -> Result<String> {

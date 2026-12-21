@@ -15,7 +15,7 @@ const VACUUM_OWED: &str = "vacuum_owed";
 pub const DEFAULT_NAME: &str = "Marfa";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn get(tx: &Transaction<'_>, key: &str) -> Result<Option<String>> {
+fn get(tx: &Connection, key: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row("SELECT value FROM instance WHERE key = ?1", [key], |row| {
             row.get(0)
@@ -62,7 +62,7 @@ pub async fn cursor_secret(db: &Db) -> Result<Secret> {
     Ok(Secret(text.into_bytes()))
 }
 
-pub fn secret(tx: &Transaction<'_>) -> Result<Secret> {
+pub fn secret(tx: &Connection) -> Result<Secret> {
     get(tx, SECRET_KEY)?
         .map(|text| Secret(text.into_bytes()))
         .ok_or_else(|| Refusal::internal("the cursor secret was not kept"))

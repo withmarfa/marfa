@@ -62,8 +62,36 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_27(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX folder_journal_unsure;
+             ALTER TABLE folder_journal RENAME TO folder_journal_made;
+             CREATE TABLE folder_journal (
+               path TEXT NOT NULL,
+               item_id TEXT NOT NULL,
+               missing_since TEXT NOT NULL,
+               kept TEXT CHECK (kept IN ('arriving', 'unsure')),
+               reason TEXT,
+               identity TEXT,
+               content_hash TEXT,
+               waits_on TEXT,
+               PRIMARY KEY (path, item_id)
+             ) WITHOUT ROWID;
+             INSERT INTO folder_journal
+               SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on
+               FROM folder_journal_made;
+             DROP TABLE folder_journal_made;
+             CREATE INDEX folder_journal_unsure ON folder_journal (item_id) WHERE kept = 'unsure';
+             PRAGMA user_version = 27;",
+        )
+        .unwrap();
+}
+
 // Each carried item back to its binding and the journal row that named its carrying file.
 pub fn as_schema_26(path: &std::path::Path) {
+    as_schema_27(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

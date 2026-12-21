@@ -45,6 +45,7 @@ struct Ready {
     cycle_attempt: i64,
     delivery_id: String,
     event_id: i64,
+    event_fingerprint: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +69,12 @@ fn prepare(
     id: &str,
     at: &str,
 ) -> Result<Prepared> {
-    let Some((delivery, payload)) = store::pending(tx, id)? else {
+    let Some(store::Pending {
+        delivery,
+        payload,
+        event_fingerprint,
+    }) = store::pending(tx, id)?
+    else {
         return Ok(Prepared::Gone);
     };
     let Some(subscription) = store::by_id(tx, &delivery.webhook_id, None)? else {
@@ -127,6 +133,7 @@ fn prepare(
         cycle_attempt: delivery.cycle_attempt,
         delivery_id: delivery.id,
         event_id: delivery.event_id,
+        event_fingerprint,
     })))
 }
 
@@ -339,6 +346,10 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
     let now_ms = app.clock.now_ms();
     let mut body = ready.body.clone();
     body.insert("event_id".into(), ready.event_id.to_string().into());
+    body.insert(
+        "event_fingerprint".into(),
+        ready.event_fingerprint.clone().into(),
+    );
     body.insert("delivery_id".into(), ready.delivery_id.clone().into());
     body.insert("delivered_at".into(), app.clock.stamp().into());
     let printed = marfa_rules::number::to_vec(&Value::Object(body))
@@ -504,9 +515,11 @@ pub(super) mod tests {
                 for seq in 1..=2 {
                     tx.execute(
                         "INSERT INTO webhook_deliveries (seq, id, webhook_id, event_id, \
-                         event_type, type, source, payload, status, due_at, created_at, \
-                         updated_at) VALUES (?1, 'd' || ?1, 'hook', ?1, 'item.created', \
-                         'core.note', 'test', '{\"item\":{\"type\":\"core.note\"}}', 'pending', \
+                         event_type, type, source, payload, event_fingerprint, status, due_at, \
+                         created_at, updated_at) VALUES (?1, 'd' || ?1, 'hook', ?1, \
+                         'item.created', 'core.note', 'test', \
+                         '{\"item\":{\"type\":\"core.note\"}}', \
+                         '0123456789abcdef0123456789abcdef', 'pending', \
                          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', \
                          '2026-01-01T00:00:00.000Z')",
                         params![seq],

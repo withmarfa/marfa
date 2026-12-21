@@ -130,6 +130,7 @@ it(
         expect(attentionTo(first.events, reference)[0]!.data).toEqual({
           event_type: "attention.raised",
           attention: { kind: "fault", reference, description: DESCRIPTION },
+          event_fingerprint: expect.stringMatching(/^[0-9a-f]{32}$/),
         });
 
         await failNote();

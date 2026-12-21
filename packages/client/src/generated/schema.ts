@@ -8610,6 +8610,23 @@ export interface components {
             };
         };
         /** @description An error response. */
+        LogWentBackOrReachChangedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "log_went_back" | "reach_changed";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
         ReachChangedRefusal: {
             /** @description What went wrong. */
             error: {
@@ -8708,6 +8725,11 @@ export interface components {
             restored_with?: string;
             /** @description Only on a copy stream: `true` if the item is in the set you can list, `false` if you can read it only by ID. */
             listed?: boolean;
+            /**
+             * @description Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            event_fingerprint: string;
         };
         /** @description An edge event: a change to an edge. You receive it only if you can read both the edge type and `from_type`, and, except on a copy stream, only if your source filter shows the item the edge points from. */
         EdgeEventFrame: {
@@ -8721,6 +8743,11 @@ export interface components {
             from_type?: string;
             /** @description On `edge.deleted` of an edge a purge removed: the ID of the purged item. */
             purged_with?: string;
+            /**
+             * @description Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            event_fingerprint: string;
         };
         /** @description The stream's first frame, with no `id:`: where the log stood when the stream opened. If Marfa can't read the log within 5 seconds, an ordinary stream leaves it out, so don't wait for it, and a copy stream ends with `stream_incomplete`. */
         StreamCursorFrame: {
@@ -8731,6 +8758,13 @@ export interface components {
             event_type: "stream_cursor";
             /** @description The ID of the latest event in the log, or `0` if it's empty. Read state after this frame, and you can resume from this ID without missing a change. */
             cursor: string;
+            /**
+             * @description Only if you sent `X-Marfa-Cursor-Fingerprint`: the `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            cursor_fingerprint?: string | null;
+            /** @description Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing. */
+            resume_checked?: boolean;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.
              * @example 01a1011e-87bd-7ab7-bbab-538453d75381
@@ -8748,6 +8782,11 @@ export interface components {
             event_type: "stream_live";
             /** @description A position you can resume from without receiving again what the catch-up covered. `null` only on a copy stream, when Marfa couldn't read the log in time and had nothing to replay. */
             cursor: string | null;
+            /**
+             * @description Only if you sent `X-Marfa-Cursor-Fingerprint`: the `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            cursor_fingerprint?: string | null;
             /**
              * @description Only on a copy stream: the instance's ID, as `GET /` returns it.
              * @example 01a1011e-87bd-7ab7-bbab-538453d75381
@@ -9368,6 +9407,11 @@ export interface components {
                 /** @description Present when a column of type `item` names an item you can't read: those columns, left out of `values`. */
                 withheld?: string[];
             }[];
+            /**
+             * @description Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            event_fingerprint: string;
         };
         /** @description The body of a webhook delivery of a rows event. */
         WebhookRowsEvent: components["schemas"]["RowsChangedFrame"] & components["schemas"]["WebhookDeliveryAttempt"];
@@ -9655,6 +9699,11 @@ export interface components {
              */
             event_type: "attention.raised";
             attention: components["schemas"]["AttentionEventEntry"] & unknown;
+            /**
+             * @description Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. Absent only from a delivery of a fault sent while the database fails, which no log holds.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            event_fingerprint?: string;
         };
         /** @description Which entry is new, with a sentence fixed for its kind. The entry's title and description, which can name a file path or an error, are read from `GET /attention`. */
         AttentionEventEntry: {
@@ -10088,6 +10137,11 @@ export interface components {
              */
             event_type: "cloud_link.changed";
             cloud_link: components["schemas"]["CloudLink"] & unknown;
+            /**
+             * @description Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.
+             * @example 5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b
+             */
+            event_fingerprint: string;
         };
         /** @description A plugin's bundle, `<name>.plugin.json`: its identity, version, types and edge types. */
         PluginBundle: {
@@ -34833,6 +34887,8 @@ export interface operations {
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the last event you received. Marfa replays every event after it that the log still holds, then goes live. Send it as the stream wrote it. Empty means none, except on a copy stream. */
                 "Last-Event-ID"?: string;
+                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the log still holds that event. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
+                "X-Marfa-Cursor-Fingerprint"?: string;
             };
             path?: never;
             cookie?: never;
@@ -34862,7 +34918,7 @@ export interface operations {
                      *
                      *     id: 1042
                      *     event: item.created
-                     *     data: {"event_type":"item.created","item":{"id":"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b","type":"core.note","properties":{"title":"Reading list","body":"Finish the chapter on tides."},"state":"active","tier":"library","version":1,"schema_version":0,"source":"notes-app","occurred_at":"2026-10-03T09:30:00.000Z","created_at":"2026-10-03T09:30:00.000Z","updated_at":"2026-10-03T09:30:00.000Z"},"metadata":{"item_id":"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b","tags":[],"extensions":{}}}
+                     *     data: {"event_type":"item.created","item":{"id":"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b","type":"core.note","properties":{"title":"Reading list","body":"Finish the chapter on tides."},"state":"active","tier":"library","version":1,"schema_version":0,"source":"notes-app","occurred_at":"2026-10-03T09:30:00.000Z","created_at":"2026-10-03T09:30:00.000Z","updated_at":"2026-10-03T09:30:00.000Z"},"metadata":{"item_id":"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b","tags":[],"extensions":{}},"event_fingerprint":"5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"}
                      */
                     "text/event-stream": components["schemas"]["EventStreamFrame"];
                 };
@@ -34906,7 +34962,10 @@ export interface operations {
                     "application/json": components["schemas"]["TypeNotPermittedRefusal"];
                 };
             };
-            /** @description `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy. */
+            /**
+             * @description - `log_went_back`: the log holds another event at your `Last-Event-ID` than `X-Marfa-Cursor-Fingerprint` names, or none yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.
+             *     - `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -34915,7 +34974,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReachChangedRefusal"];
+                    "application/json": components["schemas"]["LogWentBackOrReachChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

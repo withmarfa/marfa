@@ -405,6 +405,16 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    Migration {
+        version: 45,
+        sql: include_str!("migrations/0045_webhook_delivery_fingerprints.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhook_deliveries') \
+             WHERE name = 'event_fingerprint')",
+        ),
+        fill: Some(crate::app::webhooks::fill_fingerprints),
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

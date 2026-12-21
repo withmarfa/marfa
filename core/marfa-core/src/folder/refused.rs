@@ -209,6 +209,7 @@ mod tests {
           identity TEXT,
           content_hash TEXT,
           waits_on TEXT,
+          unanswered INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (path, item_id)
         ) WITHOUT ROWID;
     ";
@@ -259,6 +260,7 @@ mod tests {
                    identity TEXT,
                    content_hash TEXT,
                    waits_on TEXT,
+                   unanswered INTEGER NOT NULL DEFAULT 0,
                    PRIMARY KEY (path, item_id)
                  ) WITHOUT ROWID;
                  INSERT INTO folder_journal (path, item_id, missing_since, kept)

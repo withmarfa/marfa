@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 27] = [
+const SHAPES: [&str; 28] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -883,6 +883,7 @@ const SHAPES: [&str; 27] = [
     "136c538d81802dfb",
     "3e621663d1bf9cc6",
     "855c9e23c705550d",
+    "2a9b3318c6ec6bf4",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2076,6 +2077,39 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         crate::folder::shown::shown(&fresh, "n").unwrap(),
         None,
         "a store made at this schema keeps no record of an item no pull wrote"
+    );
+}
+
+#[test]
+fn a_store_given_schema_27_has_its_shape_and_keeps_its_holds_marked_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+    built_copy(&path);
+    crate::store::testing::as_schema_27(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            crate::folder::state::hash(shape_of(&conn).as_bytes()),
+            SHAPES[26]
+        );
+        conn.execute(
+            "INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, waits_on)
+             VALUES ('Held.md', 'held', '2026-01-01T00:00:00Z', 'unsure', 'offline', '[]')",
+            [],
+        )
+        .unwrap();
+    }
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    let held = crate::folder::state::journaled(&conn).unwrap();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(
+        held[0].kept,
+        Some(crate::folder::state::Kept::Unsure(
+            crate::folder::state::Unsure::on("offline", Vec::new())
+        ))
     );
 }
 
