@@ -94,7 +94,7 @@ impl Concern {
             "backup" => "The backups need a look.",
             "clock" => "The server's clock disagrees with the time it last trusted.",
             "setting" => "A secret must be set again.",
-            "file" => "A file's only copy is damaged, and its bytes are kept.",
+            "file" => "Files have no good copy, and their altered bytes are kept.",
             FAULT => faults::DESCRIPTION,
             _ => "A check of what needs attention could not answer.",
         };
@@ -308,56 +308,81 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     found.extend(connector_secrets_to_set(app).await);
     found.extend(connector_sign_ins_to_redo(app).await);
     found.extend(webhook_secrets_to_set(app).await);
-    found.extend(
-        app.db
-            .read(blobs::kept_damaged)
-            .await?
-            .chunk_by(|a, b| a.hash == b.hash)
-            .map(damaged),
-    );
+    found.extend(damaged_files(app).await);
     Ok(found)
 }
 
-fn damaged(kept: &[blobs::DamagedKept]) -> Concern {
-    let places: Vec<String> = kept
-        .iter()
-        .map(|kept| {
-            let place = match kept.kind.as_str() {
-                "s3" => format!(
-                    "object {} in the object store {}",
-                    kept.object, kept.locator
-                ),
-                _ => {
-                    let hex = kept.hash.hex();
-                    let path = std::path::Path::new(&kept.locator)
-                        .join(hex.get(..4).unwrap_or(hex))
-                        .join(hex);
-                    path.display().to_string()
-                }
-            };
-            format!(
-                "{place}, store {}, holds {} bytes",
-                kept.store_id, kept.found
-            )
-        })
-        .collect();
-    let (hash, size) = kept
-        .first()
-        .map(|kept| (kept.hash.as_str(), kept.size))
-        .unwrap_or_default();
-    Concern {
+// A failed read lists none, so it never hides the other concerns.
+async fn damaged_files(app: &Arc<App>) -> Option<Concern> {
+    match app
+        .db
+        .read(|tx| blobs::kept_damaged(tx, PROBLEMS_NAMED))
+        .await
+    {
+        Ok(kept) => damaged(&kept),
+        Err(refused) => {
+            tracing::warn!(error = %refused, "The kept bytes of damaged files were not read");
+            None
+        }
+    }
+}
+
+fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
+    if kept.files == 0 {
+        return None;
+    }
+    let mut named: Vec<String> = Vec::new();
+    for file in kept.named.chunk_by(|a, b| a.hash == b.hash) {
+        let places: Vec<String> = file
+            .iter()
+            .map(|kept| {
+                let place = match &kept.place {
+                    blobs::KeptPlace::File(path) => path.display().to_string(),
+                    blobs::KeptPlace::Object { bucket, key } => {
+                        format!("object {key} in bucket {bucket}")
+                    }
+                };
+                format!(
+                    "{place}, in store {}, holds {} bytes",
+                    kept.store_id, kept.found
+                )
+            })
+            .collect();
+        if let Some(first) = file.first() {
+            named.push(format!(
+                "file {}, of {} bytes: {}",
+                first.hash.as_str(),
+                first.size,
+                places.join(", and ")
+            ));
+        }
+    }
+    let more = kept.files.saturating_sub(named.len() as u64);
+    let mut listed = named.join("; ");
+    if more > 0 {
+        listed.push_str(&format!("; and {more} more"));
+    }
+    let files = plural(
+        i64::try_from(kept.files).unwrap_or(i64::MAX),
+        "file",
+        "files",
+    );
+    Some(Concern {
         kind: "file",
         failed_run: false,
-        reference: hash.to_string(),
-        title: "A file's only copy is damaged".to_string(),
+        reference: "damaged".to_string(),
+        title: if kept.files == 1 {
+            "A file is damaged".to_string()
+        } else {
+            format!("{files} are damaged")
+        },
         description: format!(
-            "The only copy of file {hash}, of {size} bytes, does not hold the bytes its name \
-             gives, so the server no longer serves it. The server kept the damaged bytes instead \
-             of deleting them: {}. Upload the file again to replace them, or delete every item \
-             that names it for the cleanup to remove them.",
-            places.join("; ")
+            "The server found the bytes of {files} altered and has no good copy of its own, so \
+             it kept the altered bytes where they were instead of deleting them: {listed}. A \
+             store named here may since have been detached or stopped answering. Upload a file \
+             again to give it a good copy, or delete the items that name it if it isn't needed."
         ),
-    }
+    })
 }
 
 // A failed read lists none, so it never hides the other concerns.
@@ -1504,5 +1529,78 @@ mod tests {
         );
         std::fs::remove_file(&pending).unwrap();
         assert!(claim_kept(&folder).is_none());
+    }
+
+    #[test]
+    fn many_damaged_files_make_one_entry_that_names_a_few() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let at = "2026-01-01T00:00:00.000Z";
+        tx.execute(
+            "INSERT INTO stores (id, kind, locator, attached_at) \
+             VALUES ('disk', 'disk', '/blobs', ?1), ('bucket', 's3', 's3://files/marfa', ?1)",
+            [at],
+        )
+        .unwrap();
+        let kept = 1000;
+        let hash = |n: u32| format!("sha256:{n:064x}");
+        for n in 0..=kept {
+            tx.execute(
+                "INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) \
+                 VALUES (?1, 'text/plain', 10, ?2)",
+                rusqlite::params![hash(n), at],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO blob_damaged_kept (hash, store_id, object, size_bytes, kept_at) \
+                 VALUES (?1, 'disk', '', 9, ?2)",
+                rusqlite::params![hash(n), at],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "INSERT INTO blob_damaged_kept (hash, store_id, object, size_bytes, kept_at) \
+             VALUES (?1, 'bucket', ?2, 8, ?3)",
+            rusqlite::params![hash(0), format!("{:064x}/0a", 0), at],
+        )
+        .unwrap();
+        // A keep that waits for clean-up, since its blob has a copy the server wrote.
+        tx.execute(
+            "INSERT INTO blob_copies (hash, store_id, written, recorded_at) \
+             VALUES (?1, 'disk', 1, ?2)",
+            rusqlite::params![hash(kept), at],
+        )
+        .unwrap();
+
+        let entry = damaged(&blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap()).unwrap();
+        assert_eq!(
+            (entry.kind, entry.reference.as_str(), entry.title.as_str()),
+            ("file", "damaged", "1000 files are damaged")
+        );
+        let text = &entry.description;
+        assert!(
+            text.contains(&format!(
+                "file {}, of 10 bytes: object marfa/blobs/{:064x}/0a in bucket files, in store \
+                 bucket, holds 8 bytes, and /blobs/0000/{:064x}, in store disk, holds 9 bytes; ",
+                hash(0),
+                0,
+                0
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&hash(2)) && !text.contains(&hash(3)),
+            "{text}"
+        );
+        assert!(text.contains("; and 997 more. "), "{text}");
+        assert!(!text.contains(&hash(kept)), "{text}");
+
+        tx.execute(
+            "DELETE FROM blob_damaged_kept WHERE hash != ?1",
+            [hash(kept)],
+        )
+        .unwrap();
+        assert!(damaged(&blobs::kept_damaged(&tx, PROBLEMS_NAMED).unwrap()).is_none());
     }
 }

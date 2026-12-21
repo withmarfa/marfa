@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::rows::{Held, Struck};
+use super::rows::Held;
 use super::s3::S3;
 use super::store::{self, Answer, Failed, Store};
 use super::{App, Hash, Wanted, folder_shortfall, rows, shortfall};
@@ -667,7 +667,7 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                         .write(&Caller::Server, "blob.copy_struck", move |unit| {
                             let struck =
                                 rows::strike_copy(unit.tx(), &hash, &id, &object, found, &unit.at)?;
-                            if struck != Struck::Gone {
+                            if struck {
                                 unit.audit(
                                     "blob",
                                     hash.as_str(),
@@ -677,7 +677,7 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                             Ok(struck)
                         })
                         .await?;
-                    if struck_now != Struck::Gone {
+                    if struck_now {
                         struck += 1;
                     }
                     if let Err(failure) = app.finish_deletion(&store, &copy.hash).await {

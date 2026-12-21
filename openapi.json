@@ -8463,7 +8463,7 @@
           },
           "reference": {
             "type": "string",
-            "description": "A component, job, connector, folder, key or webhook ID, an unanswered check, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, a file's hash, or `other`."
+            "description": "A component, job, connector, folder, key or webhook ID, an unanswered check, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, `damaged`, or `other`."
           },
           "title": {
             "type": "string",

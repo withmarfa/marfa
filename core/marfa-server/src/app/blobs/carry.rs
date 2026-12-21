@@ -7,7 +7,7 @@ use rusqlite::Transaction;
 use serde_json::json;
 
 use super::disk::Scratch;
-use super::rows::{self, Held, Struck};
+use super::rows::{self, Held};
 use super::store::{self, Answer, ByteStream, Failed, Hasher, Store};
 use super::{App, Blob, Hash, unavailable};
 use crate::app::access::Caller;
@@ -182,8 +182,7 @@ impl App {
         };
         let (hash, id, kind) = (blob.hash.clone(), store.id().to_string(), store.kind());
         self.write(&Caller::Server, "blob.copy_struck", move |unit| {
-            let struck = rows::strike_copy(unit.tx(), &hash, &id, &object, Some(found), &unit.at)?;
-            if struck != Struck::Gone {
+            if rows::strike_copy(unit.tx(), &hash, &id, &object, Some(found), &unit.at)? {
                 unit.audit(
                     "blob",
                     hash.as_str(),

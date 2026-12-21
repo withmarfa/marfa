@@ -778,8 +778,7 @@ impl Disk {
     }
 
     fn path_of(&self, hash: &Hash) -> PathBuf {
-        let hex = hash.hex();
-        self.root.join(&hex[0..4]).join(hex)
+        file_of(&self.root, hash)
     }
 
     /// The folder is there and still holds this store's marker. A folder that went away, a
@@ -1160,6 +1159,11 @@ impl Disk {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+pub fn file_of(root: &Path, hash: &Hash) -> PathBuf {
+    let hex = hash.hex();
+    root.join(&hex[0..4]).join(hex)
 }
 
 fn open_at(dir: impl AsFd, name: &str, flags: OFlags) -> rustix::io::Result<File> {
