@@ -12,12 +12,23 @@ fn failed(refusal: Refusal) -> rusqlite::Error {
 /// Sets the fingerprint of each delivery that can still be sent: one pending, or one failed that
 /// a redelivery puts back.
 pub(crate) fn fill_fingerprints(conn: &Connection, _: &Sealer) -> rusqlite::Result<()> {
-    let owed: Vec<(i64, i64)> = conn
+    let owed: Vec<Owed> = conn
         .prepare(
-            "SELECT seq, event_id FROM webhook_deliveries \
+            "SELECT seq, event_id, event_type, type, source, payload, created_at \
+             FROM webhook_deliveries \
              WHERE status IN ('pending', 'failed') AND event_fingerprint IS NULL",
         )?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([], |row| {
+            Ok(Owed {
+                seq: row.get(0)?,
+                event_id: row.get(1)?,
+                event_type: row.get(2)?,
+                type_id: row.get(3)?,
+                source: row.get(4)?,
+                payload: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     if owed.is_empty() {
         return Ok(());
@@ -25,39 +36,33 @@ pub(crate) fn fill_fingerprints(conn: &Connection, _: &Sealer) -> rusqlite::Resu
     let secret = instance::secret(conn).map_err(failed)?;
     let mut setting =
         conn.prepare("UPDATE webhook_deliveries SET event_fingerprint = ?2 WHERE seq = ?1")?;
-    for (seq, event_id) in owed {
-        let logged = fingerprint::at(conn, &secret, event_id).map_err(failed)?;
-        let made =
-            match logged {
-                Some(made) => made,
-                None => {
-                    let (event_type, type_id, source, payload, created_at): (
-                    String,
-                    String,
-                    String,
-                    String,
-                    String,
-                ) = conn.query_row(
-                    "SELECT event_type, type, source, payload, created_at FROM webhook_deliveries \
-                     WHERE seq = ?1",
-                    [seq],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-                )?;
-                    fingerprint::retired(
-                        &secret,
-                        event_id,
-                        &event_type,
-                        &type_id,
-                        &source,
-                        &payload,
-                        &created_at,
-                    )
-                    .map_err(failed)?
-                }
-            };
-        setting.execute(params![seq, made])?;
+    for each in owed {
+        let made = match fingerprint::at(conn, &secret, each.event_id).map_err(failed)? {
+            Some(logged) => logged,
+            None => fingerprint::retired(
+                &secret,
+                each.event_id,
+                &each.event_type,
+                &each.type_id,
+                &each.source,
+                &each.payload,
+                &each.created_at,
+            )
+            .map_err(failed)?,
+        };
+        setting.execute(params![each.seq, made])?;
     }
     Ok(())
+}
+
+struct Owed {
+    seq: i64,
+    event_id: i64,
+    event_type: String,
+    type_id: String,
+    source: String,
+    payload: String,
+    created_at: String,
 }
 
 #[cfg(test)]
