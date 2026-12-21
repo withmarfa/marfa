@@ -1546,6 +1546,8 @@ pub enum Kept {
 pub struct Unsure {
     pub reason: String,
     pub waits_on: Option<Vec<PathBuf>>,
+    // A folder it waits on did not answer in time, so a later pass decides it again.
+    pub unanswered: bool,
 }
 
 impl Unsure {
@@ -1553,6 +1555,7 @@ impl Unsure {
         Unsure {
             reason: reason.into(),
             waits_on: Some(Vec::new()),
+            unanswered: false,
         }
     }
 
@@ -1560,6 +1563,7 @@ impl Unsure {
         Unsure {
             reason: reason.into(),
             waits_on: Some(waits_on),
+            unanswered: false,
         }
     }
 
@@ -1582,7 +1586,16 @@ pub struct Journaled {
 
 impl Journaled {
     pub fn looked_for(&self) -> bool {
-        matches!(self.kept, Some(Kept::Arriving))
+        matches!(
+            self.kept,
+            Some(
+                Kept::Arriving
+                    | Kept::Unsure(Unsure {
+                        unanswered: true,
+                        ..
+                    })
+            )
+        )
     }
 
     pub fn held(&self) -> bool {
@@ -1624,8 +1637,8 @@ pub fn journal_keep(
     item_id: &str,
     kept: Option<&Kept>,
 ) -> Result<(), CoreError> {
-    let (kind, reason, waits_on) = match kept {
-        Some(Kept::Arriving) => (Some("arriving"), None, None),
+    let (kind, reason, waits_on, unanswered) = match kept {
+        Some(Kept::Arriving) => (Some("arriving"), None, None, false),
         Some(Kept::Unsure(unsure)) => (
             Some("unsure"),
             Some(unsure.reason.as_str()),
@@ -1635,13 +1648,14 @@ pub fn journal_keep(
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|error| CoreError::Store(error.to_string()))?,
+            unsure.unanswered,
         ),
-        None => (None, None, None),
+        None => (None, None, None, false),
     };
     conn.execute_cached(
-        "UPDATE folder_journal SET kept = ?3, reason = ?4, waits_on = ?5
+        "UPDATE folder_journal SET kept = ?3, reason = ?4, waits_on = ?5, unanswered = ?6
          WHERE path = ?1 AND item_id = ?2",
-        params![path, item_id, kind, reason, waits_on],
+        params![path, item_id, kind, reason, waits_on, unanswered],
     )?;
     Ok(())
 }
@@ -1660,7 +1674,7 @@ pub fn journaled_at(
 }
 
 const JOURNALED: &str =
-    "path, item_id, missing_since, kept, reason, identity, content_hash, waits_on";
+    "path, item_id, missing_since, kept, reason, identity, content_hash, waits_on, unanswered";
 
 fn journaled_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Journaled> {
     let reason: Option<String> = row.get(4)?;
@@ -1676,6 +1690,7 @@ fn journaled_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Journaled> {
                 waits_on: row
                     .get::<_, Option<String>>(7)?
                     .map(|json| serde_json::from_str(&json).unwrap_or_default()),
+                unanswered: row.get(8)?,
             })),
             None => None,
         },
@@ -1732,8 +1747,7 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
         &[],
     )?;
     take(
-        "SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on
-         FROM folder_journal ORDER BY path, item_id",
+        &format!("SELECT {JOURNALED} FROM folder_journal ORDER BY path, item_id"),
         &[],
     )?;
     take(

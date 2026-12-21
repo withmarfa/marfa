@@ -741,6 +741,8 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   content_hash TEXT,
   -- The directories an `unsure` row waits on; NULL cannot be released by forgetting a directory.
   waits_on TEXT,
+  -- 1 while an `unsure` row waits on a folder that did not answer in time, which a pass then asks again.
+  unanswered INTEGER NOT NULL DEFAULT 0 CHECK (unanswered IN (0, 1)),
   PRIMARY KEY (path, item_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS folder_journal_unsure ON folder_journal (item_id) WHERE kept = 'unsure';

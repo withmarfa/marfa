@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 28;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -34,7 +34,29 @@ pub(super) const UPGRADES: &[&str] = &[
     FOLDER_HOLD_KINDS,
     REFUSAL_HEADS,
     CARRIED_RECORDS,
+    JOURNAL_UNANSWERED,
 ];
+
+const JOURNAL_UNANSWERED: &str = "
+ALTER TABLE folder_journal RENAME TO folder_journal_before;
+CREATE TABLE folder_journal (
+  path TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  missing_since TEXT NOT NULL,
+  kept TEXT CHECK (kept IN ('arriving', 'unsure')),
+  reason TEXT,
+  identity TEXT,
+  content_hash TEXT,
+  waits_on TEXT,
+  unanswered INTEGER NOT NULL DEFAULT 0 CHECK (unanswered IN (0, 1)),
+  PRIMARY KEY (path, item_id)
+) WITHOUT ROWID;
+INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, identity, content_hash, waits_on)
+  SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on
+  FROM folder_journal_before;
+DROP TABLE folder_journal_before;
+CREATE INDEX folder_journal_unsure ON folder_journal (item_id) WHERE kept = 'unsure';
+";
 
 // A `carried` row whose binding cannot move loses its row and keeps its binding: with no row, only a walk that finds no carrying file starts a grace.
 const CARRIED_RECORDS: &str = "

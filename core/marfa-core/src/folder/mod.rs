@@ -1,6 +1,7 @@
 mod answered;
 pub(crate) mod bases;
 mod beneath;
+mod bounded;
 mod default_edges;
 mod disk;
 pub mod document;
@@ -218,6 +219,8 @@ pub struct Folder {
     key: std::sync::Mutex<Option<placement::KeyRead>>,
     unread_give_ways: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     kept_looked: std::sync::Mutex<Option<std::time::Instant>>,
+    // A pass met another folder that did not answer, so the watch looks again.
+    unanswered_met: AtomicBool,
     released: std::sync::Mutex<std::collections::BTreeSet<String>>,
     permissions: std::sync::OnceLock<bool>,
     refused_renames: std::sync::Mutex<HashMap<String, (String, String)>>,
@@ -470,6 +473,7 @@ impl Folder {
             key: std::sync::Mutex::new(None),
             unread_give_ways: std::sync::Mutex::new(Default::default()),
             kept_looked: std::sync::Mutex::new(None),
+            unanswered_met: std::sync::atomic::AtomicBool::new(false),
             released: std::sync::Mutex::default(),
             permissions: std::sync::OnceLock::new(),
             refused_renames: std::sync::Mutex::new(HashMap::new()),
@@ -598,6 +602,7 @@ impl Folder {
             key: std::sync::Mutex::new(None),
             unread_give_ways: std::sync::Mutex::new(Default::default()),
             kept_looked: std::sync::Mutex::new(None),
+            unanswered_met: std::sync::atomic::AtomicBool::new(false),
             released: std::sync::Mutex::default(),
             permissions: std::sync::OnceLock::new(),
             refused_renames: std::sync::Mutex::new(HashMap::new()),
@@ -661,6 +666,7 @@ impl Folder {
             key: std::sync::Mutex::new(None),
             unread_give_ways: std::sync::Mutex::new(Default::default()),
             kept_looked: std::sync::Mutex::new(None),
+            unanswered_met: std::sync::atomic::AtomicBool::new(false),
             released: std::sync::Mutex::default(),
             permissions: std::sync::OnceLock::new(),
             refused_renames: std::sync::Mutex::new(HashMap::new()),
@@ -1847,6 +1853,8 @@ mod held_links_tests;
 mod held_tests;
 #[cfg(test)]
 mod hold_tests;
+#[cfg(all(test, unix, debug_assertions))]
+mod hung_peer_tests;
 #[cfg(test)]
 mod item_record_tests;
 #[cfg(test)]

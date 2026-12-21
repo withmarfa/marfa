@@ -27,10 +27,11 @@ export async function runJob(
     async () => {
       const run = await operatorOf(server).runHousekeeping(name);
       if (run.status === 200) return run.data;
+      // A loaded CI runner can also answer 503 `write_contention` while the job's own writes hold the database.
       expect(
-        run.error?.error.code,
+        ["housekeeping_job_running", "write_contention"],
         `${name}: ${JSON.stringify(run.error)}`,
-      ).toBe("housekeeping_job_running");
+      ).toContain(run.error?.error.code);
       return undefined;
     },
     signal,

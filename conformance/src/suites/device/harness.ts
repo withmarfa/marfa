@@ -80,7 +80,7 @@ export function asStoreBeforeCarriedRecords(store: string): void {
         "DROP TRIGGER folder_files_not_carried_update",
         `INSERT INTO folder_files (path, seen_at, ${columns})
            SELECT home, since, ${columns} FROM carried`,
-        "CREATE TEMP TABLE journal_kept AS SELECT * FROM folder_journal",
+        "CREATE TEMP TABLE journal_kept AS SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on FROM folder_journal",
         "DROP TABLE folder_journal",
         `CREATE TABLE folder_journal (
            path TEXT NOT NULL,
@@ -93,7 +93,7 @@ export function asStoreBeforeCarriedRecords(store: string): void {
            waits_on TEXT,
            PRIMARY KEY (path, item_id)
          ) WITHOUT ROWID`,
-        "INSERT INTO folder_journal SELECT * FROM journal_kept",
+        "INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, identity, content_hash, waits_on) SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on FROM journal_kept",
         `INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, identity, content_hash)
            SELECT home, item_id, since, 'carried', carrier, identity, content_hash FROM carried`,
         "PRAGMA user_version = 26",

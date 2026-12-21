@@ -703,10 +703,14 @@ impl Folder {
             if bound.is_none() && held.contains(&item.id) {
                 continue;
             }
-            if bound.is_none() && peers.arriving(&item.id) {
-                report.elsewhere += 1;
-                continue;
-            }
+            let unanswered = match bound.is_none().then(|| peers.arriving(&item.id)) {
+                Some(Ok(true)) => {
+                    report.elsewhere += 1;
+                    continue;
+                }
+                Some(Err(unsure)) => Some(unsure.reason),
+                _ => None,
+            };
             let placed = self.placement(&item.id)?;
             let Some(want) = embedded
                 .at
@@ -750,6 +754,10 @@ impl Folder {
                     &want,
                     "a file at the path would be another kind of file than the item",
                 );
+                continue;
+            }
+            if let Some(reason) = unanswered {
+                report.not_written(NotWritten::Unwritten, &item.id, &want, reason);
                 continue;
             }
             let settled = bound.as_ref().is_some_and(|bound| bound.path == want);
