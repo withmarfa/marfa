@@ -142,7 +142,7 @@ async function withUnsafeLock(
   try {
     const child = execFile(
       requireBinary(),
-      ["--json", "--url", origin, ...args],
+      ["--json", ...(origin === null ? [] : ["--url", origin]), ...args],
       {
         env: { ...env, HOME: environment },
         timeout: 30_000,
@@ -241,7 +241,7 @@ interface Running {
 
 function marfaAt(
   keychain: string,
-  origin: string,
+  origin: string | null,
   args: string[],
   extraEnv: Record<string, string> = {},
 ): Running {
@@ -251,7 +251,7 @@ function marfaAt(
   );
   const child = execFile(
     requireBinary(),
-    ["--json", "--url", origin, ...args],
+    ["--json", ...(origin === null ? [] : ["--url", origin]), ...args],
     {
       env: { ...env, MARFA_KEYCHAIN: keychain, HOME: home, ...extraEnv },
       timeout: 30_000,
@@ -468,6 +468,93 @@ describe("a kept credential", ON_MACOS, () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("withdraws a removed copy's report from the folder's own server with the credential kept for it, renewing an expired token, whichever server the command names", async () => {
+    const folder = {
+      id: randomUUID(),
+      version: 1,
+      settings: { query: { types: ["core.note"] } },
+    };
+    let refuse = false;
+    // Ahead of scriptHydration's door, which would take turns with it.
+    server.answer(
+      "DELETE",
+      new RegExp(`^/folders/${folder.id}/status/`),
+      () => {
+        if (!refuse)
+          return {
+            kind: "json",
+            status: 200,
+            body: { ok: true, remaining: 0 },
+          };
+        refuse = false;
+        return {
+          kind: "json",
+          status: 401,
+          body: { error: { code: "unauthorized", message: "expired" } },
+        };
+      },
+    );
+    let renewed = "";
+    server.answer("POST", "/token", () => ({
+      kind: "json",
+      status: 200,
+      body: {
+        access_token: renewed,
+        refresh_token: "removal-next-fixture",
+        expires_in: 3600,
+        scope: "*:read",
+      },
+    }));
+    scriptHydration(server, { head: "1", edges: {} });
+    server.copyAnswer("GET", `/items/${folder.id}`, () =>
+      answers.updated(folderItem(folder)),
+    );
+    keepInKeychain(keychain.path, server.url, signIn(server, "", null, 1));
+    const wrong = await ScriptedServer.start();
+    wrong.answer("GET", "/", ROOT);
+    keepInKeychain(keychain.path, wrong.url, signIn(wrong, "", null));
+    const dirs: string[] = [];
+    try {
+      for (const named of [wrong.url, null]) {
+        const dir = tempFolder("marfa-folder-removal-");
+        dirs.push(dir);
+        for (const args of [
+          ["folders", "add", dir, "--folder", folder.id, "--yes"],
+          ["folders", "hydrate", dir],
+        ]) {
+          const done = await marfaAt(keychain.path, server.url, args).done;
+          expect(done.code, done.stdout + done.stderr).toBe(0);
+        }
+        renewed = `removal-renewed-${randomUUID()}`;
+        refuse = true;
+        const sent = server.requests.length;
+        const removed = await marfaAt(keychain.path, named, [
+          "folders",
+          "remove",
+          dir,
+        ]).done;
+        expect(removed.code, removed.stdout + removed.stderr).toBe(0);
+        expect(JSON.parse(removed.stdout)).toMatchObject({
+          removed: true,
+          folder: folder.id,
+          report: "withdrawn",
+          report_kept: null,
+        });
+        const withdrawals = server.requests
+          .slice(sent)
+          .filter((request) => request.method === "DELETE");
+        expect(withdrawals).toHaveLength(2);
+        expect(withdrawals[1]!.headers.authorization).toBe(`Bearer ${renewed}`);
+        expect(
+          wrong.requests.filter((request) => request.method !== "GET"),
+        ).toEqual([]);
+      }
+    } finally {
+      await wrong.stop();
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
     }
   });
 

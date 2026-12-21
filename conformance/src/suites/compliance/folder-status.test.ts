@@ -1085,7 +1085,7 @@ describe("folder sync reports", () => {
     const own = await withdraw(id, shared, reader.key);
     expect(own.status).toBe(200);
     const ok = await own.json();
-    expect(ok).toEqual({ ok: true });
+    expect(ok).toEqual({ ok: true, remaining: 2 });
     await expectMatchesSchema("DELETE", "/folders/{id}/status/{copy}", 200, ok);
     const afterOwn = await copiesOf(id);
     expect(afterOwn[reader.id]).toEqual(["reader-own"]);
@@ -1097,6 +1097,7 @@ describe("folder sync reports", () => {
 
     const every = await withdraw(id, shared);
     expect(every.status).toBe(200);
+    expect(await every.json()).toEqual({ ok: true, remaining: 0 });
     const afterEvery = await copiesOf(id);
     expect(afterEvery[bystander.id]).toBeUndefined();
     expect(afterEvery[reader.id]).toEqual(["reader-own"]);
@@ -1115,6 +1116,42 @@ describe("folder sync reports", () => {
     );
     expect(local.status).toBe(200);
     expect(Object.values(await copiesOf(id)).flat()).toEqual(["writer-own"]);
+  });
+  it("withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder", async () => {
+    const id = await folder();
+    const copy = `gone-${randomUUID()}`;
+    const revoked = await key();
+    await put(id, { ...report, folder_store_id: copy }, revoked.key);
+    await put(id, { ...report, folder_store_id: "kept" }, revoked.key);
+    const cookie = await signIn(server, origin);
+    const app = await registerApp(server, "system.folder:read");
+    const token = await connect(
+      server,
+      origin,
+      cookie,
+      app,
+      "system.folder:read",
+    );
+    await put(id, { ...report, folder_store_id: copy }, token.access_token!);
+    const grant = (await get(id)).sign_ins.find(
+      (group) => group.sign_in.kind === "app",
+    )!.sign_in.id;
+    expect((await call("DELETE", `/keys/${revoked.id}`)).status).toBe(200);
+    expect((await call("DELETE", `/grants/${grant}`)).status).toBe(200);
+    // The witness: both sign-ins' reports of the copy are kept as history.
+    const before = await get(id);
+    expect(before.sign_ins).toHaveLength(2);
+    expect(before.sign_ins.every((group) => !group.current)).toBe(true);
+
+    const withdrawn = await withdraw(id, copy);
+    expect(await withdrawn.json()).toEqual({ ok: true, remaining: 0 });
+    const after = await get(id);
+    expect(
+      after.sign_ins.map((group) => [
+        group.sign_in.id,
+        group.copies.map((c) => c.folder_store_id),
+      ]),
+    ).toEqual([[revoked.id, ["kept"]]]);
   });
   it("answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns", async () => {
     const id = await folder();

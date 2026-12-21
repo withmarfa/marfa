@@ -170,9 +170,9 @@ When `GET /folders/{id}/status` returns totals, the server MUST sum only reports
 
 ### `folder-status/historical`
 
-While a revoked or expired API key's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`.
+While a revoked or expired API key's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`, except a report withdrawn under `folder-status/withdraw-every-sign-in`.
 
-**Tests:** `compliance/folder-status.test.ts › retains revoked and expired key reports immediately as history and excludes them from totals`.
+**Tests:** `compliance/folder-status.test.ts › retains revoked and expired key reports immediately as history and excludes them from totals`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`.
 
 ### `folder-status/browser-session`
 
@@ -190,9 +190,9 @@ While an app grant still stands, the server MUST keep its folder-copy reports cu
 
 ### `folder-status/app-historical`
 
-While a revoked app grant's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`.
+While a revoked app grant's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`, except a report withdrawn under `folder-status/withdraw-every-sign-in`.
 
-**Tests:** `compliance/folder-status.test.ts › uses the app grant identity across token refresh and retains history after grant revocation`.
+**Tests:** `compliance/folder-status.test.ts › uses the app grant identity across token refresh and retains history after grant revocation`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`.
 
 ### `folder-status/key-reports-removed`
 
@@ -262,9 +262,17 @@ When a sign-in that can read a `system.folder` sends `DELETE /folders/{id}/statu
 
 When a credential that writes `system.folder`, or a private local command, sends `DELETE /folders/{id}/status/{copy}`, the server MUST delete every sign-in's report of that copy.
 
-**Reason:** the owner removes the report of a copy that is gone, whichever sign-in reported it; a copy that still follows the folder reports again at its next sync.
+**Reason:** the owner removes the report of a copy that is gone, whichever sign-in reported it. A copy that is not gone and is withdrawn by mistake leaves the folder's health until it reports again: a copy a watch follows at the watch's next full pass, a paused copy only once it is resumed, a copy whose first sync waits only at its next `folders sync`, and a copy stopped because its server was restored never.
 
-**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`, `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`, `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+
+### `folder-status/withdraw-remaining`
+
+When the server deletes reports under `folder-status/withdraw` or `folder-status/withdraw-every-sign-in`, the server MUST answer `remaining` with the number of reports of that copy the folder still holds.
+
+**Reason:** a device that removed a copy says its report stays while another sign-in's report of it still counts.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`.
 
 ### `folder-status/withdraw-only-that-copy`
 

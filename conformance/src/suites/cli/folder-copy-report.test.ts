@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
@@ -198,14 +198,88 @@ it(
     expect(await copiesOf(id)).toEqual(copies);
     expect(
       await writer().json(["folders", "withdraw", id, removed!.copy!]),
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: true, remaining: 0 });
     expect(await copiesOf(id)).toEqual([textCopy]);
     expect(await local().json(["folders", "withdraw", id, textCopy])).toEqual({
       ok: true,
+      remaining: 0,
     });
     expect(await copiesOf(id)).toEqual([]);
   },
 );
+
+it("says a removed copy's report stays while another sign-in's report of it remains", async () => {
+  const id = await folder();
+  const reader = await mint("system.folder=read");
+  const remover = writer().as(reader.key);
+  const json = join(dirs, randomUUID());
+  const text = join(dirs, randomUUID());
+  for (const dir of [json, text]) {
+    mkdirSync(dir, { recursive: true });
+    await remover.json(["folders", "add", dir, "--folder", id, "--yes"]);
+    await remover.json(["folders", "push", dir]);
+  }
+  const copies = await copiesOf(id, reader.id);
+  expect(copies).toHaveLength(2);
+  for (const copy of copies) {
+    const put = await fetch(`${server.apiUrl}/folders/${id}/status`, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${writerKey.key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        folder_store_id: copy,
+        sequence: 1,
+        last_success_at: null,
+        pending_uploads: 0,
+        pending_downloads: 0,
+        paused_removals: 0,
+        first_sync_waiting: false,
+        problems: [],
+      }),
+    });
+    expect(put.status).toBe(200);
+  }
+
+  const removed = await remover.json<Removed>(["folders", "remove", json]);
+  expect(removed).toMatchObject({ removed: true, folder: id, report: "kept" });
+  expect(removed.report_kept).toContain(
+    "another sign-in's report of it remains",
+  );
+  const plain = await remover.run(["folders", "remove", text]);
+  expect(plain.code, plain.stderr).toBe(0);
+  const textCopy = copies.find((copy) => copy !== removed.copy)!;
+  expect(plain.stdout).toContain(`marfa folders withdraw ${id} ${textCopy}`);
+  expect(await copiesOf(id, reader.id)).toEqual([]);
+  expect(await copiesOf(id)).toEqual(copies);
+  expect(await writer().json(["folders", "withdraw", id, textCopy])).toEqual({
+    ok: true,
+    remaining: 0,
+  });
+});
+
+it("names the withdraw command for the copy of a deleted directory taken off the registry", async () => {
+  const id = await folder();
+  const json = await follow(id);
+  const text = await follow(id);
+  const copies = await copiesOf(id);
+  expect(copies).toHaveLength(2);
+  rmSync(join(json, ".marfa"), { recursive: true, force: true });
+
+  const removed = await writer().json<
+    Removed & { reason: string; copy: string }
+  >(["folders", "remove", json]);
+  expect(removed).toMatchObject({ removed: false, folder: id });
+  expect(copies).toContain(removed.copy);
+  // Any change to the registry drops an entry whose state is gone, so the second goes only now.
+  rmSync(join(text, ".marfa"), { recursive: true, force: true });
+  const plain = await writer().run(["folders", "remove", text]);
+  expect(plain.code, plain.stderr).toBe(0);
+  const textCopy = copies.find((copy) => copy !== removed.copy)!;
+  expect(plain.stdout).toContain(`marfa folders withdraw ${id} ${textCopy}`);
+  expect(await copiesOf(id)).toEqual(copies);
+});
 
 it("refuses a key that neither reported a copy nor writes system.folder", async () => {
   const id = await folder();
