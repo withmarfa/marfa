@@ -4,6 +4,7 @@
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 
+use super::Markers;
 use crate::app::query::Secret;
 use crate::app::refusal::{Code, Refusal, Result};
 
@@ -46,8 +47,9 @@ pub(crate) fn at(tx: &Connection, secret: &Secret, id: i64) -> Result<Option<Str
         .transpose()
 }
 
-/// For a delivery that holds no fingerprint and whose event retention took: its stored columns
-/// lack the event's time, so a scope of its own keeps it from passing for a logged event's.
+/// For a delivery that holds no fingerprint and whose event retention took. Its stored columns
+/// lack the event's time, so the delivery's own time stands in, and a scope of its own keeps it
+/// from passing for a logged event's.
 pub(crate) fn retired(
     secret: &Secret,
     event_id: i64,
@@ -55,8 +57,17 @@ pub(crate) fn retired(
     type_id: &str,
     source: &str,
     payload: &str,
+    delivery_created_at: &str,
 ) -> Result<String> {
-    let form = (FORM, event_id, event_type, type_id, source, payload);
+    let form = (
+        FORM,
+        event_id,
+        event_type,
+        type_id,
+        source,
+        payload,
+        delivery_created_at,
+    );
     let form = serde_json::to_string(&form)
         .map_err(|_| Refusal::internal("an event's fingerprint did not print"))?;
     secret.keyed(RETIRED_SCOPE, &form)
@@ -81,6 +92,38 @@ pub fn resume(tx: &Transaction<'_>, secret: &Secret, cursor: i64, sent: &str) ->
         None => Ok(false),
         Some(held) if held == sent => Ok(true),
         Some(_) => Err(went_back(head)),
+    }
+}
+
+/// What `X-Marfa-Cursor-Fingerprint` sent; `none` asks for fingerprinted markers with nothing
+/// to compare.
+#[derive(Clone)]
+pub enum Sent {
+    Absent,
+    Nothing,
+    Fingerprint(String),
+}
+
+impl Sent {
+    pub fn compare(
+        &self,
+        tx: &Transaction<'_>,
+        secret: &Secret,
+        cursor: i64,
+    ) -> Result<Option<bool>> {
+        match self {
+            Sent::Fingerprint(sent) => Ok(Some(resume(tx, secret, cursor, sent)?)),
+            Sent::Absent | Sent::Nothing => Ok(None),
+        }
+    }
+
+    pub fn markers(&self, resumed: bool, compared: Option<bool>) -> Markers {
+        match self {
+            Sent::Absent => Markers::Bare,
+            Sent::Nothing | Sent::Fingerprint(_) => Markers::Fingerprinted {
+                resume_checked: resumed.then_some(compared.unwrap_or(false)),
+            },
+        }
     }
 }
 

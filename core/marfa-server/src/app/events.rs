@@ -20,7 +20,7 @@ use super::refusal::{Refusal, Result};
 
 pub use expiry::{UNREAD, expire};
 pub use frame::{Filter, Head, Judge, Judged, Kind};
-pub use stream::{Hangup, Opening, PING, Viewer, Viewers, open};
+pub use stream::{Hangup, Markers, Opening, PING, Viewer, Viewers, open};
 
 /// Judge each entry's syntax and access in turn, counting a connector key's mapped types as read.
 pub async fn judge_types(app: &App, caller: &Caller, entries: Vec<String>) -> Result<()> {

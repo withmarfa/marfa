@@ -76,9 +76,21 @@ pub struct Hangup {
 pub struct Opening {
     pub filter: Filter,
     pub resume: Option<i64>,
-    /// Whether the resume's fingerprint was compared, where one was sent.
-    pub resume_checked: Option<bool>,
+    pub markers: Markers,
     pub reach: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Markers {
+    // Released devices expire their copy on a copy stream marker with a member they do not know.
+    Bare,
+    Fingerprinted { resume_checked: Option<bool> },
+}
+
+impl Markers {
+    fn fingerprinted(self) -> bool {
+        matches!(self, Markers::Fingerprinted { .. })
+    }
 }
 
 struct Copying {
@@ -113,7 +125,7 @@ pub fn open(
         caller,
         filter: opening.filter,
         resume: opening.resume,
-        resume_checked: opening.resume_checked,
+        markers: opening.markers,
         copy,
         frames,
         hangup,
@@ -136,7 +148,7 @@ struct Run {
     caller: crate::app::access::Caller,
     filter: Filter,
     resume: Option<i64>,
-    resume_checked: Option<bool>,
+    markers: Markers,
     copy: Option<Copying>,
     frames: mpsc::Sender<Bytes>,
     hangup: Option<Hangup>,
@@ -144,7 +156,7 @@ struct Run {
     commits: watch::Receiver<u64>,
     started: i64,
     position: i64,
-    /// Of the row at `position`; `None` where the log holds none there.
+    /// Of the row at `position`; `None` where the log holds none there or the markers are bare.
     fingerprint: Option<String>,
     sent: Option<i64>,
     /// Part of a frame was handed over and the rest was not, so nothing may follow it.
@@ -184,6 +196,7 @@ struct Page {
 fn read_page(
     read: &Reader<'_, '_>,
     secret: &Secret,
+    marked: bool,
     filter: &Filter,
     after: i64,
     replay: Option<&Faults>,
@@ -256,13 +269,22 @@ fn read_page(
         page.position = bounds.head.max(after);
     }
     page.more = scanned > 0 && page.damaged.is_none() && page.position < bounds.head;
-    page.fingerprint = fingerprint::at(read.tx, secret, page.position)?;
+    if marked {
+        page.fingerprint = fingerprint::at(read.tx, secret, page.position)?;
+    }
     Ok(page)
 }
 
-fn head(read: &Reader<'_, '_>, secret: &Secret) -> Result<(page::Bounds, Option<String>)> {
+fn head(
+    read: &Reader<'_, '_>,
+    secret: &Secret,
+    marked: bool,
+) -> Result<(page::Bounds, Option<String>)> {
     let bounds = page::bounds(read.tx)?;
-    let at_head = fingerprint::at(read.tx, secret, bounds.head)?;
+    let at_head = match marked {
+        true => fingerprint::at(read.tx, secret, bounds.head)?,
+        false => None,
+    };
     Ok((bounds, at_head))
 }
 
@@ -360,14 +382,12 @@ impl Run {
         cursor: i64,
         fingerprint: Option<String>,
     ) -> std::result::Result<(), Ending> {
-        let mut fields: Vec<(&str, Value)> = vec![
-            ("cursor", cursor.to_string().into()),
-            ("cursor_fingerprint", fingerprint.into()),
-        ];
-        if name == "stream_cursor"
-            && let Some(checked) = self.resume_checked
-        {
-            fields.push(("resume_checked", checked.into()));
+        let mut fields: Vec<(&str, Value)> = vec![("cursor", cursor.to_string().into())];
+        if let Markers::Fingerprinted { resume_checked } = self.markers {
+            fields.push(("cursor_fingerprint", fingerprint.into()));
+            if let (Some(checked), "stream_cursor") = (resume_checked, name) {
+                fields.push(("resume_checked", checked.into()));
+            }
         }
         if let Some(copy) = &self.copy {
             let reach = copy.reach.clone().ok_or(Ending::Gone)?;
@@ -379,11 +399,11 @@ impl Run {
 
     /// Reads the head and its row's fingerprint, in the snapshot that settles the reach of a copy stream.
     async fn head(&mut self) -> std::result::Result<(page::Bounds, Option<String>), Ending> {
-        let secret = self.app.cursor_secret.clone();
+        let (secret, marked) = (self.app.cursor_secret.clone(), self.markers.fingerprinted());
         let read = match &self.copy {
             None => {
                 reading_under(&self.app, &self.caller, None, move |read| {
-                    Ok((head(read, &secret)?, None))
+                    Ok((head(read, &secret, marked)?, None))
                 })
                 .await
             }
@@ -397,7 +417,7 @@ impl Run {
                         }
                         None => judge.reach(read.tx, &read.caller)?,
                     };
-                    Ok((head(read, &secret)?, Some(reach)))
+                    Ok((head(read, &secret, marked)?, Some(reach)))
                 })
                 .await
             }
@@ -469,10 +489,10 @@ impl Run {
             return Err(self.failure(&io_refusal()));
         }
         let (filter, after) = (self.filter.clone(), self.position);
-        let secret = self.app.cursor_secret.clone();
+        let (secret, marked) = (self.app.cursor_secret.clone(), self.markers.fingerprinted());
         let demand = self.copy.as_ref().and_then(Copying::demand);
         let read = reading_under(&self.app, &self.caller, demand, move |read| {
-            read_page(read, &secret, &filter, after, replay.as_deref())
+            read_page(read, &secret, marked, &filter, after, replay.as_deref())
         })
         .await;
         let mut page = match read {
@@ -904,7 +924,7 @@ mod tests {
                 copy: true,
             },
             resume: None,
-            resume_checked: None,
+            markers: Markers::Bare,
             copy: Some(Copying {
                 judge,
                 reach: Some(reach),

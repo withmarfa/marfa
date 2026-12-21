@@ -21,13 +21,15 @@ use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::access::reach::Judge;
-use crate::app::events::{self, Filter, Opening, fingerprint};
+use crate::app::events::fingerprint::Sent;
+use crate::app::events::{self, Filter, Opening};
 use crate::app::faults::HOLD_STREAM_OPEN;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::settings::registry::EVENT_STREAM_MAX_VIEWERS;
 
 const DECLARED: [&str; 3] = ["type", "edges", "copy"];
 const FINGERPRINT_HEADER: &str = "x-marfa-cursor-fingerprint";
+const NO_FINGERPRINT: &str = "none";
 const COPY_DECLARED: [&str; 2] = ["edges", "copy"];
 
 struct Feed(mpsc::Receiver<Bytes>);
@@ -92,31 +94,35 @@ fn cursor_of(headers: &HeaderMap) -> Result<Option<i64>> {
     }
 }
 
-/// The fingerprint sent to resume from `cursor`, refused where it is not one or comes without a cursor.
-fn fingerprint_of(headers: &HeaderMap, cursor: Option<i64>) -> Result<Option<(i64, String)>> {
+fn fingerprint_of(headers: &HeaderMap, cursor: Option<i64>) -> Result<Sent> {
     if !headers.contains_key(FINGERPRINT_HEADER) {
-        return Ok(None);
+        return Ok(Sent::Absent);
     }
     let mut sent = headers.get_all(FINGERPRINT_HEADER).iter();
-    let fingerprint = match (sent.next(), sent.next()) {
-        (Some(value), None) => value.to_str().ok().filter(|text| {
-            text.len() == 32
-                && text
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        }),
+    let text = match (sent.next(), sent.next()) {
+        (Some(value), None) => value.to_str().ok(),
         _ => None,
     };
-    let Some(fingerprint) = fingerprint else {
-        return Err(invalid_field(
+    match text {
+        Some(NO_FINGERPRINT) => Ok(Sent::Nothing),
+        Some(text)
+            if text.len() == 32
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            match cursor {
+                Some(_) => Ok(Sent::Fingerprint(text.to_string())),
+                None => Err(Refusal::validation(
+                    "X-Marfa-Cursor-Fingerprint names an event only with the Last-Event-ID it \
+                     belongs to.",
+                )),
+            }
+        }
+        _ => Err(invalid_field(
             "X-Marfa-Cursor-Fingerprint",
-            "X-Marfa-Cursor-Fingerprint takes one value of 32 lowercase hexadecimal characters.",
-        ));
-    };
-    match cursor {
-        Some(cursor) => Ok(Some((cursor, fingerprint.to_string()))),
-        None => Err(Refusal::validation(
-            "X-Marfa-Cursor-Fingerprint is sent with the Last-Event-ID it belongs to.",
+            "X-Marfa-Cursor-Fingerprint takes one value: 32 lowercase hexadecimal characters, or \
+             none.",
         )),
     }
 }
@@ -146,11 +152,10 @@ fn once<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 struct CopyResume {
     cursor: i64,
-    fingerprint: Option<String>,
     reach: String,
 }
 
-fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<Option<CopyResume>> {
+fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<(Option<CopyResume>, Sent)> {
     query::only(uri, &COPY_DECLARED)?;
     let pairs = query::pairs(uri)?;
     if once(&pairs, "edges") != Some("all") {
@@ -173,14 +178,10 @@ fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<Option<CopyResume>> {
                 .to_string(),
         ),
     };
-    let fingerprint = fingerprint_of(headers, cursor)?.map(|(_, fingerprint)| fingerprint);
+    let sent = fingerprint_of(headers, cursor)?;
     match (cursor, reach) {
-        (None, None) => Ok(None),
-        (Some(cursor), Some(reach)) => Ok(Some(CopyResume {
-            cursor,
-            fingerprint,
-            reach,
-        })),
+        (None, None) => Ok((None, sent)),
+        (Some(cursor), Some(reach)) => Ok((Some(CopyResume { cursor, reach }), sent)),
         _ => Err(Refusal::validation(
             "Last-Event-ID and X-Marfa-Reach resume a copy stream together.",
         )),
@@ -195,32 +196,30 @@ async fn copy(
     uri: Uri,
     headers: HeaderMap,
 ) -> Answer {
-    let resume = match copy_resume(&uri, &headers) {
+    let (resume, sent) = match copy_resume(&uri, &headers) {
         Ok(resume) => resume,
         Err(refusal) => {
             caller.require_reach()?;
             return Err(refusal.into());
         }
     };
-    let mut resume_checked = None;
+    let mut compared = None;
     if let Some(resume) = &resume {
         let judge = Judge::of(&app);
-        let secret = app.cursor_secret.clone();
-        let (caller, asked) = (caller.clone(), resume.reach.clone());
-        let (cursor, fingerprint) = (resume.cursor, resume.fingerprint.clone());
+        let (secret, sent) = (app.cursor_secret.clone(), sent.clone());
+        let (caller, asked, cursor) = (caller.clone(), resume.reach.clone(), resume.cursor);
         let clock = app.clock.clone();
-        resume_checked = app
+        compared = app
             .db
             .read(move |tx| {
-                let checked = fingerprint
-                    .map(|sent| fingerprint::resume(tx, &secret, cursor, &sent))
-                    .transpose()?;
+                let compared = sent.compare(tx, &secret, cursor)?;
                 let caller = caller.current(tx, &clock.stamp())?;
                 judge.require(tx, &caller, &asked)?;
-                Ok(checked)
+                Ok(compared)
             })
             .await?;
     }
+    let markers = sent.markers(resume.is_some(), compared);
     caller.require_reach()?;
     app.faults.hold(HOLD_STREAM_OPEN, None).await;
     let viewer = app
@@ -241,7 +240,7 @@ async fn copy(
                 copy: true,
             },
             resume,
-            resume_checked,
+            markers,
             reach,
         },
         viewer,
@@ -303,17 +302,17 @@ pub async fn open(
         copy: false,
     };
     let resume = cursor_of(&headers)?;
-    let resume_checked = match fingerprint_of(&headers, resume)? {
-        Some((cursor, sent)) => {
-            let secret = app.cursor_secret.clone();
-            Some(
-                app.db
-                    .read(move |tx| fingerprint::resume(tx, &secret, cursor, &sent))
-                    .await?,
-            )
+    let sent = fingerprint_of(&headers, resume)?;
+    let compared = match (resume, &sent) {
+        (Some(cursor), Sent::Fingerprint(_)) => {
+            let (secret, sent) = (app.cursor_secret.clone(), sent.clone());
+            app.db
+                .read(move |tx| sent.compare(tx, &secret, cursor))
+                .await?
         }
-        None => None,
+        _ => None,
     };
+    let markers = sent.markers(resume.is_some(), compared);
     let viewer = app
         .viewers
         .admit(app.settings.live().get(EVENT_STREAM_MAX_VIEWERS))
@@ -324,7 +323,7 @@ pub async fn open(
         Opening {
             filter,
             resume,
-            resume_checked,
+            markers,
             reach: None,
         },
         viewer,
@@ -372,6 +371,11 @@ mod tests {
             refused(&instance.public, &instance.key, None).await,
             (409, "reach_changed".to_owned()),
             "the reach is stale"
+        );
+        assert_eq!(
+            refused(&instance.public, &instance.key, Some(NO_FINGERPRINT)).await,
+            (409, "reach_changed".to_owned()),
+            "none compares nothing"
         );
         assert_eq!(
             refused(&instance.public, &instance.key, Some(&"a".repeat(32))).await,
@@ -437,6 +441,8 @@ mod tests {
             "a".repeat(31),
             "a".repeat(33),
             "g".repeat(32),
+            "NONE".to_owned(),
+            String::new(),
         ] {
             assert_eq!(
                 opened(
@@ -472,5 +478,36 @@ mod tests {
             (409, "log_went_back".to_owned()),
             "a cursor past the head"
         );
+    }
+
+    async fn ended(router: &axum::Router, key: &str, fingerprint: Option<&str>) -> String {
+        let mut request = Request::builder()
+            .uri("/events")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"))
+            .header("last-event-id", "1000000");
+        if let Some(fingerprint) = fingerprint {
+            request = request.header(FINGERPRINT_HEADER, fingerprint);
+        }
+        let answer = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), 200);
+        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn none_asks_for_the_markers_fingerprint_and_compares_nothing() {
+        let instance = start().await;
+        let key = reader(&instance.control).await;
+        let bare = ended(&instance.public, &key, None).await;
+        assert!(bare.contains("cursor_ahead"), "{bare}");
+        assert!(!bare.contains("cursor_fingerprint"), "{bare}");
+        let asked = ended(&instance.public, &key, Some(NO_FINGERPRINT)).await;
+        assert!(asked.contains("cursor_ahead"), "{asked}");
+        assert!(asked.contains("\"cursor_fingerprint\""), "{asked}");
+        assert!(asked.contains("\"resume_checked\":false"), "{asked}");
     }
 }

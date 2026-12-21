@@ -27,20 +27,34 @@ pub(crate) fn fill_fingerprints(conn: &Connection, _: &Sealer) -> rusqlite::Resu
         conn.prepare("UPDATE webhook_deliveries SET event_fingerprint = ?2 WHERE seq = ?1")?;
     for (seq, event_id) in owed {
         let logged = fingerprint::at(conn, &secret, event_id).map_err(failed)?;
-        let made = match logged {
-            Some(made) => made,
-            None => {
-                let (event_type, type_id, source, payload): (String, String, String, String) = conn
-                    .query_row(
-                        "SELECT event_type, type, source, payload FROM webhook_deliveries \
-                         WHERE seq = ?1",
-                        [seq],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )?;
-                fingerprint::retired(&secret, event_id, &event_type, &type_id, &source, &payload)
+        let made =
+            match logged {
+                Some(made) => made,
+                None => {
+                    let (event_type, type_id, source, payload, created_at): (
+                    String,
+                    String,
+                    String,
+                    String,
+                    String,
+                ) = conn.query_row(
+                    "SELECT event_type, type, source, payload, created_at FROM webhook_deliveries \
+                     WHERE seq = ?1",
+                    [seq],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )?;
+                    fingerprint::retired(
+                        &secret,
+                        event_id,
+                        &event_type,
+                        &type_id,
+                        &source,
+                        &payload,
+                        &created_at,
+                    )
                     .map_err(failed)?
-            }
-        };
+                }
+            };
         setting.execute(params![seq, made])?;
     }
     Ok(())
@@ -108,7 +122,7 @@ mod tests {
         assert_eq!(
             held(&db, 1),
             Some(
-                fingerprint::retired(&secret, 1, "item.created", "core.note", "test", PAYLOAD)
+                fingerprint::retired(&secret, 1, "item.created", "core.note", "test", PAYLOAD, AT)
                     .unwrap()
             ),
             "retention took its event"
