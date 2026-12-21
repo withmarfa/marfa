@@ -76,6 +76,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/pages.test.ts": 55,
   "src/suites/device/queue.test.ts": 30,
   "src/suites/device/server-restored-live.test.ts": 180,
+  "src/suites/device/stop.test.ts": 70,
   "src/suites/device/table-writes-live.test.ts": 75,
   "src/suites/device/tables-live.test.ts": 50,
   "src/suites/device/time-comparisons-live.test.ts": 25,
