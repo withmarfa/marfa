@@ -222,17 +222,17 @@ When a recorded attempt to deliver to a subscription succeeds, or the subscripti
 
 ### `instance/attention-file-damaged`
 
-While the server keeps the altered bytes of a blob's struck last copy under `stores/struck-last-kept`, when `GET /attention` completes its checks, the server MUST include one entry of kind `file` whose reference is the blob's hash and whose description names, for each store that keeps them, the store's id, the file or object that holds them and how many bytes it holds.
+While the server keeps altered bytes under `stores/struck-altered-kept` of a blob of which the copy record holds no copy the server wrote, when `GET /attention` completes its checks, the server MUST include one entry of kind `file` with the reference `damaged`, whose description says how many such blobs there are and names up to three of them, each by its hash and, for each place that keeps its bytes, the store's id, the file or the object's key, and how many bytes it holds.
 
-**Reason:** the server answers the blob's reads with `404 blob_not_found` (`stores/no-bytes-not-found`), so only this entry tells the owner the bytes are still there to look at. An upload of the file replaces them (`stores/kept-bytes-replaced`), and a purge of the blob removes them (`stores/orphan-purge-bytes`).
+**Reason:** the server has no copy of its own to serve such a blob from, so only this entry tells the owner its bytes are still there to look at. One entry for every such blob keeps a failing disk from raising thousands. A blob that has a copy the server wrote is not counted: its kept bytes wait for `stores/kept-bytes-replaced`. A store named in the entry can since have been detached or stopped answering.
 
-**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`.
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of the altered one and names them in attention, and removes the file of the missing one`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`.
 
 ### `instance/attention-file-clears`
 
-When the server records a new copy of a blob or purges it, the server MUST NOT include an entry of kind `file` for it in `GET /attention`.
+While the copy record holds a copy the server wrote of every blob whose altered bytes the server keeps under `stores/struck-altered-kept`, the server MUST NOT include an entry of kind `file` in `GET /attention`.
 
-**Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob's last copy, and names them in attention no more`.
+**Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered copy beside a good one, names it not in attention, and deletes it once replication writes a new one`.
 
 ### `instance/attention-unavailable`
 

@@ -152,7 +152,7 @@ If the bytes `GET /export?format=archive` reads for a blob do not hash to the bl
 
 **Reason:** the line that names the blob as carried has already been sent, so the archive is cut short rather than carrying other bytes under the blob's name. The bytes are checked as they are sent rather than before, because checking first would read every blob twice on every export.
 
-**Tests:** `compliance/export-missing-blob.test.ts › ends the response with an error when a copy's bytes do not hash to the blob's name, strikes the copy, and keeps its bytes where it was the last`.
+**Tests:** `compliance/export-missing-blob.test.ts › ends the response with an error when a copy's bytes do not hash to the blob's name, strikes the copy, and keeps its bytes`.
 
 ### `archive/archive-bytes-struck`
 
@@ -160,7 +160,7 @@ If the bytes `GET /export?format=archive` reads from a store's copy of a blob ar
 
 **Reason:** the next export then reads the blob from another store that holds it, or names it as `not_carried`, as it does once `blob-integrity` has struck the copy. The first read is not held against a replacement of the copy, so the copy is read again before it is removed: a copy put right in between is kept.
 
-**Tests:** `compliance/export-missing-blob.test.ts › ends the response with an error when a copy's bytes do not hash to the blob's name, strikes the copy, and keeps its bytes where it was the last`, `› keeps a copy that hashes to the blob's name when the export reads it again, though its first read did not`.
+**Tests:** `compliance/export-missing-blob.test.ts › ends the response with an error when a copy's bytes do not hash to the blob's name, strikes the copy, and keeps its bytes`, `› keeps a copy that hashes to the blob's name when the export reads it again, though its first read did not`.
 
 ### `archive/archive-read-fault-kept`
 
