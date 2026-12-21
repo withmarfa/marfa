@@ -23,11 +23,13 @@ import {
   blobFolder,
   bytesOf,
   clientsFor,
+  diskPath,
   DISK_ONLY,
   pastInstant,
   runJob,
 } from "../../utils/own-blob-server.js";
-import { damageBlobs, diskHolds, loseBlobs } from "../../utils/store-faults.js";
+import { attentionOf } from "../../utils/backups.js";
+import { diskHolds, loseBlobs } from "../../utils/store-faults.js";
 
 // Boots a server of its own: with an object store attached an upload wakes replication and other files' integrity checks stamp copies, so here the one disk store is the only place a copy can be. The tests read in order: each leaves the blobs the next counts.
 let server: FreshServer | undefined;
@@ -58,6 +60,12 @@ async function upload(name: keyof typeof content): Promise<void> {
   expect(res.status, JSON.stringify(res.error)).toBe(201);
   expect(res.data.hash).toBe(sha256(content[name]));
   hashes[name] = res.data.hash;
+}
+
+async function fileConcerns() {
+  return (await attentionOf(server!)).filter(
+    (concern) => concern.kind === "file",
+  );
 }
 
 async function copies(hash: string) {
@@ -139,7 +147,7 @@ describe("the copy record on an instance with one disk store", () => {
     expect(await copies(hashes.first)).toEqual([before]);
   });
 
-  it("strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded", async ({
+  it("strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one", async ({
     signal,
   }) => {
     await upload("altered");
@@ -156,9 +164,16 @@ describe("the copy record on an instance with one disk store", () => {
     for (const hash of [hashes.altered, hashes.missing]) {
       expect(await copies(hash)).toHaveLength(1);
     }
+    expect(await fileConcerns()).toEqual([]);
 
-    await damageBlobs(server!, [hashes.altered]);
+    // Rotted on the disk itself, at the same length, so only the digest
+    // can tell and the bytes the server keeps are the rotted ones.
+    const altered = diskPath(server!, hashes.altered);
+    const rotten = Buffer.from(readFileSync(altered));
+    rotten[0] = rotten[0]! ^ 0xff;
+    writeFileSync(altered, rotten);
     await loseBlobs(server!, [hashes.missing]);
+    expect(existsSync(diskPath(server!, hashes.missing))).toBe(true);
     const struck = await runJob(operator, "blob-integrity", signal);
     expect(struck.result).toEqual({
       verified: 2,
@@ -180,6 +195,43 @@ describe("the copy record on an instance with one disk store", () => {
       expect(download.error?.error.code).toBe("blob_not_found");
     }
     expect((await copies(hashes.first))[0]!.verified_at).not.toBeNull();
+
+    // The witness for the kept file: the missing copy's file, struck in the
+    // same run, is deleted.
+    expect(existsSync(diskPath(server!, hashes.missing))).toBe(false);
+    expect(readFileSync(altered).equals(rotten)).toBe(true);
+    const named = await fileConcerns();
+    expect(named).toEqual([
+      expect.objectContaining({
+        reference: hashes.altered,
+        title: "A file's only copy is damaged",
+      }),
+    ]);
+    const hex = hashes.altered.slice("sha256:".length);
+    expect(named[0]!.description).toContain(join(hex.slice(0, 4), hex));
+    expect(named[0]!.description).toContain(`holds ${sizes.altered} bytes`);
+  });
+
+  it("puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more", async ({
+    signal,
+  }) => {
+    // The witness is the test before: the kept bytes are named until now.
+    expect(await fileConcerns()).toHaveLength(1);
+    const again = await working.uploadBlob(content.altered, "text/plain");
+    expect(again.status, JSON.stringify(again.error)).toBe(201);
+    expect(again.data.hash).toBe(hashes.altered);
+
+    expect(
+      readFileSync(diskPath(server!, hashes.altered)).equals(
+        Buffer.from(content.altered),
+      ),
+    ).toBe(true);
+    expect(await copies(hashes.altered)).toHaveLength(1);
+    expect(await fileConcerns()).toEqual([]);
+    const checked = await runJob(operator, "blob-integrity", signal);
+    expect(checked.result).toMatchObject({ struck: 0, unreachable: 0 });
+    expect((await copies(hashes.altered))[0]!.verified_at).not.toBeNull();
+    expect((await operator.downloadBlob(hashes.altered)).status).toBe(200);
   });
 });
 

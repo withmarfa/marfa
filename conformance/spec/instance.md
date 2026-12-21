@@ -32,7 +32,7 @@ If `GET /attention` carries a query field, then the server MUST answer `400 vali
 
 ### `instance/attention-concerns`
 
-When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
+When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
 
 **Reason:** connector silence follows the latest registration, heartbeat, or received run; folder totals exclude historical sign-ins and do not claim that a copy is online.
 
@@ -219,6 +219,20 @@ While every recorded attempt to deliver to an active webhook subscription since 
 When a recorded attempt to deliver to a subscription succeeds, or the subscription is pointed at another URL, turned off or deleted, the server MUST NOT include a concern of kind `webhook` for it in `GET /attention`.
 
 **Tests:** `compliance/webhook-backlog.test.ts › clears a listed webhook from attention when it is pointed at another URL, turned off or deleted`, `› drains the backlog once the receiver answers, clears the webhook from attention and queues the next delivery`.
+
+### `instance/attention-file-damaged`
+
+While the server keeps the altered bytes of a blob's struck last copy under `stores/struck-last-kept`, when `GET /attention` completes its checks, the server MUST include one entry of kind `file` whose reference is the blob's hash and whose description names, for each store that keeps them, the store's id, the file or object that holds them and how many bytes it holds.
+
+**Reason:** the server answers the blob's reads with `404 blob_not_found` (`stores/no-bytes-not-found`), so only this entry tells the owner the bytes are still there to look at. An upload of the file replaces them (`stores/kept-bytes-replaced`), and a purge of the blob removes them (`stores/orphan-purge-bytes`).
+
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`.
+
+### `instance/attention-file-clears`
+
+When the server records a new copy of a blob or purges it, the server MUST NOT include an entry of kind `file` for it in `GET /attention`.
+
+**Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob's last copy, and names them in attention no more`.
 
 ### `instance/attention-unavailable`
 

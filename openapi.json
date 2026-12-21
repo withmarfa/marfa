@@ -8456,13 +8456,14 @@
               "setting",
               "clock",
               "fault",
+              "file",
               "unavailable"
             ],
-            "description": "health: degraded or down; job: run failed; connector: failing or quiet; folder: sync problems; key: expiring; webhook: failing a day; backup: none, off or failing; setting: secret to set; clock: ahead or behind; fault: recent; unavailable: no answer."
+            "description": "health: degraded or down; job: run failed; connector: failing or quiet; folder: sync problems; key: expiring; webhook: failing a day; backup: none, off or failing; setting: secret to set; clock: ahead or behind; fault: recent; file: only copy damaged; unavailable: no answer."
           },
           "reference": {
             "type": "string",
-            "description": "A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, or `other`."
+            "description": "A component, job, connector, folder, key or webhook ID, a check that couldn't answer, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, a file's hash, or `other`."
           },
           "title": {
             "type": "string",
@@ -14055,6 +14056,7 @@
               "setting",
               "clock",
               "fault",
+              "file",
               "unavailable"
             ],
             "description": "The entry's `kind`, as `GET /attention` lists it."

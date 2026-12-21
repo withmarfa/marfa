@@ -376,15 +376,15 @@ When a credential that may upload sends `POST /blobs` with bytes of which the co
 
 While the copy record holds no copy of a blob, the server MUST answer `GET /blobs/{hash}/copies` for it with `200` and no entries.
 
-**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded`.
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`.
 
 ### `stores/no-bytes-not-found`
 
 While the copy record records no copy of a registered blob in any store, attached or detached, the server MUST answer `GET /blobs/{hash}` and `HEAD /blobs/{hash}` for it, with no `Range` or with one the blob's size satisfies, with `404 blob_not_found`.
 
-**Reason:** the bytes of a copy struck or dropped can stay in their store until a later run deletes them, and they are not the blob's.
+**Reason:** the bytes of a copy struck or dropped can stay in their store until a later run deletes them, or as long as `stores/struck-last-kept` keeps them, and they are not the blob's.
 
-**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded`, `› answers HEAD as GET does for a blob that lost its last copy`.
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `› answers HEAD as GET does for a blob that lost its last copy`.
 
 ### `stores/detached-only-unavailable`
 
@@ -744,7 +744,7 @@ The `blob-integrity` housekeeping job checks the copies the copy record names.
 
 When a caller authorized by `instance.maintain` or local authority runs `blob-integrity`, the server MUST answer the run's `result` as `verified`, the copies it found intact, `struck`, the copies it struck, `bytes`, the total size of the blobs whose copies it checked, counted once per copy whether it read the copy, asked the object store about it or found it missing, and `unreachable`, the attached stores it could not reach or took no answer from as the store's own.
 
-**Tests:** `compliance/blob-store-folders.test.ts › stamps each intact copy with the time of the check, and moves the stamp on the next check`, `› strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded`.
+**Tests:** `compliance/blob-store-folders.test.ts › stamps each intact copy with the time of the check, and moves the stamp on the next check`, `› strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`.
 
 ### `stores/integrity-stamps`
 
@@ -756,7 +756,7 @@ When a run of `blob-integrity` finds a copy present and intact, the server MUST 
 
 When a run of `blob-integrity` checks a disk copy whose bytes are as long as the blob but do not hash to the blob's name, the server MUST strike the copy.
 
-**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded`, `compliance/blob-rules.test.ts › stamps a good copy and strikes a corrupt one, which replication then restores`.
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `compliance/blob-rules.test.ts › stamps a good copy and strikes a corrupt one, which replication then restores`.
 
 ### `stores/integrity-asks-object-store`
 
@@ -764,7 +764,7 @@ When a run of `blob-integrity` checks an object-store copy whose object is missi
 
 **Reason:** the check asks the store for the object's size and fetches no bytes, so an object altered at the same length is not found.
 
-**Tests:** `compliance/blob-store-bounds.test.ts › strikes an object-store copy that is missing or not as long as the blob`.
+**Tests:** `compliance/blob-store-bounds.test.ts › strikes an object-store copy that is missing or not as long as the blob`, `› keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`.
 
 ### `stores/integrity-unnamed-object-keeps`
 
@@ -788,7 +788,23 @@ When a run of `blob-integrity` finds a copy altered, or missing from a store it 
 
 **Reason:** a store that cannot be reached is not evidence that its copies are missing (`stores/integrity-unreachable-keeps`).
 
-**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded`, `› still strikes a copy missing from a folder that is there`.
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `› still strikes a copy missing from a folder that is there`.
+
+### `stores/struck-last-kept`
+
+When the server strikes a copy of a blob whose bytes it found altered, by a run of `blob-integrity` or by a read for `GET /export?format=archive` (`archive/archive-bytes-struck`), and no other attached store holds a copy of the blob that the server wrote, the server MUST leave the struck copy's bytes in its store until it records a new copy of the blob or purges the blob.
+
+**Reason:** the altered bytes can be all that is left of the file, and only the owner can judge whether any of them is worth saving. A copy the server did not write does not count, because another server can delete it (`stores/delete-only-written`). A copy found missing has no bytes to keep.
+
+**Tests:** `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`, `compliance/export-missing-blob.test.ts › ends the response with an error when a copy's bytes do not hash to the blob's name, strikes the copy, and keeps its bytes where it was the last`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob's last copy, and names them in attention no more`.
+
+### `stores/kept-bytes-replaced`
+
+When the server records a new copy of a blob whose altered bytes it keeps under `stores/struck-last-kept`, the server MUST leave none of those bytes in any attached store once the next run of `blob-integrity` ends.
+
+**Reason:** the blob has a copy that holds its bytes again, so the altered ones hold nothing the owner can lose. A copy written to the same place replaces them at once, and a deletion elsewhere follows `stores/cleanup-retried`.
+
+**Tests:** `compliance/blob-store-folders.test.ts › puts an upload of the same file in place of the damaged bytes it kept, and names them in attention no more`, `compliance/blob-store-bounds.test.ts › keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again`.
 
 ### `stores/integrity-unreachable-keeps`
 
@@ -848,7 +864,7 @@ If an attached store leaves unanswered for 15 seconds a question from a run of `
 
 If an attached store leaves a deletion of a dropped or struck copy's bytes from a run of `blob-integrity` unfinished for 15 seconds, then the server MUST count the store in the run's `unreachable`.
 
-**Reason:** the run finishes the deletions a drop or a strike left before it checks the copies, and removes the bytes of a copy it strikes. A store that hangs on one is a store the run cannot reach, so the run asks it nothing more. The deletion stays queued for a later run, and a struck copy stays struck.
+**Reason:** the run finishes the deletions a drop or a strike left before it checks the copies, and removes the bytes of a copy it strikes unless `stores/struck-last-kept` keeps them. A store that hangs on one is a store the run cannot reach, so the run asks it nothing more. The deletion stays queued for a later run, and a struck copy stays struck.
 
 **Tests:** `compliance/blob-store-silent.test.ts › leaves the deletion queued, skips the blob in later runs without waiting, refuses an upload and a restore of its bytes, and keeps the copy made once the delete ends`, `› counts the store as unreachable, asks it nothing more in the run, and keeps the copy struck`.
 
@@ -1064,7 +1080,7 @@ When a run of `blob-orphans` purges a blob, the server MUST take it off the repo
 
 When a run of `blob-orphans` purges a blob, the server MUST remove its bytes from every attached store but an object it did not write.
 
-**Tests:** `compliance/blob-rules.test.ts › removes a purged blob's bytes from every store`, `compliance/bucket-sharing.test.ts › deletes none of the first server's objects from a server restored from its backup, through every clean-up, so the first server's backup still restores`.
+**Tests:** `compliance/blob-rules.test.ts › removes a purged blob's bytes from every store`, `compliance/blob-purge-faults.test.ts › removes the damaged bytes it kept of the blob's last copy, and names them in attention no more`, `compliance/bucket-sharing.test.ts › deletes none of the first server's objects from a server restored from its backup, through every clean-up, so the first server's backup still restores`.
 
 ### `stores/orphan-switched-off-unlisted`
 
@@ -1148,7 +1164,7 @@ While `POST /restore` of an archive that carries a blob the orphan report names 
 
 When a run of `blob-integrity` strikes a copy, the server MUST write an audit entry with `action` `blob.copy_struck`, `resource_id` the blob's hash and `details` naming the `store_id` and the store's `kind`.
 
-**Tests:** `compliance/blob-rules.test.ts › stamps a good copy and strikes a corrupt one, which replication then restores`, `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded`, `compliance/blob-store-bounds.test.ts › strikes an object-store copy that is missing or not as long as the blob`.
+**Tests:** `compliance/blob-rules.test.ts › stamps a good copy and strikes a corrupt one, which replication then restores`, `compliance/blob-store-folders.test.ts › strikes a copy found altered or missing, counts it, keeps the bytes of an altered last copy and names it in attention, and removes the file of a missing one`, `compliance/blob-store-bounds.test.ts › strikes an object-store copy that is missing or not as long as the blob`.
 
 ### `stores/audit-replicate`
 

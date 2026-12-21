@@ -353,7 +353,9 @@ stays because that thing is what it checks.
   be set or cleared.
 - `blob-store-folders` moves, empties and unmarks the disk store's folder,
   and looks inside it. A store is its folder, so the folder and its marker
-  are the subject.
+  are the subject. It also rots a blob's file in place: `damage:blob` changes
+  what a read returns, not the file, so only a rotted file shows that the bytes
+  a strike keeps are the ones it found.
 - `compliance/mcp-file-acts.test.ts` swaps the backup folder for an empty one
   at its path and back, adds entries to it, replaces its `files` folder with a
   link, takes the right to write or read from its files folder, and reads and

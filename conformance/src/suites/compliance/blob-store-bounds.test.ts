@@ -25,6 +25,7 @@ import {
   runJob,
   whenCopied,
 } from "../../utils/own-blob-server.js";
+import { attentionOf } from "../../utils/backups.js";
 import { damageBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
@@ -514,6 +515,77 @@ describe("an integrity run over the object store's copies", () => {
           .at(0);
         expect(copy?.verified_at, name).not.toBeNull();
       }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
+describe("an integrity run over a blob's last copy, in the object store", () => {
+  it(
+    "keeps the object of an altered last copy and names it in attention, and deletes it once an upload records the blob again",
+    async ({ signal }) => {
+      const server = await bootFreshServer(
+        "blob-store-kept-object",
+        ownObjectStore(),
+      );
+      const { operator, working } = clientsFor(server);
+      const s3 = await objectStoreOf(operator);
+      const fileConcerns = async () =>
+        (await attentionOf(server)).filter(
+          (concern) => concern.kind === "file",
+        );
+      const size = 100;
+      const content = bytesOf("an object altered while it is the last", size);
+      const upload = await working.uploadBlob(content, "text/plain");
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      const disk = (await operator.listBlobStores()).data.data.find(
+        (store) => store.kind === "disk",
+      )!;
+      const dropped = await operator.deleteBlobCopy(hash, disk.id);
+      expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+      const [kept] = await s3.keysOf(hash);
+      expect(await s3.keysOf(hash)).toEqual([kept]);
+
+      const altered = new Uint8Array(size - 1).fill(0x41);
+      await s3.objects.send(
+        new PutObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+          Body: altered,
+        }),
+      );
+      const run = await runJob(operator, "blob-integrity", signal);
+      expect(run.result).toMatchObject({ struck: 1, unreachable: 0 });
+      expect((await operator.listBlobCopies(hash)).data.data).toEqual([]);
+      expect(await s3.keysOf(hash)).toEqual([kept]);
+      const read = await s3.objects.send(
+        new GetObjectCommand({
+          Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
+          Key: kept,
+        }),
+      );
+      expect(await read.Body!.transformToByteArray()).toEqual(altered);
+      const named = await fileConcerns();
+      expect(named).toEqual([expect.objectContaining({ reference: hash })]);
+      expect(named[0]!.description).toContain(
+        kept!.split("/").slice(-2).join("/"),
+      );
+      expect(named[0]!.description).toContain(`holds ${size - 1} bytes`);
+
+      const again = await working.uploadBlob(content, "text/plain");
+      expect(again.status, JSON.stringify(again.error)).toBe(201);
+      expect(await fileConcerns()).toEqual([]);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
+      await runJob(operator, "blob-integrity", signal);
+      const after = await s3.keysOf(hash);
+      expect(after).toHaveLength(1);
+      expect(after).not.toContain(kept);
+      const fetched = await operator.downloadBlob(hash);
+      expect(fetched.status, JSON.stringify(fetched.error)).toBe(200);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
