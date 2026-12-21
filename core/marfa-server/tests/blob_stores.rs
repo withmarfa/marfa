@@ -370,7 +370,11 @@ async fn integrity_strikes_an_altered_copy_and_a_deleted_one_and_keeps_an_intact
     assert!(instance.copies(&deleted).await.is_empty());
     let kept = instance.copies(&intact).await;
     assert!(kept[0]["verified_at"].is_string());
-    assert!(!instance.file(&altered).exists());
+    assert_eq!(
+        std::fs::read(instance.file(&altered)).unwrap(),
+        b"altered on disk!"
+    );
+    assert_eq!(instance.count("SELECT count(*) FROM blob_damaged_kept"), 1);
     assert!(instance.file(&intact).is_file());
     assert_eq!(
         instance.count(
@@ -410,11 +414,11 @@ async fn a_blob_fault_changes_what_the_disk_reads_and_never_what_it_holds() {
 
     let result = instance.run("blob-integrity").await;
     assert_eq!(result["struck"], 2, "{result}");
-    for hash in [&lost, &damaged] {
+    for (hash, kept) in [(&lost, false), (&damaged, true)] {
         assert!(instance.copies(hash).await.is_empty());
         assert_eq!(
             instance.inspect(hash).await.body["stores"][0]["holds"],
-            false
+            kept
         );
     }
     let bare = instance
