@@ -436,9 +436,9 @@ If `GET /items`, `GET /items/stats` or `GET /search` names `occurred_after`, `oc
 
 When `GET /items` or `GET /search` names `updated_after`, the server MUST select only the items whose `updated_at` is at or after it.
 
-**Reason:** the bound is inclusive because `updated_at` ties across a bulk write, so a strict bound would drop every item sharing the instant of a resuming client's cursor. A tag moves `updated_at` as a property does (`items/tag-updated-at`).
+**Reason:** the bound is inclusive because `updated_at` ties across a bulk write, so a strict bound would drop every item sharing the instant of a resuming client's cursor. A tag moves `updated_at` as a property does (`items/tag-updated-at`), and so does an extension write (`items/extension-updated-at`).
 
-**Tests:** `sync/time-filters.test.ts › keeps updated_after inclusive, which the catch-up depends on`, `sync/catchup.test.ts › sees a tag written after the boundary, not just a property change`, `compliance/search-ordering.test.ts › bounds a search by updated_at, inclusive below and exclusive above`.
+**Tests:** `sync/time-filters.test.ts › keeps updated_after inclusive, which the catch-up depends on`, `sync/catchup.test.ts › sees a tag written after the boundary, not just a property change`, `› sees an extension written or deleted after the boundary`, `compliance/search-ordering.test.ts › bounds a search by updated_at, inclusive below and exclusive above`.
 
 ### `search-and-filters/updated-after-order`
 

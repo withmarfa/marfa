@@ -2516,12 +2516,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     fn extensions_landed(&self, row: &Item, namespace: &str) -> Result<Done> {
         let tx = self.unit.tx();
         super::note_writer(tx, self.caller(), row.seq, &row.source)?;
+        let item = rows::stamp_updated(tx, row, &self.unit.at)?;
         self.unit
-            .audit("item", &row.id, Some(json!({ "namespace": namespace })))?;
-        self.announce_metadata(row)?;
+            .audit("item", &item.id, Some(json!({ "namespace": namespace })))?;
+        self.announce_metadata(&item)?;
         Ok(Done {
             status: 200,
-            body: super::extension_documents_text(tx, row, |held| {
+            body: super::extension_documents_text(tx, &item, |held| {
                 self.caller().may_read_extension(held)
             })?,
         })

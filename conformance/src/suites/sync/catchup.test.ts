@@ -163,6 +163,114 @@ describe("every tag operation moves the modification time", () => {
   });
 });
 
+describe("an extension write moves the modification time", () => {
+  async function pair(label: string) {
+    const written = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      properties: { body: `${label}-written` },
+    });
+    const untouched = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      properties: { body: `${label}-untouched` },
+    });
+    expect(written.ok && untouched.ok).toBe(true);
+    trackItem(ctx, written.data.item.id);
+    trackItem(ctx, untouched.data.item.id);
+    return { written: written.data.item, untouched: untouched.data.item };
+  }
+
+  it("moves updated_at and keeps version and last_activity_at on a set and on a delete", async () => {
+    const { written, untouched } = await pair("extension-moves");
+    const ns = "catchup-ns";
+    let last = written;
+    for (const [name, send] of [
+      ["PUT", () => client.setItemExtension(written.id, ns, { a: 1 })],
+      [
+        "PUT with the same data",
+        () => client.setItemExtension(written.id, ns, { a: 1 }),
+      ],
+      ["DELETE", () => client.deleteItemExtension(written.id, ns)],
+    ] as const) {
+      await new Promise((r) => setTimeout(r, 1100));
+      const response = await send();
+      expect(
+        response.ok,
+        `${name} was refused: ${JSON.stringify(response.error)}`,
+      ).toBe(true);
+      const read = await client.getItem(written.id);
+      expect(read.ok).toBe(true);
+      expect(
+        Date.parse(read.data.item.updated_at ?? ""),
+        `${name} left the item's modification time where it was`,
+      ).toBeGreaterThan(Date.parse(last.updated_at ?? ""));
+      expect(read.data.item.version, `${name} moved the version`).toBe(
+        written.version,
+      );
+      expect(
+        read.data.item.last_activity_at,
+        `${name} moved last_activity_at`,
+      ).toBe(written.last_activity_at);
+      last = read.data.item;
+    }
+
+    const control = await client.getItem(untouched.id);
+    expect(control.data.item.updated_at).toBe(untouched.updated_at);
+  });
+
+  it("leaves updated_at where it was when the write is refused", async () => {
+    const { written } = await pair("extension-refused");
+    await new Promise((r) => setTimeout(r, 1100));
+    for (const response of [
+      await client.setItemExtension(written.id, "marfa", { a: 1 }),
+      await client.deleteItemExtension(written.id, "marfa"),
+    ]) {
+      expect(response.status).toBe(403);
+    }
+    const read = await client.getItem(written.id);
+    expect(read.data.item.updated_at).toBe(written.updated_at);
+  });
+
+  it("sees an extension written or deleted after the boundary", async () => {
+    requireRule(caps, "updatedAfter");
+    const set = await pair("extension-catchup-set");
+    const cleared = await pair("extension-catchup-clear");
+    const seeded = await client.setItemExtension(
+      cleared.written.id,
+      "catchup-ns",
+      { a: 1 },
+    );
+    expect(seeded.ok).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 1100));
+    const boundary = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 1100));
+
+    const put = await client.setItemExtension(set.written.id, "catchup-ns", {
+      a: 2,
+    });
+    const del = await client.deleteItemExtension(
+      cleared.written.id,
+      "catchup-ns",
+    );
+    expect(put.ok && del.ok).toBe(true);
+
+    const ids = await idsModifiedSince(boundary);
+    expect(ids.has(set.untouched.id) || ids.has(cleared.untouched.id)).toBe(
+      false,
+    );
+    expect(
+      ids.has(set.written.id),
+      "an extension write is invisible to the catch-up",
+    ).toBe(true);
+    expect(
+      ids.has(cleared.written.id),
+      "an extension delete is invisible to the catch-up",
+    ).toBe(true);
+  });
+});
+
 describe("incremental catch-up", () => {
   it("sees a tag written after the boundary, not just a property change", async () => {
     requireRule(caps, "updatedAfter");
