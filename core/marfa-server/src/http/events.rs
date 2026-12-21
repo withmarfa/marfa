@@ -21,12 +21,13 @@ use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::access::reach::Judge;
-use crate::app::events::{self, Filter, Opening};
+use crate::app::events::{self, Filter, Opening, fingerprint};
 use crate::app::faults::HOLD_STREAM_OPEN;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::settings::registry::EVENT_STREAM_MAX_VIEWERS;
 
 const DECLARED: [&str; 3] = ["type", "edges", "copy"];
+const FINGERPRINT_HEADER: &str = "x-marfa-cursor-fingerprint";
 const COPY_DECLARED: [&str; 2] = ["edges", "copy"];
 
 struct Feed(mpsc::Receiver<Bytes>);
@@ -91,6 +92,35 @@ fn cursor_of(headers: &HeaderMap) -> Result<Option<i64>> {
     }
 }
 
+/// The fingerprint sent to resume from `cursor`, refused where it is not one or comes without a cursor.
+fn fingerprint_of(headers: &HeaderMap, cursor: Option<i64>) -> Result<Option<(i64, String)>> {
+    if !headers.contains_key(FINGERPRINT_HEADER) {
+        return Ok(None);
+    }
+    let mut sent = headers.get_all(FINGERPRINT_HEADER).iter();
+    let fingerprint = match (sent.next(), sent.next()) {
+        (Some(value), None) => value.to_str().ok().filter(|text| {
+            text.len() == 32
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        }),
+        _ => None,
+    };
+    let Some(fingerprint) = fingerprint else {
+        return Err(invalid_field(
+            "X-Marfa-Cursor-Fingerprint",
+            "X-Marfa-Cursor-Fingerprint takes one value of 32 lowercase hexadecimal characters.",
+        ));
+    };
+    match cursor {
+        Some(cursor) => Ok(Some((cursor, fingerprint.to_string()))),
+        None => Err(Refusal::validation(
+            "X-Marfa-Cursor-Fingerprint is sent with the Last-Event-ID it belongs to.",
+        )),
+    }
+}
+
 fn malformed() -> Refusal {
     invalid_field(
         "Last-Event-ID",
@@ -114,7 +144,13 @@ fn once<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     }
 }
 
-fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<Option<(i64, String)>> {
+struct CopyResume {
+    cursor: i64,
+    fingerprint: Option<String>,
+    reach: String,
+}
+
+fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<Option<CopyResume>> {
     query::only(uri, &COPY_DECLARED)?;
     let pairs = query::pairs(uri)?;
     if once(&pairs, "edges") != Some("all") {
@@ -137,16 +173,21 @@ fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<Option<(i64, String)>> 
                 .to_string(),
         ),
     };
+    let fingerprint = fingerprint_of(headers, cursor)?.map(|(_, fingerprint)| fingerprint);
     match (cursor, reach) {
         (None, None) => Ok(None),
-        (Some(cursor), Some(reach)) => Ok(Some((cursor, reach))),
+        (Some(cursor), Some(reach)) => Ok(Some(CopyResume {
+            cursor,
+            fingerprint,
+            reach,
+        })),
         _ => Err(Refusal::validation(
             "Last-Event-ID and X-Marfa-Reach resume a copy stream together.",
         )),
     }
 }
 
-/// A stale reach takes precedence over a valid request's type denial.
+/// A log put back behind the cursor takes precedence over a stale reach, and a stale reach over a valid request's type denial.
 async fn copy(
     app: Arc<App>,
     caller: Caller,
@@ -161,14 +202,22 @@ async fn copy(
             return Err(refusal.into());
         }
     };
-    if let Some((_, asked)) = &resume {
+    let mut resume_checked = None;
+    if let Some(resume) = &resume {
         let judge = Judge::of(&app);
-        let (caller, asked) = (caller.clone(), asked.clone());
+        let secret = app.cursor_secret.clone();
+        let (caller, asked) = (caller.clone(), resume.reach.clone());
+        let (cursor, fingerprint) = (resume.cursor, resume.fingerprint.clone());
         let clock = app.clock.clone();
-        app.db
+        resume_checked = app
+            .db
             .read(move |tx| {
+                let checked = fingerprint
+                    .map(|sent| fingerprint::resume(tx, &secret, cursor, &sent))
+                    .transpose()?;
                 let caller = caller.current(tx, &clock.stamp())?;
-                judge.require(tx, &caller, &asked)
+                judge.require(tx, &caller, &asked)?;
+                Ok(checked)
             })
             .await?;
     }
@@ -179,7 +228,7 @@ async fn copy(
         .admit(app.settings.live().get(EVENT_STREAM_MAX_VIEWERS))
         .ok_or_else(at_capacity)?;
     let (resume, reach) = match resume {
-        Some((cursor, reach)) => (Some(cursor), Some(reach)),
+        Some(resume) => (Some(resume.cursor), Some(resume.reach)),
         None => (None, None),
     };
     let feed = events::open(
@@ -192,6 +241,7 @@ async fn copy(
                 copy: true,
             },
             resume,
+            resume_checked,
             reach,
         },
         viewer,
@@ -253,6 +303,17 @@ pub async fn open(
         copy: false,
     };
     let resume = cursor_of(&headers)?;
+    let resume_checked = match fingerprint_of(&headers, resume)? {
+        Some((cursor, sent)) => {
+            let secret = app.cursor_secret.clone();
+            Some(
+                app.db
+                    .read(move |tx| fingerprint::resume(tx, &secret, cursor, &sent))
+                    .await?,
+            )
+        }
+        None => None,
+    };
     let viewer = app
         .viewers
         .admit(app.settings.live().get(EVENT_STREAM_MAX_VIEWERS))
@@ -263,10 +324,153 @@ pub async fn open(
         Opening {
             filter,
             resume,
+            resume_checked,
             reach: None,
         },
         viewer,
         hangup_of(hangup),
     );
     Ok(streaming(feed))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use axum::extract::Request;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::http::test_instance::start;
+
+    const STALE_REACH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    async fn refused(router: &axum::Router, key: &str, fingerprint: Option<&str>) -> (u16, String) {
+        let mut request = Request::builder()
+            .uri("/events?edges=all&copy=true")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"))
+            .header("last-event-id", "1000000")
+            .header(conditional::REACH_HEADER, STALE_REACH);
+        if let Some(fingerprint) = fingerprint {
+            request = request.header(FINGERPRINT_HEADER, fingerprint);
+        }
+        let answer = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = answer.status().as_u16();
+        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        (status, body["error"]["code"].as_str().unwrap().to_owned())
+    }
+
+    #[tokio::test]
+    async fn a_copy_stream_checks_the_log_before_the_reach() {
+        let instance = start().await;
+        assert_eq!(
+            refused(&instance.public, &instance.key, None).await,
+            (409, "reach_changed".to_owned()),
+            "the reach is stale"
+        );
+        assert_eq!(
+            refused(&instance.public, &instance.key, Some(&"a".repeat(32))).await,
+            (409, "log_went_back".to_owned())
+        );
+    }
+
+    async fn opened(router: &axum::Router, key: &str, headers: &[(&str, &str)]) -> (u16, String) {
+        let mut request = Request::builder()
+            .uri("/events")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let answer = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = answer.status().as_u16();
+        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let code = body["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        (status, code)
+    }
+
+    // A key that reaches no type is refused 403 before its request's grammar is read.
+    async fn reader(control: &axum::Router) -> String {
+        let minted = control
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/keys")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "label": "reader",
+                            "source": "reader",
+                            "permissions": [],
+                            "type_permissions": {"*": "read"},
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = to_bytes(minted.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        body["key"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_cursor_fingerprint_is_32_lowercase_hexadecimal_characters() {
+        let instance = start().await;
+        let key = reader(&instance.control).await;
+        for sent in [
+            "A".repeat(32),
+            "a".repeat(31),
+            "a".repeat(33),
+            "g".repeat(32),
+        ] {
+            assert_eq!(
+                opened(
+                    &instance.public,
+                    &key,
+                    &[("last-event-id", "0"), (FINGERPRINT_HEADER, &sent)]
+                )
+                .await,
+                (400, "validation_error".to_owned()),
+                "{sent}"
+            );
+        }
+        assert_eq!(
+            opened(
+                &instance.public,
+                &key,
+                &[(FINGERPRINT_HEADER, &"a".repeat(32))]
+            )
+            .await,
+            (400, "validation_error".to_owned()),
+            "without its cursor"
+        );
+        assert_eq!(
+            opened(
+                &instance.public,
+                &key,
+                &[
+                    ("last-event-id", "1000000"),
+                    (FINGERPRINT_HEADER, &"a".repeat(32))
+                ]
+            )
+            .await,
+            (409, "log_went_back".to_owned()),
+            "a cursor past the head"
+        );
+    }
 }

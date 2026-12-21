@@ -11,6 +11,7 @@ use crate::app::events::fanout::{self, Logged};
 use crate::app::events::{Filter, Judge, Judged};
 use crate::app::faults::{Faults, HOLD_WEBHOOK_SCHEDULE_QUEUED};
 use crate::app::item_links::Links;
+use crate::app::query::Secret;
 use crate::app::refusal::{Refusal, Result};
 use crate::app::stored;
 use crate::db::Pulse;
@@ -51,6 +52,7 @@ pub struct Context<'a> {
     pub links: &'a Links,
     pub faults: &'a Faults,
     pub pulse: &'a Pulse,
+    pub secret: &'a Secret,
     pub at: &'a str,
     pub now_ms: i64,
     pub backlog: Backlog,
@@ -200,6 +202,7 @@ fn queue(
 ) -> Result<usize> {
     let head = logged.head();
     let mut payload: Option<String> = None;
+    let mut fingerprint: Option<String> = None;
     let mut queued = 0;
     for each in entitled {
         let subscription = &each.subscription;
@@ -240,6 +243,10 @@ fn queue(
                 continue;
             }
         }
+        let event_fingerprint = match &fingerprint {
+            Some(fingerprint) => fingerprint,
+            None => fingerprint.insert(logged.fingerprint(context.secret)?),
+        };
         let id = uuid::Uuid::now_v7().to_string();
         let unsent = context
             .backlog
@@ -256,6 +263,7 @@ fn queue(
                 type_id: &logged.type_id,
                 source: &logged.source,
                 payload,
+                event_fingerprint,
                 due_at: context.now_ms,
                 at: context.at,
             },

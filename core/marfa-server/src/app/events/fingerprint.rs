@@ -1,0 +1,192 @@
+//! What tells a logged event from another logged at the same id, as a data directory put
+//! back from an older copy writes again.
+
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction};
+
+use crate::app::query::Secret;
+use crate::app::refusal::{Code, Refusal, Result};
+
+const SCOPE: &str = "event";
+const RETIRED_SCOPE: &str = "event-retired";
+const FORM: u8 = 1;
+
+/// The columns `stored` reads, first in a select on `event_log`.
+pub(super) const COLUMNS: &str = "id, event_type, type, source, payload, item_id, at";
+
+fn text<'r>(row: &'r Row<'_>, index: usize) -> rusqlite::Result<&'r str> {
+    row.get_ref(index)?
+        .as_str()
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(index, Type::Text, error.into()))
+}
+
+/// Every column but `fanout`, which only the webhook sender reads.
+pub(super) fn stored(secret: &Secret, row: &Row<'_>) -> Result<String> {
+    let id: i64 = row.get(0)?;
+    let form = (
+        FORM,
+        id,
+        text(row, 1)?,
+        text(row, 5)?,
+        text(row, 2)?,
+        text(row, 3)?,
+        text(row, 6)?,
+        text(row, 4)?,
+    );
+    let form = serde_json::to_string(&form)
+        .map_err(|_| Refusal::internal("an event's fingerprint did not print"))?;
+    secret.keyed(SCOPE, &form)
+}
+
+/// `None` where the log holds no event at `id`: none was written there, or retention took it.
+pub(crate) fn at(tx: &Connection, secret: &Secret, id: i64) -> Result<Option<String>> {
+    tx.prepare_cached(&format!("SELECT {COLUMNS} FROM event_log WHERE id = ?1"))?
+        .query_row([id], |row| Ok(stored(secret, row)))
+        .optional()?
+        .transpose()
+}
+
+/// For a delivery that holds no fingerprint and whose event retention took: its stored columns
+/// lack the event's time, so a scope of its own keeps it from passing for a logged event's.
+pub(crate) fn retired(
+    secret: &Secret,
+    event_id: i64,
+    event_type: &str,
+    type_id: &str,
+    source: &str,
+    payload: &str,
+) -> Result<String> {
+    let form = (FORM, event_id, event_type, type_id, source, payload);
+    let form = serde_json::to_string(&form)
+        .map_err(|_| Refusal::internal("an event's fingerprint did not print"))?;
+    secret.keyed(RETIRED_SCOPE, &form)
+}
+
+fn went_back(head: i64) -> Refusal {
+    Refusal::new(
+        Code::LogWentBack,
+        "The event log holds another event at this cursor, or none yet: the server was put \
+         back to an earlier copy of its data. Read the log again from its head.",
+    )
+    .with_detail("head", head.to_string())
+}
+
+/// Whether the resume was compared: `false` where the log holds no event at the cursor.
+pub fn resume(tx: &Transaction<'_>, secret: &Secret, cursor: i64, sent: &str) -> Result<bool> {
+    let head = super::page::bounds(tx)?.head;
+    if cursor > head {
+        return Err(went_back(head));
+    }
+    match at(tx, secret, cursor)? {
+        None => Ok(false),
+        Some(held) if held == sent => Ok(true),
+        Some(_) => Err(went_back(head)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::{Connection, params};
+
+    use super::*;
+
+    fn log() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        conn
+    }
+
+    fn write(conn: &Connection, id: i64, at: &str, payload: &str) {
+        conn.execute(
+            "INSERT INTO event_log (id, event_type, item_id, type, source, at, payload, fanout) \
+             VALUES (?1, 'item.created', 'item', 'core.note', 'test', ?2, ?3, 1)",
+            params![id, at, payload],
+        )
+        .unwrap();
+    }
+
+    fn secret() -> Secret {
+        Secret(b"a cursor secret".to_vec())
+    }
+
+    #[test]
+    fn the_fingerprint_reads_every_column_of_the_log_but_fanout() {
+        let conn = log();
+        let columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('event_log') ORDER BY cid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut read: Vec<&str> = COLUMNS.split(", ").collect();
+        read.push("fanout");
+        read.sort_unstable();
+        let mut held: Vec<&str> = columns.iter().map(String::as_str).collect();
+        held.sort_unstable();
+        assert_eq!(
+            read, held,
+            "a new column of event_log is in or out of the fingerprint"
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_of_a_row_is_pinned() {
+        let mut conn = log();
+        write(
+            &conn,
+            7,
+            "2026-01-01T00:00:00.000Z",
+            r#"{"item":{"type":"core.note"}}"#,
+        );
+        let tx = conn.transaction().unwrap();
+        assert_eq!(
+            at(&tx, &secret(), 7).unwrap().as_deref(),
+            Some("23b53f58b6328e967c6c0cf8396257f0"),
+            "a changed fingerprint makes every device take its server for one put back"
+        );
+    }
+
+    #[test]
+    fn a_row_reads_the_same_fingerprint_every_time_and_another_at_its_id_reads_another() {
+        let payload = r#"{"attention":{"kind":"k","reference":"r","description":"d"}}"#;
+        let mut first = log();
+        write(&first, 3, "2026-01-01T00:00:00.000Z", payload);
+        let mut again = log();
+        write(&again, 3, "2026-01-02T00:00:00.000Z", payload);
+        let read = |conn: &mut Connection| {
+            let tx = conn.transaction().unwrap();
+            at(&tx, &secret(), 3).unwrap().unwrap()
+        };
+        let held = read(&mut first);
+        assert_eq!(read(&mut first), held);
+        assert_ne!(read(&mut again), held);
+    }
+
+    #[test]
+    fn a_resume_is_compared_at_its_cursor_and_refused_past_the_head_or_at_another_event() {
+        let mut conn = log();
+        write(&conn, 1, "2026-01-01T00:00:00.000Z", "{}");
+        write(&conn, 2, "2026-01-01T00:00:01.000Z", "{}");
+        let tx = conn.transaction().unwrap();
+        let held = at(&tx, &secret(), 2).unwrap().unwrap();
+        assert!(resume(&tx, &secret(), 2, &held).unwrap());
+        assert!(!resume(&tx, &secret(), 0, &held).unwrap());
+        for (cursor, sent) in [(2, "0".repeat(32)), (3, held.clone())] {
+            let refused = resume(&tx, &secret(), cursor, &sent).unwrap_err();
+            assert_eq!(refused.code, Code::LogWentBack);
+        }
+    }
+
+    #[test]
+    fn a_resume_at_an_event_retention_took_compares_nothing() {
+        let mut conn = log();
+        write(&conn, 1, "2026-01-01T00:00:00.000Z", "{}");
+        write(&conn, 2, "2026-01-01T00:00:01.000Z", "{}");
+        let tx = conn.transaction().unwrap();
+        let held = at(&tx, &secret(), 1).unwrap().unwrap();
+        tx.execute("DELETE FROM event_log WHERE id = 1", [])
+            .unwrap();
+        assert!(!resume(&tx, &secret(), 1, &held).unwrap());
+    }
+}

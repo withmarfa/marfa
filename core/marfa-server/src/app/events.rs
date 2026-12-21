@@ -3,6 +3,7 @@
 
 mod expiry;
 pub mod fanout;
+pub mod fingerprint;
 mod frame;
 mod page;
 mod stream;
@@ -49,6 +50,8 @@ pub struct Event<'a> {
 }
 
 /// Fan-out controls webhooks only; streams still read every event.
+// A logged row never changes: its fingerprint is what a resuming reader compares, so a
+// migration that rewrites event rows makes every device take its server for one put back.
 pub(super) fn append(
     tx: &Transaction<'_>,
     at: &str,
