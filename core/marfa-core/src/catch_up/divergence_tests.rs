@@ -309,3 +309,72 @@ fn a_log_that_went_back_expires_the_copy_as_a_restored_server() {
     }
     assert!(reach::expired(&core.conn().unwrap()).unwrap());
 }
+
+#[test]
+fn the_probe_before_a_row_write_expires_the_copy_where_the_log_went_back() {
+    let server = Scripted::start();
+    server.on("/types", vec![types(&[(NOTE, None)])]);
+    server.on(
+        "/events",
+        vec![crate::scripted::refusal(409, "log_went_back")],
+    );
+    let (_dir, core) = hydrated(&server);
+    store::set_cursor(&core.conn().unwrap(), "10", Some(&printed("10"))).unwrap();
+    match core.catch_up_before_rows(&AtomicBool::new(false)) {
+        Err(CoreError::CopyExpired { reason, .. }) => assert_eq!(
+            divergence(&reason),
+            Some(crate::model::HydrateRestart::HeadPastLog),
+            "{reason}"
+        ),
+        other => panic!("a log that went back let the row write through: {other:?}"),
+    }
+    assert!(reach::expired(&core.conn().unwrap()).unwrap());
+}
+
+#[test]
+fn the_probe_before_a_row_write_expires_a_copy_with_no_fingerprint_where_the_log_ends_behind_it() {
+    for frames in [
+        vec![stream_cursor("9"), cursor_ahead("10", "9")],
+        vec![stream_cursor("9"), stream_live(Some("9"))],
+    ] {
+        let server = Scripted::start();
+        server.on("/types", vec![types(&[(NOTE, None)])]);
+        server.on("/events", vec![stream(frames, Then::End)]);
+        let (_dir, core) = hydrated(&server);
+        expired(
+            core.catch_up_before_rows(&AtomicBool::new(false)),
+            &core,
+            "9",
+        );
+    }
+}
+
+#[test]
+fn the_probe_before_a_row_write_refuses_it_where_the_server_does_not_say_it_compared() {
+    let server = Scripted::start();
+    server.on("/types", vec![types(&[(NOTE, None)])]);
+    server.on(
+        "/events",
+        vec![stream(
+            vec![checked_cursor("10", None), stream_live(Some("10"))],
+            Then::End,
+        )],
+    );
+    let (_dir, core) = hydrated(&server);
+    store::set_cursor(&core.conn().unwrap(), "10", Some(&printed("10"))).unwrap();
+    assert_eq!(
+        core.catch_up_before_rows(&AtomicBool::new(false)),
+        Err(resume_unchecked())
+    );
+    assert!(!reach::expired(&core.conn().unwrap()).unwrap());
+
+    // The witness: a stream that says it compared lets the write go.
+    server.on(
+        "/events",
+        vec![stream(
+            vec![checked_cursor("10", Some(true)), stream_live(Some("10"))],
+            Then::End,
+        )],
+    );
+    core.catch_up_before_rows(&AtomicBool::new(false)).unwrap();
+}

@@ -209,7 +209,7 @@ impl Core {
         catch_up::restore_checked(self, self.http()?, stop)
     }
 
-    /// An unreadable head does not prevent sending the write.
+    /// An unreadable head does not prevent sending the write; a restored server or a resume it did not compare does.
     pub(crate) fn catch_up_before_rows(&self, stop: &AtomicBool) -> Result<()> {
         self.caught_up_to_head(CAUGHT_UP_WAIT, stop).map(drop)
     }
@@ -224,9 +224,7 @@ impl Core {
         let _ends_by = http::EndsBy::hold(Some(deadline));
         let target = match catch_up::last_carried(self, self.http()?, deadline, stop) {
             Ok(target) => target,
-            Err(CoreError::CopyExpired { reason, server }) if reason == http::INSTANCE_CHANGED => {
-                return Err(CoreError::CopyExpired { reason, server });
-            }
+            Err(error) if passed_on(&error) => return Err(error),
             Err(error) => {
                 catch_up::refuse_if_stopped(stop)?;
                 telemetry::degraded!(&error);
@@ -259,6 +257,7 @@ impl Core {
                     catch_up::refuse_if_stopped(stop)?;
                     return Ok(Some(late()));
                 }
+                Err(failed) if passed_on(&failed.error) => return Err(failed.error),
                 Err(failed)
                     if failed.error.is_environmental()
                         || matches!(failed.error, CoreError::StreamIncomplete { .. }) =>
@@ -554,4 +553,12 @@ impl Core {
         streaming.following = true;
         Ok(FollowClaim(&self.streaming))
     }
+}
+
+/// What a row write waits on rather than going out past: the copy may hold what the server lost.
+fn passed_on(error: &CoreError) -> bool {
+    matches!(error, CoreError::CopyExpired { reason, .. }
+        if reason == http::INSTANCE_CHANGED || reason == http::SERVER_RESTORED)
+        || catch_up::restored(error)
+        || *error == catch_up::resume_unchecked()
 }

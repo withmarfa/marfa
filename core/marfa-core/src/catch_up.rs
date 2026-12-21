@@ -271,8 +271,19 @@ pub(crate) fn last_carried(
             store::meta_get(&conn, store::META_EVENT_CURSOR)?.ok_or_else(reach::invalid)?;
         (context, cursor, store::cursor_fingerprint(&conn)?)
     };
-    let carried = head_of(&context, http, cursor, fingerprint, deadline, stop);
+    let carried = match head_of(&context, http, cursor, fingerprint, deadline, stop) {
+        Err(error @ CoreError::CopyExpired { .. }) if restored(&error) => {
+            Err(context.failed(core, error)?)
+        }
+        carried => carried,
+    };
     expiring_for_another_instance(core, context.generation, carried)
+}
+
+/// `device/expire-log-went-back`, and a log the head probe finds behind the cursor.
+pub(crate) fn restored(error: &CoreError) -> bool {
+    matches!(error, CoreError::CopyExpired { reason, .. }
+        if divergence(reason) == Some(crate::model::HydrateRestart::HeadPastLog))
 }
 
 fn head_of(
@@ -285,6 +296,7 @@ fn head_of(
 ) -> Result<Option<u64>> {
     let bound = deadline.saturating_duration_since(Instant::now());
     let sent = fingerprint.is_some();
+    let held = cursor.clone();
     let frames = ask_unless_stopped(stop, &context.http(http), move |http| {
         open(http, &cursor, fingerprint.as_deref(), bound)
     })?;
@@ -306,6 +318,11 @@ fn head_of(
         };
         let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
         let kind = name.as_deref().unwrap_or(&payload.event_type);
+        if let Some(reason) =
+            diverged(kind, &payload, &held).filter(|reason| reason.ends_with(RESTORED))
+        {
+            return Err(CoreError::expired(reason));
+        }
         match (kind, id, head) {
             ("stream_cursor", None, None) if sent && payload.resume_checked.is_none() => {
                 return Err(resume_unchecked());
