@@ -413,6 +413,19 @@ impl PartialEq for Seen {
 }
 
 impl Core {
+    #[cfg(test)]
+    pub(crate) fn with_quiet_bounds(
+        mut self,
+        write_silence: std::time::Duration,
+        answer_wait: std::time::Duration,
+    ) -> Self {
+        self.http = self
+            .http
+            .take()
+            .map(|http| Arc::new(http.with_quiet_bounds(write_silence, answer_wait)));
+        self
+    }
+
     fn credential(&self) -> Option<String> {
         self.http()
             .ok()
