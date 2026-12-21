@@ -316,6 +316,12 @@ When the directory a listed folder was admitted at returns to its path during a 
 
 **Tests:** `device/folders-watch-every.test.ts › takes a folder up again once the directory it was added at returns after an empty one stood in its place`.
 
+### `folder-sync/watch-every-root-added-again`
+
+When a listed folder's directory goes away during a watch of every folder and the folder is added again at the same path, a device MUST keep the new copy in step without the watch being started again, and record the folder `missing` while its directory is gone.
+
+**Tests:** `device/folders-watch-every.test.ts › takes up a folder added again at the path of a directory deleted under the watch`.
+
 ### `folder-sync/watch-every-credential-refused`
 
 If the server refuses one folder’s credential during a watch of every folder, then the CLI MUST end that folder’s watch without ending the command.

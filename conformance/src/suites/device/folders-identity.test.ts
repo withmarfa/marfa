@@ -2897,7 +2897,7 @@ describe("what a folder never does to a person's text", () => {
         },
         { timeout: 30_000, interval: 200 },
       );
-      // Well past the rename grace, with a pass every second.
+      // Well past the rename grace.
       await pastSilentTurns(8_000);
       expect(
         deleted(),
