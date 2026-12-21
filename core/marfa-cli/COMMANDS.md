@@ -5448,7 +5448,7 @@ marfa folders health [OPTIONS] <ID>
 
 ### marfa folders withdraw
 
-Withdraw one copy's status report from a folder, such as that of a copy removed from a machine while its server could not be reached. The folder's health and the instance's attention then leave it out. A key or app withdraws its own report of the copy; a key that writes `system.folder`, or `--socket`, withdraws every sign-in's report of it. A copy that still follows the folder reports again at its next sync.
+Withdraw one copy's status report from a folder, such as that of a copy removed from a machine while its server could not be reached. The folder's health and the instance's attention then leave it out. A key or app withdraws its own report of the copy; one that writes `system.folder`, or `--socket`, withdraws every sign-in's report of it. A copy that still follows the folder reports again at its next sync.
 
 ```text
 marfa folders withdraw [OPTIONS] <ID> <COPY>
