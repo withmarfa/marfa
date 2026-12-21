@@ -379,8 +379,10 @@ fn damaged(kept: &blobs::Damaged) -> Option<Concern> {
         description: format!(
             "The server found the bytes of {files} altered and has no good copy of its own, so \
              it kept the altered bytes where they were instead of deleting them: {listed}. A \
-             store named here may since have been detached or stopped answering. Upload a file \
-             again to give it a good copy, or delete the items that name it if it isn't needed."
+             store named here may since have been detached or stopped answering. To give a file \
+             a good copy, upload it again. If a file isn't needed, delete every item that names \
+             it. Its kept bytes are removed after those items leave the trash, once nothing else \
+             names the file."
         ),
     })
 }
