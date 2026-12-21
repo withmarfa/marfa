@@ -2180,9 +2180,7 @@ impl Folder {
                 }
                 // The file another directory binds by its identity has left this path, whether or not this pass reads it.
                 if let Some(bound) = self.copy_bound_at(&path, &item_id)?
-                    && self
-                        .copy_taken(&bound, peers)?
-                        .is_some_and(|(asked, _)| asked)
+                    && matches!(self.copy_taken(&bound, peers)?, Ok(Some((true, _))))
                 {
                     self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
                 }
@@ -2254,10 +2252,14 @@ impl Folder {
             // A copy not yet sent is withdrawn before a drain can send it for a file that is gone.
             if let Some(bound) = self.copy_bound_at(&path, &item_id)? {
                 match self.copy_taken(&bound, peers)? {
-                    Some((true, _)) => {
+                    Ok(Some((true, _))) => {
                         self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
                     }
-                    Some((false, Taken::Copy)) => {}
+                    Ok(Some((false, Taken::Copy))) => {}
+                    Err(unsure) => {
+                        let kept = state::Kept::Unsure(unsure);
+                        state::journal_keep(&*self.core.conn()?, &path, &item_id, Some(&kept))?;
+                    }
                     _ if self.copy_unsent(&bound)? => {
                         self.let_go_copy_asked(&bound, Letting::Sweep, false)?;
                     }
@@ -3257,12 +3259,13 @@ impl Folder {
         members: &OnceCell<HashSet<String>>,
         unheld: &HashMap<String, Option<String>>,
     ) -> Arrival {
-        if peers.carry(id) {
-            return if self.holds(id, settings, members) {
-                Arrival::Here
-            } else {
-                Arrival::Copy
-            };
+        match peers.carry(id) {
+            Ok(true) if self.holds(id, settings, members) => return Arrival::Here,
+            Ok(true) => return Arrival::Copy,
+            Err(unsure) if !self.holds(id, settings, members) => {
+                return Arrival::Waits(unsure.reason);
+            }
+            _ => {}
         }
         match unheld.get(id) {
             Some(Some(reason)) => Arrival::Waits(reason.clone()),
@@ -3291,13 +3294,23 @@ impl Folder {
         for &(at, id) in arriving {
             let file = &files[at];
             // folder-files/narrowed-arrival-malformed-id
-            if !marfa_rules::validation::is_id(id) || peers.carry(id) {
+            if !marfa_rules::validation::is_id(id) || peers.carry(id) != Ok(false) {
                 continue;
             }
             // Peers read this copy's store as they load, so its lock is let go before they are asked.
             let held = crate::store::item_held(&*self.core.conn()?, id)?;
-            if held || !(narrowed || peers.held_elsewhere(id)) {
+            if held {
                 continue;
+            }
+            if !narrowed {
+                match peers.held_elsewhere(id) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(unsure) => {
+                        answers.insert(id.to_string(), Some(unsure.reason));
+                        continue;
+                    }
+                }
             }
             if known
                 .get(&file.key)
@@ -3827,7 +3840,10 @@ impl Folder {
         let sweep = Sweep::default();
         let mut due = Vec::new();
         for row in held {
-            let Some(state::Kept::Unsure(state::Unsure { reason, .. })) = row.kept else {
+            let Some(state::Kept::Unsure(state::Unsure {
+                reason, unanswered, ..
+            })) = row.kept
+            else {
                 continue;
             };
             let left = crate::store::items_by_ids(
@@ -3836,7 +3852,7 @@ impl Folder {
             )?
             .pop()
             .is_none_or(|item| item.state == ItemState::Trashed);
-            if left {
+            if left || unanswered && look {
                 due.push((row.path, row.item_id));
             } else {
                 report.unsure.push(Unsure {
@@ -3906,10 +3922,24 @@ impl Folder {
         Ok(looked.is_none_or(|at| crate::clock::now() >= at + KEPT_LOOK))
     }
 
+    pub(super) fn met_unanswered(&self) {
+        self.unanswered_met
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if self.kept_look_due().unwrap_or(false)
+            && let Ok(mut looked) = self.kept_looked.lock()
+        {
+            *looked = Some(crate::clock::now());
+        }
+    }
+
     pub(super) fn kept_look_at(&self) -> Result<Option<std::time::Instant>> {
-        if !state::journaled(&*self.core.conn()?)?
-            .iter()
-            .any(state::Journaled::looked_for)
+        let unanswered = self
+            .unanswered_met
+            .swap(false, std::sync::atomic::Ordering::Relaxed);
+        if !unanswered
+            && !state::journaled(&*self.core.conn()?)?
+                .iter()
+                .any(state::Journaled::looked_for)
         {
             return Ok(None);
         }
@@ -4002,7 +4032,10 @@ impl Folder {
         {
             let taken = match letting {
                 Letting::Trash => None,
-                _ => self.copy_taken(bound, peers)?,
+                _ => match self.copy_taken(bound, peers)? {
+                    Ok(taken) => taken,
+                    Err(unsure) => return self.hold_missing(path, item_id, unsure),
+                },
             };
             match taken {
                 Some((true, _)) => return self.let_go_copy_asked(bound, letting, true),
@@ -4046,15 +4079,7 @@ impl Folder {
                     )?;
                     return Ok(Missing::Arriving);
                 }
-                Look::Unsure(unsure) => {
-                    let reason = unsure.reason.clone();
-                    // A folder that did not answer is asked again by the next pass, so this one keeps no hold.
-                    if !peers.unanswered() {
-                        let kept = state::Kept::Unsure(unsure);
-                        state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
-                    }
-                    return Ok(Missing::Unsure(reason));
-                }
+                Look::Unsure(unsure) => return self.hold_missing(path, item_id, unsure),
                 Look::Nowhere if bound.as_ref().is_some_and(state::Bound::unproven) => {
                     if !trash {
                         state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
@@ -4209,13 +4234,25 @@ impl Folder {
             .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some()))
     }
 
+    fn hold_missing(&self, path: &str, item_id: &str, unsure: state::Unsure) -> Result<Missing> {
+        let reason = unsure.reason.clone();
+        let kept = state::Kept::Unsure(unsure);
+        state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
+        Ok(Missing::Unsure(reason))
+    }
+
     // folder-files/unproven-copy-moved-handed: whether this directory still asks for the copy, and how another directory took the file.
-    fn copy_taken(&self, bound: &state::Bound, peers: &Peers<'_>) -> Result<Option<(bool, Taken)>> {
-        let Some(taken) = peers.taken(bound, &self.folder) else {
-            return Ok(None);
+    fn copy_taken(
+        &self,
+        bound: &state::Bound,
+        peers: &Peers<'_>,
+    ) -> Result<std::result::Result<Option<(bool, Taken)>, state::Unsure>> {
+        let taken = match peers.taken(bound, &self.folder) {
+            Ok(Some(taken)) => taken,
+            other => return Ok(other.map(|_| None)),
         };
         let asked = state::copy_asked(&*self.core.conn()?, bound)?.is_some();
-        Ok(Some((asked, taken)))
+        Ok(Ok(Some((asked, taken))))
     }
 
     fn copy_unsent(&self, bound: &state::Bound) -> Result<bool> {

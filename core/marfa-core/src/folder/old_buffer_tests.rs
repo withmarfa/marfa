@@ -55,28 +55,34 @@ impl World {
             meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
             meta_set(&conn, store::META_SLICE_TYPES, "[\"core.note\"]").unwrap();
             meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
-            let catalog = crate::catalog::load(&conn).unwrap();
-            for (at, (id, path, body)) in notes.iter().enumerate() {
-                let title = path.trim_end_matches(".md");
-                let mut item = store::testing::note(id, title, body, "2026-01-01T00:00:00Z");
-                item.version = 1;
-                crate::reach::set_listed(&conn, id, true).unwrap();
-                store::put_server_item(&conn, &item, None, &catalog).unwrap();
-                let mut placed =
-                    store::testing::wire_edge(&edge_of(id), id, &folder.folder, PLACEMENT_EDGE);
-                placed.properties.insert("path".into(), json!(path));
-                placed.created_at = format!("2020-01-0{}T00:00:00Z", at + 1);
-                store::put_server_edge(&conn, &placed).unwrap();
-            }
         }
         let world = World {
             dir,
             folder,
             edge_version: 1,
         };
+        for (at, note) in notes.iter().enumerate() {
+            world.arrive(at, *note);
+        }
         world.folder.pull().unwrap();
         world.settle();
         world
+    }
+
+    /// The server holds the note `id`, placed at `path` as the folder's `at`th placement.
+    pub(super) fn arrive(&self, at: usize, (id, path, body): (&str, &str, &str)) {
+        let conn = self.folder.core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let title = path.trim_end_matches(".md");
+        let mut item = store::testing::note(id, title, body, "2026-01-01T00:00:00Z");
+        item.version = 1;
+        crate::reach::set_listed(&conn, id, true).unwrap();
+        store::put_server_item(&conn, &item, None, &catalog).unwrap();
+        let mut placed =
+            store::testing::wire_edge(&edge_of(id), id, &self.folder.folder, PLACEMENT_EDGE);
+        placed.properties.insert("path".into(), json!(path));
+        placed.created_at = format!("2020-01-0{}T00:00:00Z", at + 1);
+        store::put_server_edge(&conn, &placed).unwrap();
     }
 
     /// A settled world copied into a folder of its own and opened again.
