@@ -207,8 +207,7 @@ describe("the copy record on an instance with one disk store", () => {
         title: "A file's only copy is damaged",
       }),
     ]);
-    const hex = hashes.altered.slice("sha256:".length);
-    expect(named[0]!.description).toContain(join(hex.slice(0, 4), hex));
+    expect(named[0]!.description).toContain(altered);
     expect(named[0]!.description).toContain(`holds ${sizes.altered} bytes`);
   });
 
