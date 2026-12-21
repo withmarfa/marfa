@@ -630,7 +630,7 @@ pub fn copy_marker(kind: &str, cursor: &str) -> String {
 
 pub fn copy_marker_under(kind: &str, cursor: &str, fence: &str) -> String {
     format!(
-        "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"{cursor}\",\"instance_id\":\"{INSTANCE}\",\"reach\":\"{fence}\"}}\n\n"
+        "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"{cursor}\",\"cursor_fingerprint\":null,\"instance_id\":\"{INSTANCE}\",\"reach\":\"{fence}\"}}\n\n"
     )
 }
 

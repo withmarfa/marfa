@@ -74,18 +74,25 @@ pub(crate) fn event_payload(
     {
         let fields: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(data).map_err(|_| invalid())?;
-        // `reach/marker-body`, or `reach/marker-body-fingerprinted` where the request's fingerprint reached the server.
+        // `reach/marker-body-fingerprinted`: every stream the device opens sends `X-Marfa-Cursor-Fingerprint`.
         let fingerprinted = fields.contains_key("cursor_fingerprint");
         let checked = fields.contains_key("resume_checked");
         if id.is_some()
             || name != Some(payload.event_type.as_str())
             || fields.len() != 4 + usize::from(fingerprinted) + usize::from(checked)
-            || (checked && !(fingerprinted && payload.event_type == "stream_cursor"))
+            || (checked
+                && !(fingerprinted
+                    && payload.event_type == "stream_cursor"
+                    && payload.resume_checked.is_some()))
             || !["event_type", "cursor", "instance_id", "reach"]
                 .iter()
                 .all(|key| fields.contains_key(*key))
         {
             return Err(invalid());
+        }
+        // The four-member shape answers a request without the header, so something on the way dropped it.
+        if !fingerprinted {
+            return Err(crate::catch_up::resume_unchecked());
         }
     }
     Ok(payload)
@@ -525,9 +532,47 @@ mod tests {
         );
         // The witness: the same marker naming its cursor once is accepted.
         let once = format!(
-            r#"{{"event_type":"stream_cursor","cursor":"2","instance_id":"i","reach":"{fence}"}}"#
+            r#"{{"event_type":"stream_cursor","cursor":"2","cursor_fingerprint":null,"instance_id":"i","reach":"{fence}"}}"#
         );
         assert!(event_payload(Some("stream_cursor"), None, &once).is_ok());
+    }
+
+    #[test]
+    fn a_marker_without_cursor_fingerprint_says_the_header_never_reached_the_server() {
+        let fence = "a".repeat(64);
+        let marker = |kind: &str, more: &str| {
+            format!(
+                r#"{{"event_type":"{kind}","cursor":"2","instance_id":"i","reach":"{fence}"{more}}}"#
+            )
+        };
+        for kind in ["stream_cursor", "stream_live"] {
+            assert_eq!(
+                event_payload(Some(kind), None, &marker(kind, "")).unwrap_err(),
+                crate::catch_up::resume_unchecked(),
+                "{kind}"
+            );
+            assert!(
+                event_payload(
+                    Some(kind),
+                    None,
+                    &marker(kind, r#","cursor_fingerprint":null"#)
+                )
+                .is_ok()
+            );
+        }
+        let checked = |value: &str| {
+            event_payload(
+                Some("stream_cursor"),
+                None,
+                &marker(
+                    "stream_cursor",
+                    &format!(r#","cursor_fingerprint":null,"resume_checked":{value}"#),
+                ),
+            )
+        };
+        assert_eq!(checked("null").unwrap_err(), invalid());
+        assert_eq!(checked("\"yes\"").unwrap_err(), invalid());
+        assert_eq!(checked("false").unwrap().resume_checked, Some(false));
     }
 
     #[test]

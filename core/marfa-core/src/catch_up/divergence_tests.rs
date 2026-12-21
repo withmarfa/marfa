@@ -168,9 +168,9 @@ fn checked_cursor(cursor: &str, checked: Option<bool>) -> String {
     let mut frame = stream_cursor(cursor);
     if let Some(checked) = checked {
         frame = frame.replace(
-            "\"reach\":",
+            "\"cursor_fingerprint\":null,",
             &format!(
-                "\"cursor_fingerprint\":\"{}\",\"resume_checked\":{checked},\"reach\":",
+                "\"cursor_fingerprint\":\"{}\",\"resume_checked\":{checked},",
                 printed(cursor)
             ),
         );
