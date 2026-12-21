@@ -27,6 +27,11 @@ pub struct EventsArgs {
     /// Resume from this cursor, replaying what the log holds after it.
     #[arg(long, value_name = "CURSOR")]
     pub cursor: Option<String>,
+    /// The fingerprint the stream gave with the cursor, as `cursor_fingerprint` on a marker or
+    /// `event_fingerprint` on an event. The server then refuses the cursor with `log_went_back`
+    /// if it was put back to an earlier copy of its data since.
+    #[arg(long = "cursor-fingerprint", value_name = "FINGERPRINT", requires = "cursor")]
+    pub cursor_fingerprint: Option<String>,
     /// Stop after this many seconds. Unset, it reads until you interrupt it or the stream ends.
     #[arg(long = "for-seconds", value_name = "SECONDS")]
     pub for_seconds: Option<u64>,
@@ -55,6 +60,9 @@ pub fn request(args: &EventsArgs) -> Request {
         .streamed();
     if let Some(cursor) = &args.cursor {
         request = request.header("Last-Event-ID", cursor.clone());
+    }
+    if let Some(fingerprint) = &args.cursor_fingerprint {
+        request = request.header("X-Marfa-Cursor-Fingerprint", fingerprint.clone());
     }
     request
 }
@@ -108,7 +116,9 @@ fn read_frames(reader: Box<dyn Read + Send>, frames: mpsc::Sender<Result<Frame, 
 }
 
 pub fn run(args: EventsArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    let (_, reader) = remote.stream(&request(&args))?;
+    let (_, reader) = remote
+        .stream(&request(&args))
+        .map_err(|error| went_back(error, args.cursor.as_deref().unwrap_or("unknown")))?;
     // After the stream is open, since until then nothing here looks for the
     // stop and a first Ctrl-C has to end the command as it always did.
     interrupt::stop_on_interrupt();
@@ -143,6 +153,30 @@ pub fn run(args: EventsArgs, remote: &Remote, out: &Printer) -> Result<(), CliEr
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         }
+    }
+}
+
+fn went_back(error: CliError, cursor: &str) -> CliError {
+    match error {
+        CliError::Refused {
+            status: 409,
+            code,
+            details,
+            retry_after_seconds,
+            request_id,
+            ..
+        } if code == "log_went_back" => CliError::Refused {
+            status: 409,
+            message: format!(
+                "the server was put back to an earlier copy of its data: its event log holds another event at the cursor {}, or none yet. Read the state again, then follow from a cursor the log holds",
+                printable(cursor)
+            ),
+            code,
+            details,
+            retry_after_seconds,
+            request_id,
+        },
+        other => other,
     }
 }
 
