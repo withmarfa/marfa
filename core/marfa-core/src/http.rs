@@ -717,7 +717,7 @@ impl Http {
         Http::with_timeouts(url, key, RESPONSE_BUDGET, BODY_BUDGET)
     }
 
-    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending an upload has no budget of its own beyond `WRITE_SILENCE` and `UPLOAD_ANSWER_WAIT`, so a good upload on a slow link is not cut off.
+    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending an upload has no overall budget, so a good upload on a slow link is not cut off.
     pub fn with_timeouts(
         url: &str,
         key: &str,
