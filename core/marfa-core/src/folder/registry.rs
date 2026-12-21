@@ -80,26 +80,23 @@ impl Registry {
 
     /// A folder that is gone is dropped from the file.
     pub fn folders(&self) -> Result<Vec<Registered>> {
-        self.change(Unreadable::Refuse, |_| false)
+        let judged = self.judgments(Unreadable::Refuse, gone)?;
+        let listed: Vec<Registered> = judged.iter().map(|(entry, _)| entry.clone()).collect();
+        if judged.iter().all(|(_, gone)| !gone) && tidy(&listed, |_| false) == listed {
+            return Ok(listed);
+        }
+        self.tidied(Unreadable::Refuse, judged, |_| false)
             .map(|(listed, _)| listed)
     }
 
     /// Read without the lock or a rewrite, and without opening any listed directory, so a volume that does not answer cannot hold it up. `None` where there is no registry file.
     pub fn read(&self) -> Result<Option<Vec<Registered>>> {
-        let path = resolved(&self.path);
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let name = path
-            .file_name()
-            .ok_or_else(|| CoreError::Invalid("registry needs a file name".into()))?;
-        let bytes =
-            match Directory::open(parent).and_then(|directory| directory.read(Path::new(name))) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(self.failed("read", &error)),
-            };
+        let (parent, name) = self.place()?;
+        let bytes = match Directory::open(&parent).and_then(|directory| directory.read(&name)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(self.failed("read", &error)),
+        };
         let listing = serde_json::from_slice::<Listing>(&bytes).map_err(|error| {
             CoreError::Store(format!(
                 "the folder registry {} cannot be read ({error})",
@@ -133,23 +130,37 @@ impl Registry {
             root: root_identity(root),
         };
         let mut nested = None;
-        // Judged under the lock, so two folders added at once cannot each miss the other.
-        self.change(Unreadable::Replace, |listed| {
-            let mut respelled = Vec::new();
-            for other in listed.iter() {
-                match relation(root, &entry.dir, other) {
-                    Relation::Nested => {
-                        nested = Some(other.dir.clone());
-                        return false;
+        let judge = |other: &Registered| (gone(other), relation(root, &entry.dir, other));
+        self.judged(
+            Unreadable::Replace,
+            self.judgments(Unreadable::Replace, judge)?,
+            judge,
+            |directory, name, mut listing, replaced, judged| {
+                let mut tidied = tidy(&listing.folders, |other| judged(other).0);
+                let mut respelled = Vec::new();
+                for other in &tidied {
+                    match judged(other).1 {
+                        Relation::Nested => {
+                            nested = Some(other.dir.clone());
+                            return Ok(());
+                        }
+                        Relation::Same if other.dir != entry.dir => {
+                            respelled.push(other.dir.clone());
+                        }
+                        Relation::Same | Relation::Apart => {}
                     }
-                    Relation::Same if other.dir != entry.dir => respelled.push(other.dir.clone()),
-                    Relation::Same | Relation::Apart => {}
                 }
-            }
-            let before = listed.len();
-            listed.retain(|other| !respelled.contains(&other.dir));
-            put(listed, &entry) || listed.len() != before
-        })?;
+                let before = tidied.len();
+                tidied.retain(|other| !respelled.contains(&other.dir));
+                let edited = put(&mut tidied, &entry) || tidied.len() != before;
+                let changed = replaced || tidied != listing.folders;
+                listing.folders = tidied;
+                if changed || edited {
+                    self.write(directory, name, &listing)?;
+                }
+                Ok(())
+            },
+        )?;
         match nested {
             Some(other) => Err(CoreError::Invalid(format!(
                 "{} and the folder {} would hold one another's files; a folder cannot sit inside another",
@@ -174,7 +185,13 @@ impl Registry {
             store: store.map(str::to_string),
             root: root_identity(root),
         };
-        self.change_unless(unreadable, Some(&entry), |listed| put(listed, &entry))
+        if self
+            .read()
+            .is_ok_and(|listed| listed.is_some_and(|listed| listed.contains(&entry)))
+        {
+            return Ok(());
+        }
+        self.change(unreadable, |listed| put(listed, &entry))
             .map(|_| ())
     }
 
@@ -192,14 +209,7 @@ impl Registry {
     }
 
     fn listing(&self) -> Option<Vec<Registered>> {
-        let path = resolved(&self.path);
-        let (parent, name) = (path.parent()?, path.file_name()?);
-        let bytes = Directory::open(parent)
-            .and_then(|directory| directory.read(Path::new(name)))
-            .ok()?;
-        serde_json::from_slice::<Listing>(&bytes)
-            .ok()
-            .map(|listing| listing.folders)
+        self.read().ok().flatten()
     }
 
     fn change(
@@ -207,71 +217,128 @@ impl Registry {
         unreadable: Unreadable,
         edit: impl FnOnce(&mut Vec<Registered>) -> bool,
     ) -> Result<(Vec<Registered>, bool)> {
-        self.change_unless(unreadable, None, edit)
+        self.tidied(unreadable, self.judgments(unreadable, gone)?, edit)
     }
 
-    /// Leaves the list untidied where it already holds `listed`: the tidy opens every listed directory, which a volume that does not answer would hold up.
-    fn change_unless(
+    fn tidied(
         &self,
         unreadable: Unreadable,
-        listed: Option<&Registered>,
+        judged: Vec<(Registered, bool)>,
         edit: impl FnOnce(&mut Vec<Registered>) -> bool,
     ) -> Result<(Vec<Registered>, bool)> {
-        let (directory, name, _lock) = self.locked()?;
-        let name = name.as_path();
-        let (mut listing, replaced) = match directory.read(name) {
-            Ok(bytes) => match serde_json::from_slice::<Listing>(&bytes) {
-                Ok(listing) => (listing, false),
-                Err(_) if unreadable == Unreadable::Replace => (Listing::default(), true),
-                Err(error) => {
-                    return Err(CoreError::Store(format!(
-                        "the folder registry {} cannot be read ({error}); `folders add` writes it afresh",
-                        self.path.display()
-                    )));
+        self.judged(
+            unreadable,
+            judged,
+            gone,
+            |directory, name, mut listing, replaced, judged| {
+                let tidied = tidy(&listing.folders, judged);
+                let changed = replaced || tidied != listing.folders;
+                listing.folders = tidied;
+                let edited = edit(&mut listing.folders);
+                if changed || edited {
+                    self.write(directory, name, &listing)?;
                 }
+                Ok((listing.folders, edited))
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (Listing::default(), false)
-            }
-            Err(error) => return Err(self.failed("read", &error)),
-        };
-        if !replaced && listed.is_some_and(|entry| listing.folders.contains(entry)) {
-            return Ok((listing.folders, false));
-        }
-        let mut tidied: Vec<Registered> = Vec::new();
-        // Entries are listed resolved; resolving one again would follow a link that replaced its directory.
-        for entry in listing.folders.iter().cloned() {
-            if gone(&entry) {
-                continue;
-            }
-            tidied.retain(|kept| {
-                kept.dir != entry.dir && (entry.store.is_none() || kept.store != entry.store)
-            });
-            tidied.push(entry);
-        }
-        let changed =
-            replaced || serde_json::to_vec(&tidied)? != serde_json::to_vec(&listing.folders)?;
-        listing.folders = tidied;
-        let edited = edit(&mut listing.folders);
-        if changed || edited {
-            self.write(&directory, name, &listing)?;
-        }
-        Ok((listing.folders, edited))
+        )
     }
 
-    fn locked(&self) -> Result<(Directory, PathBuf, std::fs::File)> {
+    // Judging opens each listed directory, so it is done before the lock is taken.
+    fn judgments<J>(
+        &self,
+        unreadable: Unreadable,
+        judge: impl Fn(&Registered) -> J,
+    ) -> Result<Vec<(Registered, J)>> {
+        Ok(self
+            .unlocked(unreadable)?
+            .into_iter()
+            .map(|entry| {
+                let judgment = judge(&entry);
+                (entry, judgment)
+            })
+            .collect())
+    }
+
+    // Hands `under` the list as it stands under the lock, once each entry in it is judged; an entry listed since `judged` is judged with the lock let go.
+    fn judged<J: Clone, T>(
+        &self,
+        unreadable: Unreadable,
+        mut judged: Vec<(Registered, J)>,
+        judge: impl Fn(&Registered) -> J,
+        under: impl FnOnce(&Directory, &Path, Listing, bool, &dyn Fn(&Registered) -> J) -> Result<T>,
+    ) -> Result<T> {
+        let mut unjudged = Vec::new();
+        loop {
+            for entry in unjudged {
+                if !judged.iter().any(|(listed, _)| *listed == entry) {
+                    let judgment = judge(&entry);
+                    judged.push((entry, judgment));
+                }
+            }
+            let (directory, name, _lock) = self.locked()?;
+            let (listing, replaced) = self.parsed(directory.read(&name), unreadable)?;
+            unjudged = listing
+                .folders
+                .iter()
+                .filter(|entry| !judged.iter().any(|(listed, _)| listed == *entry))
+                .cloned()
+                .collect();
+            if unjudged.is_empty() {
+                let of = |entry: &Registered| -> J {
+                    judged
+                        .iter()
+                        .find_map(|(listed, judgment)| (listed == entry).then(|| judgment.clone()))
+                        .unwrap_or_else(|| judge(entry))
+                };
+                return under(&directory, &name, listing, replaced, &of);
+            }
+        }
+    }
+
+    fn unlocked(&self, unreadable: Unreadable) -> Result<Vec<Registered>> {
+        let (parent, name) = self.place()?;
+        let read = Directory::open(&parent).and_then(|directory| directory.read(&name));
+        Ok(self.parsed(read, unreadable)?.0.folders)
+    }
+
+    fn parsed(
+        &self,
+        read: std::io::Result<Vec<u8>>,
+        unreadable: Unreadable,
+    ) -> Result<(Listing, bool)> {
+        match read {
+            Ok(bytes) => match serde_json::from_slice::<Listing>(&bytes) {
+                Ok(listing) => Ok((listing, false)),
+                Err(_) if unreadable == Unreadable::Replace => Ok((Listing::default(), true)),
+                Err(error) => Err(CoreError::Store(format!(
+                    "the folder registry {} cannot be read ({error}); `folders add` writes it afresh",
+                    self.path.display()
+                ))),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok((Listing::default(), false))
+            }
+            Err(error) => Err(self.failed("read", &error)),
+        }
+    }
+
+    fn place(&self) -> Result<(PathBuf, PathBuf)> {
         // Resolved as a file, so a link at the registry's own directory is followed and only the file itself is opened without following.
         let path = resolved(&self.path);
         let parent = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let directory = Directory::create(parent)
+        let name = path
+            .file_name()
+            .ok_or_else(|| CoreError::Invalid("registry needs a file name".into()))?;
+        Ok((parent.to_path_buf(), PathBuf::from(name)))
+    }
+
+    fn locked(&self) -> Result<(Directory, PathBuf, std::fs::File)> {
+        let (parent, name) = self.place()?;
+        let directory = Directory::create(&parent)
             .map_err(|error| self.failed("make the directory of", &error))?;
-        let name = PathBuf::from(
-            path.file_name()
-                .ok_or_else(|| CoreError::Invalid("registry needs a file name".into()))?,
-        );
         // Two folders registering at once would each write back a list missing the other's entry.
         let lock = open_lock(&directory, &name.with_extension("lock"))
             .map_err(|error| self.failed("lock", &error))?;
@@ -281,16 +348,35 @@ impl Registry {
         Ok((directory, name, lock))
     }
 
-    /// Under the lock every registration takes, so no folder is listed between what `act` reads and what it writes.
-    pub(crate) fn while_listed<T>(&self, act: impl FnOnce(&[Registered]) -> T) -> Result<T> {
-        self.while_written(|written| {
-            let listed: Vec<Registered> = written
-                .iter()
+    /// Runs `act` under the lock every registration takes, unless `withheld` finds a reason in the folders listed, so no folder is listed between that judgment and `act`.
+    pub(crate) fn while_alone<W, T>(
+        &self,
+        withheld: impl Fn(&[Registered]) -> Option<W>,
+        act: impl FnOnce() -> T,
+    ) -> Result<std::result::Result<T, W>> {
+        let listed = |listing: Vec<Registered>, gone: &dyn Fn(&Registered) -> bool| {
+            listing
+                .into_iter()
                 .filter(|entry| !gone(entry))
-                .cloned()
-                .collect();
-            act(&listed)
-        })
+                .collect::<Vec<_>>()
+        };
+        let judged = self.judgments(Unreadable::Refuse, gone)?;
+        let seen = listed(
+            judged.iter().map(|(entry, _)| entry.clone()).collect(),
+            &|entry| judged.iter().any(|(listed, gone)| listed == entry && *gone),
+        );
+        if let Some(why) = withheld(&seen) {
+            return Ok(Err(why));
+        }
+        self.judged(
+            Unreadable::Refuse,
+            judged,
+            gone,
+            |_, _, listing, _, judged| match withheld(&listed(listing.folders, judged)) {
+                Some(why) => Ok(Err(why)),
+                None => Ok(Ok(act())),
+            },
+        )
     }
 
     pub(crate) fn while_written<T>(&self, act: impl FnOnce(&[Registered]) -> T) -> Result<T> {
@@ -338,6 +424,19 @@ fn put(listed: &mut Vec<Registered>, entry: &Registered) -> bool {
     true
 }
 
+// Entries are listed resolved; resolving one again would follow a link that replaced its directory.
+fn tidy(listed: &[Registered], gone: impl Fn(&Registered) -> bool) -> Vec<Registered> {
+    let mut tidied: Vec<Registered> = Vec::new();
+    for entry in listed.iter().filter(|entry| !gone(entry)) {
+        tidied.retain(|kept| {
+            kept.dir != entry.dir && (entry.store.is_none() || kept.store != entry.store)
+        });
+        tidied.push(entry.clone());
+    }
+    tidied
+}
+
+#[derive(Clone, Copy)]
 enum Relation {
     Same,
     Nested,
@@ -354,17 +453,19 @@ fn relation(root: &Directory, dir: &Path, entry: &Registered) -> Relation {
             Relation::Apart
         }
     };
-    let Ok(listed) = Directory::open(&entry.dir) else {
-        return spelled();
-    };
-    if listed.same(root).unwrap_or(false) {
-        return Relation::Same;
-    }
-    match (within(&listed, root), within(root, &listed)) {
-        (Some(true), _) | (_, Some(true)) => Relation::Nested,
-        (Some(false), Some(false)) => Relation::Apart,
-        _ => spelled(),
-    }
+    let (root, listed) = (root.clone(), entry.dir.clone());
+    let opened = super::bounded::look(&entry.dir, move || {
+        let listed = Directory::open(&listed).ok()?;
+        if listed.same(&root).unwrap_or(false) {
+            return Some(Relation::Same);
+        }
+        match (within(&listed, &root), within(&root, &listed)) {
+            (Some(true), _) | (_, Some(true)) => Some(Relation::Nested),
+            (Some(false), Some(false)) => Some(Relation::Apart),
+            _ => None,
+        }
+    });
+    opened.flatten().unwrap_or_else(spelled)
 }
 
 fn within(inner: &Directory, outer: &Directory) -> Option<bool> {
@@ -508,13 +609,21 @@ pub(crate) fn linked_listing(dir: &Path) -> Option<CoreError> {
 }
 
 fn leads_to(dir: &Path, target: &Directory) -> bool {
-    std::fs::canonicalize(dir)
-        .and_then(|path| Directory::open(&path))
-        .is_ok_and(|directory| directory.same(target).unwrap_or(false))
+    let (dir, target) = (dir.to_path_buf(), target.clone());
+    super::bounded::look(&dir.clone(), move || {
+        std::fs::canonicalize(&dir)
+            .and_then(|path| Directory::open(&path))
+            .is_ok_and(|directory| directory.same(&target).unwrap_or(false))
+    })
+    .unwrap_or(false)
 }
 
 pub(crate) fn stands_at(dir: &Path, target: &Directory) -> bool {
-    Directory::open(dir).is_ok_and(|directory| directory.same(target).unwrap_or(false))
+    let (dir, target) = (dir.to_path_buf(), target.clone());
+    super::bounded::look(&dir.clone(), move || {
+        Directory::open(&dir).is_ok_and(|directory| directory.same(&target).unwrap_or(false))
+    })
+    .unwrap_or(false)
 }
 
 pub(crate) fn absolute(dir: &Path) -> PathBuf {
@@ -750,8 +859,13 @@ pub(super) fn root_identity(root: &Directory) -> Option<String> {
     super::identity::of(&root.metadata().ok()?).map(|identity| identity.key())
 }
 
-/// A missing or unreadable root is kept: a disconnected volume cannot show the folder was removed.
+/// A missing, unreadable or unanswering root is kept: a disconnected volume cannot show the folder was removed.
 pub(super) fn gone(entry: &Registered) -> bool {
+    let looked = entry.clone();
+    super::bounded::look(&entry.dir, move || judged_gone(&looked)).unwrap_or(false)
+}
+
+fn judged_gone(entry: &Registered) -> bool {
     let Ok(root) = Directory::open(&entry.dir) else {
         return false;
     };

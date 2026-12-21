@@ -1,6 +1,7 @@
 mod answered;
 pub(crate) mod bases;
 mod beneath;
+mod bounded;
 mod default_edges;
 mod disk;
 pub mod document;

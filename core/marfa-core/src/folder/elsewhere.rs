@@ -62,6 +62,7 @@ pub(super) struct Peer {
     root: PathBuf,
     remembered: bool,
     upgradable: bool,
+    unanswered: bool,
     root_dir: Option<Directory>,
     folder: Option<Folder>,
     members: OnceCell<Option<HashSet<String>>>,
@@ -109,6 +110,24 @@ impl OnDisk {
 
 impl Peer {
     fn open(entry: Registered, remembered: bool) -> Peer {
+        let root = entry.dir.clone();
+        super::bounded::look(&root, move || Peer::opened(entry, remembered)).unwrap_or_else(|| {
+            Peer {
+                root,
+                remembered,
+                upgradable: false,
+                unanswered: true,
+                root_dir: None,
+                folder: None,
+                members: OnceCell::new(),
+                walked: OnceCell::new(),
+                bound: OnceCell::new(),
+                catalog: OnceCell::new(),
+            }
+        })
+    }
+
+    fn opened(entry: Registered, remembered: bool) -> Peer {
         let root = entry.dir;
         let mut root_dir = Directory::open(&root)
             .ok()
@@ -174,6 +193,7 @@ impl Peer {
             root,
             remembered,
             upgradable,
+            unanswered: false,
             root_dir,
             folder,
             members: OnceCell::new(),
@@ -300,6 +320,11 @@ impl Peer {
                     }
                     Err(error) => Some(error.to_string()),
                 }
+            } else if self.unanswered {
+                Some(format!(
+                    "the folder {} did not answer in time, so Marfa cannot tell its delete from a move into it until it does",
+                    self.root.display()
+                ))
             } else if self.upgradable {
                 Some(format!(
                     "the folder {} cannot be read until its next push, pull, scan or watch upgrades its saved state to this build's shape",
@@ -654,13 +679,14 @@ impl<'a> Peers<'a> {
             return delete().map(Ok);
         };
         let own = &self.of.root;
-        let alone = registry.while_listed(|listed| {
-            let remembered: Vec<Registered> = {
-                let conn = self.of.core.conn()?;
-                store::meta_get(&conn, META_OTHERS)?
-                    .and_then(|json| serde_json::from_str(&json).ok())
-                    .unwrap_or_default()
-            };
+        let remembered: Vec<Registered> = self
+            .of
+            .core
+            .conn()
+            .and_then(|conn| store::meta_get(&conn, META_OTHERS))?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let withheld = |listed: &[Registered]| {
             let roots: Vec<&Path> = listed
                 .iter()
                 .chain(&remembered)
@@ -669,13 +695,11 @@ impl<'a> Peers<'a> {
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            match others_withhold(&roots) {
-                Some(why) => Ok(Err(why)),
-                None => delete().map(Ok),
-            }
-        });
-        match alone {
-            Ok(decided) => decided,
+            others_withhold(&roots)
+        };
+        match registry.while_alone(withheld, delete) {
+            Ok(Ok(deleted)) => deleted.map(Ok),
+            Ok(Err(why)) => Ok(Err(why)),
             Err(error) => Ok(Err(state::Unsure::why(format!(
                 "the list of folders on this computer cannot be read ({error}), so Marfa cannot tell its delete from a move into another folder"
             )))),
@@ -1181,6 +1205,7 @@ mod tests {
             root: to.clone(),
             remembered: false,
             upgradable: false,
+            unanswered: false,
             root_dir: Some(Directory::open(&to).unwrap()),
             folder: None,
             members: OnceCell::new(),
@@ -1311,6 +1336,7 @@ mod tests {
             root: root.clone(),
             remembered: false,
             upgradable: false,
+            unanswered: false,
             root_dir: Some(Directory::open(&root).unwrap()),
             folder: None,
             members: OnceCell::new(),
@@ -1360,6 +1386,7 @@ mod tests {
             root: root.clone(),
             remembered: false,
             upgradable: false,
+            unanswered: false,
             root_dir: Some(Directory::open(&root).unwrap()),
             folder: None,
             members: OnceCell::new(),
