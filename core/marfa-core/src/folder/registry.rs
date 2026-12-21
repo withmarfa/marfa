@@ -2080,6 +2080,53 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_folder_listed_while_an_add_waits_for_the_lock_refuses_the_add_and_stays_listed() {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let base = temp.path();
+        let registry = Registry::at(base.join(FILE_NAME));
+        let listed = folder_at(&base.join("a"), "notes");
+        let inner = listed.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let elsewhere = Registry::at(base.join("elsewhere.json"));
+        register(&elsewhere, &listed, "f1", Some("s1")).unwrap();
+        let written = std::fs::read(elsewhere.path()).unwrap();
+        // The witness: with nothing listed, the folder inside is added.
+        let alone = Registry::at(base.join("alone.json"));
+        add(&alone, &inner, "f2", Some("s2")).unwrap();
+
+        let at_the_lock = format!("folder-registry-lock:{}", registry.path().display());
+        crate::fault::arm(&at_the_lock);
+        let path = registry.path().to_path_buf();
+        let lister = std::thread::spawn({
+            let at_the_lock = at_the_lock.clone();
+            move || {
+                let hung = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while crate::fault::waiting(&at_the_lock) == 0 {
+                    assert!(std::time::Instant::now() < hung, "the add never waited");
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                std::fs::write(&path, &written).unwrap();
+                crate::fault::release(&at_the_lock);
+            }
+        });
+        let added = add(&registry, &inner, "f2", Some("s2"));
+        lister.join().unwrap();
+        assert!(
+            matches!(&added, Err(CoreError::Invalid(message)) if message.contains("would hold one another's files")),
+            "{added:?}"
+        );
+        let dirs: Vec<PathBuf> = registry
+            .read()
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.dir)
+            .collect();
+        assert_eq!(dirs, vec![listed], "the folder listed meanwhile was lost");
+    }
+
     #[test]
     fn a_registry_that_cannot_be_read_is_left_by_a_listing_and_written_afresh_by_an_add() {
         let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
