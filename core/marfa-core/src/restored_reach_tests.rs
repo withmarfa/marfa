@@ -219,6 +219,23 @@ fn a_cursor_with_neither_fingerprint_nor_anchor_keeps_no_position() {
 }
 
 #[test]
+fn a_cursor_before_any_event_keeps_its_position() {
+    let conn = testing::conn();
+    store::meta_set(&conn, store::META_INSTANCE_ID, "instance").unwrap();
+    store::set_cursor(&conn, "0", None).unwrap();
+    crate::reach::expire(&conn).unwrap();
+    assert_eq!(
+        store::log_position(&conn).unwrap(),
+        Some(LogPosition {
+            instance: "instance".into(),
+            cursor: "0".into(),
+            fingerprint: None,
+            anchor: None,
+        })
+    );
+}
+
+#[test]
 fn a_check_after_an_expiry_compares_purges_from_the_kept_position() {
     // `device/restored-purge-read` reads from the anchor the expiry dropped.
     let conn = copy();

@@ -1,19 +1,25 @@
 import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { CliDevice } from "../../device/cli-adapter.js";
+import { withoutLastEventFingerprint } from "./harness.js";
 import {
   ageLogPast,
   expired,
   keptBlocked,
   made,
   note,
+  put,
   queue,
   sent,
+  serverSteps,
+  steps,
   TIMEOUT,
   title,
   value,
   world,
+  type World,
 } from "./server-restored.shared.js";
 
 // `reach/moves-type-topology`: every key's reach moves.
@@ -32,11 +38,8 @@ async function expiredByReach(device: CliDevice): Promise<void> {
   );
 }
 
-async function released(
-  device: CliDevice,
-  reason: "server_restored" | "reach_changed",
-): Promise<void> {
-  value(await device.release({ reason }));
+async function released(device: CliDevice): Promise<void> {
+  value(await device.release({ reason: "server_restored" }));
   value(await device.drain());
   expect(
     (await queue(device)).filter((write) => write.verdict === "blocked"),
@@ -92,7 +95,7 @@ describe("a server restored behind work this device sent it, where the reach cha
         (write) => write.kind === "update_edge",
       );
       value(await w.device.withdraw(move?.id ?? ""));
-      await released(w.device, "server_restored");
+      await released(w.device);
       expect(await title(w.client(), id)).toBe("made since the backup");
     },
     TIMEOUT,
@@ -139,7 +142,7 @@ describe("a server restored behind work this device sent it, where the reach cha
         ["transition_item", removed.id],
         ["update_item", edited.id],
       ]);
-      await released(w.device, "server_restored");
+      await released(w.device);
       expect(await title(w.client(), edited.id)).toBe("after the backup");
       expect((await w.client().getItem(removed.id)).status).toBe(404);
       const edges = await w.client().getEdge(edge.edge_id ?? "");
@@ -164,7 +167,7 @@ describe("a server restored behind work this device sent it, where the reach cha
       value(await w.device.hydrate(["core.note"], "library"));
 
       expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
-      await released(w.device, "server_restored");
+      await released(w.device);
       expect(await title(w.client(), id)).toBe("made since the backup");
     },
     TIMEOUT,
@@ -201,14 +204,14 @@ describe("a server restored behind work this device sent it, where the reach cha
       value(await device.hydrate(["core.note"], "library"));
 
       expect(await keptBlocked(device)).toEqual([["create_item", id]]);
-      await released(device, "server_restored");
+      await released(device);
       expect(await title(w.client(), id)).toBe("made since the backup");
     },
     TIMEOUT,
   );
 
   it(
-    "keeps, blocked reach_changed, an item no event showed where the restored server's log still holds the copy's cursor and its reach changed",
+    "keeps, blocked server_restored, an item no event showed where the restored server's log still holds the copy's cursor and its reach changed",
     async () => {
       const w = await world("restored-reach-offline");
       value(await w.device.catchUp());
@@ -225,11 +228,40 @@ describe("a server restored behind work this device sent it, where the reach cha
         "the log holds the copy's cursor, so nothing shows a restore",
       ).toBeUndefined();
 
-      expect(await keptBlocked(w.device, "reach_changed")).toEqual([
-        ["create_item", id],
-      ]);
-      await released(w.device, "reach_changed");
+      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
+      await released(w.device);
       expect(await title(w.client(), id)).toBe("made since the backup");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item made since the backup where the copy's cursor holds no fingerprint, the reach changed and the restored server has written past the cursor",
+    async () => {
+      const w = await world("restored-reach-unprinted");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const lost = await note(w.client(), "taken by the copy, then lost");
+      value(await w.device.catchUp());
+      withoutLastEventFingerprint(w.device.store);
+      const id = await made(w.device, "made since the backup");
+      expect((await sent(w.device)).answered).toBe(1);
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      await w.restore(image);
+      await note(w.client(), "written after the restore");
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(
+        filled.restarted,
+        "a cursor kept with no fingerprint read a log that numbers another event there as the one the copy read",
+      ).toBe("head_past_log");
+      expect(await keptBlocked(w.device)).toEqual(
+        [
+          ["create_item", id],
+          ["create_item", lost.id],
+        ].sort((left, right) => left.join(" ").localeCompare(right.join(" "))),
+      );
     },
     TIMEOUT,
   );
@@ -310,6 +342,224 @@ describe("a server not restored, where the reach changed", () => {
       expect(await queue(device)).toEqual([]);
       expect((await device.get(bookmark ?? "")).ok).toBe(false);
       expect(await title(w.client(), mine)).toBe("a note this device made");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps nothing of an item, an edit and an edge this device sent before the reach changed, where no stream showed them",
+    async () => {
+      const w = await world("reach-moved-sent");
+      const edited = await note(w.client(), "before the edit");
+      value(await w.device.catchUp());
+      const id = await made(w.device, "made before the reach changed");
+      value(
+        await w.device.update(edited.id, {
+          properties: { title: "edited before the reach changed" },
+          version: edited.version,
+        }),
+      );
+      const edge = value(
+        await w.device.createEdge({
+          source: edited.id,
+          target: id,
+          type: "references",
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(3);
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.restarted).toBeUndefined();
+      expect(await queue(w.device)).toEqual([]);
+      expect(await title(w.client(), id)).toBe("made before the reach changed");
+      expect(await title(w.client(), edited.id)).toBe(
+        "edited before the reach changed",
+      );
+      expect((await w.client().getEdge(edge.edge_id ?? "")).ok).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  async function rowsSent(label: string): Promise<{
+    w: World;
+    type: string;
+    item: string;
+    row: string;
+  }> {
+    const w = await world(label);
+    const { type, items } = await steps(w.client(), label, [
+      [put(uuidv7(), 1)],
+    ]);
+    const item = items[0] ?? "";
+    value(await w.device.hydrate([type], "library"));
+    value(await w.device.holdTable(type, "steps"));
+    value(await w.device.catchUp());
+    const row = uuidv7();
+    value(await w.device.writeRows(item, "steps", [put(row, 2)]));
+    expect((await sent(w.device)).answered).toBe(1);
+    return { w, type, item, row };
+  }
+
+  it(
+    "keeps nothing of a row this device wrote before the reach changed, where no stream showed it",
+    async () => {
+      const { w, type, item, row } = await rowsSent("reach-moved-rows");
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      expect(await queue(w.device)).toEqual([]);
+      expect((await serverSteps(w.client(), item))[row]).toBe(2);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps nothing of a row this device wrote that another client deleted before the reach changed",
+    async () => {
+      const { w, type, item, row } = await rowsSent("reach-moved-row-deleted");
+      const deleted = await w.client().writeRows(item, "steps", {
+        operations: [{ op: "delete", id: row }],
+      });
+      expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      expect(
+        await queue(w.device),
+        "a row another client deleted was kept as one the server lost",
+      ).toEqual([]);
+      expect((await serverSteps(w.client(), item))[row]).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps nothing of an item this device edited that another client moved to a type the key does not read",
+    async () => {
+      const w = await world("reach-moved-retyped");
+      const edited = await note(w.client(), "before the edit");
+      const device = w.deviceWith(
+        await w.keyFor({ "core.note": "write" }),
+        "reach-moved-retyped-device",
+      );
+      value(await device.hydrate(["core.note"], "library"));
+      value(
+        await device.update(edited.id, {
+          properties: { title: "edited before the retype" },
+          version: edited.version,
+        }),
+      );
+      expect((await sent(device)).answered).toBe(1);
+      const current = await w.client().getItem(edited.id);
+      expect(current.ok, JSON.stringify(current.error)).toBe(true);
+      // `reach/moves-retype`.
+      const retyped = await w.client().updateItem(edited.id, {
+        type: "core.task",
+        retype: true,
+        version: current.data.item.version,
+      });
+      expect(retyped.ok, JSON.stringify(retyped.error)).toBe(true);
+      await expiredByReach(device);
+
+      value(await device.hydrate(["core.note"], "library"));
+      expect(
+        await queue(device),
+        "an item another client retyped was kept as one the server lost",
+      ).toEqual([]);
+      expect(await title(w.client(), edited.id)).toBe(
+        "edited before the retype",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps nothing of an edge this device made that another client moved to a from item the key does not read",
+    async () => {
+      const w = await world("reach-moved-edge-from");
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      const minted = await new MarfaClient({
+        baseUrl: w.upstream(),
+        controlSocket: w.original.controlSocket,
+      }).createKey({
+        label: "reach-moved-edge-from narrow",
+        source: `reach-moved-edge-from-${randomUUID()}`,
+        type_permissions: { "core.note": "write" },
+        edge_permissions: { supersedes: "write" },
+      });
+      expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+      const device = w.deviceWith(
+        minted.data.key,
+        "reach-moved-edge-from-device",
+      );
+      value(await device.hydrate(["core.note"], "library"));
+      const edge = value(
+        await device.createEdge({
+          source: from.id,
+          target: to.id,
+          type: "supersedes",
+        }),
+      );
+      expect((await sent(device)).answered).toBe(1);
+      const bookmark = await w.client().createItem({
+        type: "core.bookmark",
+        tier: "library",
+        properties: {
+          title: "a bookmark the narrow key does not read",
+          url: "https://example.com/moved-edge",
+        },
+      });
+      expect(bookmark.ok, JSON.stringify(bookmark.error)).toBe(true);
+      const held = await w.client().getEdge(edge.edge_id ?? "");
+      expect(held.ok, JSON.stringify(held.error)).toBe(true);
+      // `reach/moves-edge-from`.
+      const moved = await w.client().updateEdge(edge.edge_id ?? "", {
+        from_id: bookmark.data.item.id,
+        version: held.data.edge.version,
+      });
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      await expiredByReach(device);
+
+      value(await device.hydrate(["core.note"], "library"));
+      expect(
+        await queue(device),
+        "an edge another client moved was kept as one the server lost",
+      ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps nothing of an item this device edited that another client purged before the reach changed",
+    async () => {
+      const w = await world("reach-moved-purged");
+      const edited = await note(w.client(), "before the edit");
+      value(await w.device.catchUp());
+      value(
+        await w.device.update(edited.id, {
+          properties: { title: "edited, then purged elsewhere" },
+          version: edited.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      expect((await w.client().trashItems([edited.id])).ok).toBe(true);
+      expect((await w.client().purgeItem(edited.id)).ok).toBe(true);
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(
+        await queue(w.device),
+        "an item another client purged was kept as one the server lost",
+      ).toEqual([]);
+      expect((await w.client().getItem(edited.id)).status).toBe(404);
     },
     TIMEOUT,
   );

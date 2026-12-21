@@ -61,7 +61,8 @@ pub(crate) fn keep_log_position(conn: &Connection) -> Result<(), CoreError> {
     let (Some(instance), Some((cursor, fingerprint))) = (instance, held) else {
         return Ok(());
     };
-    if fingerprint.is_none() && anchor.is_none() {
+    // A cursor before any event has nothing to compare, but the log since it can still show receipts.
+    if fingerprint.is_none() && anchor.is_none() && crate::reach::cursor(&cursor) != Some(0) {
         return forget_log_position(conn);
     }
     meta_set(

@@ -166,7 +166,7 @@ pub(super) fn position_checked(
         position.fingerprint.clone(),
         position.anchor.clone(),
     )?;
-    if !opening.compares() {
+    if !opening.compares() && crate::reach::cursor(&position.cursor) != Some(0) {
         return Ok(unproven);
     }
     let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
