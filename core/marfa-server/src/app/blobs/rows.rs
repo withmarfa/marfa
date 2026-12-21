@@ -292,11 +292,14 @@ pub fn record_upload(
          ON CONFLICT (hash) DO NOTHING",
         params![blob.hash.as_str(), blob.mime_type, size, at],
     )?;
-    tx.execute(
+    let recorded = tx.execute(
         "INSERT INTO blob_copies (hash, store_id, written, recorded_at) VALUES (?1, ?2, 1, ?3) \
          ON CONFLICT (hash, store_id) DO NOTHING",
         params![blob.hash.as_str(), store_id, at],
     )?;
+    if recorded > 0 {
+        settle_kept(tx, &blob.hash, store_id, "", at)?;
+    }
     if let Some(holder) = holder {
         tx.execute(
             "INSERT INTO blob_proofs (hash, holder) VALUES (?1, ?2) \
@@ -544,6 +547,8 @@ pub fn deletion(tx: &Transaction<'_>, hash: &Hash, store_id: &str) -> Result<Vec
     let mut statement = tx.prepare_cached(
         "SELECT s.kind, p.object, EXISTS (SELECT 1 FROM blob_copies c \
                 WHERE c.hash = p.hash AND c.store_id = p.store_id AND c.object = p.object) \
+                OR EXISTS (SELECT 1 FROM blob_damaged_kept k \
+                WHERE k.hash = p.hash AND k.store_id = p.store_id AND k.object = p.object) \
          FROM blob_pending_deletions p JOIN stores s ON s.id = p.store_id \
          WHERE p.hash = ?1 AND p.store_id = ?2 ORDER BY p.object",
     )?;
@@ -645,7 +650,137 @@ pub fn record_copy(
         return Ok(Recorded::Surplus);
     }
     deleted(tx, hash, store_id, object)?;
+    settle_kept(tx, hash, store_id, object, at)?;
     Ok(Recorded::Copy)
+}
+
+// Bytes kept at the new copy's own place are its bytes now, so they leave the keep before the
+// rest are queued for deletion.
+fn settle_kept(
+    tx: &Transaction<'_>,
+    hash: &Hash,
+    store_id: &str,
+    object: &str,
+    at: &str,
+) -> Result<()> {
+    tx.prepare_cached(
+        "DELETE FROM blob_damaged_kept WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
+    )?
+    .execute(params![hash.as_str(), store_id, object])?;
+    queue_kept(tx, hash, at)?;
+    tx.prepare_cached("DELETE FROM blob_damaged_kept WHERE hash = ?1")?
+        .execute([hash.as_str()])?;
+    Ok(())
+}
+
+fn queue_kept(tx: &Transaction<'_>, hash: &Hash, at: &str) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO blob_pending_deletions (hash, store_id, object, queued_at) \
+         SELECT k.hash, k.store_id, k.object, ?2 FROM blob_damaged_kept k \
+         JOIN stores s ON s.id = k.store_id \
+         WHERE k.hash = ?1 AND s.detached_at IS NULL \
+         ON CONFLICT (hash, store_id, object) DO NOTHING",
+    )?
+    .execute(params![hash.as_str(), at])?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Struck {
+    Gone,
+    Removed,
+    Kept,
+}
+
+// Whether the copy was the last is judged in the write that removes it. `found` is the size of
+// altered bytes, `None` for a missing copy.
+pub fn strike_copy(
+    tx: &Transaction<'_>,
+    hash: &Hash,
+    store_id: &str,
+    object: &str,
+    found: Option<u64>,
+    at: &str,
+) -> Result<Struck> {
+    let removed: Option<bool> = tx
+        .prepare_cached(
+            "DELETE FROM blob_copies WHERE hash = ?1 AND store_id = ?2 AND object = ?3 \
+             RETURNING written",
+        )?
+        .query_row(params![hash.as_str(), store_id, object], |row| row.get(0))
+        .optional()?;
+    let Some(written) = removed else {
+        return Ok(Struck::Gone);
+    };
+    if !written {
+        return Ok(Struck::Removed);
+    }
+    if let Some(found) = found {
+        let others: bool = tx
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM blob_copies c JOIN stores s ON s.id = c.store_id \
+                 WHERE c.hash = ?1 AND c.written = 1 AND s.detached_at IS NULL)",
+            )?
+            .query_row([hash.as_str()], |row| row.get(0))?;
+        if !others {
+            let found = i64::try_from(found).map_err(|_| unread("blob size"))?;
+            tx.prepare_cached(
+                "INSERT INTO blob_damaged_kept (hash, store_id, object, size_bytes, kept_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (hash, store_id, object) \
+                 DO UPDATE SET size_bytes = excluded.size_bytes",
+            )?
+            .execute(params![hash.as_str(), store_id, object, found, at])?;
+            return Ok(Struck::Kept);
+        }
+    }
+    queue_deletion(tx, hash, store_id, object, at)?;
+    Ok(Struck::Removed)
+}
+
+pub struct DamagedKept {
+    pub hash: Hash,
+    pub store_id: String,
+    pub kind: String,
+    pub locator: String,
+    pub object: String,
+    pub found: u64,
+    pub size: u64,
+}
+
+pub fn kept_damaged(tx: &Transaction<'_>) -> Result<Vec<DamagedKept>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT k.hash, k.store_id, s.kind, s.locator, k.object, k.size_bytes, b.size_bytes \
+         FROM blob_damaged_kept k JOIN stores s ON s.id = k.store_id \
+         LEFT JOIN blobs b ON b.hash = k.hash \
+         ORDER BY k.hash, k.store_id, k.object",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, Option<i64>>(6)?,
+        ))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (hash, store_id, kind, locator, object, kept, size) = row?;
+        let hash = hash_of(&hash)?;
+        let object = object_of(&hash, &kind, object)?;
+        found.push(DamagedKept {
+            hash,
+            store_id,
+            kind,
+            locator,
+            object,
+            found: size_of(kept)?,
+            size: size_of(size.ok_or_else(|| unread("blob"))?)?,
+        });
+    }
+    Ok(found)
 }
 
 /// Removes the copy and queues the deletion of what the server wrote, in one step.
@@ -1043,7 +1178,9 @@ pub fn purge(tx: &Transaction<'_>, hash: &Hash, at: &str) -> Result<()> {
          ON CONFLICT (hash, store_id, object) DO NOTHING",
     )?
     .execute(params![hash.as_str(), at])?;
+    queue_kept(tx, hash, at)?;
     for table in [
+        "blob_damaged_kept",
         "blob_copies",
         "blob_copy_failures",
         "blob_proofs",
@@ -1209,6 +1346,153 @@ mod tests {
             "a report younger than the grace is kept"
         );
         assert_eq!(purge_candidates(&tx, later).unwrap(), vec![hash]);
+    }
+
+    const AT: &str = "2026-01-01T00:00:00.000Z";
+
+    fn kept_world(tx: &Transaction<'_>) -> Blob {
+        for (id, kind, locator) in [("disk", "disk", "/blobs"), ("bucket", "s3", "bucket")] {
+            attach(tx, id, kind, locator, AT).unwrap();
+        }
+        let blob = Blob {
+            hash: Hash::parse(&format!("sha256:{}", "d".repeat(64))).unwrap(),
+            mime_type: "text/plain".to_string(),
+            size_bytes: 10,
+        };
+        record_upload(tx, &blob, "disk", None, AT).unwrap();
+        blob
+    }
+
+    fn object(blob: &Blob, write: &str) -> String {
+        format!("{}/{write}", blob.hash.hex())
+    }
+
+    fn kept_rows(tx: &Transaction<'_>) -> Vec<(String, String, i64)> {
+        tx.prepare("SELECT store_id, object, size_bytes FROM blob_damaged_kept ORDER BY store_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn pending(tx: &Transaction<'_>) -> Vec<(String, String)> {
+        tx.prepare("SELECT store_id, object FROM blob_pending_deletions ORDER BY store_id, object")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_strike_keeps_the_bytes_of_an_altered_last_written_copy_and_deletes_any_other() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let blob = kept_world(&tx);
+        let hash = &blob.hash;
+        let first = object(&blob, "01");
+        record_copy(&tx, hash, "bucket", &first, true, AT).unwrap();
+
+        // Another written copy stands, so the altered one's bytes go.
+        let struck = strike_copy(&tx, hash, "bucket", &first, Some(9), AT).unwrap();
+        assert_eq!(struck, Struck::Removed);
+        assert!(kept_rows(&tx).is_empty());
+        assert_eq!(pending(&tx), [("bucket".to_string(), first.clone())]);
+
+        // A copy only a detached store holds cannot be read, so it does not count.
+        record_copy(&tx, hash, "bucket", &object(&blob, "02"), true, AT).unwrap();
+        detach_others(&tx, &["disk"], AT).unwrap();
+        let struck = strike_copy(&tx, hash, "disk", "", Some(12), AT).unwrap();
+        assert_eq!(struck, Struck::Kept);
+        assert_eq!(kept_rows(&tx), [("disk".to_string(), String::new(), 12)]);
+        assert_eq!(pending(&tx), [("bucket".to_string(), first)]);
+        assert!(
+            copies(&tx, hash)
+                .unwrap()
+                .iter()
+                .all(|copy| copy.store_id != "disk")
+        );
+        assert_eq!(
+            strike_copy(&tx, hash, "disk", "", Some(12), AT).unwrap(),
+            Struck::Gone
+        );
+    }
+
+    #[test]
+    fn a_strike_of_a_missing_last_copy_keeps_nothing() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let blob = kept_world(&tx);
+        let struck = strike_copy(&tx, &blob.hash, "disk", "", None, AT).unwrap();
+        assert_eq!(struck, Struck::Removed);
+        assert!(kept_rows(&tx).is_empty());
+        assert_eq!(pending(&tx), [("disk".to_string(), String::new())]);
+    }
+
+    #[test]
+    fn no_queued_deletion_takes_kept_bytes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let blob = kept_world(&tx);
+        strike_copy(&tx, &blob.hash, "disk", "", Some(10), AT).unwrap();
+        // An upload queues the deletion of what stands at its place before it writes there.
+        queue_deletion(&tx, &blob.hash, "disk", "", AT).unwrap();
+        assert_eq!(
+            deletion(&tx, &blob.hash, "disk").unwrap(),
+            [(String::new(), true)]
+        );
+    }
+
+    #[test]
+    fn a_copy_recorded_again_ends_the_keep_and_deletes_bytes_kept_elsewhere() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let blob = kept_world(&tx);
+        strike_copy(&tx, &blob.hash, "disk", "", Some(10), AT).unwrap();
+        record_upload(&tx, &blob, "disk", None, AT).unwrap();
+        assert!(kept_rows(&tx).is_empty());
+        assert!(
+            pending(&tx).is_empty(),
+            "the upload's bytes stand where the kept ones were"
+        );
+
+        let kept = object(&blob, "01");
+        record_copy(&tx, &blob.hash, "bucket", &kept, true, AT).unwrap();
+        strike_copy(&tx, &blob.hash, "disk", "", None, AT).unwrap();
+        strike_copy(&tx, &blob.hash, "bucket", &kept, Some(3), AT).unwrap();
+        assert_eq!(kept_rows(&tx), [("bucket".to_string(), kept.clone(), 3)]);
+        record_upload(&tx, &blob, "disk", None, AT).unwrap();
+        assert!(kept_rows(&tx).is_empty());
+        assert!(pending(&tx).contains(&("bucket".to_string(), kept.clone())));
+        assert_eq!(
+            deletion(&tx, &blob.hash, "bucket").unwrap(),
+            [(kept, false)]
+        );
+    }
+
+    #[test]
+    fn a_purge_takes_the_kept_bytes_with_the_blob() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let blob = kept_world(&tx);
+        let kept = object(&blob, "01");
+        record_copy(&tx, &blob.hash, "bucket", &kept, true, AT).unwrap();
+        strike_copy(&tx, &blob.hash, "disk", "", None, AT).unwrap();
+        strike_copy(&tx, &blob.hash, "bucket", &kept, Some(3), AT).unwrap();
+        assert_eq!(kept_damaged(&tx).unwrap().len(), 1);
+
+        purge(&tx, &blob.hash, AT).unwrap();
+        assert!(kept_damaged(&tx).unwrap().is_empty());
+        assert_eq!(
+            deletion(&tx, &blob.hash, "bucket").unwrap(),
+            [(kept, false)]
+        );
     }
 
     fn orphaned(tx: &Transaction<'_>, letter: &str, size: i64, reported_at: &str) -> String {

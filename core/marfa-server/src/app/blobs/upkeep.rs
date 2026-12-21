@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::rows::Held;
+use super::rows::{Held, Struck};
 use super::s3::S3;
 use super::store::{self, Answer, Failed, Store};
 use super::{App, Hash, Wanted, folder_shortfall, rows, shortfall};
@@ -498,7 +498,7 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
 
 enum Checked {
     Intact,
-    Damaged,
+    Damaged(u64),
     /// Struck only once the store answers with its own marker after.
     Missing,
     Silent,
@@ -537,7 +537,8 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
                 Ok(Ok(Some((size, hash)))) if size == copy.size && hash == copy.hash => {
                     Checked::Intact
                 }
-                Ok(Ok(_)) => Checked::Damaged,
+                Ok(Ok(Some((size, _)))) => Checked::Damaged(size),
+                Ok(Ok(None)) => Checked::Missing,
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "The disk store did not read a copy");
                     Checked::Silent
@@ -551,7 +552,7 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
                 tracing::warn!("The object store answered for a copy without naming itself");
                 Checked::Unnamed
             }
-            Ok(Answer::Holds(_) | Answer::Foreign(_)) => Checked::Damaged,
+            Ok(Answer::Holds(size) | Answer::Foreign(size)) => Checked::Damaged(size),
             Ok(Answer::Archived(_)) => Checked::Archived,
             Ok(Answer::Missing) => Checked::Missing,
             Err(failure) => {
@@ -655,24 +656,28 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                         verified += 1;
                     }
                 }
-                Checked::Damaged | Checked::Missing => {
+                Checked::Damaged(_) | Checked::Missing => {
+                    let found = match checked_now {
+                        Checked::Damaged(size) => Some(size),
+                        _ => None,
+                    };
                     let (hash, id, kind) = (copy.hash.clone(), copy.store_id.clone(), store.kind());
                     let object = copy.object.clone();
-                    let removed = app
+                    let struck_now = app
                         .write(&Caller::Server, "blob.copy_struck", move |unit| {
-                            let removed =
-                                rows::remove_copy(unit.tx(), &hash, &id, &object, &unit.at)?;
-                            if removed {
+                            let struck =
+                                rows::strike_copy(unit.tx(), &hash, &id, &object, found, &unit.at)?;
+                            if struck != Struck::Gone {
                                 unit.audit(
                                     "blob",
                                     hash.as_str(),
                                     Some(json!({ "store_id": id, "kind": kind })),
                                 )?;
                             }
-                            Ok(removed)
+                            Ok(struck)
                         })
                         .await?;
-                    if removed {
+                    if struck_now != Struck::Gone {
                         struck += 1;
                     }
                     if let Err(failure) = app.finish_deletion(&store, &copy.hash).await {

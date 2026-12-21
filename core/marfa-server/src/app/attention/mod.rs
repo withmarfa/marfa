@@ -24,7 +24,7 @@ use super::faults::{FAIL_ATTENTION, HOLD_ATTENTION};
 use super::housekeeping::{Report, Run};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
-use super::{App, folders, health, housekeeping, keys, webhooks};
+use super::{App, blobs, folders, health, housekeeping, keys, webhooks};
 use crate::app::clock::{Stamp, Standing};
 use crate::telemetry::{Finished, Kind, RequestSpan};
 use faults::Entry;
@@ -55,7 +55,7 @@ const FAULT: &str = "fault";
 const WRITE_ACTION: &str = "attention.check";
 
 const FOUND_BY: [(&str, &[&str]); 6] = [
-    (HEALTH, &["health", "backup", "setting"]),
+    (HEALTH, &["health", "backup", "setting", "file"]),
     (HOUSEKEEPING, &["job"]),
     (CONNECTORS, &["connector"]),
     (FOLDERS, &["folder"]),
@@ -94,6 +94,7 @@ impl Concern {
             "backup" => "The backups need a look.",
             "clock" => "The server's clock disagrees with the time it last trusted.",
             "setting" => "A secret must be set again.",
+            "file" => "A file's only copy is damaged, and its bytes are kept.",
             FAULT => faults::DESCRIPTION,
             _ => "A check of what needs attention could not answer.",
         };
@@ -307,7 +308,56 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     found.extend(connector_secrets_to_set(app).await);
     found.extend(connector_sign_ins_to_redo(app).await);
     found.extend(webhook_secrets_to_set(app).await);
+    found.extend(
+        app.db
+            .read(blobs::kept_damaged)
+            .await?
+            .chunk_by(|a, b| a.hash == b.hash)
+            .map(damaged),
+    );
     Ok(found)
+}
+
+fn damaged(kept: &[blobs::DamagedKept]) -> Concern {
+    let places: Vec<String> = kept
+        .iter()
+        .map(|kept| {
+            let place = match kept.kind.as_str() {
+                "s3" => format!(
+                    "object {} in the object store {}",
+                    kept.object, kept.locator
+                ),
+                _ => {
+                    let hex = kept.hash.hex();
+                    let path = std::path::Path::new(&kept.locator)
+                        .join(hex.get(..4).unwrap_or(hex))
+                        .join(hex);
+                    path.display().to_string()
+                }
+            };
+            format!(
+                "{place}, store {}, holds {} bytes",
+                kept.store_id, kept.found
+            )
+        })
+        .collect();
+    let (hash, size) = kept
+        .first()
+        .map(|kept| (kept.hash.as_str(), kept.size))
+        .unwrap_or_default();
+    Concern {
+        kind: "file",
+        failed_run: false,
+        reference: hash.to_string(),
+        title: "A file's only copy is damaged".to_string(),
+        description: format!(
+            "The only copy of file {hash}, of {size} bytes, does not hold the bytes its name \
+             gives, so the server no longer serves it. The server kept the damaged bytes instead \
+             of deleting them: {}. Upload the file again to replace them, or delete every item \
+             that names it for the cleanup to remove them.",
+            places.join("; ")
+        ),
+    }
 }
 
 // A failed read lists none, so it never hides the other concerns.
