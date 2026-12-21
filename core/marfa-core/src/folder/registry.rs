@@ -354,17 +354,12 @@ impl Registry {
         withheld: impl Fn(&[Registered]) -> Option<W>,
         act: impl FnOnce() -> T,
     ) -> Result<std::result::Result<T, W>> {
-        let listed = |listing: Vec<Registered>, gone: &dyn Fn(&Registered) -> bool| {
-            listing
-                .into_iter()
-                .filter(|entry| !gone(entry))
-                .collect::<Vec<_>>()
-        };
         let judged = self.judgments(Unreadable::Refuse, gone)?;
-        let seen = listed(
-            judged.iter().map(|(entry, _)| entry.clone()).collect(),
-            &|entry| judged.iter().any(|(listed, gone)| listed == entry && *gone),
-        );
+        let seen: Vec<Registered> = judged
+            .iter()
+            .filter(|(_, gone)| !gone)
+            .map(|(entry, _)| entry.clone())
+            .collect();
         if let Some(why) = withheld(&seen) {
             return Ok(Err(why));
         }
@@ -372,9 +367,16 @@ impl Registry {
             Unreadable::Refuse,
             judged,
             gone,
-            |_, _, listing, _, judged| match withheld(&listed(listing.folders, judged)) {
-                Some(why) => Ok(Err(why)),
-                None => Ok(Ok(act())),
+            |_, _, listing, _, gone| {
+                let listed: Vec<Registered> = listing
+                    .folders
+                    .into_iter()
+                    .filter(|entry| !gone(entry))
+                    .collect();
+                match withheld(&listed) {
+                    Some(why) => Ok(Err(why)),
+                    None => Ok(Ok(act())),
+                }
             },
         )
     }
@@ -609,9 +611,9 @@ pub(crate) fn linked_listing(dir: &Path) -> Option<CoreError> {
 }
 
 fn leads_to(dir: &Path, target: &Directory) -> bool {
-    let (dir, target) = (dir.to_path_buf(), target.clone());
-    super::bounded::look(&dir.clone(), move || {
-        std::fs::canonicalize(&dir)
+    let (path, target) = (dir.to_path_buf(), target.clone());
+    super::bounded::look(dir, move || {
+        std::fs::canonicalize(&path)
             .and_then(|path| Directory::open(&path))
             .is_ok_and(|directory| directory.same(&target).unwrap_or(false))
     })
@@ -619,9 +621,9 @@ fn leads_to(dir: &Path, target: &Directory) -> bool {
 }
 
 pub(crate) fn stands_at(dir: &Path, target: &Directory) -> bool {
-    let (dir, target) = (dir.to_path_buf(), target.clone());
-    super::bounded::look(&dir.clone(), move || {
-        Directory::open(&dir).is_ok_and(|directory| directory.same(&target).unwrap_or(false))
+    let (path, target) = (dir.to_path_buf(), target.clone());
+    super::bounded::look(dir, move || {
+        Directory::open(&path).is_ok_and(|directory| directory.same(&target).unwrap_or(false))
     })
     .unwrap_or(false)
 }
