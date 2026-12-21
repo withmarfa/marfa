@@ -29,7 +29,7 @@ impl Logged<'_, '_> {
     }
 
     pub fn fingerprint(&self, secret: &Secret) -> Result<String> {
-        fingerprint::stored(secret, self.row)
+        fingerprint::stored(&fingerprint::scope(secret)?, self.row)
     }
 }
 

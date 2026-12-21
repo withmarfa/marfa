@@ -1744,7 +1744,7 @@ Where a delivery carries an event from the log, which every delivery but one sen
 
 ### `events/delivery-event-id-order`
 
-When the server writes one event after another on the same data directory, the server MUST give the later event's delivery an `event_id` greater than the earlier event's.
+When the server writes one event after another with no restore of its data directory from an earlier copy between them, the server MUST give the later event's delivery an `event_id` greater than the earlier event's.
 
 **Reason:** a receiver is not promised its deliveries in event order (`events/retry-no-hold-back`), and `event_id` is what gives the order. After a data directory is restored from an earlier copy, a later event may carry a smaller or a repeated `event_id` (`events/fingerprint-after-restore`), so a receiver orders and deduplicates by `event_id` and `event_fingerprint` together. A delivery still pending in the restored copy is sent again under its `delivery_id`.
 

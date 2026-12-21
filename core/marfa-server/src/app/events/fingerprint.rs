@@ -5,7 +5,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 
 use super::Markers;
-use crate::app::query::Secret;
+use crate::app::query::{Scoped, Secret};
 use crate::app::refusal::{Code, Refusal, Result};
 
 const SCOPE: &str = "event";
@@ -21,8 +21,13 @@ fn text<'r>(row: &'r Row<'_>, index: usize) -> rusqlite::Result<&'r str> {
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(index, Type::Text, error.into()))
 }
 
+/// The keyed state of the event scope, made once for as many rows as a page reads.
+pub(super) fn scope(secret: &Secret) -> Result<Scoped> {
+    secret.scoped(SCOPE)
+}
+
 /// Every column but `fanout`, which only the webhook sender reads.
-pub(super) fn stored(secret: &Secret, row: &Row<'_>) -> Result<String> {
+pub(super) fn stored(scope: &Scoped, row: &Row<'_>) -> Result<String> {
     let id: i64 = row.get(0)?;
     let form = (
         FORM,
@@ -36,13 +41,14 @@ pub(super) fn stored(secret: &Secret, row: &Row<'_>) -> Result<String> {
     );
     let form = serde_json::to_string(&form)
         .map_err(|_| Refusal::internal("an event's fingerprint did not print"))?;
-    secret.keyed(SCOPE, &form)
+    Ok(scope.keyed(&form))
 }
 
 /// `None` where the log holds no event at `id`: none was written there, or retention took it.
 pub(crate) fn at(tx: &Connection, secret: &Secret, id: i64) -> Result<Option<String>> {
+    let scope = scope(secret)?;
     tx.prepare_cached(&format!("SELECT {COLUMNS} FROM event_log WHERE id = ?1"))?
-        .query_row([id], |row| Ok(stored(secret, row)))
+        .query_row([id], |row| Ok(stored(&scope, row)))
         .optional()?
         .transpose()
 }

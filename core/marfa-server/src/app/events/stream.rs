@@ -132,6 +132,7 @@ pub fn open(
         started: 0,
         position: 0,
         fingerprint: None,
+        live: false,
         sent: None,
         torn: false,
         last_output: Instant::now(),
@@ -158,6 +159,8 @@ struct Run {
     position: i64,
     /// Of the row at `position`; `None` where the log holds none there or the markers are bare.
     fingerprint: Option<String>,
+    /// `stream_live` was sent, so no page's closing fingerprint is read again.
+    live: bool,
     sent: Option<i64>,
     /// Part of a frame was handed over and the rest was not, so nothing may follow it.
     torn: bool,
@@ -224,6 +227,7 @@ fn read_page(
         filter,
         own: !filter.copy,
     };
+    let scope = fingerprint::scope(secret)?;
     let mut scanned = 0;
     let mut bytes = 0;
     page::scan(read.tx, after, PAGE_ROWS, |entry| {
@@ -244,7 +248,7 @@ fn read_page(
                 payload = without_item_type(payload);
             }
         }
-        match judge.render(&entry.head(), kind, &payload, entry.fingerprint(secret)?)? {
+        match judge.render(&entry.head(), kind, &payload, || entry.fingerprint(&scope))? {
             Verdict::Send(text) => {
                 bytes += text.len();
                 page.frames.push((entry.id, text));
@@ -351,6 +355,7 @@ impl Run {
         let at_position = self.fingerprint.take();
         self.announce("stream_live", self.position, at_position)
             .await?;
+        self.live = true;
         let mut stopping = self.stopping.clone();
         loop {
             self.drain().await?;
@@ -489,7 +494,8 @@ impl Run {
             return Err(self.failure(&io_refusal()));
         }
         let (filter, after) = (self.filter.clone(), self.position);
-        let (secret, marked) = (self.app.cursor_secret.clone(), self.markers.fingerprinted());
+        let secret = self.app.cursor_secret.clone();
+        let marked = self.markers.fingerprinted() && !self.live;
         let demand = self.copy.as_ref().and_then(Copying::demand);
         let read = reading_under(&self.app, &self.caller, demand, move |read| {
             read_page(read, &secret, marked, &filter, after, replay.as_deref())
@@ -934,6 +940,7 @@ mod tests {
             started: 0,
             position: 0,
             fingerprint: None,
+            live: false,
             sent: None,
             torn: false,
             last_output: Instant::now(),

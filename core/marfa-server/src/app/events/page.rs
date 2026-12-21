@@ -2,7 +2,7 @@ use rusqlite::{Row, Transaction, params};
 
 use super::fingerprint::{self, COLUMNS};
 use super::frame::Head;
-use crate::app::query::Secret;
+use crate::app::query::Scoped;
 use crate::app::refusal::Result;
 
 pub(super) struct Bounds {
@@ -46,8 +46,8 @@ impl Entry<'_, '_> {
         Ok(self.row.get(4)?)
     }
 
-    pub fn fingerprint(&self, secret: &Secret) -> Result<String> {
-        fingerprint::stored(secret, self.row)
+    pub fn fingerprint(&self, scope: &Scoped) -> Result<String> {
+        fingerprint::stored(scope, self.row)
     }
 }
 

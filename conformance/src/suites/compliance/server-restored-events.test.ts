@@ -22,6 +22,7 @@ import {
   withStreamAtCursor,
 } from "../../utils/stream.js";
 import { parseEnvFile } from "../../utils/target.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 const HEADER = "X-Marfa-Cursor-Fingerprint";
@@ -698,24 +699,31 @@ describe("a server that was not restored", () => {
         ),
         "stream_cursor",
       );
+      // The retention is 1 day, so 2 days later the first event is old enough for cleanup to take.
       await advanceClock(server.stateDir, 2 * DAY_MS);
       await note(client(), `after the retention ${randomUUID()}`);
       await note(client(), `and again ${randomUUID()}`);
-      let answered: Opened;
-      for (;;) {
-        const run = await operator.runHousekeeping("event-log-cleanup");
-        expect([200, 409], JSON.stringify(run.error)).toContain(run.status);
-        answered = await open(
-          server.apiUrl,
-          server.workingKey,
-          resumed(retired),
-          "stream_cursor",
-          signal,
-        );
-        expect(answered.status, JSON.stringify(answered.body)).toBe(200);
-        if (marker(answered, "stream_cursor").resume_checked === false) break;
-        expect(marker(answered, "stream_cursor").resume_checked).toBe(true);
-      }
+      // Cleanup runs in the background and may be busy (409), so run it again until the log has dropped the event.
+      await pollUntil(
+        "the log to drop the event at the cursor",
+        async () => {
+          const run = await operator.runHousekeeping("event-log-cleanup");
+          expect([200, 409], JSON.stringify(run.error)).toContain(run.status);
+          const answered = await open(
+            server.apiUrl,
+            server.workingKey,
+            resumed(retired),
+            "stream_cursor",
+            signal,
+          );
+          expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+          const checked = marker(answered, "stream_cursor").resume_checked;
+          if (checked === false) return true;
+          expect(checked).toBe(true);
+          return undefined;
+        },
+        signal,
+      );
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
