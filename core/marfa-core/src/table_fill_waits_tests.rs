@@ -42,6 +42,8 @@ const QUICK: Pace = Pace {
     synced_every: Duration::from_secs(30),
     read_only_every: Duration::from_secs(15 * 60),
     read_only_page: 1_000,
+    first_frame: Duration::from_secs(15),
+    between_frames: Duration::from_secs(10),
     clock: &Instant::now,
 };
 

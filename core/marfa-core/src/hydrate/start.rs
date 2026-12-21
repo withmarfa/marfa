@@ -135,12 +135,13 @@ pub(super) struct Checked {
     pub(super) proven: bool,
 }
 
-/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to the log's end only while a receipt is unseen.
+/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen.
 pub(super) fn position_checked(
     core: &Core,
     http: &Http,
     instance: &str,
     fence: &str,
+    head: &str,
     stop: &AtomicBool,
 ) -> Result<Checked> {
     let unproven = Checked {
@@ -161,29 +162,24 @@ pub(super) fn position_checked(
             checks_another_reach(&conn, instance, fence)? && store::restored::any_unseen(&conn)?;
         (position, replays)
     };
-    let mut opening = crate::restored::Opening::compared(
-        &position.cursor,
-        position.fingerprint.clone(),
-        position.anchor.clone(),
-    )?;
-    if !opening.compares() && crate::reach::cursor(&position.cursor) != Some(0) {
+    let (cursor, fingerprint, anchor) = position.reading();
+    let mut opening = crate::restored::Opening::compared(&cursor, fingerprint, anchor)?;
+    if !opening.compares() && crate::reach::cursor(&cursor) != Some(0) {
         return Ok(unproven);
     }
-    let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
-    let mut seen = |kind: &str, payload: &crate::wire::EventPayload| {
-        crate::busy::retrying(&core.conn, stop, || {
-            store::restored::receipts_seen(&*core.conn()?, kind, payload)
-        })
+    let went = if replays {
+        super::replay::replayed(core, http, head, stop)?
+    } else {
+        let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
+        log_held(
+            http,
+            &from,
+            fingerprint.as_deref(),
+            &cursor,
+            Some(&mut opening),
+            stop,
+        )?
     };
-    let went = log_held(
-        http,
-        &from,
-        fingerprint.as_deref(),
-        &position.cursor,
-        Some(&mut opening),
-        replays.then_some(&mut seen as super::events::Replay<'_>),
-        stop,
-    )?;
     Ok(match went {
         None => {
             if replays {
@@ -250,7 +246,7 @@ pub(super) fn resume_point(
         (reached, head, from_start, fingerprint)
     };
     Ok(
-        match log_held(http, &head, fingerprint.as_deref(), &head, None, None, stop)? {
+        match log_held(http, &head, fingerprint.as_deref(), &head, None, stop)? {
             Some(HydrateRestart::ReachChanged) => Start::Reread(HydrateRestart::ReachChanged),
             Some(gap) => Start::Fresh(Some(gap)),
             // `device/schema-upgrade-restarts-fill`.
@@ -290,7 +286,6 @@ pub(super) fn refill_compared(
             fingerprint.as_deref(),
             &cursor,
             Some(&mut opening),
-            None,
             stop,
         )? {
             Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),

@@ -183,6 +183,7 @@ fn an_expiry_keeps_the_cursor_it_drops_for_the_next_hydration() {
         cursor: "41".into(),
         fingerprint: Some("0123456789abcdef0123456789abcdef".into()),
         anchor: Some((41, "print".into())),
+        progress: None,
     };
     assert_eq!(store::log_position(&conn).unwrap().as_ref(), Some(&kept));
     assert_eq!(
@@ -231,6 +232,7 @@ fn a_cursor_before_any_event_keeps_its_position() {
             cursor: "0".into(),
             fingerprint: None,
             anchor: None,
+            progress: None,
         })
     );
 }
@@ -251,4 +253,75 @@ fn a_check_after_an_expiry_compares_purges_from_the_kept_position() {
             print: "print".into(),
         })
     );
+}
+
+#[test]
+fn a_check_after_a_replay_compares_purges_from_the_position_the_expiry_kept() {
+    // The replay's progress is past a purge another client made after the kept position.
+    let conn = copy();
+    followed(&conn);
+    crate::reach::expire(&conn).unwrap();
+    store::log_progressed(
+        &conn,
+        store::LogProgress {
+            cursor: "60".into(),
+            fingerprint: Some("fedcba9876543210fedcba9876543210".into()),
+            print: "later".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        store::log_position(&conn).unwrap().unwrap().reading().0,
+        "60",
+        "the next read starts from the progress"
+    );
+    store::restored::hold_unseen(&conn, None).unwrap();
+    assert_eq!(
+        store::restored::log_check(&conn).unwrap(),
+        Some(store::restored::LogCheck {
+            cursor: 41,
+            anchor: 41,
+            print: "print".into(),
+        })
+    );
+}
+
+#[test]
+fn a_key_that_reads_only_a_subtype_reads_as_reading_the_type() {
+    use crate::scripted::*;
+    // The witness: a key that reads nothing beneath the note is refused the listing, and the note is not set aside.
+    for (listing, set_aside_note) in [
+        (json(200, r#"{"data":[],"next_cursor":null}"#), true),
+        (refusal(403, "type_not_permitted"), false),
+    ] {
+        let server = Scripted::start();
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::Core::open(
+            dir.path().join("copy.sqlite"),
+            Some(crate::Server {
+                url: server.url(),
+                key: "k".into(),
+            }),
+        )
+        .unwrap();
+        server.on_query("/items", "type=core.note", vec![listing]);
+        let mut narrowed = catalog(&["core.note"], &[]);
+        narrowed.types.push(testing::wire_type(
+            "core.note.meeting",
+            Some("core.note"),
+            Some("title"),
+        ));
+        let reach = Readable::asked(
+            core.http().unwrap(),
+            &narrowed,
+            &["core.note".to_string()].into(),
+            &Default::default(),
+        )
+        .unwrap();
+        let conn = copy();
+        conn.execute("DELETE FROM answer_receipts WHERE id <> 'n'", [])
+            .unwrap();
+        store::restored::hold_unseen(&conn, Some(&reach)).unwrap();
+        assert_eq!(set_aside(&conn).contains(&"n".to_string()), set_aside_note);
+    }
 }

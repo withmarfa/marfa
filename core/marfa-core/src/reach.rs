@@ -439,6 +439,7 @@ impl Readable {
     ) -> Result<Self> {
         let mut readable = Self::default();
         for name in types {
+            // A listing of a type passes where the key reads only one of its subtypes, so such a key reads as reading it.
             let unread = !catalog.types.iter().any(|entry| &entry.id == name)
                 || match http.lists(name, crate::model::SliceTier::All) {
                     Err(CoreError::Forbidden { code, .. }) if code == "type_not_permitted" => true,

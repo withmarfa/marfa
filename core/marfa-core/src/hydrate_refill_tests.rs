@@ -40,7 +40,7 @@ pub(crate) fn page(rows: Vec<Value>, next: Option<&str>) -> Answer {
     page_under(rows, next, scripted::FENCE)
 }
 
-fn page_under(rows: Vec<Value>, next: Option<&str>, fence: &str) -> Answer {
+pub(crate) fn page_under(rows: Vec<Value>, next: Option<&str>, fence: &str) -> Answer {
     let body = json!({"data": rows, "next_cursor": next});
     scripted::certified_under(scripted::json(200, &body.to_string()), fence)
 }
@@ -54,7 +54,7 @@ pub(crate) fn head(cursor: &str) -> Answer {
     head_under(cursor, scripted::FENCE)
 }
 
-fn head_under(cursor: &str, fence: &str) -> Answer {
+pub(crate) fn head_under(cursor: &str, fence: &str) -> Answer {
     scripted::stream(
         vec![scripted::copy_marker_under("stream_cursor", cursor, fence)],
         Then::End,
@@ -171,7 +171,7 @@ pub(crate) fn pinned_row() -> Answer {
     pinned_row_under(scripted::FENCE)
 }
 
-fn pinned_row_under(fence: &str) -> Answer {
+pub(crate) fn pinned_row_under(fence: &str) -> Answer {
     let rows = [row("pinned", 1, &[])];
     let body = json!({
         "data": rows.iter().map(|row| row["item"].clone()).collect::<Vec<_>>(),
@@ -1251,7 +1251,7 @@ fn a_restore_keeps_a_read_only_item_only_where_this_device_wrote_to_it() {
     }
 }
 
-fn receipt(core: &Core, id: &str, version: i64, removal: bool, seen: bool) {
+pub(crate) fn receipt(core: &Core, id: &str, version: i64, removal: bool, seen: bool) {
     receipt_of(core, "item", id, version, removal, seen);
 }
 
@@ -2527,106 +2527,4 @@ fn an_aged_cursor_passes_over_an_item_whose_copy_holds_another_writer_s_version(
         server.seen("/items/changed/versions").is_empty(),
         "nothing of the person's is held, so no history is read"
     );
-}
-
-#[test]
-fn a_hydration_under_another_reach_keeps_only_what_the_log_since_the_expiry_does_not_show() {
-    let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    let anchor_event = scripted::item_payload("item.updated", "kept", "core.note", 1);
-    let own_event = scripted::item_payload("item.updated", "gone", "core.note", 1);
-    for shown in [true, false] {
-        let server = Scripted::start();
-        let core = copy(&server);
-        put(&core, &[row("kept", 1, &[]), row("gone", 1, &[])]);
-        receipt(&core, "gone", 1, false, false);
-        {
-            let conn = core.conn().unwrap();
-            store::set_cursor(&conn, "40", None).unwrap();
-            let payload: crate::wire::EventPayload = serde_json::from_str(&anchor_event).unwrap();
-            let print = store::restored::event_print("item.updated", &payload);
-            store::restored::set_anchor(&conn, "40", &print).unwrap();
-            crate::reach::expire(&conn).unwrap();
-        }
-        server.on(
-            "/types",
-            vec![scripted::certified_under(
-                scripted::types(&[("core.note", None)]),
-                other,
-            )],
-        );
-        server.on(
-            "/edge-types",
-            vec![scripted::certified_under(scripted::edge_types(&[]), other)],
-        );
-        server.on(
-            "/keys/current",
-            vec![scripted::certified_under(
-                scripted::json(200, r#"{"type_permissions":{"core.note":"read"}}"#),
-                other,
-            )],
-        );
-        server.on(
-            "/items/gone",
-            vec![scripted::certified_under(
-                scripted::refusal(404, "not_found"),
-                other,
-            )],
-        );
-        server.on(
-            "/items",
-            vec![page_under(vec![row("kept", 1, &[])], None, other)],
-        );
-        server.on("/items/bulk-get", vec![pinned_row_under(other)]);
-        let mut log = vec![
-            scripted::copy_marker_under("stream_cursor", "60", other),
-            scripted::event("40", "item.updated", &anchor_event),
-        ];
-        if shown {
-            log.push(scripted::event("50", "item.updated", &own_event));
-        }
-        log.push(scripted::copy_marker_under("stream_live", "60", other));
-        server.on(
-            "/events",
-            vec![
-                head_under("60", other),
-                scripted::stream(log, Then::End),
-                scripted::stream(
-                    vec![
-                        scripted::copy_marker_under("stream_cursor", "60", other),
-                        scripted::copy_marker_under("stream_live", "60", other),
-                    ],
-                    Then::End,
-                ),
-            ],
-        );
-        hydrate(&core).unwrap();
-
-        let asked = server.seen("/events");
-        assert_eq!(
-            asked.get(1).and_then(|seen| seen.last_event_id.as_deref()),
-            Some("39"),
-            "the log is read from the event before the anchor the expiry kept"
-        );
-        let kept: Vec<_> = core
-            .queue()
-            .unwrap()
-            .into_iter()
-            .map(|write| (write.blocked_reason(), write.item_id))
-            .collect();
-        if shown {
-            assert!(
-                server.seen("/items/gone").is_empty(),
-                "a write the log showed was compared"
-            );
-            assert!(kept.is_empty(), "a write the log showed was kept");
-        } else {
-            assert_eq!(
-                kept,
-                [(
-                    Some(crate::BlockedReason::ServerRestored),
-                    Some("gone".to_string()),
-                )]
-            );
-        }
-    }
 }

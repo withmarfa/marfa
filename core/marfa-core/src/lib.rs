@@ -50,6 +50,8 @@ mod hydrate;
 #[cfg(test)]
 mod hydrate_refill_tests;
 #[cfg(test)]
+mod hydrate_replay_tests;
+#[cfg(test)]
 mod hydrate_resume_tests;
 mod instance;
 mod item_reads;

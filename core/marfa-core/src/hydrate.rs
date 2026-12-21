@@ -5,6 +5,7 @@ mod listings;
 mod pins;
 mod queue;
 mod reached;
+mod replay;
 mod rows;
 mod start;
 
@@ -207,7 +208,7 @@ fn attempt(
     let plain = &confirmed;
     let http = &under_reach;
     refuse_unheld(&catalog_rows, types, edge_types)?;
-    let checked = position_checked(core, http, &instance, &fence, stop)?;
+    let checked = position_checked(core, http, &instance, &fence, &cursor, stop)?;
     if checked.went == Some(HydrateRestart::ReachChanged) {
         return Ok(Attempt::Again(HydrateRestart::ReachChanged));
     }

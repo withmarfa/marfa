@@ -71,7 +71,7 @@ pub(crate) use stream_end::{
 };
 use take::{pinned_row, take, unexplained};
 
-const STREAM_HARD_BOUND: Duration = Duration::from_secs(120);
+pub(crate) const STREAM_HARD_BOUND: Duration = Duration::from_secs(120);
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(15);
 // The server budgets its head read at five seconds before announcing the cursor; this must outlast that.
 const HEAD_WAIT: Duration = Duration::from_secs(10);
@@ -86,6 +86,9 @@ pub(crate) struct Pace {
     pub(crate) synced_every: Duration,
     pub(crate) read_only_every: Duration,
     pub(crate) read_only_page: usize,
+    /// How long a stream may send nothing before its first frame, and between frames after it, before the read gives up.
+    pub(crate) first_frame: Duration,
+    pub(crate) between_frames: Duration,
     pub(crate) clock: &'static (dyn Fn() -> Instant + Sync),
 }
 
@@ -109,6 +112,8 @@ pub(crate) const PACE: Pace = Pace {
     synced_every: Duration::from_secs(30),
     read_only_every: Duration::from_secs(15 * 60),
     read_only_page: 1_000,
+    first_frame: FIRST_FRAME_WAIT,
+    between_frames: HEAD_WAIT,
     clock: &crate::clock::now,
 };
 
@@ -205,7 +210,7 @@ fn adopt(
 }
 
 /// The reading thread keeps the connection until the server's next keepalive or `bound`, after the frames are let go.
-fn open(
+pub(crate) fn open(
     http: &Http,
     cursor: &str,
     fingerprint: Option<&str>,
@@ -345,7 +350,7 @@ fn head_of(
     }
 }
 
-fn next_frame<T>(
+pub(crate) fn next_frame<T>(
     frames: &Receiver<T>,
     wait: Duration,
     stop: &AtomicBool,
