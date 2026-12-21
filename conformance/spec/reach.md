@@ -316,13 +316,13 @@ When an edge type is registered or deleted, the server MUST change the reach.
 
 **Tests:** `compliance/reach.test.ts › changes the reach when a custom edge type is created or deleted`.
 
-### `reach/moves-purge-sweep`
+### `reach/keeps-purge`
 
-When a retention sweep purges at least one item, the server MUST change the reach.
+When a request or a retention sweep purges an item, the server MUST leave the reach as it was.
 
-**Reason:** a sweep purges items without a request, so no write answers the change.
+**Reason:** a purge reaches a working copy through its `item.purged` and `edge.deleted` events (`items/purge-announced`, `events/sweep-purge-announced`), so a copy that drops the item from them holds what the server holds.
 
-**Tests:** `compliance/reach-sweep.test.ts › changes the reach, and a sweep that purges nothing does not`.
+**Tests:** `compliance/reach-sweep.test.ts › keeps the reach across a requested purge and a sweep that purges an item`, `device/sweep-purge-live.test.ts › takes a sweep's purge as events, as a requested purge, without expiring a copy or reading a listing page`.
 
 ### `reach/change-before-answer`
 
