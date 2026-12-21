@@ -824,7 +824,7 @@ impl Http {
     /// This transport for a blob upload, whose answer after the last byte is awaited for at most `UPLOAD_ANSWER_WAIT`; any other upload, such as a restore's, waits as long as the connection holds.
     pub(crate) fn storing_a_blob(&self) -> Self {
         Self {
-            bounds_upload_answer: false,
+            bounds_upload_answer: true,
             ..self.clone()
         }
     }
