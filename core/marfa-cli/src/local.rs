@@ -2,8 +2,9 @@ use crate::error::CliError;
 use std::io::{Read, Write};
 use std::os::unix::{fs::MetadataExt, net::UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, Transport,
+    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, ShutdownHandle, Transport,
 };
 
 pub fn http(path: &Path) -> Result<marfa_core::http::Http, CliError> {
@@ -86,23 +87,33 @@ impl Connector for LocalConnector {
     type Out = LocalTransport;
     fn connect(
         &self,
-        _: &ConnectionDetails,
+        details: &ConnectionDetails,
         _: Option<()>,
     ) -> Result<Option<Self::Out>, ureq::Error> {
+        let stream = Arc::new(Socket(UnixStream::connect(&self.0)?));
+        (details.register_shutdown)(Arc::downgrade(&stream) as Weak<dyn ShutdownHandle>)?;
         Ok(Some(LocalTransport {
-            stream: UnixStream::connect(&self.0)?,
+            stream,
             buffers: LazyBuffers::new(16_384, 16_384),
         }))
     }
 }
+/// Shared with the agent, so a watched request can be ended while it blocks.
+#[derive(Debug)]
+struct Socket(UnixStream);
+impl ShutdownHandle for Socket {
+    fn shutdown(&self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
 #[derive(Debug)]
 struct LocalTransport {
-    stream: UnixStream,
+    stream: Arc<Socket>,
     buffers: LazyBuffers,
 }
 impl LocalTransport {
     fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()> {
-        let result = self.stream.set_read_timeout(timeout);
+        let result = self.stream.0.set_read_timeout(timeout);
         #[cfg(target_os = "macos")]
         if result
             .as_ref()
@@ -110,7 +121,7 @@ impl LocalTransport {
         {
             use std::os::fd::AsRawFd;
             let mut poll = libc::pollfd {
-                fd: self.stream.as_raw_fd(),
+                fd: self.stream.0.as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             };
@@ -150,8 +161,8 @@ impl Transport for LocalTransport {
         let deadline = deadline(timeout.for_write().not_zero().map(|t| *t));
         let mut sent = 0;
         while sent < amount {
-            self.stream.set_write_timeout(remaining(deadline)?)?;
-            match self.stream.write(&self.buffers.output()[sent..amount]) {
+            self.stream.0.set_write_timeout(remaining(deadline)?)?;
+            match (&self.stream.0).write(&self.buffers.output()[sent..amount]) {
                 Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()),
                 Ok(written) => sent += written,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -164,7 +175,7 @@ impl Transport for LocalTransport {
         let deadline = deadline(timeout.for_read().not_zero().map(|t| *t));
         loop {
             self.set_read_timeout(remaining(deadline)?)?;
-            match self.stream.read(self.buffers.input_append_buf()) {
+            match (&self.stream.0).read(self.buffers.input_append_buf()) {
                 Ok(amount) => {
                     self.buffers.input_appended(amount);
                     return Ok(amount > 0);
@@ -403,7 +414,7 @@ mod tests {
         peer.write_all(response.as_bytes()).unwrap();
         drop(peer);
         let mut transport = LocalTransport {
-            stream,
+            stream: Arc::new(Socket(stream)),
             buffers: LazyBuffers::new(1024, 1024),
         };
         let mut received = Vec::new();
@@ -422,7 +433,7 @@ mod tests {
         let (stream, peer) = UnixStream::pair().unwrap();
         drop(peer);
         let mut transport = LocalTransport {
-            stream,
+            stream: Arc::new(Socket(stream)),
             buffers: LazyBuffers::new(1024, 1024),
         };
         assert!(!transport.await_input(input_timeout()).unwrap());
@@ -433,7 +444,7 @@ mod tests {
     fn local_transport_still_times_out_while_an_open_peer_is_silent() {
         let (stream, _peer) = UnixStream::pair().unwrap();
         let mut transport = LocalTransport {
-            stream,
+            stream: Arc::new(Socket(stream)),
             buffers: LazyBuffers::new(1024, 1024),
         };
         let error = transport.await_input(input_timeout()).unwrap_err();
@@ -475,7 +486,7 @@ mod tests {
         let (stream, mut peer) = UnixStream::pair().unwrap();
         let reading = std::thread::spawn(move || {
             let mut transport = LocalTransport {
-                stream,
+                stream: Arc::new(Socket(stream)),
                 buffers: LazyBuffers::new(1024, 1024),
             };
             let timeout = NextTimeout {
@@ -508,7 +519,7 @@ mod tests {
         let (stream, _peer) = UnixStream::pair().unwrap();
         let reading = std::thread::spawn(move || {
             let mut transport = LocalTransport {
-                stream,
+                stream: Arc::new(Socket(stream)),
                 buffers: LazyBuffers::new(1024, 1024),
             };
             let started = std::time::Instant::now();
@@ -543,7 +554,7 @@ mod tests {
         let (stream, peer) = UnixStream::pair().unwrap();
         drop(peer);
         let transport = LocalTransport {
-            stream,
+            stream: Arc::new(Socket(stream)),
             buffers: LazyBuffers::new(1024, 1024),
         };
         assert_eq!(
