@@ -853,7 +853,8 @@ impl Faults {
     pub fn heal(&self, hash: &str, placed: bool) {
         for fault in self.armed().iter_mut() {
             if fault.name == LOSE_BLOB
-                || (!placed && (fault.name == DAMAGE_BLOB || fault.name == UNREADABLE_BLOB))
+                || fault.name == DAMAGE_BLOB
+                || (!placed && fault.name == UNREADABLE_BLOB)
             {
                 fault.hashes.remove(hash);
             }
@@ -1360,11 +1361,17 @@ mod tests {
         assert_eq!(faults.lie(&one), Some(Lie::Lost));
         assert_eq!(faults.lie(&two), Some(Lie::Damaged));
         faults.heal(&one, true);
-        assert_eq!(faults.lie(&one), Some(Lie::Damaged));
-        faults.heal(&two, true);
-        assert_eq!(faults.lie(&two), Some(Lie::Damaged));
+        assert_eq!(faults.lie(&one), None);
         faults.heal(&two, false);
         assert_eq!(faults.lie(&two), None);
+        faults
+            .set("damage:blob-unreadable", Some(&format!("{one},{two}")))
+            .unwrap();
+        faults.heal(&one, true);
+        assert_eq!(faults.lie(&one), Some(Lie::Unreadable));
+        faults.heal(&one, false);
+        assert_eq!(faults.lie(&one), None);
+        faults.clear(Some("damage:blob-unreadable"));
         faults.set("damage:blob", Some(&two)).unwrap();
         assert_eq!(faults.lie(&one), None);
         assert_eq!(faults.lie(&two), Some(Lie::Damaged));
