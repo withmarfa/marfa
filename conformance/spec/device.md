@@ -6872,11 +6872,11 @@ When a drain is stopped while an upload, or a write whose operation takes an ide
 
 ### `device/upload-quiet-bounded`
 
-If no byte of an upload's body leaves a device for 3 minutes, then a device MUST end the upload as a failure to reach the server.
+If no byte of an upload's body leaves a device for 60 seconds, then a device MUST end the upload as a failure to reach the server.
 
-**Reason:** a connection can go quiet without closing, and a drain that is not stopped would wait on it for ever while holding the one drain a store allows. A device ends a body that leaves nothing for 60 seconds, as the server does for a body that stops arriving (`blobs/upload-idle`), and a blocked send reports that within 120 seconds; a body that keeps leaving is never ended (`blobs/upload-duration`), the wait for the answer after the last byte is 10 minutes, and an upload ended sooner stays queued and is sent again as the same blob.
+**Reason:** a connection can go quiet without closing, and a drain that is not stopped would wait on it for ever while holding the one drain a store allows. The device measures the silence itself: a send the system blocks can still take a few bytes and return only when its own timeout ends, so a timeout on each send ends a quiet body after two such sends on macOS and three on Linux. The 60 seconds match the server's limit on a body that stops arriving (`blobs/upload-idle`). The body leaves in pieces of at most 16 KiB, so one that moves at least that much a minute is never ended (`blobs/upload-duration`). The wait for the answer after the last byte is 10 minutes, and an upload ended sooner stays queued and is sent again as the same blob.
 
-**Tests:** `device/stop.test.ts › ends an upload the server stopped reading within 3 minutes as an unreachable server, leaving it queued for the next drain`.
+**Tests:** `device/stop.test.ts › ends an upload the server stopped reading once it has been quiet for 60 seconds, as an unreachable server, leaving it queued for the next drain`.
 
 ### `device/stop-drain-late-answer`
 
