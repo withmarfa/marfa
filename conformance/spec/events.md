@@ -66,11 +66,11 @@ If `GET /events` names a query key the operation does not declare and that does 
 
 ### `events/stream-refusal-order`
 
-When one `GET /events` request meets more than one refusal, the server MUST answer the first of these: no usable credential, `401`; a credential whose type map reaches no type, `403`; `X-Marfa-Reach`, `400`; a query key the operation does not declare and that does not start with an underscore, `400`; `type`, `400` or `403`; `edges`, `400`; `Last-Event-ID`, `400`; and a viewer past the instance's cap, `503`.
+When one `GET /events` request meets more than one refusal, the server MUST answer the first of these: no usable credential, `401`; a credential whose type map reaches no type, `403`; `X-Marfa-Reach`, `400`; a query key the operation does not declare and that does not start with an underscore, `400`; `type`, `400` or `403`; `edges`, `400`; `Last-Event-ID`, `400`; `X-Marfa-Cursor-Fingerprint`, `400`; a log that went back behind the cursor, `409`; and a viewer past the instance's cap, `503`.
 
 **Reason:** a caller is told of a fault it can fix before it is told to wait.
 
-**Tests:** `compliance/events-contract.test.ts › answers 401 to a request with no usable credential, ahead of every fault in the request`, `› answers 403 type_not_permitted to a credential that reads no type, ahead of every fault in the request`, `› names an undeclared query key ahead of the type, the edges and the cursor`, `› reads the type, then the edges, then the cursor, and names the first fault it meets`, `compliance/stream-capacity.test.ts › answers the fault in a request ahead of 503, so a viewer past the cap learns of a fault it can fix`.
+**Tests:** `compliance/events-contract.test.ts › answers 401 to a request with no usable credential, ahead of every fault in the request`, `› answers 403 type_not_permitted to a credential that reads no type, ahead of every fault in the request`, `› names an undeclared query key ahead of the type, the edges and the cursor`, `› reads the type, then the edges, then the cursor, and names the first fault it meets`, `compliance/stream-capacity.test.ts › answers the fault in a request ahead of 503, so a viewer past the cap learns of a fault it can fix`, `device/server-restored-events-live.test.ts › refuses a cursor fingerprint that is not 32 lowercase hexadecimal characters, or that comes without Last-Event-ID, with 400`.
 
 ### `events/writes-while-open`
 
@@ -196,9 +196,9 @@ When `Last-Event-ID` is `0` and the log's first event is `1`, the server MUST re
 
 ### `events/cursor-ahead`
 
-When `Last-Event-ID` names a cursor past the log's head, the server MUST answer `200` with a terminal `cursor_ahead` frame carrying `requested` and `head`.
+When `Last-Event-ID` names a cursor past the log's head and the request carries no `X-Marfa-Cursor-Fingerprint`, the server MUST answer `200` with a terminal `cursor_ahead` frame carrying `requested` and `head`.
 
-**Reason:** a cursor past the head is one the log never issued, which a client holds after the instance is restored behind it, and replaying from it would skip every new event up to its number. The client reads its state again from the API.
+**Reason:** a cursor past the head is one the log never issued, which a client holds after the instance is restored behind it, and replaying from it would skip every new event up to its number. The client reads its state again from the API. Once the restored server writes past the cursor, only the cursor's fingerprint tells the client its log went back (`events/resume-fingerprint-other`).
 
 **Tests:** `compliance/events-contract.test.ts › refuses a cursor past the log's head with a terminal cursor_ahead frame`.
 
@@ -293,6 +293,96 @@ The server MUST NOT retire the newest event the log holds.
 **Reason:** the oldest retained id is then always there for a reader to check a cursor against.
 
 **Tests:** `compliance/event-retention.test.ts › keeps the newest event however old it is`.
+
+## Telling one event from another after a restore
+
+A data directory restored from an earlier copy issues again the event ids its copy had not reached. An event's fingerprint tells it from another event the server wrote at the same id, and a client that resumes with its cursor's fingerprint learns that the log went back behind it.
+
+### `events/fingerprint-frame`
+
+The server MUST carry `event_fingerprint` in the data of every frame that has an `id:` line, as 32 lowercase hexadecimal characters.
+
+**Tests:** `device/server-restored-events-live.test.ts › gives an event written after a restore the id of an event the server lost, with another fingerprint, in its frame and in its delivery`, `› resumes a stream and a copy stream from their cursor and fingerprint after an ordinary restart, and says it compared them`.
+
+### `events/fingerprint-one-per-event`
+
+The server MUST give an event the same `event_fingerprint` on every stream that sends it, live or replayed.
+
+**Reason:** a client compares the fingerprint it kept with its cursor against the one the server gives the event now.
+
+**Tests:** `device/server-restored-events-live.test.ts › resumes a stream and a copy stream from their cursor and fingerprint after an ordinary restart, and says it compared them`.
+
+### `events/fingerprint-after-restore`
+
+When the server writes an event at an id that an event in an earlier copy of its data directory held, the server MUST give it an `event_fingerprint` other than that event's.
+
+**Reason:** a restored server numbers its next events from its copy's head, so a client or a receiver cannot tell the new event from the lost one by its id alone. Nothing the restored server holds tells it which ids an earlier run issued, so the server is not required to keep a later event's id above every id it gave before.
+
+**Tests:** `device/server-restored-events-live.test.ts › gives an event written after a restore the id of an event the server lost, with another fingerprint, in its frame and in its delivery`.
+
+### `events/fingerprint-marker`
+
+The server MUST carry `cursor_fingerprint` in `stream_cursor` and in `stream_live`, as the `event_fingerprint` of the event at the marker's `cursor`, or `null` where the log holds no event at it.
+
+**Reason:** a client that resumes from a marker's `cursor` sends this with it.
+
+**Tests:** `device/server-restored-events-live.test.ts › resumes a stream and a copy stream from their cursor and fingerprint after an ordinary restart, and says it compared them`, `› resumes normally from the stream_live marker of a stream the log grew under while it replayed`.
+
+### `events/resume-fingerprint-match`
+
+When a client resumes with `Last-Event-ID` and `X-Marfa-Cursor-Fingerprint` naming the event the log holds at that cursor, the server MUST replay after the cursor as it does for `Last-Event-ID` alone.
+
+**Tests:** `device/server-restored-events-live.test.ts › resumes a stream and a copy stream from their cursor and fingerprint after an ordinary restart, and says it compared them`, `› resumes normally from the stream_live marker of a stream the log grew under while it replayed`.
+
+### `events/resume-checked`
+
+When a client resumes with `Last-Event-ID` and `X-Marfa-Cursor-Fingerprint` and the log holds an event at that cursor, the server MUST carry `resume_checked` as `true` in `stream_cursor`.
+
+**Reason:** a client that sent a fingerprint and is not told it was compared, such as behind a proxy that drops a header it does not know, cannot trust that its log is intact.
+
+**Tests:** `device/server-restored-events-live.test.ts › resumes a stream and a copy stream from their cursor and fingerprint after an ordinary restart, and says it compared them`, `› resumes normally from the stream_live marker of a stream the log grew under while it replayed`.
+
+### `events/resume-fingerprint-retired`
+
+When a client resumes with `Last-Event-ID` and `X-Marfa-Cursor-Fingerprint` and the log no longer holds the event at that cursor, the server MUST carry `resume_checked` as `false` in `stream_cursor`.
+
+**Reason:** retention took the event, so nothing is left to compare, and the cursor is answered as `Last-Event-ID` alone is, by `events/catchup-too-old` or `events/catchup-boundary`.
+
+**Tests:** `device/server-restored-events-live.test.ts › says it compared nothing when the log no longer holds the event at the cursor`.
+
+### `events/resume-checked-absent`
+
+When a stream opens on a request that carries no `X-Marfa-Cursor-Fingerprint`, the server MUST NOT carry `resume_checked` in `stream_cursor`.
+
+**Tests:** `device/server-restored-events-live.test.ts › resumes a stream and a copy stream from their cursor and fingerprint after an ordinary restart, and says it compared them`, `› answers 409 log_went_back to a stream resumed with the cursor and fingerprint of an event the restored server lost, and replays from the cursor alone as before`.
+
+### `events/resume-fingerprint-other`
+
+If a client resumes with `Last-Event-ID` and `X-Marfa-Cursor-Fingerprint` and the log holds at that cursor an event with another fingerprint, then the server MUST answer `409 log_went_back`.
+
+**Reason:** the server was put back to an earlier copy of its data and has since written another event at the cursor, so a replay after it would skip what the client holds and the server lost.
+
+**Tests:** `device/server-restored-events-live.test.ts › answers 409 log_went_back to a stream resumed with the cursor and fingerprint of an event the restored server lost, and replays from the cursor alone as before`, `› tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
+
+### `events/resume-fingerprint-ahead`
+
+If a client resumes with `Last-Event-ID` past the log's head and `X-Marfa-Cursor-Fingerprint`, then the server MUST answer `409 log_went_back`.
+
+**Reason:** a client that sends a fingerprint is told of a restore the same way before and after the restored server writes past its cursor.
+
+**Tests:** `device/server-restored-events-live.test.ts › answers 409 log_went_back to a stream resumed with the cursor and fingerprint of an event the restored server lost, and replays from the cursor alone as before`.
+
+### `events/log-went-back-body`
+
+When the server answers `409 log_went_back`, the server MUST carry in `details.head` the id of the last event the log holds, as a decimal string.
+
+**Tests:** `device/server-restored-events-live.test.ts › answers 409 log_went_back to a stream resumed with the cursor and fingerprint of an event the restored server lost, and replays from the cursor alone as before`.
+
+### `events/resume-fingerprint-malformed`
+
+If `X-Marfa-Cursor-Fingerprint` is not one value of 32 lowercase hexadecimal characters, or comes without a `Last-Event-ID` that names a cursor, then the server MUST answer `400 validation_error`.
+
+**Tests:** `device/server-restored-events-live.test.ts › refuses a cursor fingerprint that is not 32 lowercase hexadecimal characters, or that comes without Last-Event-ID, with 400`.
 
 ## Order and exactly once
 
@@ -1638,11 +1728,17 @@ Where a delivery carries an event from the log, which every delivery but one sen
 
 ### `events/delivery-event-id-order`
 
-When the server writes one event after another, the server MUST give the later event's delivery an `event_id` greater than the earlier event's.
+When the server writes one event after another on the same data directory, the server MUST give the later event's delivery an `event_id` greater than the earlier event's.
 
-**Reason:** a receiver is not promised its deliveries in event order (`events/retry-no-hold-back`), and `event_id` is what gives the order.
+**Reason:** a receiver is not promised its deliveries in event order (`events/retry-no-hold-back`), and `event_id` is what gives the order. After a data directory is restored from an earlier copy, a later event may carry a smaller or a repeated `event_id` (`events/fingerprint-after-restore`), so a receiver orders and deduplicates by `event_id` and `event_fingerprint` together. A delivery still pending in the restored copy is sent again under its `delivery_id`.
 
 **Tests:** `compliance/webhook-attempts.test.ts › sends a later event before the retry of an earlier one, whose event_id gives the order`.
+
+### `events/delivery-event-fingerprint`
+
+Where a delivery carries `event_id`, the server MUST carry `event_fingerprint` in its body, equal to the `event_fingerprint` the stream gave the event.
+
+**Tests:** `device/server-restored-events-live.test.ts › gives an event written after a restore the id of an event the server lost, with another fingerprint, in its frame and in its delivery`.
 
 ### `events/delivery-id`
 

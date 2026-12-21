@@ -72,9 +72,17 @@ If a key whose type map reaches no type sends `GET /events` naming `copy` and a 
 
 ### `reach/copy-refusal-order`
 
-When a copy-stream request meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no valid credential, `401`; a request the copy grammar refuses, `403` where the credential's type map reaches no type and `400` otherwise; a reach that differs from the credential's current one, `409`; a credential whose type map reaches no type, `403`.
+When a copy-stream request meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no valid credential, `401`; a request the copy grammar refuses, `403` where the credential's type map reaches no type and `400` otherwise; a log that went back behind the cursor, `409 log_went_back`; a reach that differs from the credential's current one, `409 reach_changed`; a credential whose type map reaches no type, `403`.
 
-**Tests:** `compliance/declared-refusals.test.ts › answers a copy stream request with a stray key 401, then 403 for a key that reads no type`, `compliance/reach-order.test.ts › answers 401 to a request with no credential before it asks the reach`, `› answers 400 to a request that is not well formed before it asks the reach`, `› answers 409 to a stale reach before it asks whether the key reaches any type, and 403 to the same key without one`.
+**Tests:** `compliance/declared-refusals.test.ts › answers a copy stream request with a stray key 401, then 403 for a key that reads no type`, `compliance/reach-order.test.ts › answers 401 to a request with no credential before it asks the reach`, `› answers 400 to a request that is not well formed before it asks the reach`, `› answers 409 to a stale reach before it asks whether the key reaches any type, and 403 to the same key without one`, `device/server-restored-events-live.test.ts › tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
+
+### `reach/log-checked-before-reach`
+
+If a copy stream resumes with `X-Marfa-Cursor-Fingerprint` from a cursor the log went back behind (`events/resume-fingerprint-other`, `events/resume-fingerprint-ahead`), then the server MUST answer `409 log_went_back` whether or not its reach differs from the credential's current one.
+
+**Reason:** a restore can move the reach too, and a client told only `reach_changed` rebuilds its copy and drops the writes the restored server lost.
+
+**Tests:** `device/server-restored-events-live.test.ts › tells a copy stream resumed under a stale reach that the log went back, once the restored server has written past its cursor`.
 
 ## What a copy stream sends
 
@@ -102,7 +110,7 @@ The server MUST send `stream_cursor` and `stream_live` without an SSE `id`.
 
 ### `reach/marker-body`
 
-The server MUST send the body of `stream_cursor` and of `stream_live` on a copy stream as an object of exactly the string members `event_type`, `cursor`, `instance_id` and `reach`.
+The server MUST send the body of `stream_cursor` and of `stream_live` on a copy stream as an object of exactly the members `event_type`, `cursor`, `cursor_fingerprint`, `instance_id` and `reach`, and `resume_checked` in a `stream_cursor` that `events/resume-checked` or `events/resume-fingerprint-retired` names.
 
 **Tests:** `compliance/reach.test.ts › bootstraps and resumes with one instance, cursor and opaque reach`.
 
@@ -158,7 +166,7 @@ When a copy stream resumes under a matching reach, the server MUST repeat the `i
 
 ### `reach/resume-ahead`
 
-If a copy stream resumes from a cursor past the head of the log, then the server MUST send `stream_cursor` and then a `cursor_ahead` frame without an `id`, carrying `requested` and `head`.
+If a copy stream resumes from a cursor past the head of the log with no `X-Marfa-Cursor-Fingerprint`, then the server MUST send `stream_cursor` and then a `cursor_ahead` frame without an `id`, carrying `requested` and `head`.
 
 **Tests:** `compliance/reach.test.ts › ends a copy stream resumed past the head with cursor_ahead and no live marker`.
 

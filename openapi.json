@@ -11681,6 +11681,42 @@
         ],
         "description": "An error response."
       },
+      "LogWentBackOrReachChangedRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "log_went_back",
+                  "reach_changed"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "ReachChangedRefusal": {
         "type": "object",
         "properties": {
@@ -11903,11 +11939,18 @@
           "listed": {
             "type": "boolean",
             "description": "Only on a copy stream: `true` if the item is in the set you can list, `false` if you can read it only by ID."
+          },
+          "event_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
           }
         },
         "required": [
           "event_type",
-          "item"
+          "item",
+          "event_fingerprint"
         ]
       },
       "EdgeEventFrame": {
@@ -11940,11 +11983,18 @@
           "purged_with": {
             "type": "string",
             "description": "On `edge.deleted` of an edge a purge removed: the ID of the purged item."
+          },
+          "event_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
           }
         },
         "required": [
           "event_type",
-          "edge"
+          "edge",
+          "event_fingerprint"
         ]
       },
       "StreamCursorFrame": {
@@ -11960,6 +12010,19 @@
             "type": "string",
             "description": "The ID of the latest event in the log, or `0` if it's empty. Read state after this frame, and you can resume from this ID without missing a change."
           },
+          "cursor_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "The `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
+          },
+          "resume_checked": {
+            "type": "boolean",
+            "description": "Only if you sent `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared it with the event at your cursor, and `false` if the log no longer holds that event, so Marfa compared nothing."
+          },
           "instance_id": {
             "type": "string",
             "description": "Only on a copy stream: the instance's ID, as `GET /` returns it.",
@@ -11972,7 +12035,8 @@
         },
         "required": [
           "event_type",
-          "cursor"
+          "cursor",
+          "cursor_fingerprint"
         ]
       },
       "StreamLiveFrame": {
@@ -11991,6 +12055,15 @@
             ],
             "description": "A position you can resume from without receiving again what the catch-up covered. `null` only on a copy stream, when Marfa couldn't read the log in time and had nothing to replay."
           },
+          "cursor_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "The `event_fingerprint` of the event at `cursor`, or `null` if the log holds none there. To resume from `cursor`, send it as `X-Marfa-Cursor-Fingerprint`.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
+          },
           "instance_id": {
             "type": "string",
             "description": "Only on a copy stream: the instance's ID, as `GET /` returns it.",
@@ -12003,7 +12076,8 @@
         },
         "required": [
           "event_type",
-          "cursor"
+          "cursor",
+          "cursor_fingerprint"
         ]
       },
       "StreamIncompleteFrame": {
@@ -13410,6 +13484,12 @@
                 "id"
               ]
             }
+          },
+          "event_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
           }
         },
         "required": [
@@ -13418,7 +13498,8 @@
           "table",
           "batch",
           "last_activity_at",
-          "rows"
+          "rows",
+          "event_fingerprint"
         ]
       },
       "WebhookRowsEvent": {
@@ -14032,6 +14113,12 @@
                 "description": "The new entry: its kind and reference, with a sentence fixed for its kind."
               }
             ]
+          },
+          "event_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. Absent only from a delivery of a fault sent while the database fails, which no log holds.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
           }
         },
         "required": [
@@ -14922,11 +15009,18 @@
                 "description": "The link as `GET /cloud/link` returns it."
               }
             ]
+          },
+          "event_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Tells this event from another that Marfa writes at the same ID after its data directory is restored from an earlier copy. To resume after this event, send it as `X-Marfa-Cursor-Fingerprint` with its ID.",
+            "example": "5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b"
           }
         },
         "required": [
           "event_type",
-          "cloud_link"
+          "cloud_link",
+          "event_fingerprint"
         ]
       },
       "PluginBundle": {
@@ -58743,6 +58837,17 @@
             "description": "The ID of the last event you received. Marfa replays every event after it that the log still holds, then goes live. Send it as the stream wrote it. Empty means none, except on a copy stream.",
             "name": "Last-Event-ID",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "The `event_fingerprint` of the event `Last-Event-ID` names, or the `cursor_fingerprint` that came with that cursor. Send it with `Last-Event-ID` to check that the log still holds that event."
+            },
+            "required": false,
+            "description": "The `event_fingerprint` of the event `Last-Event-ID` names, or the `cursor_fingerprint` that came with that cursor. Send it with `Last-Event-ID` to check that the log still holds that event.",
+            "name": "X-Marfa-Cursor-Fingerprint",
+            "in": "header"
           }
         ],
         "responses": {
@@ -58753,7 +58858,7 @@
                 "schema": {
                   "$ref": "#/components/schemas/EventStreamFrame"
                 },
-                "example": "event: stream_cursor\ndata: {\"event_type\":\"stream_cursor\",\"cursor\":\"1041\"}\n\nevent: stream_live\ndata: {\"event_type\":\"stream_live\",\"cursor\":\"1041\"}\n\nid: 1042\nevent: item.created\ndata: {\"event_type\":\"item.created\",\"item\":{\"id\":\"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b\",\"type\":\"core.note\",\"properties\":{\"title\":\"Reading list\",\"body\":\"Finish the chapter on tides.\"},\"state\":\"active\",\"tier\":\"library\",\"version\":1,\"schema_version\":0,\"source\":\"notes-app\",\"occurred_at\":\"2026-10-03T09:30:00.000Z\",\"created_at\":\"2026-10-03T09:30:00.000Z\",\"updated_at\":\"2026-10-03T09:30:00.000Z\"},\"metadata\":{\"item_id\":\"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b\",\"tags\":[],\"extensions\":{}}}\n\n"
+                "example": "event: stream_cursor\ndata: {\"event_type\":\"stream_cursor\",\"cursor\":\"1041\",\"cursor_fingerprint\":\"0f3e9a1c7b5d2e8f4a6c1b9d3e7f5a2c\"}\n\nevent: stream_live\ndata: {\"event_type\":\"stream_live\",\"cursor\":\"1041\",\"cursor_fingerprint\":\"0f3e9a1c7b5d2e8f4a6c1b9d3e7f5a2c\"}\n\nid: 1042\nevent: item.created\ndata: {\"event_type\":\"item.created\",\"item\":{\"id\":\"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b\",\"type\":\"core.note\",\"properties\":{\"title\":\"Reading list\",\"body\":\"Finish the chapter on tides.\"},\"state\":\"active\",\"tier\":\"library\",\"version\":1,\"schema_version\":0,\"source\":\"notes-app\",\"occurred_at\":\"2026-10-03T09:30:00.000Z\",\"created_at\":\"2026-10-03T09:30:00.000Z\",\"updated_at\":\"2026-10-03T09:30:00.000Z\"},\"metadata\":{\"item_id\":\"0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b\",\"tags\":[],\"extensions\":{}},\"event_fingerprint\":\"5d1c0a3f9e8b7a6d4c2b1e0f9a8d7c6b\"}\n\n"
               }
             },
             "headers": {
@@ -58829,11 +58934,11 @@
             }
           },
           "409": {
-            "description": "`reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.",
+            "description": "- `log_went_back`: the log holds another event at your `Last-Event-ID` than `X-Marfa-Cursor-Fingerprint` names, or none yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.\n- `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReachChangedRefusal"
+                  "$ref": "#/components/schemas/LogWentBackOrReachChangedRefusal"
                 }
               }
             },

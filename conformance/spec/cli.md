@@ -842,6 +842,28 @@ If a `cursor_ahead`, `catchup_too_old` or `stream_incomplete` frame that `events
 
 **Tests:** `device/contract.test.ts › ends the command on a $event frame whose data is $data as it does for the frame with its data`.
 
+### `cli/command-events-cursor-fingerprint`
+
+When `events` is run with `--cursor-fingerprint`, the CLI MUST send its value as `X-Marfa-Cursor-Fingerprint` beside the `Last-Event-ID` that `--cursor` names.
+
+**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
+
+### `cli/command-events-fingerprint-alone`
+
+If `events` is run with `--cursor-fingerprint` and no `--cursor`, then the CLI MUST refuse the command as a usage error with exit 2.
+
+**Reason:** a fingerprint belongs to the cursor it was given with, and the server refuses one sent alone (`events/resume-fingerprint-malformed`).
+
+**Tests:** `device/contract.test.ts › refuses --cursor-fingerprint without --cursor as a usage error`.
+
+### `cli/command-events-log-went-back`
+
+If the server answers `events` with `409 log_went_back` (`events/resume-fingerprint-other`, `events/resume-fingerprint-ahead`), then the CLI MUST end the command `conflict` with exit 1, saying that the server was put back to an earlier copy of its data and naming the cursor.
+
+**Reason:** the cursor came from a log the server no longer holds, so a script reads the state again rather than retry it. The envelope keeps the server's own code, `log_went_back`.
+
+**Tests:** `device/contract.test.ts › sends the cursor's fingerprint with it, and ends the command conflict with exit 1 on log_went_back, naming the restore`.
+
 ### `cli/command-cleartext-warning`
 
 If the CLI is about to send a key or a token to an `http` address whose host is not `localhost`, an address in `127.0.0.0/8` or `::1`, and neither `--allow-http` nor `MARFA_ALLOW_HTTP` states that it is intended, then the CLI MUST print a warning that names the address on standard error before it sends the credential.

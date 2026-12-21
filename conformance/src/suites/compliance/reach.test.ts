@@ -242,6 +242,7 @@ function marker(event: SseEvent, name: string): Proof {
   const proof = event.data as Proof;
   expect(Object.keys(proof).sort()).toEqual([
     "cursor",
+    "cursor_fingerprint",
     "event_type",
     "instance_id",
     "reach",
@@ -1875,6 +1876,7 @@ describe("a copy stream resumed from a cursor and the frames it carries", () => 
       expect(frame.id).toMatch(/^[1-9][0-9]*$/);
       expect(Object.keys(frame.data as object).sort()).toEqual([
         "edge",
+        "event_fingerprint",
         "event_type",
         "from_type",
       ]);
