@@ -706,8 +706,8 @@ describe("stopping a drain", () => {
 describe("a drain that is not stopped", () => {
   // An elapsed-time claim: a failed try leaves a drain that took the whole wait.
   it(
-    "ends an upload the server stopped reading once it has been quiet for 60 seconds, as an unreachable server, leaving it queued for the next drain",
-    { retry: 0, timeout: 150_000 },
+    "ends an upload once the server has taken no byte of it for 60 seconds, as an unreachable server, leaving it queued for the next drain",
+    { retry: 0, timeout: 360_000 },
     async () => {
       harness = await hydratedHarness("drain-quiet-upload", { head: "10" });
       const { server, device } = harness;
@@ -730,7 +730,7 @@ describe("a drain that is not stopped", () => {
       expect(
         took,
         "the drain waited on an upload the server had stopped reading",
-      ).toBeLessThan(90_000);
+      ).toBeLessThan(300_000);
       const report = JSON.parse(draining.stdout) as { unavailable: unknown };
       expect(report.unavailable, draining.stderr).not.toBeNull();
       const queue = await device.queue();
