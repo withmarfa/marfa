@@ -3502,6 +3502,32 @@ describe("the read of the head a drain makes before a row write", () => {
   );
 
   it(
+    "sends no row write to a server restored to before the copy's cursor, and ends the drain copy_expired",
+    async () => {
+      const { w, item } = await holding("restored-rows-behind");
+      // The witness: a row write goes out after the drain reads the head.
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 2)]));
+      expect((await sent(w.device)).answered).toBe(1);
+      const image = await w.original.image();
+      await note(w.client(), "taken by the copy, then lost");
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 3)]));
+      const from = w.rowWrites.length;
+      expect(
+        expired(await w.device.drain()),
+        "a drain read a head behind the copy's cursor as one the copy is in step with",
+      ).toBe("copy_expired");
+      expect(
+        w.rowWrites.length,
+        "the row write went to the restored server",
+      ).toBe(from);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "sends no row write where something on the way strips the fingerprint header from the stream that reads the head",
     async () => {
       const { w, item } = await holding("unchecked-rows-head");

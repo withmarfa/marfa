@@ -1,0 +1,330 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { MarfaClient } from "../../client/api.js";
+import type { CliDevice } from "../../device/cli-adapter.js";
+import {
+  ageLogPast,
+  expired,
+  keptBlocked,
+  made,
+  note,
+  queue,
+  sent,
+  TIMEOUT,
+  title,
+  value,
+  world,
+} from "./server-restored.shared.js";
+
+// `reach/moves-type-topology`: every key's reach moves.
+async function reachMoved(client: MarfaClient): Promise<void> {
+  const registered = await client.registerType({
+    id: `user.reach-${randomUUID().slice(0, 8)}`,
+    fields: { title: { type: "string" } },
+  } as never);
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+}
+
+async function expiredByReach(device: CliDevice): Promise<void> {
+  const caught = await device.catchUp();
+  expect(caught.ok ? "caught up" : caught.refusal.raw).toContain(
+    "reach_changed",
+  );
+}
+
+async function released(
+  device: CliDevice,
+  reason: "server_restored" | "reach_changed",
+): Promise<void> {
+  value(await device.release({ reason }));
+  value(await device.drain());
+  expect(
+    (await queue(device)).filter((write) => write.verdict === "blocked"),
+  ).toEqual([]);
+}
+
+describe("a server restored behind work this device sent it, where the reach changed since", () => {
+  it(
+    "keeps an item made since the backup where a write after the backup changed the reach",
+    async () => {
+      const w = await world("restored-reach-moved");
+      const a = await note(w.client(), "a");
+      const b = await note(w.client(), "b");
+      const c = await note(w.client(), "c");
+      const linked = await w.client().createEdge({
+        from_id: a.id,
+        to_id: b.id,
+        edge_type: "references",
+      });
+      expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+
+      // `reach/moves-edge-from`.
+      const moved = await w.client().updateEdge(linked.data.edge.id, {
+        from_id: c.id,
+        version: linked.data.edge.version,
+      });
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      await expiredByReach(w.device);
+      value(await w.device.hydrate(["core.note"], "library"));
+
+      const id = await made(w.device, "made since the backup");
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      await w.restore(image);
+      expect(
+        (await w.client().getItem(id)).status,
+        "the restored server holds the item, so it lost nothing",
+      ).toBe(404);
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.restarted).toBe("head_past_log");
+
+      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
+      await released(w.device, "server_restored");
+      expect(await title(w.client(), id)).toBe("made since the backup");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edit, a removal and an edge made since the backup where a write after the backup changed the reach",
+    async () => {
+      const w = await world("restored-reach-moved-kinds");
+      const edited = await note(w.client(), "before the backup");
+      const removed = await note(w.client(), "removed after the backup");
+      const to = await note(w.client(), "linked after the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+      value(await w.device.hydrate(["core.note"], "library"));
+
+      value(
+        await w.device.update(edited.id, {
+          properties: { title: "after the backup" },
+          version: edited.version,
+        }),
+      );
+      value(await w.device.deleteItem(removed.id));
+      const edge = value(
+        await w.device.createEdge({
+          source: edited.id,
+          target: to.id,
+          type: "references",
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(3);
+      value(await w.device.catchUp());
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      await w.restore(image);
+      value(await w.device.hydrate(["core.note"], "library"));
+
+      expect(await keptBlocked(w.device)).toEqual([
+        ["create_edge", edge.edge_id ?? ""],
+        ["transition_item", removed.id],
+        ["update_item", edited.id],
+      ]);
+      await released(w.device, "server_restored");
+      expect(await title(w.client(), edited.id)).toBe("after the backup");
+      expect((await w.client().getItem(removed.id)).status).toBe(404);
+      const edges = await w.client().getEdge(edge.edge_id ?? "");
+      expect(edges.ok, JSON.stringify(edges.error)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item made since the backup where the restored server changed the reach before the device returned",
+    async () => {
+      const w = await world("restored-reach-moved-there");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const id = await made(w.device, "made since the backup");
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      await reachMoved(w.client());
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+
+      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
+      await released(w.device, "server_restored");
+      expect(await title(w.client(), id)).toBe("made since the backup");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item the narrow key's device made since the backup where a write after the backup changed the reach",
+    async () => {
+      const w = await world("restored-reach-narrow");
+      const device = w.deviceWith(
+        await w.keyFor({ "core.note": "write" }),
+        "restored-reach-narrow-device",
+      );
+      value(await device.hydrate(["core.note"], "library"));
+      const image = await w.original.image();
+      const id = await made(device, "made since the backup");
+      expect((await sent(device)).answered).toBe(1);
+      value(await device.catchUp());
+      await reachMoved(w.client());
+      await expiredByReach(device);
+
+      await w.restore(image);
+      for (let n = 0; n < 3; n++) {
+        const bookmark = await w.client().createItem({
+          type: "core.bookmark",
+          tier: "library",
+          properties: {
+            title: `written where the narrow key reads nothing ${String(n)}`,
+            url: `https://example.com/narrow-${String(n)}`,
+          },
+        });
+        expect(bookmark.ok, JSON.stringify(bookmark.error)).toBe(true);
+      }
+      value(await device.hydrate(["core.note"], "library"));
+
+      expect(await keptBlocked(device)).toEqual([["create_item", id]]);
+      await released(device, "server_restored");
+      expect(await title(w.client(), id)).toBe("made since the backup");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps, blocked reach_changed, an item no event showed where the restored server's log still holds the copy's cursor and its reach changed",
+    async () => {
+      const w = await world("restored-reach-offline");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const id = await made(w.device, "made since the backup");
+      expect((await sent(w.device)).answered).toBe(1);
+
+      await w.restore(image);
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(
+        filled.restarted,
+        "the log holds the copy's cursor, so nothing shows a restore",
+      ).toBe("reach_changed");
+
+      expect(await keptBlocked(w.device, "reach_changed")).toEqual([
+        ["create_item", id],
+      ]);
+      await released(w.device, "reach_changed");
+      expect(await title(w.client(), id)).toBe("made since the backup");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "ends the hydration and keeps the copy where something on the way strips the fingerprint header from the log check",
+    async () => {
+      const w = await world("restored-reach-unchecked");
+      const held = await note(w.client(), "held by the copy");
+      value(await w.device.catchUp());
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      w.dropHeader("X-Marfa-Cursor-Fingerprint");
+      const refused = await w.device.hydrate(["core.note"], "library");
+      expect(
+        refused.ok ? "filled" : refused.refusal.code,
+        "a hydration took a log the server did not compare as the one the copy last read",
+      ).toBe("stream_incomplete");
+      expect(value(await w.device.get(held.id)).properties.title).toBe(
+        "held by the copy",
+      );
+
+      // The witness: the same hydration fills once the header reaches the server.
+      w.dropHeader(undefined);
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.restarted).toBe("reach_changed");
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a server not restored, where the reach changed", () => {
+  it(
+    "queues nothing and keeps no item of a type the key no longer reads",
+    async () => {
+      const w = await world("reach-narrowed");
+      const key = await w.keyFor({
+        "core.note": "write",
+        "core.bookmark": "write",
+      });
+      const device = w.deviceWith(key, "reach-narrowed-device");
+      value(await device.hydrate(["core.note", "core.bookmark"], "library"));
+      const mine = await made(device, "a note this device made");
+      const bookmark = value(
+        await device.create({
+          type: "core.bookmark",
+          properties: {
+            title: "a bookmark this device made",
+            url: "https://example.com/narrowed",
+          },
+        }),
+      ).item_id;
+      expect((await sent(device)).answered).toBe(2);
+      // The witness: the copy holds the bookmark the narrowed key will not read.
+      expect(value(await device.get(bookmark ?? "")).properties.title).toBe(
+        "a bookmark this device made",
+      );
+
+      const current = await new MarfaClient({
+        baseUrl: w.upstream(),
+        apiKey: key,
+      }).getCurrentKey();
+      expect(current.ok, JSON.stringify(current.error)).toBe(true);
+      const narrowed = await new MarfaClient({
+        baseUrl: w.upstream(),
+        controlSocket: w.original.controlSocket,
+      }).updateKey(current.data.id, {
+        type_permissions: { "core.note": "write" },
+      });
+      expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
+      await expiredByReach(device);
+      const filled = value(await device.hydrate(["core.note"], "library"));
+      expect(filled.restarted).toBe("reach_changed");
+
+      expect(await queue(device)).toEqual([]);
+      expect((await device.get(bookmark ?? "")).ok).toBe(false);
+      expect(await title(w.client(), mine)).toBe("a note this device made");
+    },
+    TIMEOUT,
+  );
+
+  // The server's clock moves on and its log loses events, which a second run
+  // against the same state could not undo.
+  it(
+    "reads no restore where the log has aged past the cursor the copy kept when the reach changed",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("reach-moved-aged");
+      const id = await made(w.device, "made and shown");
+      expect((await sent(w.device)).answered).toBe(1);
+      const cursor = value(await w.device.catchUp()).cursor;
+      await reachMoved(w.client());
+      await expiredByReach(w.device);
+
+      await ageLogPast(w, w.original.stateDir, cursor, signal);
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(
+        filled.restarted,
+        "a log that let go of the copy's cursor was read as one restored to before it",
+      ).toBe("reach_changed");
+      expect(await queue(w.device)).toEqual([]);
+      expect(await title(w.client(), id)).toBe("made and shown");
+    },
+  );
+});

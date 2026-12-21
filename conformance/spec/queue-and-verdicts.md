@@ -456,11 +456,11 @@ When a drain waits to apply the stream's events before a `write_rows` write, a d
 
 ### `queue-and-verdicts/rows-caught-up-restored`
 
-If the stream a device opens to read the head of the server's event log before a `write_rows` write ends `copy_expired` because the server was restored to an earlier point (`device/expire-log-went-back`), then a device MUST end the drain `copy_expired` without sending the write.
+If the stream a device opens to read the head of the server's event log before a `write_rows` write ends `copy_expired` because the server was restored to an earlier point (`device/expire-log-went-back`, `device/expire-log-behind`), then a device MUST end the drain `copy_expired` without sending the write.
 
 **Reason:** the copy may hold what the restored server lost, and a write sent to it would be judged against content that is gone. The write stays queued, and the next hydration keeps what the server lost (`device/restored-kept`).
 
-**Tests:** `device/server-restored-live.test.ts › sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired`.
+**Tests:** `device/server-restored-live.test.ts › sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired`, `› sends no row write to a server restored to before the copy's cursor, and ends the drain copy_expired`.
 
 ### `queue-and-verdicts/rows-caught-up-unchecked`
 
@@ -1360,11 +1360,11 @@ When a drain refuses a write without sending it, a device MUST report the refusa
 
 ### `queue-and-verdicts/blocked-reasons-closed`
 
-A device MUST give a `blocked` write exactly one of the nine reasons `credential_refused`, `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `awaiting_dependency`, `failing_alone`, `instance_changed`, `record_unread` and `server_restored`, and no other.
+A device MUST give a `blocked` write exactly one of the ten reasons `credential_refused`, `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `awaiting_dependency`, `failing_alone`, `instance_changed`, `record_unread`, `server_restored` and `reach_changed`, and no other.
 
-**Reason:** `failing_alone` names a write that keeps meeting an environmental failure while others are taken (`queue-and-verdicts/stuck-write-set-aside`). `instance_changed` names a write made against an instance other than the one the copy is now built from (`device/queue-other-instance-held`). `record_unread` names a write carried from a damaged store without a record that decides how it is sent (`device/set-aside-record-unread`). `server_restored` names a write the device queued to put back what it held that a server restored to an earlier point no longer holds (`device/restored-kept-blocked`). `awaiting_dependency` is kept so the queue says why a drain held a write (`queue-and-verdicts/held-reason`), though nothing outside the queue stops such a write: a binding shows it as waiting (`queue-and-verdicts/binding-shows-waiting`), and no caller releases it (`queue-and-verdicts/release-reason-held`, `queue-and-verdicts/release-held-by-id`).
+**Reason:** `failing_alone` names a write that keeps meeting an environmental failure while others are taken (`queue-and-verdicts/stuck-write-set-aside`). `instance_changed` names a write made against an instance other than the one the copy is now built from (`device/queue-other-instance-held`). `record_unread` names a write carried from a damaged store without a record that decides how it is sent (`device/set-aside-record-unread`). `server_restored` names a write the device queued to put back what it held that a server restored to an earlier point no longer holds (`device/restored-kept-blocked`), and `reach_changed` one it queued the same way where only a changed reach set the copy aside. `awaiting_dependency` is kept so the queue says why a drain held a write (`queue-and-verdicts/held-reason`), though nothing outside the queue stops such a write: a binding shows it as waiting (`queue-and-verdicts/binding-shows-waiting`), and no caller releases it (`queue-and-verdicts/release-reason-held`, `queue-and-verdicts/release-held-by-id`).
 
-**Tests:** `device/classification.test.ts › reports one of the nine blocked reasons and no other`.
+**Tests:** `device/classification.test.ts › reports one of the ten blocked reasons and no other`.
 
 ### `queue-and-verdicts/blocked-not-counted`
 
@@ -1376,9 +1376,9 @@ When a write is blocked, a device MUST count no refusal against it.
 
 ### `queue-and-verdicts/blocked-passed-over`
 
-While a write is blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST NOT send it in a drain.
+While a write is blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread`, `server_restored` or `reach_changed`, a device MUST NOT send it in a drain.
 
-**Reason:** each clears only when a caller releases or withdraws the write. The first three are refused the same way however often they are sent. A write blocked `instance_changed` goes to the instance now at the address only when a person sends it there, one blocked `record_unread` goes without the record that decides how it is sent only when a person sends it, and one blocked `server_restored` puts back on a restored server what it lost only when a person chooses to. A write blocked `failing_alone` is sent again only when a person has looked at it: taken back by the drain, it would cost every later drain its test and its second send again (`queue-and-verdicts/stuck-write-suspect`).
+**Reason:** each clears only when a caller releases or withdraws the write. The first three are refused the same way however often they are sent. A write blocked `instance_changed` goes to the instance now at the address only when a person sends it there, one blocked `record_unread` goes without the record that decides how it is sent only when a person sends it, and one blocked `server_restored` or `reach_changed` puts back what the server no longer holds only when a person chooses to. A write blocked `failing_alone` is sent again only when a person has looked at it: taken back by the drain, it would cost every later drain its test and its second send again (`queue-and-verdicts/stuck-write-suspect`).
 
 **Tests:** `device/verdicts.test.ts › blocked: is passed over by a drain and reported with its reason`, `device/classification.test.ts › sends nothing in a later drain for a write blocked conflict_unresolved or key_spent`, `device/stuck-write.test.ts › does not take a write set aside back at the start of a drain`, `device/queue.test.ts › holds the writes queued against another instance once hydrated from the one now there, sending none until released`, `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`.
 
@@ -2052,7 +2052,7 @@ When a caller releases writes, a device MUST lay each of them back over the copy
 
 ### `queue-and-verdicts/withdraw-refused-reasons`
 
-When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST answer that it withdrew no write, changing nothing.
+When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread`, `server_restored` or `reach_changed`, a device MUST answer that it withdrew no write, changing nothing.
 
 **Reason:** an unanswered write may yet land, a write blocked `credential_refused` or `awaiting_dependency` clears on its own or is released, and an answered write has been written.
 
@@ -2074,7 +2074,7 @@ If a caller withdraws an id the queue does not hold, then a device MUST refuse i
 
 ### `queue-and-verdicts/withdraw-takes-out`
 
-When a caller withdraws a write that is `dead` or blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST take it out of the queue.
+When a caller withdraws a write that is `dead` or blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread`, `server_restored` or `reach_changed`, a device MUST take it out of the queue.
 
 **Reason:** a write blocked `key_spent` goes again only under a fresh key (`queue-and-verdicts/release-fresh-key`), so the server would run it a second time, and an app that has already given its text back to the person needs it gone unsent. A release sends a write again on the version it already names. The server refuses a `conflict_unresolved` write the same way every time, because versions only advance, and an `ancestor_unavailable` write the same way unless the credential it is sent with has come to read the snapshot it names. Meanwhile the write stays laid over its item and the copy goes on showing what the server will never take. A write that fails alone is one a person has judged will never go, a write made against another instance is one a person has judged does not belong on this one, a write carried without its record is one a person has judged should not go without it, and a write that would put back what a restored server lost is one a person has judged should stay lost. A `dead` write has met a failure that counts five times, and where the cause stays it is `dead` again five drains after a release, so only a withdraw ends it for a person who gives up on it.
 

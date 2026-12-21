@@ -2,7 +2,10 @@ import { writeFileSync } from "node:fs";
 import { describe, it, expect, afterEach } from "vitest";
 import {
   SCRIPTED_INSTANCE,
+  SCRIPTED_REACH,
   answers,
+  copyHeadRead,
+  copyReplay,
   refusal,
   wireItem,
   withMetadata,
@@ -41,6 +44,7 @@ const BLOCKED_REASONS = [
   "instance_changed",
   "record_unread",
   "server_restored",
+  "reach_changed",
 ] as const;
 
 function held() {
@@ -1327,8 +1331,8 @@ describe("the ceiling, and releasing what it stopped", () => {
     ).toBe(0);
   });
 
-  it("reports one of the nine blocked reasons and no other", async () => {
-    // Every answer that blocks, each in its own store, compared both ways against the nine: a reason outside them is a store no later build reads, and one that nothing produces is a promise the device cannot keep.
+  it("reports one of the ten blocked reasons and no other", async () => {
+    // Every answer that blocks, each in its own store, compared both ways against the ten: a reason outside them is a store no later build reads, and one that nothing produces is a promise the device cannot keep.
     const reached = new Set<string>();
     const blocking: ScriptedWrites[] = [
       { update: [refusal(401, "unauthorized", "revoked")] },
@@ -1522,9 +1526,62 @@ describe("the ceiling, and releasing what it stopped", () => {
       await restored.stop();
     }
 
+    const narrowed = await startHarness("class-reasons-reach-changed");
+    try {
+      let reach = SCRIPTED_REACH;
+      scriptHydration(narrowed.server, { head: "10", items: held() });
+      narrowed.server.copyAnswer("GET", "/events", (request) => {
+        const answer =
+          request.headers["last-event-id"] === undefined
+            ? copyHeadRead("10")
+            : copyReplay("10", []);
+        if (answer.kind !== "sse") return answer;
+        return {
+          ...answer,
+          frames: answer.frames.map((frame) =>
+            frame.event === "stream_cursor" || frame.event === "stream_live"
+              ? {
+                  ...frame,
+                  data: { ...(frame.data as Record<string, unknown>), reach },
+                }
+              : frame,
+          ),
+        };
+      });
+      expect((await narrowed.device.hydrate(["core.note"], "library")).ok).toBe(
+        true,
+      );
+      const made = await narrowed.device.create({
+        type: "core.note",
+        properties: { title: "made", body: "made" },
+      });
+      expect(made.ok).toBe(true);
+      const id = made.ok ? (made.value.item_id ?? "") : "";
+      scriptWrites(narrowed.server, {
+        create: [answers.created(wireItem({ id, properties: {} }))],
+      });
+      expect((await narrowed.device.drain()).ok).toBe(true);
+      reach = "b".repeat(64);
+      narrowed.server.copyAnswer(
+        "GET",
+        `/items/${id}`,
+        refusal(404, "not_found", "no such item"),
+      );
+      expect((await narrowed.device.hydrate(["core.note"], "library")).ok).toBe(
+        true,
+      );
+      const row = (await queueOf(narrowed)).find(
+        (row) => row.kind === "create_item" && row.item_id === id,
+      );
+      expect(row?.reason).not.toBeNull();
+      if (row?.reason != null) reached.add(row.reason);
+    } finally {
+      await narrowed.stop();
+    }
+
     expect(
       [...reached].sort(),
-      "the reasons this device can reach are not the nine the contract names: a reason outside them is one the store refuses to record, and one inside them that nothing produces is a promise nothing keeps",
+      "the reasons this device can reach are not the ten the contract names: a reason outside them is one the store refuses to record, and one inside them that nothing produces is a promise nothing keeps",
     ).toEqual([...BLOCKED_REASONS].sort());
   });
 
