@@ -542,8 +542,8 @@ pub enum FolderEvent {
     Unreachable { reason: String },
     /// The server answers again. Told when it changes.
     Reachable,
-    /// The folder's directory is gone, and the watch waits for it.
-    /// Told once for as long as it stays gone.
+    /// The folder's directory is gone or replaced, and the watch lets the folder go and looks for it at growing intervals.
+    /// Told once for as long as it stays gone; `WatchedAgain` says it is back.
     Waiting { reason: String },
     /// A pass that did something, or whose standing conditions changed.
     Passed { pass: FolderPass },
@@ -560,12 +560,12 @@ pub enum FolderEvent {
     /// The watch took the folder back after the command or call it was let go to ended, and keeps it in step again.
     /// It follows `HandedOver`, and stands in for a second `Watching`.
     TakenBack,
-    /// The watch keeps the folder in step again after a pause ended, or after another process that held it let it go.
-    /// It follows `Paused` or `HeldElsewhere`, and stands in for a second `Watching`.
+    /// The watch keeps the folder in step again after a pause ended, after another process that held it let it go, or after its directory came back.
+    /// It follows `Paused`, `HeldElsewhere` or `Waiting`, and stands in for a second `Watching`.
     WatchedAgain,
     /// The call the folder was let go to removed the folder from this machine, so there is nothing to watch.
     Removed,
-    /// The call the folder was let go to took the folder off the machine's registry and left its state, so the watch ends and the folder stays off the registry.
+    /// The folder was taken off the machine's registry while the watch had let it go, so the watch ends and the folder stays off the registry.
     Unlisted,
 }
 
@@ -846,10 +846,10 @@ guarded! {
         /// unasked; a watch does not ask for a folder another process holds, and is
         /// refused at once with `ReadingHandle`.
         ///
-        /// A call of `Folders`, or a command, that works the folder asks for it.
-        /// The watch lets it go after the step under way and tells `HandedOver`,
-        /// then takes it back once the call ends and tells `TakenBack`, or
-        /// `WatchedAgain` after a pause or another process's hold.
+        /// A call or command that works the folder asks for it. The watch lets it
+        /// go after the step under way and tells `HandedOver`, then takes it back
+        /// and tells `TakenBack`, or `WatchedAgain` after a pause, another
+        /// process's hold, or a gone directory that came back.
         ///
         /// A folder removed or taken off the registry meanwhile ends the watch,
         /// after `Removed` or `Unlisted`. A pass under way when it is stopped

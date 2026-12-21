@@ -459,6 +459,64 @@ describe("a watch of every folder", () => {
     expect(watch.running(), watch.stderr).toBe(true);
   });
 
+  it("takes up a folder added again at the path of a directory deleted under the watch", async () => {
+    const { a, b } = await twoFolders("every-root-added-again");
+    const watch = hold(a.folder.watchEvery());
+    await vi.waitFor(() => {
+      expect(watching(watch, a.dir), watch.stdout + watch.stderr).toBe(true);
+      expect(watching(watch, b.dir), watch.stdout + watch.stderr).toBe(true);
+    }, WAIT);
+    // The witness: a file put while the folder's directory stands is sent.
+    put(a, "Before.md", "---\ntitle: Before\n---\nbefore it went\n");
+    await vi.waitFor(() => expect(sentTitles(a)).toEqual(["Before"]), WAIT);
+
+    rmSync(a.dir, { recursive: true });
+    const record = ():
+      { watching: boolean; reason: string | null } | undefined =>
+      (
+        JSON.parse(
+          readFileSync(join(a.registry, "..", "folder-watch.json"), "utf8"),
+        ) as {
+          processes: Array<{
+            pid: number;
+            folders: Array<{
+              dir: string;
+              watching: boolean;
+              reason: string | null;
+            }>;
+          }>;
+        }
+      ).processes
+        .find((process) => process.pid === watch.pid())
+        ?.folders.find((entry) => entry.dir === a.dir);
+    await vi.waitFor(
+      () =>
+        expect(record(), watch.stdout).toMatchObject({
+          watching: false,
+          reason: "missing",
+        }),
+      WAIT,
+    );
+
+    mkdirSync(a.dir);
+    const added = await a.folder.add(a.settings.id, { confirm: true });
+    expect(added.ok, JSON.stringify(added)).toBe(true);
+    put(a, "After.md", "---\ntitle: After\n---\nin the folder added again\n");
+    await vi.waitFor(
+      () =>
+        expect(
+          sentTitles(a),
+          `the running watch did not take up the folder added again: ${watch.stdout}${watch.stderr}`,
+        ).toContain("After"),
+      WAIT,
+    );
+    await vi.waitFor(
+      () => expect(record()).toMatchObject({ watching: true, reason: null }),
+      WAIT,
+    );
+    expect(watch.running(), watch.stderr).toBe(true);
+  });
+
   it("ends only the watch of a folder whose credential the server refuses", async () => {
     const { a, b } = await twoFolders("every-refused", {
       before: (server) => {
