@@ -725,6 +725,43 @@ impl Folder {
         );
     }
 
+    fn let_go<E>(
+        &self,
+        full: bool,
+        settings: SettingsFileReport,
+        scan: ScanReport,
+        telling: &mut Telling,
+        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
+    ) -> Result<(), WatchError<E>> {
+        self.health_observe(false, full, None, None, false);
+        // The reporter ends with the watch, before its next send.
+        self.health_send();
+        tell(WatchEvent::Waiting {
+            settings,
+            scan: Box::new(scan),
+        })
+        .map_err(WatchError::Told)?;
+        telling.gone = true;
+        Ok(())
+    }
+
+    fn let_go_if_gone<E>(
+        &self,
+        full: bool,
+        telling: &mut Telling,
+        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
+    ) -> Result<bool, WatchError<E>> {
+        let Some(gone) = self.root_gone() else {
+            return Ok(false);
+        };
+        let scan = ScanReport {
+            root_gone: Some(gone),
+            ..ScanReport::default()
+        };
+        self.let_go(full, SettingsFileReport::default(), scan, telling, tell)?;
+        Ok(true)
+    }
+
     fn reload<E>(
         &self,
         listening: &mut Listening<notify::RecommendedWatcher>,
@@ -741,6 +778,26 @@ impl Folder {
     }
 
     fn pass<E>(
+        &self,
+        full: bool,
+        reading: Reading<'_>,
+        flags: (&AtomicBool, &AtomicBool),
+        telling: &mut Telling,
+        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
+        health: &Mutex<FollowHealth>,
+    ) -> Result<Option<Duration>, WatchError<E>> {
+        match self.pass_within(full, reading, flags, telling, tell, health) {
+            // SQLite cannot open a file in a state directory unlinked after the scan.
+            Err(WatchError::Core(_))
+                if !telling.gone && self.let_go_if_gone(full, telling, tell)? =>
+            {
+                Ok(None)
+            }
+            passed => passed,
+        }
+    }
+
+    fn pass_within<E>(
         &self,
         full: bool,
         reading: Reading<'_>,
@@ -772,15 +829,7 @@ impl Folder {
         let before_sweep = crate::clock::system_time();
         let scan = self.scan_watching_within(full, SETTLE, reading)?;
         if scan.root_gone.is_some() {
-            self.health_observe(false, full, None, None, false);
-            // The reporter ends with the watch, before its next send.
-            self.health_send();
-            tell(WatchEvent::Waiting {
-                settings,
-                scan: Box::new(scan),
-            })
-            .map_err(WatchError::Told)?;
-            telling.gone = true;
+            self.let_go(full, settings, scan, telling, tell)?;
             return Ok(None);
         }
         if asking() {
@@ -826,6 +875,8 @@ impl Folder {
             return Ok(None);
         }
         let generation = health.lock().expect("follow health lock").generation;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| "folder-pass-drain");
         let drain = self.drain_in(true)?;
         if drain.gave_way > 0 {
             self.forget_inventory();
@@ -3441,6 +3492,30 @@ mod gate_tests {
                 && String::from_utf8_lossy(&seen.body).contains("\"root_gone\"")),
             "no report named root_gone: {reported:?}"
         );
+    }
+
+    #[test]
+    fn a_pass_whose_directory_is_deleted_after_its_scan_lets_the_folder_go() {
+        let (dir, folder, server, mut passes) = watched_notes(&["a.md"]);
+        let added = dir.path().join("b.md");
+        std::fs::write(&added, "a note sent as its directory goes\n").unwrap();
+        crate::fault::arm("folder-pass-drain");
+        let ran = std::thread::scope(|scope| {
+            let running = scope.spawn(|| passes.touching(&folder, &[added.as_path()]));
+            while crate::fault::waiting("folder-pass-drain") == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::fs::remove_dir_all(dir.path()).unwrap();
+            crate::fault::release("folder-pass-drain");
+            running.join().unwrap()
+        });
+        assert_eq!(
+            posted(&server),
+            1,
+            "the witness: the drain ran after the directory went"
+        );
+        assert!(ran.is_ok(), "the pass failed: {ran:?}");
+        assert!(passes.telling.gone, "the pass did not let the folder go");
     }
 
     #[test]
