@@ -757,7 +757,10 @@ pub(crate) fn hold_unseen(
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     match other_reach {
-        Some(_) => store::meta_set(conn, META_OTHER_REACH, "true")?,
+        Some(reach) => {
+            store::meta_set(conn, META_OTHER_REACH, "true")?;
+            let_go_unread(conn, reach)?;
+        }
         None => store::meta_delete(conn, META_OTHER_REACH)?,
     }
     for (item, table, item_type) in named {
@@ -768,6 +771,30 @@ pub(crate) fn hold_unseen(
         }
         if holdable(conn, &item, &table)?.is_some() {
             crate::tables::owe_table(conn, &item, &table)?;
+        }
+    }
+    Ok(())
+}
+
+// An expiry held every table its receipts name, before the new reach was known.
+fn let_go_unread(conn: &Connection, reach: &crate::reach::Readable) -> Result<()> {
+    let held: Vec<(String, String, String)> = conn
+        .prepare(
+            "SELECT h.item_id, h.name, items.type FROM held_tables h
+               JOIN items ON items.id = h.item_id
+              WHERE h.restored = 0",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item, table, item_type) in held {
+        if reach.reads_type(&item_type) {
+            continue;
+        }
+        for from in ["held_rows", "held_outcomes", "held_tables"] {
+            conn.execute(
+                &format!("DELETE FROM {from} WHERE item_id = ?1 AND name = ?2"),
+                params![item, table],
+            )?;
         }
     }
     Ok(())
@@ -1360,6 +1387,42 @@ mod tests {
             kept(&conn).first().map(|kept| kept.3.clone()),
             Some(json!([put("a", 1)]))
         );
+    }
+
+    #[test]
+    fn a_check_under_another_reach_keeps_only_the_tables_of_items_the_new_key_reads() {
+        // The witness: a key that still reads the note keeps its lost row, blocked `reach_changed`.
+        for (grant, held) in [("read", 1), ("none", 0)] {
+            let conn = copy();
+            row(&conn, "a", 1, TEN);
+            receipt(&conn, "a", TEN, false, false);
+            crate::reach::expire(&conn).unwrap();
+            let reach = crate::reach::Readable::new(
+                Some(json!({ "type_permissions": { "core.note": grant } })),
+                &marfa_rules::wire::WireCatalog {
+                    types: vec![store::testing::wire_type("core.note", None, Some("title"))],
+                    edge_types: Vec::new(),
+                },
+            );
+            hold_unseen(&conn, Some(&reach)).unwrap();
+            let tables: i64 = conn
+                .query_row("SELECT count(*) FROM held_tables", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(tables, held, "{grant}");
+            if held == 0 {
+                continue;
+            }
+            filled(&conn, &[("a", 0, BEFORE)]);
+            keep_lost(&conn, "item", "steps").unwrap();
+            let reasons: Vec<Option<String>> = conn
+                .prepare("SELECT reason FROM queue WHERE kind = 'write_rows'")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(reasons, [Some("reach_changed".to_string())]);
+        }
     }
 
     #[test]
