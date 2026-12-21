@@ -326,6 +326,16 @@ async fn a_withdrawn_copy_leaves_the_totals_and_attention_and_every_other_report
     assert_eq!(read.body["totals"]["pending_uploads"], 2);
     assert!(!instance.needs_a_look(&folder).await);
     assert!(instance.needs_a_look(&other_folder).await);
+
+    let again = instance.report(&follower, &folder, "gone", 2).await;
+    assert_eq!(again.body["accepted"], true, "{}", again.text);
+    assert!(
+        instance
+            .copies(&owner, &folder)
+            .await
+            .concat()
+            .contains(&"gone".to_string())
+    );
 }
 
 #[tokio::test]

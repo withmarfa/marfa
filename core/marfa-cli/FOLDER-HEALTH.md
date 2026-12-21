@@ -31,3 +31,7 @@ The local store keeps the newest pending report and its sequence before sending 
 Reporting uses the already confirmed server origin and the credential content sync currently holds. It does not initiate credential renewal; a refused report waits for content sync to renew the credential. The remote `folders health` command uses the CLI's usual renewal behavior.
 
 Attaching a directory requires writing its `in-folder` placements. An already bound copy can report with read access to the folder, including when a content write is refused.
+
+## A removed directory
+
+`folders remove` asks the server to drop the directory's report before it deletes the directory's state, so the copy no longer counts in the folder's totals or in attention. It removes the directory whatever the server answers. When the server cannot be reached, or another Marfa instance answers at its address, the output says why the report stays and names the command that withdraws it: `marfa folders withdraw FOLDER_ID COPY_ID`. A sign-in can withdraw its own reports of a copy, and a credential that can write the folder's `system.folder` item can withdraw every sign-in's report of it. A copy that is still followed reports again at its next push or watch pass.
