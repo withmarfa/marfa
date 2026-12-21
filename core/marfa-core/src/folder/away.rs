@@ -77,10 +77,8 @@ impl Away {
             .any(|entry| {
                 entry.dir == dir
                     && entry.root.as_deref() == Some(key.as_str())
-                    && match (&entry.store, &self.store) {
-                        (Some(listed), Some(opened)) => listed != opened,
-                        _ => entry.root != opened,
-                    }
+                    && (entry.root != opened
+                        || (entry.store.is_some() && entry.store != self.store))
             })
             .then_some(there)
     }
@@ -243,6 +241,36 @@ mod tests {
         assert!(
             away.back(&dir, Some(&registry)).is_some(),
             "the folder in that state added again"
+        );
+    }
+
+    #[test]
+    fn a_copy_of_the_folder_listed_again_at_the_path_is_back() {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let dir = temp.path().join("notes");
+        let registry = Registry::at(temp.path().join("folders.json"));
+        bound_folder(&dir);
+        listing_store(&registry, &dir);
+        let away = Away::of(&Folder::open(&dir, None).unwrap());
+
+        let moved = temp.path().join("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        let copied = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&moved)
+            .arg(&dir)
+            .status()
+            .unwrap();
+        assert!(copied.success());
+        assert!(
+            !away.back(&dir, Some(&registry)).is_some(),
+            "the witness: a copy the registry does not list"
+        );
+
+        listing_store(&registry, &dir);
+        assert!(
+            away.back(&dir, Some(&registry)).is_some(),
+            "the copy added again, with the same store"
         );
     }
 }
