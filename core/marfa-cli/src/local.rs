@@ -98,7 +98,7 @@ impl Connector for LocalConnector {
         }))
     }
 }
-/// Shared with the agent, so a watched request can be ended while it blocks.
+// Shared with the agent, so a watched request can be ended while it blocks.
 #[derive(Debug)]
 struct Socket(UnixStream);
 impl ShutdownHandle for Socket {

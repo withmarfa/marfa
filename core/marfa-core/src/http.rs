@@ -483,11 +483,11 @@ impl<T: Transport> Transport for RefusalTransport<T> {
     }
 }
 
-/// When the write in progress on a watched connection began.
+// When the write in progress on a watched connection began.
 #[derive(Debug, Default)]
 struct Writing(Mutex<Option<Instant>>);
 
-/// Times each write itself: a blocked send that takes a few bytes returns only at its timeout, and the next one waits again.
+// Times each write itself: a blocked send that takes a few bytes returns only at its timeout, and the next one waits again.
 #[derive(Debug)]
 struct WatchWrites(Arc<Writing>);
 
@@ -537,7 +537,7 @@ impl<T: Transport> Transport for WatchedTransport<T> {
     }
 }
 
-/// Shuts `agent`'s connections once one write has waited `silence`, until the sender it returns is dropped.
+// Shuts `agent`'s connections once one write has waited `silence`, until the sender it returns is dropped.
 fn watch_writes(
     agent: Agent,
     writing: Arc<Writing>,
@@ -2523,7 +2523,7 @@ impl Http {
         }
     }
 
-    /// On a connection of its own, which is shut once one write of the body has waited `write_silence`.
+    // An agent of its own, because `Agent::shutdown` shuts every connection of an agent (ureq 3.6).
     fn watched<S: ureq::AsSendBody>(
         &self,
         request: ureq::http::Request<S>,
@@ -4366,7 +4366,7 @@ mod tests {
         }
     }
 
-    /// A blocked send that took a few bytes returns only at its timeout and the next one waits again, so a per-write timeout alone ends after two or three of them.
+    // A blocked send that took a few bytes returns only at its timeout and the next one waits again, so a per-write timeout alone ends after two or three of them.
     fn ended_by_the_silence<T: Send + 'static>(send: impl FnOnce(Http) -> T + Send + 'static) -> T {
         let http = Http::with_timeouts(
             &holding_the_connection(),
