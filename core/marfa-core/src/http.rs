@@ -676,6 +676,7 @@ impl NormalizedType {
 
 /// Sent on every request but the reads of the root and of `/health`, which say which contract a server speaks.
 pub const CONTRACT_HEADER: &str = "X-Marfa-Contract";
+const CURSOR_FINGERPRINT_HEADER: &str = "X-Marfa-Cursor-Fingerprint";
 const REQUEST_ID_HEADER: &str = "X-Request-ID";
 pub const INSTANCE_HEADER: &str = "X-Marfa-Instance-Id";
 
@@ -2128,9 +2129,11 @@ impl Http {
         }
     }
 
+    /// `fingerprint` is the event fingerprint of the event at `last_event_id`, sent as `none` where the copy holds none.
     pub fn open_events(
         &self,
         last_event_id: Option<&str>,
+        fingerprint: Option<&str>,
         body_timeout: Duration,
     ) -> Result<Box<dyn Read + Send>, CoreError> {
         let url = self.url(&["events"], &[("edges", "all"), ("copy", "true")]);
@@ -2145,7 +2148,11 @@ impl Http {
                 .timeout_recv_body(Some(body_timeout))
                 .timeout_global(global)
                 .build()
-                .header("Authorization", authorization);
+                .header("Authorization", authorization)
+                .header(
+                    CURSOR_FINGERPRINT_HEADER,
+                    last_event_id.and(fingerprint).unwrap_or("none"),
+                );
             if let Some(cursor) = last_event_id {
                 request = request.header("Last-Event-ID", cursor);
                 if let Some(reach) = &self.reach {
@@ -2790,6 +2797,10 @@ fn refusal(
             reason: "reach_changed".into(),
             server,
         },
+        409 if code == "log_went_back" => CoreError::CopyExpired {
+            reason: crate::catch_up::log_went_back(),
+            server,
+        },
         409 if code == INSTANCE_CHANGED => CoreError::CopyExpired {
             reason: INSTANCE_CHANGED.into(),
             server,
@@ -3052,7 +3063,7 @@ mod tests {
                         idempotency_key: "fixture",
                     })
                     .unwrap_err();
-                let stream = match http.open_events(None, Duration::from_secs(1)) {
+                let stream = match http.open_events(None, None, Duration::from_secs(1)) {
                     Err(error) => error,
                     Ok(_) => panic!("a redirect opened an event stream"),
                 };
@@ -3125,7 +3136,7 @@ mod tests {
             let http = Http::new(&server.url(), "k").unwrap();
             http.renew_with(Box::new(|_| panic!("an untrusted refusal invoked renewal")));
             let read = http.item("x").unwrap_err();
-            let stream = match http.open_events(Some("1"), Duration::from_secs(1)) {
+            let stream = match http.open_events(Some("1"), None, Duration::from_secs(1)) {
                 Err(error) => error,
                 Ok(_) => panic!("a refused stream opened"),
             };
@@ -3239,7 +3250,8 @@ mod tests {
                 Err(error) => error,
             };
             let catalog = http.types().unwrap_err();
-            let stream = match http.open_events(Some("1"), std::time::Duration::from_secs(5)) {
+            let stream = match http.open_events(Some("1"), None, std::time::Duration::from_secs(5))
+            {
                 Ok(_) => panic!("an unnamed {status} opened a stream"),
                 Err(error) => error,
             };
@@ -4971,7 +4983,7 @@ mod tests {
         {
             let _ends_by = soon();
             assert!(matches!(
-                http.open_events(None, Duration::from_secs(60)),
+                http.open_events(None, None, Duration::from_secs(60)),
                 Err(CoreError::Network(_))
             ));
         }

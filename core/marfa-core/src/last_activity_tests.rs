@@ -426,6 +426,8 @@ fn a_server_time_later_than_a_waiting_row_write_shows_at_once() {
     copy.core.catch_up().unwrap();
     assert!(written.queued_at < later);
     assert_eq!(last_activity(&copy.core, "n1"), later);
+    copy.server
+        .on("/events", vec![stream_of("11", Vec::new(), "11")]);
     let answered = from_now(2);
     copy.server.on(
         ROWS,

@@ -66,8 +66,8 @@ pub(crate) use confirm::{
 pub(crate) use follow::{FollowAs, Stream, follow};
 pub(crate) use request::{Pending, ask_unless_stopped, refuse_if_stopped, unless_stopped};
 pub(crate) use stream_end::{
-    CATCHUP_TOO_OLD, RESTORED, credential_ended_the_stream, diverged, divergence,
-    renew_for_ended_stream, stream_ended,
+    CATCHUP_TOO_OLD, RESTORED, credential_ended_the_stream, diverged, divergence, log_went_back,
+    renew_for_ended_stream, resume_unchecked, stream_ended,
 };
 use take::{pinned_row, take, unexplained};
 
@@ -205,9 +205,14 @@ fn adopt(
 }
 
 /// The reading thread keeps the connection until the server's next keepalive or `bound`, after the frames are let go.
-fn open(http: &Http, cursor: &str, bound: Duration) -> Result<Receiver<io::Result<Frame>>> {
+fn open(
+    http: &Http,
+    cursor: &str,
+    fingerprint: Option<&str>,
+    bound: Duration,
+) -> Result<Receiver<io::Result<Frame>>> {
     // Every type the key reads, not the slice's alone: the server narrows a stream by a row's current type.
-    let reader = http.open_events(Some(cursor), bound)?;
+    let reader = http.open_events(Some(cursor), fingerprint, bound)?;
     let (sender, frames) = mpsc::sync_channel::<io::Result<Frame>>(256);
     thread::spawn(inheriting(move || {
         let mut frames = Frames::new(BufReader::new(reader));
@@ -234,9 +239,12 @@ fn pass_withheld(
     core: &Core,
     context: &Context,
     held: &str,
-    live: Option<&str>,
+    live: &crate::wire::EventPayload,
 ) -> Result<Option<String>> {
-    let Some(live) = live else { return Ok(None) };
+    let fingerprint = live.cursor_fingerprint.as_deref();
+    let Some(live) = live.cursor.as_deref() else {
+        return Ok(None);
+    };
     let (Ok(reached), Ok(have)) = (live.parse::<u64>(), held.parse::<u64>()) else {
         return Ok(None);
     };
@@ -245,7 +253,7 @@ fn pass_withheld(
     }
     let conn = core.conn()?;
     context.same_copy(&conn)?;
-    store::meta_set(&conn, store::META_EVENT_CURSOR, live)?;
+    store::set_cursor(&conn, live, fingerprint)?;
     Ok(Some(live.to_string()))
 }
 
@@ -256,27 +264,41 @@ pub(crate) fn last_carried(
     deadline: Instant,
     stop: &AtomicBool,
 ) -> Result<Option<u64>> {
-    let (context, cursor) = {
+    let (context, cursor, fingerprint) = {
         let conn = core.conn()?;
         let context = Context::capture(&conn)?;
         let cursor =
             store::meta_get(&conn, store::META_EVENT_CURSOR)?.ok_or_else(reach::invalid)?;
-        (context, cursor)
+        (context, cursor, store::cursor_fingerprint(&conn)?)
     };
-    let carried = head_of(&context, http, cursor, deadline, stop);
+    let carried = match head_of(&context, http, cursor, fingerprint, deadline, stop) {
+        Err(error @ CoreError::CopyExpired { .. }) if restored(&error) => {
+            Err(context.failed(core, error)?)
+        }
+        carried => carried,
+    };
     expiring_for_another_instance(core, context.generation, carried)
+}
+
+/// `device/expire-log-went-back`, and a log the head probe finds behind the cursor.
+pub(crate) fn restored(error: &CoreError) -> bool {
+    matches!(error, CoreError::CopyExpired { reason, .. }
+        if divergence(reason) == Some(crate::model::HydrateRestart::HeadPastLog))
 }
 
 fn head_of(
     context: &Context,
     http: &Http,
     cursor: String,
+    fingerprint: Option<String>,
     deadline: Instant,
     stop: &AtomicBool,
 ) -> Result<Option<u64>> {
     let bound = deadline.saturating_duration_since(Instant::now());
+    let sent = fingerprint.is_some();
+    let held = cursor.clone();
     let frames = ask_unless_stopped(stop, &context.http(http), move |http| {
-        open(http, &cursor, bound)
+        open(http, &cursor, fingerprint.as_deref(), bound)
     })?;
     let unended = |reason: &str| CoreError::StreamIncomplete {
         reason: reason.into(),
@@ -296,7 +318,15 @@ fn head_of(
         };
         let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
         let kind = name.as_deref().unwrap_or(&payload.event_type);
+        if let Some(reason) =
+            diverged(kind, &payload, &held).filter(|reason| reason.ends_with(RESTORED))
+        {
+            return Err(CoreError::expired(reason));
+        }
         match (kind, id, head) {
+            ("stream_cursor", None, None) if sent && payload.resume_checked.is_none() => {
+                return Err(resume_unchecked());
+            }
             ("stream_cursor", None, None) => head = Some(context.marker(&payload, kind)?),
             ("stream_live", None, Some(head)) => {
                 let live = context.marker(&payload, kind)?;
@@ -389,7 +419,12 @@ pub(crate) fn restore_checked(core: &Core, http: &Http, stop: &AtomicBool) -> Re
 
 fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()> {
     let mut opening = crate::restored::Opening::read(&*core.conn()?, cursor, true)?;
-    let frames = open(http, &opening.from(), STREAM_HARD_BOUND)?;
+    let frames = open(
+        http,
+        &opening.from(),
+        opening.fingerprint(),
+        STREAM_HARD_BOUND,
+    )?;
     let (mut connected, mut head) = (false, false);
     loop {
         let wait = if connected {
@@ -415,6 +450,7 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
         let kind = name.as_deref().unwrap_or(&payload.event_type);
         match opening.heard(kind, id.as_deref(), &payload) {
             Heard::Went(reason) => return Err(CoreError::expired(reason)),
+            Heard::Unchecked => return Err(resume_unchecked()),
             // The log no longer holds the anchor, which the catch-up's fill compares instead.
             Heard::AgedOut => break,
             Heard::Take | Heard::Again => {}
@@ -490,7 +526,12 @@ fn replay(
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
     let mut unchecked = false;
-    let mut frames = open(http, &opening.from(), STREAM_HARD_BOUND)?;
+    let mut frames = open(
+        http,
+        &opening.from(),
+        opening.fingerprint(),
+        STREAM_HARD_BOUND,
+    )?;
     let mut opened_under = http.authorization();
     refuse_if_stopped(stop)?;
     // So a type the server will not describe costs one read of the catalog
@@ -547,6 +588,7 @@ fn replay(
                     Heard::Take => {}
                     Heard::Again => continue,
                     Heard::Went(reason) => return Err(CoreError::expired(reason)),
+                    Heard::Unchecked => return Err(resume_unchecked()),
                     Heard::AgedOut => {
                         drop(frames);
                         crate::restored::forget_anchor(core)?;
@@ -582,7 +624,7 @@ fn replay(
                         }
                         commit_cursor(core, context, behind, stop)?;
                         if let Some(cursor) =
-                            pass_withheld(core, context, &report.cursor, payload.cursor.as_deref())?
+                            pass_withheld(core, context, &report.cursor, &payload)?
                         {
                             report.cursor = cursor;
                         }
@@ -614,8 +656,9 @@ fn replay(
                             !context.building(),
                         )?;
                         let from = opening.from();
+                        let fingerprint = opening.fingerprint().map(str::to_string);
                         frames = ask_unless_stopped(stop, http, move |http| {
-                            open(http, &from, STREAM_HARD_BOUND)
+                            open(http, &from, fingerprint.as_deref(), STREAM_HARD_BOUND)
                         })?;
                         opened_under = http.authorization();
                         head = None;
@@ -648,6 +691,7 @@ fn replay(
                         )?;
                         if taken.behind {
                             behind.last = Some(id.clone());
+                            behind.fingerprint = payload.event_fingerprint.clone();
                             behind.print = Some(store::restored::event_print(kind, &payload));
                             behind.count += 1;
                             if behind.count >= SKIPPED_PER_COMMIT {
@@ -706,6 +750,7 @@ const SKIPPED_PER_COMMIT: usize = 1_000;
 #[derive(Default)]
 struct Behind {
     last: Option<String>,
+    fingerprint: Option<String>,
     print: Option<String>,
     count: usize,
 }
@@ -718,8 +763,9 @@ fn commit_cursor(
 ) -> Result<()> {
     if let Some(id) = behind.last.take() {
         let print = behind.print.take();
+        let fingerprint = behind.fingerprint.take();
         crate::busy::transaction(core, context, stop, |tx| {
-            store::meta_set(tx, store::META_EVENT_CURSOR, &id)?;
+            store::set_cursor(tx, &id, fingerprint.as_deref())?;
             match &print {
                 Some(print) => store::restored::set_anchor(tx, &id, print),
                 None => Ok(()),

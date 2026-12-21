@@ -1214,9 +1214,9 @@ A device takes an event when it applies it or skips it. Every rule here holds wi
 
 ### `device/catch-up-resumes`
 
-While a copy has taken no event since it was last filled, when a device catches up, a device MUST open the event stream at the cursor it holds.
+When a device catches up, a device MUST open the event stream at the cursor it holds.
 
-**Reason:** a copy that has taken an event since asks from the event before the last one it took instead (`device/stream-asks-before-last`).
+**Reason:** a copy that holds no event fingerprint for its cursor and has taken an event since it was last filled asks from the event before the last one it took instead (`device/fingerprint-missing-resumes-before-last`).
 
 **Tests:** `device/catch-up.test.ts › resumes at the stored cursor and applies what the stream carries`.
 
@@ -1600,29 +1600,53 @@ While its cursor is `0`, a device MUST resume a catch-up from it and apply the f
 
 A server put back to an earlier copy of its database no longer holds what it took after that point, and its log gives the ids it gave after that point to other events. It can give a version it gave after that point to other content, so a device judges what the server holds by fingerprint (`versions/fingerprint-item`, `edges/fingerprint`, `tables/row-fingerprint`), never by a version or a time alone. A write's base is the version and fingerprint the copy held of what it changes when the write was queued, or the outcome the server answered for the write before it (`device/receipt-dependent-base`); the base is proven where the server holds that version with that fingerprint, now or in its history, and unproven otherwise. What a device keeps of a write it can put back after a restore is the write as sent, its base and its outcome (`device/receipt-keeps-base`). A copy taken before devices kept fingerprints holds none, and is compared by number and time as before (`device/fingerprint-missing-compared`). Two servers on copies of the same data can each take an exact write at the base they share, and neither can refuse it; what this section promises is that a device keeps what it wrote, and puts it back beside the other's content when it meets the other server.
 
-### `device/stream-asks-before-last`
+### `device/resume-names-fingerprint`
 
-When a device opens the event stream for a catch-up or a held stream after taking an event since its copy was last filled, a device MUST ask for the events after the one before the last event it took.
+When a device opens the event stream, a device MUST send in `X-Marfa-Cursor-Fingerprint` the event fingerprint the copy holds for the event at the cursor it opens at, or `none` where it opens at no cursor or holds no fingerprint for it.
 
-**Reason:** the last event the copy took comes again, so the device can compare it with the one it took. Each stream costs one event the copy already holds.
+**Reason:** the server compares the fingerprint with the event its log holds at the cursor, whatever the key may read (`events/resume-fingerprint-other`), so a server restored to an earlier point that has since written past the cursor only in types the key does not read is found too. The copy keeps the fingerprint with its cursor: the `event_fingerprint` of the last event it took, or the `cursor_fingerprint` of the marker that moved the cursor (`events/fingerprint-marker`). The header also asks for that marker member, so a stream opened with no cursor sends `none`.
 
-**Tests:** `device/server-restored.test.ts › asks the stream from the event before the last one it took, and takes that one only to compare`, `device/catch-up.test.ts › leaves the cursor at the last applied event when the stream ends early`, `› applies each event on a held stream as it arrives, and resumes from its cursor when the stream drops`.
+**Tests:** `device/server-restored.test.ts › asks the stream from the last event it took, naming that event's fingerprint`, `device/server-restored-live.test.ts › keeps an item the stream showed where the restored server has written past the copy's cursor only in types a narrow key does not read`, `› keeps an item the stream showed where a held stream opens on a restored server that has written past the copy's cursor only in types a narrow key does not read`, `› keeps an item the stream showed where the restored server has written past the cursor a narrow key's copy keeps for an upgrade's refill`, `› catches up and follows a server that was not restored, where other clients write only types the narrow key does not read`, `device/catch-up.test.ts › leaves the cursor at the last applied event when the stream ends early`, `› applies each event on a held stream as it arrives, and resumes from its cursor when the stream drops`.
+
+### `device/resume-checked-required`
+
+If a device sent an event fingerprint and the stream's `stream_cursor` carries no `resume_checked`, then a device MUST end the catch-up or the held stream `stream_incomplete` before it takes an event from that stream.
+
+**Reason:** a proxy that drops the header leaves a server that compared nothing (`events/resume-checked-absent`), which would read a restored log as the same log. A `resume_checked` of `false` says the log no longer holds the event at the cursor (`events/resume-fingerprint-retired`), and the stream is taken as any other, so a log aged past the cursor ends it as `device/expire-aged-cursor` says.
+
+**Tests:** `device/server-restored.test.ts › ends the catch-up and keeps the copy where the stream does not say it compared the fingerprint`, `› ends the held stream and keeps the copy where the stream does not say it compared the fingerprint`, `device/server-restored-live.test.ts › reports no restore where retention has removed the event at the copy's cursor`.
+
+### `device/marker-fingerprint-required`
+
+If a `stream_cursor` or a `stream_live` of a stream the device opened carries no `cursor_fingerprint`, then a device MUST end the hydration, the catch-up or the held stream `stream_incomplete` before it takes another event from that stream.
+
+**Reason:** every stream the device opens sends `X-Marfa-Cursor-Fingerprint` (`device/resume-names-fingerprint`), and a server that receives it carries `cursor_fingerprint` on both markers (`reach/marker-body-fingerprinted`), so a marker without it answers a request that something on the way stripped of the header. A copy that holds no fingerprint would otherwise never get one, and would compare nothing for good.
+
+**Tests:** `device/server-restored.test.ts › ends the catch-up and keeps the copy where a marker carries no cursor_fingerprint`, `device/server-restored-live.test.ts › ends the catch-up and keeps the copy where something on the way strips the fingerprint header`.
+
+### `device/resume-unchecked-kept`
+
+When a device ends a stream `stream_incomplete` under `device/resume-checked-required` or `device/marker-fingerprint-required`, a device MUST keep the copy.
+
+**Reason:** nothing says the server was restored, only that it compared nothing, so the next stream that reaches it whole compares again.
+
+**Tests:** `device/server-restored.test.ts › ends the catch-up and keeps the copy where the stream does not say it compared the fingerprint`, `› ends the held stream and keeps the copy where the stream does not say it compared the fingerprint`, `› ends the catch-up and keeps the copy where a marker carries no cursor_fingerprint`, `device/server-restored-live.test.ts › ends the catch-up and keeps the copy where something on the way strips the fingerprint header`.
 
 ### `device/stream-again-not-applied`
 
 When a stream carries an event at or before the device's cursor, a device MUST NOT apply it.
 
-**Reason:** this holds also for a copy that has taken no event since it was last filled, which asks the stream from its cursor.
+**Reason:** a copy that holds no event fingerprint for its cursor asks the stream from the event before the last one it took (`device/fingerprint-missing-resumes-before-last`), and a stream can carry an event at the cursor again.
 
-**Tests:** `device/server-restored.test.ts › asks the stream from the event before the last one it took, and takes that one only to compare`, `› applies no event at or before the cursor of a copy filled since it last took one`.
+**Tests:** `device/server-restored.test.ts › applies no event at or before the cursor of a copy filled since it last took one`.
 
-### `device/expire-last-event-other`
+### `device/expire-log-went-back`
 
-If the event a stream carries at the id of the last event the copy took names another event type, item, edge, version, fingerprint or time than the one the copy took there, then a device MUST end the catch-up or the held stream `copy_expired`.
+If the server answers a stream the device opened `409 log_went_back`, then a device MUST end the catch-up or the held stream `copy_expired`.
 
-**Reason:** a restored server that has taken new writes since holds a log level with or past the copy's cursor (`device/expire-log-behind` does not hold), but the events after the point it was restored to are not the ones the copy took. The event compared is the last one the stream sent the copy. Where the server withheld the events after it from the copy's key, the copy's cursor is past it, and a server restored to a point between the two that then writes past the cursor is not found by its log. Nor does the copy take the events that server writes at or before its cursor (`device/stream-again-not-applied`). A restored server can give the same event type, item, version and time again to other content, so the fingerprint is compared too; a kept event carries the fingerprint it was first sent with (`versions/fingerprint-event-kept`).
+**Reason:** the server holds another event at the copy's cursor (`events/resume-fingerprint-other`), or a log that ends behind it (`events/resume-fingerprint-ahead`): it was restored to an earlier point, and the events the copy took after that point are not the ones it holds. The server compares before it answers what the key may read, so a restored server that has since written only types the key does not read is found too. The next hydration reports `head_past_log` and keeps what the copy held that the server lost (`device/restored-kept`).
 
-**Tests:** `device/server-restored.test.ts › ends the catch-up where the log holds another event at the last one it took`, `device/server-restored-live.test.ts › keeps an item made since the backup where the restored server has written past the copy's cursor`.
+**Tests:** `device/server-restored.test.ts › expires the copy where the server holds another event at its cursor`, `device/server-restored-live.test.ts › keeps an item made since the backup where the restored server has written past the copy's cursor`, `› keeps an item the stream showed where the restored server has written past the copy's cursor only in types a narrow key does not read`, `› keeps an item the stream showed where a held stream opens on a restored server that has written past the copy's cursor only in types a narrow key does not read`.
 
 ### `device/expire-write-lost`
 
@@ -1668,7 +1692,7 @@ When an event, or the read after a stream's replay, shows that the server holds 
 
 When a device keeps the answer to a create or an edit of an item or edge, and in the 30 days before, after it sent the write and while the write waited for its answer, it took an event of that row that carries the `created_at`, version and fingerprint the answer gave, or an `item.purged` or `edge.deleted` of that row carrying the `created_at` the answer gave and a version no earlier than the answer's, and since it took that event it has neither found the server restored nor forgotten the last event it took from the log, a device MUST take that write as shown (`device/expire-write-lost`).
 
-**Reason:** a stream that takes the write's own event, or another client's purge, before the device records the answer leaves no later event to show the write. Where another client then changed an edge, which keeps no history, or purged the row, the next catch-up would read the row as one a restore lost and expire the copy with a false notice. The write's own event shows it as any event does, and a purge of the same life at the answer's version or later was made over the write. A purge of an earlier version, or an event of other content or of another life, shows nothing, so a restore that lost the write is still found. An event taken before the write was sent was made without it, so it cannot show the answer. A restore or a transition keeps the version, so it is shown only by an event the stream takes after the answer. The device keeps an event it took only while a write to that row that it sent waits for its answer (a blocked or dead write still waits, to be released, and its answer can come from the server's key record), and for 30 days, as it keeps a shown answer (`device/receipt-shown-kept`); an answer recorded later is judged by the read after the stream's replay. An event taken shows the write only while the last event the device took from the log, which the device checks against the log (`device/expire-last-event-other`), is the one it took the event under: a server restored after the event gives this device's write sent again the same version, life and content on a log that does not hold the event, so the device drops every event it keeps when it finds a restore or forgets that last event, as at the start of each hydration and when the log has aged past its cursor.
+**Reason:** a stream that takes the write's own event, or another client's purge, before the device records the answer leaves no later event to show the write. Where another client then changed an edge, which keeps no history, or purged the row, the next catch-up would read the row as one a restore lost and expire the copy with a false notice. The write's own event shows it as any event does, and a purge of the same life at the answer's version or later was made over the write. A purge of an earlier version, or an event of other content or of another life, shows nothing, so a restore that lost the write is still found. An event taken before the write was sent was made without it, so it cannot show the answer. A restore or a transition keeps the version, so it is shown only by an event the stream takes after the answer. The device keeps an event it took only while a write to that row that it sent waits for its answer (a blocked or dead write still waits, to be released, and its answer can come from the server's key record), and for 30 days, as it keeps a shown answer (`device/receipt-shown-kept`); an answer recorded later is judged by the read after the stream's replay. An event taken shows the write only while the last event the device took from the log, which the server checks against the log (`device/resume-names-fingerprint`), is the one it took the event under: a server restored after the event gives this device's write sent again the same version, life and content on a log that does not hold the event, so the device drops every event it keeps when it finds a restore or forgets that last event, as at the start of each hydration and when the log has aged past its cursor.
 
 **Tests:** `device/server-restored-live.test.ts › %s for an update to %s whose %s the copy took before the answer, where the removal taken is %s`, `› %s where the copy took the update's own event before the answer and another client moved the edge on, where the event taken is %s`, `› reports a second restore that loses the edit sent again, where the copy took the edit's own event before its first answer`.
 
@@ -1682,7 +1706,7 @@ When the read after an answer or a refusal finds no item or edge, the server's b
 
 ### `device/restored-kept`
 
-When a device hydrates a copy it expired under `device/expire-log-behind`, `device/expire-last-event-other`, `device/expire-write-lost` or `device/expire-rows-lost`, or that a refill clears under `device/refill-restart-clears`, `device/refill-restored-clears` or `device/schema-upgrade-refill-compares`, a device MUST queue a write for each item and edge the copy held that the server does not hold as `device/restored-same-content`, `device/restored-edge-held` and `device/restored-edge-observed` take it held, for each item's tags and removal the copy held that the server lacks or holds at an earlier time, as `device/restored-tags-add-only`, `device/restored-state-kept` and `device/restored-own-metadata` allow, and an upload for each file such a write names whose bytes the cache holds.
+When a device hydrates a copy it expired under `device/expire-log-behind`, `device/expire-log-went-back`, `device/expire-write-lost` or `device/expire-rows-lost`, or that a refill clears under `device/refill-restart-clears`, `device/refill-restored-clears` or `device/schema-upgrade-refill-compares`, a device MUST queue a write for each item and edge the copy held that the server does not hold as `device/restored-same-content`, `device/restored-edge-held` and `device/restored-edge-observed` take it held, for each item's tags and removal the copy held that the server lacks or holds at an earlier time, as `device/restored-tags-add-only`, `device/restored-state-kept` and `device/restored-own-metadata` allow, and an upload for each file such a write names whose bytes the cache holds.
 
 **Reason:** the work a person did after the point the server was restored to is in the copy and nowhere else. The device keeps only what it held: an item the copy held in the bin or revoked is not created again, a purge is not put back, a removal is put back only where this device made it, and a copy built again from another instance keeps nothing. A read-only item is kept only from this device's own writes: what its source wrote there is the source's to write again. An item whose version and fingerprint the server holds, now or in its history, holds what the copy held, and what it holds since was written by another writer, so nothing of it is kept; a version or a time alone proves nothing, since a restored server gives both again to other content. Tags, the state and extensions keep no fingerprint, so whether the server lost one is judged by time; tags are only added back, and a state is put back only from the person's own kept write. A kept create names the source the copy held the item under, so the item keeps its natural key, and a create under a source the key does not claim is blocked as any other is (`queue-and-verdicts/unclaimed-source-blocks`).
 
@@ -1974,11 +1998,27 @@ If the kept writes to an item the server holds, that `device/restored-release-sa
 
 ### `device/fingerprint-missing-compared`
 
-Where the copy holds no fingerprint for a version of an item, an edge or a row, or for the last event it took, other than a row `tables/row-fingerprint-withheld` answers with none, a device MUST make each comparison of it that this section makes by its number and time alone.
+Where the copy holds no fingerprint for a version of an item, an edge or a row, other than a row `tables/row-fingerprint-withheld` answers with none, a device MUST make each comparison of it that this section makes by its number and time alone.
 
-**Reason:** a copy taken before devices kept fingerprints, a row version the server answered before an upgrade filled it (`versions/fingerprint-unfilled-null`), and an item with no tier hold none; an item or edge version the server answered as `null` holds the one the device computes (`device/receipt-no-fingerprint`), and a missing fingerprint is no difference: counted as one, it would expire every such copy (`device/expire-last-event-other`) and keep every item it holds as lost (`device/restored-same-content`). Such a version is judged as it was before fingerprints, with what that misses after a restore. A row whose values are withheld from the key is kept instead (`device/restored-rows-kept`).
+**Reason:** a copy taken before devices kept fingerprints, a row version the server answered before an upgrade filled it (`versions/fingerprint-unfilled-null`), and an item with no tier hold none; an item or edge version the server answered as `null` holds the one the device computes (`device/receipt-no-fingerprint`), and a missing fingerprint is no difference: counted as one, it would keep every item it holds as lost (`device/restored-same-content`). Such a version is judged as it was before fingerprints, with what that misses after a restore. A row whose values are withheld from the key is kept instead (`device/restored-rows-kept`).
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › expires a copy whose last event, kept without a fingerprint, the restored server numbers as an event written at another time`, `› does not count a missing fingerprint of the last event it took as a difference`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › does not count a missing fingerprint of the last event it took as a difference`.
+
+### `device/fingerprint-missing-resumes-before-last`
+
+While the copy holds no event fingerprint for its cursor and has taken an event since it was last filled, a device MUST open the event stream at the event before the last one it took.
+
+**Reason:** a copy holds an event fingerprint once its cursor next moves (`device/resume-names-fingerprint`); until then it sends `none`, and the server has nothing to compare, so the device reads the last event it took again to compare it itself (`device/fingerprint-missing-last-event-other`).
+
+**Tests:** `device/server-restored.test.ts › asks the stream from the event before the last one it took, naming no fingerprint, where the copy holds none for its cursor`.
+
+### `device/fingerprint-missing-last-event-other`
+
+While the copy holds no event fingerprint for its cursor, if the stream it opens at the event before the last one it took carries at the id of that last event an event of another event type, item, edge, version or time, then a device MUST end the catch-up or the held stream `copy_expired`.
+
+**Reason:** the server was restored to an earlier point and has written another event under that id. The comparison misses a restored server that has since written only types the key does not read, which the server's own comparison finds once the copy holds a fingerprint.
+
+**Tests:** `device/server-restored-fingerprints-live.test.ts › expires a copy whose last event, kept without a fingerprint, the restored server numbers as an event written at another time`.
 
 ### `device/unretired-write-kept`
 
@@ -4560,11 +4600,11 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.130, the first that ships version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`); a server older than that answers no fingerprint for a device to name or compare, refuses `conflicted_copy_of`, and refuses a `version` on a row `put` or `patch`, so a device could neither put back nor keep beside the server's what a restore lost. The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.160, the first that fingerprints each event (`events/fingerprint-frame`) and says whether it compared the fingerprint a device names when it resumes (`events/resume-checked`); a server older than that cannot say whether the event at a copy's cursor is the one the copy took, so a device would end every hydration and catch-up of it `stream_incomplete`. Release 0.0.130 and later also ship version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`), which a device needs to put back or keep beside the server's what a restore lost. The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
-If the root of a server names a release older than the oldest a device works with, 0.0.130, the first that serves version fingerprints, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
+If the root of a server names a release older than the oldest a device works with, 0.0.160, the first that checks a resume against an event fingerprint, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
 
 **Reason:** a server that old answers the copy's requests in shapes the device does not read, so a copy would fail partway with an error that names nothing the owner can fix.
 
@@ -4630,7 +4670,7 @@ While a device holds a stream open, a device MUST NOT tell its caller of an even
 
 ### `device/follow-reopens`
 
-If a held stream ends, drops or is called incomplete by the server, then a device MUST open it again from the cursor it holds, or from the event before the last one it took where `device/stream-asks-before-last` holds.
+If a held stream ends, drops or is called incomplete by the server, then a device MUST open it again from the cursor it holds, or from the event before the last one it took where `device/fingerprint-missing-resumes-before-last` holds.
 
 **Reason:** a stream opened again from the cursor loses nothing between the two, and applies nothing twice because the event it carries again is not applied (`device/stream-again-not-applied`).
 
@@ -4676,7 +4716,7 @@ If another program's writes to the store refuse a held stream's write at each of
 
 ### `device/follow-catalog-reopen`
 
-When a held stream meets an event the catalog cannot answer for, a device MUST open the stream again at once from its cursor, or from the event before the last one it took where `device/stream-asks-before-last` holds, reading the catalogs first, rather than apply the event.
+When a held stream meets an event the catalog cannot answer for, a device MUST open the stream again at once from its cursor, or from the event before the last one it took where `device/fingerprint-missing-resumes-before-last` holds, reading the catalogs first, rather than apply the event.
 
 **Tests:** `device/catch-up.test.ts › holds an item whose type was registered after the stream opened, in the slice through its parent`.
 
@@ -4980,7 +5020,7 @@ While a hydration or a catch-up holds the stream of a watch, a device MUST NOT e
 
 ### `device/watch-takeover-returns`
 
-When a hydration or a catch-up that took the stream from a watch ends, however it ends, a device MUST hold the watch's stream again from the cursor the call left, or from the event before the last one it took where `device/stream-asks-before-last` holds.
+When a hydration or a catch-up that took the stream from a watch ends, however it ends, a device MUST hold the watch's stream again from the cursor the call left, or from the event before the last one it took where `device/fingerprint-missing-resumes-before-last` holds.
 
 **Tests:** `device/binding-watch-calls.test.ts › takes the stream from the watch for %s without its caller stopping the watch, and holds it again from the cursor the call left`, `device/binding-watch-calls.test.ts › holds the stream of the watch again from the cursor the call left where a catch-up ends on %s`.
 
@@ -5150,11 +5190,11 @@ When a device upgrades a store, other than a folder's, whose items held no `last
 
 ### `device/schema-upgrade-refill-compares`
 
-If the server's event log holds, at the id of the last event a copy took before an upgrade kept it as a stale copy (`device/schema-upgrade-refill`), an event of another event type, item, edge, version or time than the one the copy took there, then a device MUST remove the items and edges of the copy before the refill reads a listing page, and report the hydration as not in place.
+If the server answers `409 log_went_back` to the stream the refill opens at the cursor a copy held before an upgrade kept it as a stale copy (`device/schema-upgrade-refill`), naming that cursor's event fingerprint, or, where the copy holds none, holds at the id of the last event it took an event of another event type, item, edge, version or time, then a device MUST remove the items and edges of the copy before the refill reads a listing page, and report the hydration as not in place.
 
-**Reason:** a catch-up of the stale copy is refused, so the refill compares that event as the copy's next catch-up would have (`device/expire-last-event-other`). A server restored from a backup that has since written past the copy's cursor would otherwise be filled over in place, and the sweep would remove the items the server lost. What the copy held that the server lacks is queued to be put back (`device/restored-kept`). A log that no longer holds that event leaves nothing to compare, and the refill fills in place.
+**Reason:** a catch-up of the stale copy is refused, so the refill compares the cursor as the copy's next catch-up would have (`device/resume-names-fingerprint`, `device/fingerprint-missing-last-event-other`). A server restored from a backup that has since written past the copy's cursor would otherwise be filled over in place, and the sweep would remove the items the server lost. What the copy held that the server lacks is queued to be put back (`device/restored-kept`). A log that no longer holds that event leaves nothing to compare, and the refill fills in place.
 
-**Tests:** `device/server-restored-live.test.ts › keeps an item made since the backup where the restored server has written past the cursor of a copy an upgrade keeps to refill`.
+**Tests:** `device/server-restored-live.test.ts › keeps an item made since the backup where the restored server has written past the cursor of a copy an upgrade keeps to refill`, `› keeps an item the stream showed where the restored server has written past the cursor a narrow key's copy keeps for an upgrade's refill`.
 
 ### `device/schema-upgrade-restarts-fill`
 

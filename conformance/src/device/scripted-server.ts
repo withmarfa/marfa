@@ -12,6 +12,7 @@ import {
   bulkGetOf,
   certifiedRead,
   refusal,
+  resumeMarked,
   SCRIPTED_REACH,
 } from "./marfa-answers.js";
 
@@ -61,13 +62,15 @@ export type Answer =
   | { kind: "stall" }
   | { kind: "gated"; until: Promise<void>; then: Answer };
 
+export type FrameMark = (frame: SseFrame) => SseFrame;
+
 export class StreamFeed {
-  private readonly streams = new Set<ServerResponse>();
+  private readonly streams = new Map<ServerResponse, FrameMark>();
   private count = 0;
 
-  attach(response: ServerResponse): void {
+  attach(response: ServerResponse, mark: FrameMark): void {
     this.count += 1;
-    this.streams.add(response);
+    this.streams.set(response, mark);
     const gone = (): void => {
       this.streams.delete(response);
     };
@@ -84,14 +87,14 @@ export class StreamFeed {
   }
 
   push(...frames: SseFrame[]): void {
-    for (const response of this.streams) {
+    for (const [response, mark] of this.streams) {
       if (response.destroyed) continue;
-      for (const frame of frames) response.write(renderFrame(frame));
+      for (const frame of frames) response.write(renderFrame(mark(frame)));
     }
   }
 
   end(): void {
-    for (const response of [...this.streams]) response.end();
+    for (const response of [...this.streams.keys()]) response.end();
   }
 }
 
@@ -317,7 +320,11 @@ export class ScriptedServer {
         );
         return;
       }
-      this.send(this.respond(recorded) ?? NOT_SCRIPTED, response);
+      this.send(
+        this.respond(recorded) ?? NOT_SCRIPTED,
+        response,
+        resumeMarked(recorded),
+      );
     });
   }
 
@@ -385,14 +392,18 @@ export class ScriptedServer {
       : spelled;
   }
 
-  private send(answer: Answer, response: ServerResponse): void {
+  private send(
+    answer: Answer,
+    response: ServerResponse,
+    mark: FrameMark = (frame) => frame,
+  ): void {
     if (answer.kind === "drop") {
       response.socket?.destroy();
       return;
     }
     if (answer.kind === "gated") {
       void answer.until.then(() => {
-        this.send(answer.then, response);
+        this.send(answer.then, response, mark);
       });
       return;
     }
@@ -447,12 +458,12 @@ export class ScriptedServer {
       ...this.named(),
     });
     for (const frame of answer.frames)
-      response.write(this.shown(renderFrame(frame)));
+      response.write(this.shown(renderFrame(mark(frame))));
     if (!answer.hold) {
       response.end();
       return;
     }
-    answer.feed?.attach(response);
+    answer.feed?.attach(response, mark);
     this.holding.add(response);
     response.on("close", () => this.holding.delete(response));
     const pending = new Set<NodeJS.Timeout>();
@@ -462,7 +473,7 @@ export class ScriptedServer {
         this.delayed.delete(timer);
         if (!response.destroyed) {
           for (const frame of batch.frames)
-            response.write(this.shown(renderFrame(frame)));
+            response.write(this.shown(renderFrame(mark(frame))));
         }
       }, batch.afterMs);
       timer.unref();

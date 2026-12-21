@@ -54,7 +54,7 @@ fn queued_copy(server: &Scripted) -> std::sync::Arc<crate::Core> {
 #[test]
 fn a_release_older_than_the_oldest_is_refused_at_the_root_with_nothing_else_sent() {
     for (door, call) in doors() {
-        for served in ["0.0.74", "0.0.70", "0.0.9"] {
+        for served in ["0.0.159", "0.0.74", "0.0.9"] {
             let server = Scripted::start();
             let core = queued_copy(&server);
             server.on("/", vec![root_of(served)]);

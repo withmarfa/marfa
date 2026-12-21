@@ -12,6 +12,19 @@ const AGED_OUT: &str = "the event log no longer holds the cursor";
 pub(crate) const CATCHUP_TOO_OLD: &str = "catchup_too_old";
 pub(crate) const RESTORED: &str = "as a server restored from an earlier point does";
 
+/// `device/expire-log-went-back`.
+pub(crate) fn log_went_back() -> String {
+    format!("the server's event log holds another event at the cursor this copy holds, {RESTORED}")
+}
+
+/// `device/resume-checked-required`.
+pub(crate) fn resume_unchecked() -> CoreError {
+    CoreError::StreamIncomplete {
+        reason: "resume_unchecked".into(),
+        server: None,
+    }
+}
+
 /// A position behind `held`, whichever frame names it, is a server restored to an earlier point.
 pub(crate) fn diverged(kind: &str, payload: &EventPayload, held: &str) -> Option<String> {
     let behind = |head: Option<&str>| {

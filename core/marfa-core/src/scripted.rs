@@ -66,6 +66,7 @@ pub struct Seen {
     pub query: String,
     pub reach: Option<String>,
     pub last_event_id: Option<String>,
+    pub cursor_fingerprint: Option<String>,
     pub authorization: Option<String>,
     pub idempotency_key: Option<String>,
     pub instance: Option<String>,
@@ -210,6 +211,7 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
     let target = request_line.split_whitespace().nth(1).unwrap_or("/");
     let path = target.split('?').next().unwrap_or("/").to_string();
     let mut last_event_id = None;
+    let mut cursor_fingerprint = None;
     let mut reach = None;
     let mut authorization = None;
     let mut idempotency_key = None;
@@ -230,6 +232,8 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
                 reach = Some(value.trim().to_string());
             } else if name.eq_ignore_ascii_case("last-event-id") {
                 last_event_id = Some(value.trim().to_string());
+            } else if name.eq_ignore_ascii_case("x-marfa-cursor-fingerprint") {
+                cursor_fingerprint = Some(value.trim().to_string());
             } else if name.eq_ignore_ascii_case("authorization") {
                 authorization = Some(value.trim().to_string());
             } else if name.eq_ignore_ascii_case("idempotency-key") {
@@ -270,6 +274,7 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
             query: query.into(),
             reach,
             last_event_id,
+            cursor_fingerprint,
             authorization,
             idempotency_key,
             instance,
@@ -625,7 +630,7 @@ pub fn copy_marker(kind: &str, cursor: &str) -> String {
 
 pub fn copy_marker_under(kind: &str, cursor: &str, fence: &str) -> String {
     format!(
-        "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"{cursor}\",\"instance_id\":\"{INSTANCE}\",\"reach\":\"{fence}\"}}\n\n"
+        "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"{cursor}\",\"cursor_fingerprint\":null,\"instance_id\":\"{INSTANCE}\",\"reach\":\"{fence}\"}}\n\n"
     )
 }
 

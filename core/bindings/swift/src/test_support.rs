@@ -103,7 +103,7 @@ pub(crate) fn quiet() -> Quiet {
                 };
                 let marker = |kind: &str| {
                     format!(
-                        "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"10\",\"instance_id\":\"{instance}\",\"reach\":\"{fence}\"}}\n\n"
+                        "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"10\",\"cursor_fingerprint\":null,\"instance_id\":\"{instance}\",\"reach\":\"{fence}\"}}\n\n"
                     )
                 };
                 let json = |body: &str| {

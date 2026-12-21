@@ -221,6 +221,8 @@ pub struct Refill {
     pub instance: String,
     pub reach: String,
     pub cursor: String,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
 }
 
 pub fn refill(conn: &Connection) -> Result<Option<Refill>, CoreError> {

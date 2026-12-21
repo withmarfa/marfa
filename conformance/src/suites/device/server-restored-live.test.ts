@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
+import type { CliDevice } from "../../device/cli-adapter.js";
 import type { QueuedWrite } from "../../device/protocol.js";
 import { ownerOf } from "../../utils/backups.js";
 import { controlRequest } from "../../utils/control-request.js";
@@ -3313,5 +3314,235 @@ describe("a write a restored server lost, where the server's log has aged past t
       const gone = await w.device.get(id);
       expect(gone.ok ? null : gone.refusal.local).toBe("not_held");
     },
+  );
+});
+
+describe("a key that reads only some types, where other clients write the rest", () => {
+  async function narrow(label: string): Promise<{
+    w: World;
+    device: CliDevice;
+  }> {
+    const w = await world(label);
+    const device = w.deviceWith(
+      await w.keyFor({ "core.note": "write" }),
+      `${label}-narrow`,
+    );
+    value(await device.hydrate(["core.note"], "library"));
+    return { w, device };
+  }
+
+  async function bookmarks(w: World, count: number): Promise<void> {
+    for (let n = 0; n < count; n++) {
+      const made = await w.client().createItem({
+        type: "core.bookmark",
+        tier: "library",
+        properties: {
+          title: `written where the narrow key reads nothing ${String(n)}`,
+          url: `https://example.com/narrow-${String(n)}`,
+        },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    }
+  }
+
+  // The restored log numbers only bookmarks at and after the copy's cursor, so a stream under the narrow key withholds every event that tells the logs apart.
+  async function shownThenRestored(
+    label: string,
+  ): Promise<{ w: World; device: CliDevice; id: string }> {
+    const { w, device } = await narrow(label);
+    const image = await w.original.image();
+    const id = await made(device, "shown by the stream");
+    await sent(device);
+    value(await device.catchUp());
+    await w.restore(image);
+    await bookmarks(w, 3);
+    return { w, device, id };
+  }
+
+  it(
+    "keeps an item the stream showed where the restored server has written past the copy's cursor only in types a narrow key does not read",
+    async () => {
+      const { w, device, id } = await shownThenRestored("narrow-restored");
+      expect(
+        expired(await device.catchUp()),
+        "a restored log that holds other events at the copy's cursor was read as the same log, because the narrow key's stream withheld them",
+      ).toBe("copy_expired");
+      value(await device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(device)).toEqual([["create_item", id]]);
+      expect(value(await device.get(id)).properties.title).toBe(
+        "shown by the stream",
+      );
+
+      value(await device.release({ reason: "server_restored" }));
+      value(await device.drain());
+      expect(await title(w.client(), id)).toBe("shown by the stream");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item the stream showed where a held stream opens on a restored server that has written past the copy's cursor only in types a narrow key does not read",
+    async () => {
+      const { device, id } = await shownThenRestored("narrow-restored-held");
+      const followed = await device.follow(3);
+      expect(
+        followed.ok ? "followed" : followed.refusal.code,
+        "a held stream read a restored log as the same log, because the narrow key's stream withheld the events that tell them apart",
+      ).toBe("copy_expired");
+      value(await device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(device)).toEqual([["create_item", id]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item the stream showed where the restored server has written past the cursor a narrow key's copy keeps for an upgrade's refill",
+    async () => {
+      const { device, id } = await shownThenRestored("narrow-restored-upgrade");
+      asStoreBeforeRestoredAt(device.store);
+      expect(value(await device.status()).hydration).toBe("stale");
+      const refill = value(await device.hydrate(["core.note"], "library"));
+      expect(
+        refill.in_place,
+        "the refill the upgrade owes filled over a copy whose last event the restored log holds another event at",
+      ).toBe(false);
+      expect(await keptBlocked(device)).toEqual([["create_item", id]]);
+      expect(value(await device.get(id)).properties.title).toBe(
+        "shown by the stream",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "catches up and follows a server that was not restored, where other clients write only types the narrow key does not read",
+    async () => {
+      const { w, device } = await narrow("narrow-not-restored");
+      const id = await made(device, "kept here");
+      await sent(device);
+      value(await device.catchUp());
+      await bookmarks(w, 3);
+      expect(
+        expired(await device.catchUp()),
+        "events the narrow key does not read were taken as a restored log",
+      ).toBe("caught up");
+      const followed = await device.follow(2);
+      expect(followed.ok, JSON.stringify(followed)).toBe(true);
+      // The witness: the device's own item, which a restore would hold back, is still sent and held.
+      expect(await queue(device)).toEqual([]);
+      expect(value(await device.status()).hydration).toBe("complete");
+      expect(await title(w.client(), id)).toBe("kept here");
+    },
+    TIMEOUT,
+  );
+
+  // The server's clock moves on and its log loses events, which a second run could not undo.
+  it(
+    "reports no restore where retention has removed the event at the copy's cursor",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const { w, device } = await narrow("narrow-retained-away");
+      const id = await made(device, "kept here");
+      await sent(device);
+      const cursor = value(await device.catchUp()).cursor;
+      await ageLogPast(w, w.original.stateDir, cursor, signal);
+      expect(expired(await device.catchUp())).toBe("copy_expired");
+      const filled = value(await device.hydrate(["core.note"], "library"));
+      expect(
+        filled.in_place,
+        "a cursor whose event retention removed was taken as a server restored to an earlier point",
+      ).toBe(true);
+      expect(await queue(device)).toEqual([]);
+      expect(value(await device.get(id)).properties.title).toBe("kept here");
+    },
+  );
+});
+
+describe("the read of the head a drain makes before a row write", () => {
+  async function holding(label: string): Promise<{ w: World; item: string }> {
+    const w = await world(label);
+    const { type, items } = await steps(w.client(), label, [
+      [put(uuidv7(), 1)],
+    ]);
+    value(await w.device.hydrate([type], "library"));
+    value(await w.device.holdTable(type, "steps"));
+    value(await w.device.catchUp());
+    return { w, item: items[0] ?? "" };
+  }
+
+  it(
+    "sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired",
+    async () => {
+      const { w, item } = await holding("restored-rows-head");
+      // The witness: a row write goes out after the drain reads the head.
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 2)]));
+      expect((await sent(w.device)).answered).toBe(1);
+      const image = await w.original.image();
+      await note(w.client(), "taken by the copy, then lost");
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      await note(w.client(), "written after the restore");
+      await note(w.client(), "and again");
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 3)]));
+      const from = w.rowWrites.length;
+      expect(
+        expired(await w.device.drain()),
+        "a drain read a restored server's head as one the copy is in step with",
+      ).toBe("copy_expired");
+      expect(
+        w.rowWrites.length,
+        "the row write went to the restored server",
+      ).toBe(from);
+      expect((await queue(w.device)).map((write) => write.kind)).toEqual([
+        "write_rows",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no row write where something on the way strips the fingerprint header from the stream that reads the head",
+    async () => {
+      const { w, item } = await holding("unchecked-rows-head");
+      value(await w.device.writeRows(item, "steps", [put(uuidv7(), 2)]));
+      w.dropHeader("X-Marfa-Cursor-Fingerprint");
+      const from = w.rowWrites.length;
+      expect(
+        expired(await w.device.drain()),
+        "a drain sent a row write past a stream the server did not compare",
+      ).toBe("stream_incomplete");
+      expect(w.rowWrites.length, "the row write was sent").toBe(from);
+      expect(value(await w.device.status()).hydration).toBe("complete");
+
+      // The witness: the same write goes once the header reaches the server.
+      w.dropHeader(undefined);
+      expect((await sent(w.device)).answered).toBe(1);
+      expect(w.rowWrites.length).toBe(from + 1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "ends the catch-up and keeps the copy where something on the way strips the fingerprint header",
+    async () => {
+      const { w } = await holding("unchecked-catch-up");
+      const cursor = value(await w.device.status()).event_cursor;
+      await note(w.client(), "held back while the header is stripped");
+      w.dropHeader("X-Marfa-Cursor-Fingerprint");
+      expect(
+        expired(await w.device.catchUp()),
+        "a catch-up took a stream the server did not compare",
+      ).toBe("stream_incomplete");
+      const status = value(await w.device.status());
+      expect([status.hydration, status.event_cursor]).toEqual([
+        "complete",
+        cursor,
+      ]);
+
+      w.dropHeader(undefined);
+      expect(value(await w.device.catchUp()).cursor).not.toBe(cursor);
+    },
+    TIMEOUT,
   );
 });

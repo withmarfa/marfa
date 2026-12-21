@@ -448,7 +448,7 @@ mod tests {
                         (_, "/events") => {
                             let marker = |kind: &str| {
                                 format!(
-                                    "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"10\",\"instance_id\":\"{instance}\",\"reach\":\"{fence}\"}}\n\n"
+                                    "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"10\",\"cursor_fingerprint\":null,\"instance_id\":\"{instance}\",\"reach\":\"{fence}\"}}\n\n"
                                 )
                             };
                             let live = if head.to_ascii_lowercase().contains("last-event-id") {

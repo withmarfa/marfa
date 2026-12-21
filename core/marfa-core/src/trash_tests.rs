@@ -611,6 +611,16 @@ fn a_restore_the_copy_took_before_the_answer_is_kept() {
         server.wait_for("/items/trash", 1, Duration::from_secs(10));
         core.catch_up().unwrap();
         assert_eq!(state_of(&core, "a"), Some((ItemState::Active, 3)));
+        server.on(
+            "/events",
+            vec![scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "12"),
+                    scripted::copy_marker("stream_live", "12"),
+                ],
+                Then::End,
+            )],
+        );
         ready.store(true, Ordering::Relaxed);
         assert!(trashing.join().unwrap().unwrap().settled);
     });

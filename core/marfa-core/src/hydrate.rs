@@ -153,7 +153,12 @@ fn attempt(
     // Nothing is cleared until the copy is about to be replaced, so a stop
     // raised before then leaves it as it was.
     crate::catch_up::refuse_if_stopped(stop)?;
-    let (mut instance, mut cursor, mut fence) = read_head(http, stop)?;
+    let events::Head {
+        mut instance,
+        mut cursor,
+        mut fence,
+        fingerprint: mut head_fingerprint,
+    } = read_head(http, stop)?;
     // The head names the instance the copy is built from, whose root is read
     // only once the credential is renewed.
     let mut confirmed = confirmed_as(http, &instance)?;
@@ -185,7 +190,12 @@ fn attempt(
     let declared = declare_on_instance(core, &under_reach, &catalog_rows, stop)?;
     if declared.changed {
         // A registration or replacement changes the reach, so the head and catalog read before it are stale.
-        (instance, cursor, fence) = read_head(&confirmed, stop)?;
+        events::Head {
+            instance,
+            cursor,
+            fence,
+            fingerprint: head_fingerprint,
+        } = read_head(&confirmed, stop)?;
         if let Some(reason) = refusal(&instance, &cursor, &fence)? {
             return Ok(Attempt::NotInPlace(reason));
         }
@@ -316,7 +326,7 @@ fn attempt(
             crate::reach::advance_generation(&tx)?;
             store::meta_set(&tx, store::META_HYDRATE_STATE, store::HYDRATE_IN_PROGRESS)?;
             store::attachments_start_growing(&tx)?;
-            store::meta_set(&tx, store::META_EVENT_CURSOR, &cursor)?;
+            store::set_cursor(&tx, &cursor, head_fingerprint.as_deref())?;
             crate::reach::build_under(&tx, &fence)?;
             store::meta_set(&tx, store::META_INSTANCE_ID, &instance)?;
             store::meta_delete(&tx, store::META_ANOTHER_INSTANCE)?;

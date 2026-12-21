@@ -1,8 +1,8 @@
 //! The server releases a device core works with.
 
 /// The oldest server release this core works with, as the root's `version` writes it.
-/// 0.0.130 is the first release that serves version fingerprints, which a device compares after a restore.
-pub const OLDEST_SERVER: &str = "0.0.130";
+/// 0.0.160 is the first release that checks a resume against the fingerprint of the event at the cursor.
+pub const OLDEST_SERVER: &str = "0.0.160";
 
 /// Whether the release a server names is older than [`OLDEST_SERVER`]. A name
 /// that is not three whole numbers, and `0.0.0`, which an unstamped build
@@ -41,9 +41,10 @@ mod tests {
         assert!(is_too_old("0.0.74"));
         assert!(is_too_old("0.0.70"));
         assert!(!is_too_old(OLDEST_SERVER));
-        assert!(is_too_old("0.0.129"));
+        assert!(is_too_old("0.0.159"));
+        assert!(is_too_old("0.0.130"));
         assert!(is_too_old("0.0.91"));
-        assert!(!is_too_old("0.0.131"));
+        assert!(!is_too_old("0.0.161"));
         assert!(!is_too_old("0.1.0"));
         assert!(!is_too_old("1.0.0"));
     }

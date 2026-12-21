@@ -15,6 +15,37 @@ pub const META_SLICE_QUERY: &str = "slice_query";
 
 pub const META_EVENT_CURSOR: &str = "event_cursor";
 
+const META_CURSOR_FINGERPRINT: &str = "event_cursor_fingerprint";
+
+/// Moves the cursor with the event fingerprint of the event at it; `None` where the server gave none.
+pub(crate) fn set_cursor(
+    conn: &Connection,
+    cursor: &str,
+    fingerprint: Option<&str>,
+) -> Result<(), CoreError> {
+    meta_set(conn, META_EVENT_CURSOR, cursor)?;
+    match fingerprint.filter(|print| valid_event_fingerprint(print)) {
+        Some(print) => meta_set(conn, META_CURSOR_FINGERPRINT, print),
+        None => meta_delete(conn, META_CURSOR_FINGERPRINT),
+    }
+}
+
+pub(crate) fn forget_cursor(conn: &Connection) -> Result<(), CoreError> {
+    meta_delete(conn, META_EVENT_CURSOR)?;
+    meta_delete(conn, META_CURSOR_FINGERPRINT)
+}
+
+pub(crate) fn cursor_fingerprint(conn: &Connection) -> Result<Option<String>, CoreError> {
+    meta_get(conn, META_CURSOR_FINGERPRINT)
+}
+
+fn valid_event_fingerprint(print: &str) -> bool {
+    print.len() == 32
+        && print
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 pub const META_INSTANCE_ID: &str = "instance_id";
 
 pub const META_WRITER_ORIGIN: &str = "writer_origin";
@@ -354,4 +385,31 @@ pub(crate) fn prune_edge_changes(conn: &Connection, keep: usize) -> Result<(), C
 /// Records the clock's time even where it is earlier than the one it replaces: a clock set back is still the clock.
 pub(crate) fn mark_synced(conn: &Connection) -> Result<(), CoreError> {
     meta_set(conn, META_SYNCED_AT, &iso_at(crate::clock::system_time()))
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_moves_with_its_fingerprint_and_never_keeps_one_from_another_event() {
+        let conn = crate::store::testing::conn();
+        let print = "0123456789abcdef0123456789abcdef";
+        set_cursor(&conn, "7", Some(print)).unwrap();
+        assert_eq!(cursor_fingerprint(&conn).unwrap().as_deref(), Some(print));
+        set_cursor(&conn, "8", None).unwrap();
+        assert_eq!(
+            meta_get(&conn, META_EVENT_CURSOR).unwrap().as_deref(),
+            Some("8")
+        );
+        assert_eq!(cursor_fingerprint(&conn).unwrap(), None);
+        // The witness: an uppercase fingerprint is not one the server writes.
+        set_cursor(&conn, "9", Some(print)).unwrap();
+        set_cursor(&conn, "9", Some(&print.to_uppercase())).unwrap();
+        assert_eq!(cursor_fingerprint(&conn).unwrap(), None);
+        set_cursor(&conn, "9", Some(print)).unwrap();
+        forget_cursor(&conn).unwrap();
+        assert_eq!(meta_get(&conn, META_EVENT_CURSOR).unwrap(), None);
+        assert_eq!(cursor_fingerprint(&conn).unwrap(), None);
+    }
 }

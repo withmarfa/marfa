@@ -82,6 +82,8 @@ export interface World {
   restore(image: string): Promise<void>;
   answerInstead(answer: Instead): void;
   loseAnswers(lose: (method: string, path: string) => boolean): void;
+  /** Sends every request on without the header named, as a proxy that drops a header it does not know does; `undefined` sends every header again. */
+  dropHeader(name: string | undefined): void;
   /** Changes the JSON body of an answer the server gave, keeping its status; `undefined` leaves it as it was. */
   rewriteAnswers(rewrite: Rewrite): void;
 }
@@ -113,6 +115,7 @@ export async function world(
   let instead: Instead = () => undefined;
   let lose = (_method: string, _path: string) => false;
   let rewrite: Rewrite = () => undefined;
+  let dropped: string | undefined;
   let contract: string | null = null;
   const sent: string[] = [];
   const rowWrites: World["rowWrites"] = [];
@@ -157,6 +160,7 @@ export async function world(
             "content-length",
             "transfer-encoding",
             "expect",
+            dropped,
           ].includes(name)
         )
           headers.set(name, Array.isArray(held) ? held.join(", ") : held);
@@ -276,6 +280,9 @@ export async function world(
     },
     loseAnswers(losing) {
       lose = losing;
+    },
+    dropHeader(name) {
+      dropped = name?.toLowerCase();
     },
   };
 }
