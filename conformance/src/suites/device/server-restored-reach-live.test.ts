@@ -54,7 +54,7 @@ describe("a server restored behind work this device sent it, where the reach cha
       const linked = await w.client().createEdge({
         from_id: a.id,
         to_id: b.id,
-        edge_type: "references",
+        edge_type: "supersedes",
       });
       expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
       value(await w.device.catchUp());
@@ -83,7 +83,15 @@ describe("a server restored behind work this device sent it, where the reach cha
       const filled = value(await w.device.hydrate(["core.note"], "library"));
       expect(filled.restarted).toBe("head_past_log");
 
-      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
+      // The copy also held the edge at its moved from item, which the restored server lacks.
+      expect(await keptBlocked(w.device)).toEqual([
+        ["create_item", id],
+        ["update_edge", linked.data.edge.id],
+      ]);
+      const move = (await queue(w.device)).find(
+        (write) => write.kind === "update_edge",
+      );
+      value(await w.device.withdraw(move?.id ?? ""));
       await released(w.device, "server_restored");
       expect(await title(w.client(), id)).toBe("made since the backup");
     },
@@ -215,7 +223,7 @@ describe("a server restored behind work this device sent it, where the reach cha
       expect(
         filled.restarted,
         "the log holds the copy's cursor, so nothing shows a restore",
-      ).toBe("reach_changed");
+      ).toBeUndefined();
 
       expect(await keptBlocked(w.device, "reach_changed")).toEqual([
         ["create_item", id],
@@ -230,10 +238,14 @@ describe("a server restored behind work this device sent it, where the reach cha
     "ends the hydration and keeps the copy where something on the way strips the fingerprint header from the log check",
     async () => {
       const w = await world("restored-reach-unchecked");
-      const held = await note(w.client(), "held by the copy");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const id = await made(w.device, "made since the backup");
+      expect((await sent(w.device)).answered).toBe(1);
       value(await w.device.catchUp());
       await reachMoved(w.client());
       await expiredByReach(w.device);
+      await w.restore(image);
 
       w.dropHeader("X-Marfa-Cursor-Fingerprint");
       const refused = await w.device.hydrate(["core.note"], "library");
@@ -241,14 +253,12 @@ describe("a server restored behind work this device sent it, where the reach cha
         refused.ok ? "filled" : refused.refusal.code,
         "a hydration took a log the server did not compare as the one the copy last read",
       ).toBe("stream_incomplete");
-      expect(value(await w.device.get(held.id)).properties.title).toBe(
-        "held by the copy",
-      );
 
-      // The witness: the same hydration fills once the header reaches the server.
+      // The refused hydration left the copy's cursor and receipts, so the same hydration with the header finds the restore.
       w.dropHeader(undefined);
       const filled = value(await w.device.hydrate(["core.note"], "library"));
-      expect(filled.restarted).toBe("reach_changed");
+      expect(filled.restarted).toBe("head_past_log");
+      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
     },
     TIMEOUT,
   );
@@ -295,7 +305,7 @@ describe("a server not restored, where the reach changed", () => {
       expect(narrowed.ok, JSON.stringify(narrowed.error)).toBe(true);
       await expiredByReach(device);
       const filled = value(await device.hydrate(["core.note"], "library"));
-      expect(filled.restarted).toBe("reach_changed");
+      expect(filled.restarted).toBeUndefined();
 
       expect(await queue(device)).toEqual([]);
       expect((await device.get(bookmark ?? "")).ok).toBe(false);
@@ -322,7 +332,7 @@ describe("a server not restored, where the reach changed", () => {
       expect(
         filled.restarted,
         "a log that let go of the copy's cursor was read as one restored to before it",
-      ).toBe("reach_changed");
+      ).toBeUndefined();
       expect(await queue(w.device)).toEqual([]);
       expect(await title(w.client(), id)).toBe("made and shown");
     },

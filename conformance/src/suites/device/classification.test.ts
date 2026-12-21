@@ -1560,18 +1560,22 @@ describe("the ceiling, and releasing what it stopped", () => {
       scriptWrites(narrowed.server, {
         create: [answers.created(wireItem({ id, properties: {} }))],
       });
+      // The read after the create finds the server busy, so no read shows the write before the reach changes; under the new reach the item is gone.
+      narrowed.server.copyAnswer("GET", `/items/${id}`, () =>
+        reach === SCRIPTED_REACH
+          ? refusal(503, "unavailable", "busy")
+          : refusal(404, "not_found", "no such item"),
+      );
       expect((await narrowed.device.drain()).ok).toBe(true);
       reach = "b".repeat(64);
-      narrowed.server.copyAnswer(
-        "GET",
-        `/items/${id}`,
-        refusal(404, "not_found", "no such item"),
-      );
-      expect((await narrowed.device.hydrate(["core.note"], "library")).ok).toBe(
-        true,
-      );
+      narrowed.server.reach = reach;
+      const again = await narrowed.device.hydrate(["core.note"], "library");
+      expect(again.ok, again.ok ? "" : again.refusal.raw).toBe(true);
       const row = (await queueOf(narrowed)).find(
-        (row) => row.kind === "create_item" && row.item_id === id,
+        (row) =>
+          row.kind === "create_item" &&
+          row.item_id === id &&
+          row.verdict === "blocked",
       );
       expect(row?.reason).not.toBeNull();
       if (row?.reason != null) reached.add(row.reason);

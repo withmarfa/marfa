@@ -841,9 +841,13 @@ export function copyHeldLog(
 export function certifiedRead(
   answer: Answer,
   expectedContract?: string,
+  reach = SCRIPTED_REACH,
 ): Answer {
   if (answer.kind === "gated")
-    return { ...answer, then: certifiedRead(answer.then, expectedContract) };
+    return {
+      ...answer,
+      then: certifiedRead(answer.then, expectedContract, reach),
+    };
   if (
     answer.kind === "json" &&
     answer.contract !== undefined &&
@@ -886,7 +890,7 @@ export function certifiedRead(
     body,
     headers: {
       ...answer.headers,
-      "X-Marfa-Reach": SCRIPTED_REACH,
+      "X-Marfa-Reach": reach,
       "Cache-Control": "no-store",
     },
   };
@@ -894,8 +898,9 @@ export function certifiedRead(
 
 export function bulkGetOf(
   reads: Answer[],
-  options: { withReach: boolean; hidden: boolean },
+  options: { withReach: boolean; hidden: boolean; reach?: string },
 ): Answer {
+  const reach = options.reach ?? SCRIPTED_REACH;
   const gated = reads.filter((read) => read.kind === "gated");
   if (gated.length > 0)
     return {
@@ -918,7 +923,7 @@ export function bulkGetOf(
     const proof = Object.entries(read.headers ?? {}).find(
       ([name]) => name.toLowerCase() === "x-marfa-reach",
     )?.[1];
-    if (proof !== SCRIPTED_REACH) certified = false;
+    if (proof !== reach) certified = false;
     if (read.status === 404) continue;
     const row = read.body as {
       item: Record<string, unknown>;
@@ -945,7 +950,7 @@ export function bulkGetOf(
     ...(certified
       ? {
           headers: {
-            "X-Marfa-Reach": SCRIPTED_REACH,
+            "X-Marfa-Reach": reach,
             "Cache-Control": "no-store",
           },
         }
