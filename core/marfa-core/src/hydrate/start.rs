@@ -133,6 +133,7 @@ pub(super) struct Checked {
     pub(super) went: Option<HydrateRestart>,
     /// The log still holds the position, and under another reach showed the receipts each event since it names.
     pub(super) proven: bool,
+    /// A replay, in this attempt or an earlier one whose progress this attempt proved, marked receipts seen.
     pub(super) replayed: bool,
 }
 
@@ -164,6 +165,8 @@ pub(super) fn position_checked(
             checks_another_reach(&conn, instance, fence)? && store::restored::any_unseen(&conn)?;
         (position, replays)
     };
+    // Progress exists only where a replay committed seen marks with it, so proving the log from it proves those marks too.
+    let replayed_before = position.progress.is_some();
     let (cursor, fingerprint, anchor) = position.reading();
     let mut opening = crate::restored::Opening::compared(&cursor, fingerprint, anchor)?;
     if !opening.compares() && crate::reach::cursor(&cursor) != Some(0) {
@@ -186,7 +189,7 @@ pub(super) fn position_checked(
         None => Checked {
             went: None,
             proven: true,
-            replayed: replays,
+            replayed: replays || replayed_before,
         },
         Some(HydrateRestart::HeadAgedOut) => unproven,
         went => Checked {

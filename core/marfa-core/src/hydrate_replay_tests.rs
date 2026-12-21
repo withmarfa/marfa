@@ -404,6 +404,62 @@ fn a_row_write_a_failed_hydration_replayed_is_kept_when_the_next_finds_a_restore
 }
 
 #[test]
+fn a_row_a_failed_hydration_replayed_is_let_go_when_the_next_proves_the_log_from_its_progress() {
+    let server = Scripted::start();
+    let core = with_row(&server);
+    under_other_reach(&server);
+    server.on(
+        "/keys/current",
+        vec![scripted::refusal(400, "invalid_request"), permissions()],
+    );
+    server.on(
+        "/events",
+        vec![
+            head_under("60", OTHER),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                scripted::event("40", "item.updated", &anchor_event()),
+                printed_event("45", "gone", 1),
+                rows_event(),
+                marker("stream_live", "60"),
+            ]),
+        ],
+    );
+    hydrate(&core).unwrap_err();
+    assert_eq!(held_rows(&core), 1);
+
+    // Not restored: nothing is unseen, so the retry only checks the log from the progress.
+    server.on(
+        "/events",
+        vec![
+            head_under("60", OTHER),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                rows_event(),
+                marker("stream_live", "60"),
+            ]),
+            stream(vec![
+                marker("stream_cursor", "60"),
+                marker("stream_live", "60"),
+            ]),
+        ],
+    );
+    hydrate(&core).unwrap();
+    assert_eq!(held_rows(&core), 0, "the retry kept a row the log showed");
+    crate::restored_rows::keep_lost(&core.conn().unwrap(), "kept", "steps").unwrap();
+    let kept: i64 = core
+        .conn()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM queue WHERE kind = 'write_rows' AND reason = 'server_restored'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[test]
 fn a_replay_that_drops_starts_again_from_the_last_event_it_took() {
     let server = Scripted::start();
     let core = expired(&server);
