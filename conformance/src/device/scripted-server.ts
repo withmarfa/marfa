@@ -160,6 +160,7 @@ export class ScriptedServer {
   /** Rewrites the text of every answer, as a server that stores the same values spells them: a number written another way, keys in another order. */
   respelled?: (text: string) => string;
   private recorded: RecordedRequest[] = [];
+  private unread = new Set<string>();
   private seq = 0;
   private unmatched: string[] = [];
   private held = new Set<NodeJS.Timeout>();
@@ -208,6 +209,17 @@ export class ScriptedServer {
     );
     if (existing) existing.responders.push(...responders);
     else this.routes.push({ method, pathname, responders });
+    return this;
+  }
+
+  /** A POST to `pathname` is recorded by its headers alone and its body is never read, as a server that has stopped taking bytes: the sender blocks once the socket buffers fill. */
+  stopReading(pathname: string): this {
+    this.unread.add(pathname);
+    return this;
+  }
+
+  readAgain(pathname: string): this {
+    this.unread.delete(pathname);
     return this;
   }
 
@@ -282,6 +294,25 @@ export class ScriptedServer {
       request.resume();
       response.writeHead(421, { "content-type": "text/plain" });
       response.end("misdirected request");
+      return;
+    }
+    const target = new URL(request.url ?? "/", this.url);
+    if (request.method === "POST" && this.unread.has(target.pathname)) {
+      const headers: Record<string, string> = {};
+      for (const [name, value] of Object.entries(request.headers)) {
+        if (typeof value === "string") headers[name] = value;
+      }
+      this.recorded.push({
+        method: "POST",
+        pathname: target.pathname,
+        query: target.searchParams,
+        headers,
+        target: request.url ?? "/",
+        body: "",
+        raw: Buffer.alloc(0),
+        seq: this.seq++,
+      });
+      this.send({ kind: "stall" }, response);
       return;
     }
     const chunks: Buffer[] = [];

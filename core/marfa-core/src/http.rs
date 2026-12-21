@@ -62,6 +62,12 @@ const BODY_BUDGET: Duration = Duration::from_secs(60);
 // The server claims the key only once it has read the whole body and sending has no budget, so without this a keyed write could be claimed long after the core stamped its send (`store::claim_lapse_millis`).
 pub(crate) const KEYED_WRITE_DEADLINE: Duration = Duration::from_secs(300);
 
+/// How long a request may go without one byte of its body leaving: an upload that keeps moving is never cut off, however long it takes. It matches the server's own limit on a body that stops arriving (`blobs/upload-idle`).
+const WRITE_SILENCE: Duration = Duration::from_secs(60);
+
+/// How long the answer to an upload may take after its last byte, and so how long its connection may be silent in the other direction. The server hashes and places the whole file before it answers, which takes longer the larger the file; ten minutes outlasts that at disk speed for a file of many gigabytes, and an upload that is cut off sooner is sent again and taken as the same blob.
+const UPLOAD_ANSWER_WAIT: Duration = Duration::from_secs(600);
+
 /// How long an upload that asked `Expect: 100-continue` waits for `100`, as RFC 9110 allows, before sending its body.
 const AWAIT_100: Duration = Duration::from_secs(2);
 
@@ -156,6 +162,8 @@ pub struct Http {
     confirmation: Option<Arc<Confirmation>>,
     call_budget: Option<Duration>,
     keyed_write_deadline: Duration,
+    write_silence: Duration,
+    upload_answer_wait: Duration,
     stream_wait: Option<Duration>,
     working: Option<String>,
     renews: bool,
@@ -709,7 +717,7 @@ impl Http {
         Http::with_timeouts(url, key, RESPONSE_BUDGET, BODY_BUDGET)
     }
 
-    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending a body has no budget, so a good upload on a slow link is not cut off.
+    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending an upload has no budget of its own beyond `WRITE_SILENCE` and `UPLOAD_ANSWER_WAIT`, so a good upload on a slow link is not cut off.
     pub fn with_timeouts(
         url: &str,
         key: &str,
@@ -772,6 +780,8 @@ impl Http {
             confirmation: None,
             call_budget: None,
             keyed_write_deadline: KEYED_WRITE_DEADLINE,
+            write_silence: WRITE_SILENCE,
+            upload_answer_wait: UPLOAD_ANSWER_WAIT,
             stream_wait: None,
             working: None,
             renews: true,
@@ -813,6 +823,19 @@ impl Http {
     pub(crate) fn with_keyed_write_deadline(&self, deadline: Duration) -> Self {
         Self {
             keyed_write_deadline: deadline,
+            ..self.clone()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_quiet_bounds(
+        &self,
+        write_silence: Duration,
+        upload_answer_wait: Duration,
+    ) -> Self {
+        Self {
+            write_silence,
+            upload_answer_wait,
             ..self.clone()
         }
     }
@@ -1974,6 +1997,7 @@ impl Http {
                 .run(
                     self.agent
                         .configure_request(request)
+                        .timeout_per_write(Some(self.write_silence))
                         .timeout_global(global)
                         .build(),
                 )
@@ -2387,6 +2411,8 @@ impl Http {
                     .timeout_recv_response(None)
                     .timeout_recv_body(None)
                     .timeout_await_100(Some(AWAIT_100))
+                    .timeout_per_write(Some(self.write_silence))
+                    .timeout_per_read(Some(self.upload_answer_wait))
                     .timeout_global(global_budget(None)?)
                     .build(),
             ),
@@ -4177,11 +4203,72 @@ mod tests {
 
     #[test]
     fn a_keyed_write_still_uploading_ends_by_its_deadline() {
-        // Sending a body has no budget of its own, and a server that stops
+        // Sending a body has no overall budget, and a server that stops
         // reading leaves the upload to block once the socket buffers fill.
         let url = holding_the_connection();
         let (answer, _) = keyed_write_ending(&url, 64 * 1024 * 1024, Duration::from_secs(3))
             .expect("an upload went on past the deadline, so its claim could come after the send's lapse");
+        assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
+    }
+
+    fn quiet_http(url: &str) -> Http {
+        Http::with_timeouts(url, "k", Duration::from_secs(5), BODY_BUDGET)
+            .unwrap()
+            .with_quiet_bounds(Duration::from_millis(400), Duration::from_millis(800))
+    }
+
+    fn ended_within<T: Send + 'static>(
+        within: Duration,
+        send: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (ended, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = ended.send(send());
+        });
+        waiting.recv_timeout(within).ok()
+    }
+
+    fn upload_of(size: usize) -> Call<'static> {
+        Call {
+            method: Method::Post,
+            segments: &["blobs"],
+            params: &[],
+            headers: &[],
+            body: CallBody::Reader(Box::new(std::io::repeat(b'x').take(size as u64))),
+            credential: true,
+            stream: false,
+        }
+    }
+
+    #[test]
+    fn an_upload_that_stops_being_read_ends_as_a_network_failure_without_a_deadline() {
+        let http = quiet_http(&holding_the_connection());
+        let answer = ended_within(Duration::from_secs(3), move || {
+            http.call(upload_of(64 * 1024 * 1024))
+        })
+        .expect("an upload to a server that stopped reading never ended");
+        assert!(matches!(answer, Err(CoreError::Network(_))));
+    }
+
+    #[test]
+    fn an_upload_the_server_never_answers_ends_as_a_network_failure_once_the_answer_wait_has_passed()
+     {
+        let http = quiet_http(&holding_the_connection());
+        let started = std::time::Instant::now();
+        let answer = ended_within(Duration::from_secs(4), move || http.call(upload_of(5)))
+            .expect("an upload the server never answered never ended");
+        assert!(matches!(answer, Err(CoreError::Network(_))));
+        assert!(started.elapsed() >= Duration::from_millis(700));
+    }
+
+    #[test]
+    fn a_page_of_creates_that_stops_being_read_ends_as_a_network_failure() {
+        let http = quiet_http(&holding_the_connection());
+        let body = "x".repeat(64 * 1024 * 1024);
+        let answer = ended_within(Duration::from_secs(3), move || {
+            http.send_page(&["items", "bulk"], &body)
+        })
+        .expect("a page sent to a server that stopped reading never ended");
         assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
     }
 

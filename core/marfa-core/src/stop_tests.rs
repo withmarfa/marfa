@@ -538,6 +538,79 @@ fn a_stop_ends_a_drain_and_a_follow_whose_upload_the_server_never_answers() {
     assert_eq!(core.queue().unwrap()[0].verdict, None);
 }
 
+fn a_copy_that_gives_up_on_a_quiet_upload_quickly(
+    server: &Scripted,
+    dir: &std::path::Path,
+) -> (Arc<Core>, String, String) {
+    let core = Core::open(
+        dir.join("core.sqlite"),
+        Some(Server {
+            url: server.url(),
+            key: "k".into(),
+        }),
+    )
+    .unwrap()
+    .with_quiet_bounds(Duration::from_millis(300), Duration::from_millis(300));
+    let core = scripted_copy(server, core);
+    holding_a_catalog(&core);
+    let file = dir.join("bytes.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let added = core
+        .add_file(&file, &crate::Attachment::default(), &[])
+        .unwrap();
+    let hash = added.upload.blob.clone().unwrap();
+    server.on(
+        "/blobs",
+        vec![
+            Answer::Stall,
+            scripted::json(201, &format!(r#"{{"hash":"{hash}","size_bytes":5}}"#)),
+        ],
+    );
+    server.on("/items", vec![scripted::refusal(429, "rate_limited")]);
+    (core, added.upload.id, hash)
+}
+
+fn returns_within(wait: Duration, call: impl FnOnce() + Send + 'static) {
+    let (done, result) = mpsc::channel();
+    std::thread::spawn(move || {
+        call();
+        let _ = done.send(());
+    });
+    result
+        .recv_timeout(wait)
+        .expect("a drain waited for ever on an upload the server never answered");
+}
+
+#[test]
+fn a_drain_with_no_stop_returns_when_the_server_never_answers_an_upload_and_sends_it_again() {
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (core, row, _) = a_copy_that_gives_up_on_a_quiet_upload_quickly(&server, dir.path());
+    let first = core.clone();
+    returns_within(Duration::from_secs(5), move || {
+        let _ = first.drain();
+    });
+    assert!(sent(&core, &row));
+    assert_eq!(core.queue().unwrap()[0].verdict, None);
+    assert_eq!(server.seen("/blobs").len(), 1);
+
+    core.drain().unwrap();
+    assert_eq!(server.seen("/blobs").len(), 2);
+}
+
+#[test]
+fn a_folder_drain_returns_when_the_server_never_answers_an_upload() {
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (core, row, _) = a_copy_that_gives_up_on_a_quiet_upload_quickly(&server, dir.path());
+    let held = core.clone();
+    returns_within(Duration::from_secs(5), move || {
+        let one = held.one_drain();
+        let _ = held.drain_held(&one);
+    });
+    assert!(sent(&core, &row));
+}
+
 pub(crate) fn note(id: Option<&str>) -> crate::Draft {
     crate::Draft {
         r#type: "core.note".into(),

@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
+  acceptUploads,
+  fileOf,
   hydratedHarness,
   scriptHydration,
   scriptWrites,
@@ -699,6 +701,52 @@ describe("stopping a drain", () => {
     ).toBeGreaterThan(readsBefore);
     expect(creates(server), "the accepted create was sent again").toBe(1);
   });
+});
+
+describe("a drain that is not stopped", () => {
+  // An elapsed-time claim: a failed try leaves a drain that took the whole wait.
+  it(
+    "ends an upload the server stopped reading within 3 minutes as an unreachable server, leaving it queued for the next drain",
+    { retry: 0, timeout: 240_000 },
+    async () => {
+      harness = await hydratedHarness("drain-quiet-upload", { head: "10" });
+      const { server, device } = harness;
+      const bytes = fileOf("large.bin", Buffer.alloc(24 * 1024 * 1024, 7));
+      const put = await device.putBlob(bytes, "application/octet-stream");
+      expect(put.ok, JSON.stringify(put)).toBe(true);
+      server.stopReading("/blobs");
+      const draining = device.hold(["drain"]);
+      const started = Date.now();
+      try {
+        await draining.exited();
+      } finally {
+        await draining.stop();
+      }
+      const took = Date.now() - started;
+      expect(
+        took,
+        "the drain ended before the upload had been quiet for 60 seconds",
+      ).toBeGreaterThan(55_000);
+      expect(
+        took,
+        "the drain waited on an upload the server had stopped reading",
+      ).toBeLessThan(180_000);
+      const report = JSON.parse(draining.stdout) as { unavailable: unknown };
+      expect(report.unavailable, draining.stderr).not.toBeNull();
+      const queue = await device.queue();
+      expect(queue.ok && queue.value.map((row) => row.verdict)).toEqual([null]);
+
+      // The witness: a server that reads takes the same upload at the next drain.
+      server.readAgain("/blobs");
+      acceptUploads(server);
+      const again = await device.drain();
+      expect(again.ok, JSON.stringify(again)).toBe(true);
+      const settled = await device.queue();
+      expect(settled.ok && settled.value.map((row) => row.verdict)).toEqual([
+        "accepted",
+      ]);
+    },
+  );
 });
 
 describe("stopping a call that cannot be stopped at once", () => {

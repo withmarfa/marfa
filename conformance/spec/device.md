@@ -6870,6 +6870,14 @@ When a drain is stopped while an upload, or a write whose operation takes an ide
 
 **Tests:** `device/stop.test.ts › ends it without waiting on the write in flight, which the next drain sends again under its key`, `› ends it without waiting on a tag write in flight, which the next drain sends again under its key`.
 
+### `device/upload-quiet-bounded`
+
+If no byte of an upload's body leaves a device for 3 minutes, then a device MUST end the upload as a failure to reach the server.
+
+**Reason:** a connection can go quiet without closing, and a drain that is not stopped would wait on it for ever while holding the one drain a store allows. The device ends a body quiet for 60 seconds, as the server does (`blobs/upload-idle`), and the operating system can report it a minute or two late. A body that keeps leaving is never ended, however long it takes (`blobs/upload-duration`), and the wait for the answer after the last byte is 10 minutes, because the server hashes and places the whole file before it answers. The upload stays queued as sent with no verdict, and the next drain sends it again, as the server takes an upload's bytes as the same blob.
+
+**Tests:** `device/stop.test.ts › ends an upload the server stopped reading within 3 minutes as an unreachable server, leaving it queued for the next drain`.
+
 ### `device/stop-drain-late-answer`
 
 When the answer to a write a stopped drain left in flight arrives after the drain ended, a device MUST NOT record it.
