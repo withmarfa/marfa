@@ -607,15 +607,35 @@ export function refusal(
 
 export const connected: SseFrame = { comment: "connected" };
 
+/** A stand-in for the fingerprint the server gives the event at `id`, the same for one id across every scripted answer. */
+export function scriptedFingerprint(id: string): string {
+  return id.padStart(32, "0");
+}
+
+function markerFingerprint(cursor: string | null): string | null {
+  return cursor === null || cursor === "0" ? null : scriptedFingerprint(cursor);
+}
+
 export function streamCursor(cursor: string): SseFrame {
   return {
     event: "stream_cursor",
-    data: { event_type: "stream_cursor", cursor },
+    data: {
+      event_type: "stream_cursor",
+      cursor,
+      cursor_fingerprint: markerFingerprint(cursor),
+    },
   };
 }
 
 export function streamLive(cursor: string | null): SseFrame {
-  return { event: "stream_live", data: { event_type: "stream_live", cursor } };
+  return {
+    event: "stream_live",
+    data: {
+      event_type: "stream_live",
+      cursor,
+      cursor_fingerprint: markerFingerprint(cursor),
+    },
+  };
 }
 
 export function itemEvent(
@@ -628,7 +648,11 @@ export function itemEvent(
   return {
     id,
     event: kind,
-    data: { event_type: kind, ...withMetadata(stored, options.tags ?? []) },
+    data: {
+      event_type: kind,
+      ...withMetadata(stored, options.tags ?? []),
+      event_fingerprint: scriptedFingerprint(id),
+    },
   };
 }
 
@@ -637,7 +661,11 @@ export function edgeEvent(
   kind: string,
   edge: Record<string, unknown>,
 ): SseFrame {
-  return { id, event: kind, data: { event_type: kind, edge } };
+  return {
+    id,
+    event: kind,
+    data: { event_type: kind, edge, event_fingerprint: scriptedFingerprint(id) },
+  };
 }
 
 export function catchupTooOld(
