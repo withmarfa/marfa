@@ -691,6 +691,7 @@ it("replaces a store whose record of missing files has the same columns and othe
         identity TEXT,
         content_hash TEXT,
         waits_on TEXT,
+        unanswered INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (path, item_id)
       ) WITHOUT ROWID;
       INSERT INTO folder_journal (path, item_id, missing_since, kept, reason, identity, content_hash, waits_on) SELECT path, item_id, missing_since, kept, reason, identity, content_hash, waits_on FROM journal_rows;
