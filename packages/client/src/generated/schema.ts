@@ -7130,6 +7130,16 @@ export interface components {
             /** @description An item ID, or the path of one of the folder's own files, relative to its root, with `/`. The folder holds that item and everything beneath it by `parent-of`. A device replaces a path with its file's item ID once it has sent the file. */
             beneath?: string;
         };
+        /** @description Confirms the withdrawal and counts the reports of the copy that remain. */
+        FolderCopyWithdrawal: {
+            /**
+             * @description Always `true`.
+             * @enum {boolean}
+             */
+            ok: true;
+            /** @description How many reports of the copy the folder still holds, from other sign-ins. `0` once the folder's totals and attention leave the copy out. */
+            remaining: number;
+        };
         /** @description What a new file takes where its frontmatter leaves a blank. */
         FolderDefaults: {
             /** @description The type a new file becomes if its frontmatter names none. */
@@ -37797,7 +37807,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. `GET /folders/{id}/status` no longer lists the copy's report, and the folder's totals leave it out. */
+            /** @description Returns `ok: true` and `remaining`, the reports of the copy that other sign-ins still hold. Once `remaining` is `0`, `GET /folders/{id}/status` no longer lists the copy, and the folder's totals leave it out. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -37807,10 +37817,11 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "ok": true
+                     *       "ok": true,
+                     *       "remaining": 0
                      *     }
                      */
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": components["schemas"]["FolderCopyWithdrawal"];
                 };
             };
             /**

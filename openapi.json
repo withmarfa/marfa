@@ -8570,6 +8570,29 @@
         "additionalProperties": false,
         "description": "Which items the folder holds."
       },
+      "FolderCopyWithdrawal": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Always `true`."
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How many reports of the copy the folder still holds, from other sign-ins. `0` once the folder's totals and attention leave the copy out."
+          }
+        },
+        "required": [
+          "ok",
+          "remaining"
+        ],
+        "description": "Confirms the withdrawal and counts the reports of the copy that remain."
+      },
       "FolderDefaults": {
         "type": "object",
         "properties": {
@@ -63886,14 +63909,15 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns `ok: true`. `GET /folders/{id}/status` no longer lists the copy's report, and the folder's totals leave it out.",
+            "description": "Returns `ok: true` and `remaining`, the reports of the copy that other sign-ins still hold. Once `remaining` is `0`, `GET /folders/{id}/status` no longer lists the copy, and the folder's totals leave it out.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Ok"
+                  "$ref": "#/components/schemas/FolderCopyWithdrawal"
                 },
                 "example": {
-                  "ok": true
+                  "ok": true,
+                  "remaining": 0
                 }
               }
             },
