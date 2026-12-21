@@ -440,3 +440,40 @@ fn a_new_item_waits_while_another_folder_does_not_answer_and_is_written_once_it_
         "{written:?}"
     );
 }
+
+#[test]
+fn forgetting_names_a_folder_that_does_not_answer_rather_than_waiting_on_it() {
+    let (registry, _own) = registry::tests::own_registry();
+    let query = json!({ "query": {} });
+    let (from, a) = folder_with("01a00000-0000-7000-8000-000000421614", query.clone(), None);
+    let (other, b) = folder_with("01a00000-0000-7000-8000-000000421615", query, None);
+    drop((a, b));
+    let gone = tempfile::tempdir().unwrap();
+    let target = gone.path().join("gone");
+
+    let point = hang(other.path());
+    let (answer_to, answered_with) = mpsc::channel();
+    let shared = registry.clone();
+    std::thread::spawn(move || {
+        registry::tests::own_on_this_thread(&shared);
+        answer_to
+            .send(Folder::remembering(target).unwrap())
+            .unwrap();
+    });
+    let shown = answered_with
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the forget waited on the folder that does not answer");
+    let not_read: Vec<&Path> = shown
+        .not_read
+        .iter()
+        .map(|folder| folder.dir.as_path())
+        .collect();
+    assert_eq!(not_read, [other.path()], "{shown:?}");
+    assert!(
+        shown.not_read[0].reason.contains("did not answer"),
+        "{shown:?}"
+    );
+    // The witness: the folder that answers is read.
+    assert!(!not_read.contains(&from.path()), "{shown:?}");
+    answer(&point, other.path());
+}

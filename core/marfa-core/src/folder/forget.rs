@@ -118,7 +118,10 @@ impl Folder {
             if entry.dir == shown.dir || entry.root.is_some() && registry::gone(&entry) {
                 continue;
             }
-            match read(&entry, &shown.dir, listed) {
+            let (asked, target) = (entry.clone(), shown.dir.clone());
+            let read = super::bounded::look(&entry.dir, move || read(&asked, &target, listed))
+                .unwrap_or_else(|| Err(UNANSWERED.into()));
+            match read {
                 Ok((remembering, alike)) => {
                     shown.folders.extend(remembering);
                     for dir in alike {
@@ -257,10 +260,18 @@ fn because(what: &'static str) -> impl FnOnce(&dyn Display) -> String {
     move |error| format!("{what} ({error})")
 }
 
+const UNANSWERED: &str = "its directory did not answer in time";
+
 fn opened_state(
     entry_dir: &Path,
     admitted: Option<&str>,
 ) -> std::result::Result<Directory, String> {
+    let (dir, admitted) = (entry_dir.to_path_buf(), admitted.map(str::to_string));
+    super::bounded::look(entry_dir, move || open_state(&dir, admitted.as_deref()))
+        .unwrap_or_else(|| Err(UNANSWERED.into()))
+}
+
+fn open_state(entry_dir: &Path, admitted: Option<&str>) -> std::result::Result<Directory, String> {
     let root = Directory::open(entry_dir)
         .map_err(|error| because("its directory cannot be opened")(&error))?;
     admitted_root(&root).map_err(|error| because("its directory cannot be read")(&error))?;
@@ -297,7 +308,7 @@ fn read(
     target: &Path,
     listed: bool,
 ) -> std::result::Result<(Option<Remembering>, Vec<PathBuf>), String> {
-    let state_dir = opened_state(&entry.dir, entry.root.as_deref())?;
+    let state_dir = open_state(&entry.dir, entry.root.as_deref())?;
     let core = Core::read_directory(&state_dir, &entry.dir.join(STATE_DIR).join("core.sqlite"))
         .map_err(|error| because("its saved state cannot be read")(&error))?;
     let ((folder, store, store_id), others, held) = (|| -> Result<_> {
