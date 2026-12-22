@@ -664,7 +664,7 @@ impl Rows {
                         "The archive carries more than one icon for {type_id}."
                     )));
                 }
-                let drawn = icon_issue(Some(icon), "type_icon.icon")
+                let drawn = icon_issue(Some(icon), "/type_icon/icon")
                     .is_none()
                     .then(|| icon.as_str().unwrap_or_default().to_string());
                 registrations.icons.push((type_id.to_string(), drawn));
