@@ -43154,7 +43154,7 @@
             }
           },
           "409": {
-            "description": "- `plugin_needs_newer_server`: it needs a later Marfa.\n- `plugin_version_installed`: that version is installed with other contents. See `details.installed`, `details.fingerprint` and `details.sent`.\n- `plugin_version_older`: a later version is installed.\n- `type_exists`: it holds a type it did not install.\n- `plugin_narrows`: a type or its connector narrows. See `details.changes`.\n- `connector_source_held`: its connector's source is held.\n- `plugin_child_conflict`: a type below clashes.\n- `conflict`: an edge type is held in another shape.",
+            "description": "- `plugin_needs_newer_server`: needs a later Marfa.\n- `plugin_version_installed`: other contents at this version.\n- `plugin_version_older`: a later version is installed.\n- `type_exists`: holds a type it did not install.\n- `plugin_narrows`: a type or connector narrows.\n- `connector_source_held`: its source is held.\n- `plugin_child_conflict`: a type below clashes.\n- `conflict`: an edge type differs.",
             "content": {
               "application/json": {
                 "schema": {

@@ -25563,14 +25563,14 @@ export interface operations {
                 };
             };
             /**
-             * @description - `plugin_needs_newer_server`: it needs a later Marfa.
-             *     - `plugin_version_installed`: that version is installed with other contents. See `details.installed`, `details.fingerprint` and `details.sent`.
+             * @description - `plugin_needs_newer_server`: needs a later Marfa.
+             *     - `plugin_version_installed`: other contents at this version.
              *     - `plugin_version_older`: a later version is installed.
-             *     - `type_exists`: it holds a type it did not install.
-             *     - `plugin_narrows`: a type or its connector narrows. See `details.changes`.
-             *     - `connector_source_held`: its connector's source is held.
+             *     - `type_exists`: holds a type it did not install.
+             *     - `plugin_narrows`: a type or connector narrows.
+             *     - `connector_source_held`: its source is held.
              *     - `plugin_child_conflict`: a type below clashes.
-             *     - `conflict`: an edge type is held in another shape.
+             *     - `conflict`: an edge type differs.
              */
             409: {
                 headers: {
