@@ -2766,6 +2766,32 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 **Tests:** `cli/connector-control.test.ts › shows the host sandbox status and warning when inspecting the plugin and its registration`.
 
+## Stopping a native server
+
+The service of a native install runs `marfa server run`, which runs the server and passes a stop on to it.
+
+### `cli/server-run-ends-server`
+
+If the server has not ended 15 seconds after `marfa server run` passed a stop on to it, then the CLI MUST kill it.
+
+**Reason:** the service manager sees only `marfa server run`, and a server it left behind would hold the database and the port against the next start.
+
+**Tests:** `cli/server-stop.test.ts › ends a server that outlives the grace of a stop`.
+
+### `cli/server-stop-waits`
+
+Where a launchd agent runs a native install, when a person runs `marfa server stop`, the CLI MUST NOT exit 0 while the install's server runs.
+
+**Tests:** `cli/server-stop.test.ts › names a server the service left running, and returns 0 only once it has ended`.
+
+### `cli/server-stop-names-running`
+
+Where a launchd agent runs a native install, if the install's server still runs 15 seconds after its agent stopped, then the CLI MUST exit 3 and give the server's process ID.
+
+**Reason:** launchd no longer knows that process, so only its ID lets a person end it.
+
+**Tests:** `cli/server-stop.test.ts › names a server the service left running, and returns 0 only once it has ended`.
+
 ## Upgrading a native server
 
 A native install's `marfa server run` keeps the programs it started as `.marfa.ran.<name>`, `.marfa-server.ran.<name>` and, when the connector is there, `.cloudflared.ran.<name>` beside them, where `<name>` is the install's name, once the server has named its release beside the database. While the server starts, it keeps them aside as `.<program>.ran.<name>.<pid>`. These are the programs that last ran on the install, and each install that runs the same programs keeps its own. `marfa server uninstall` removes the programs its install kept, with or without `--delete-data`, and no other install's.

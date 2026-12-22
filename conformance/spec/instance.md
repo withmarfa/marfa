@@ -1080,6 +1080,20 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 **Tests:** `compliance/backup-folder.test.ts › starts on a backup folder whose file system takes no locks and lists it as unlocked in attention naming its files area, where a server whose folder takes locks lists no such entry`.
 
+### `instance/backup-folder-silent-start`
+
+While the folder `backup_path` names does not answer, when the server starts, the server MUST serve requests after it has waited no more than five seconds for that folder.
+
+**Reason:** the instance's own files and database do not depend on the backup folder, and a network share, or a disk macOS is asking the owner about, can stay silent for ever.
+
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`.
+
+### `instance/backup-folder-late-taken`
+
+When the folder `backup_path` names answers after the server started without it, the server MUST take it into use with no write to `/config` and no restart.
+
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`.
+
 ### `instance/backup-one-destination-refused`
 
 If a write to `/config` would leave both `object_store_bucket` and `backup_path` set, then the server MUST answer `400 validation_error` naming the one the write sets.
@@ -2322,11 +2336,11 @@ When the server is stopped on `SIGTERM` or `SIGINT` and the server and its stora
 
 ### `instance/stop-exits-in-time`
 
-When the server is stopped on `SIGTERM` or `SIGINT`, the server MUST exit within eight seconds of the signal.
+When the server is stopped on `SIGTERM` or `SIGINT`, the server MUST exit within eight seconds of the signal, also while its backup folder does not answer.
 
 **Reason:** the grace a container runtime gives a stopped process is ten seconds by default, and eight leaves two for the runtime.
 
-**Tests:** `compliance/instance-lifecycle.test.ts › exits with status 0 within eight seconds when stopped on %s`, `› exits with status 0 within eight seconds when stopped with an event stream open`, `compliance/stream-shutdown.test.ts › ends the stream with stream_incomplete and server_stopping, closes it, and stops within ten seconds`.
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`, `compliance/instance-lifecycle.test.ts › exits with status 0 within eight seconds when stopped on %s`, `› exits with status 0 within eight seconds when stopped with an event stream open`, `compliance/stream-shutdown.test.ts › ends the stream with stream_incomplete and server_stopping, closes it, and stops within ten seconds`.
 
 ### `instance/stop-exit-failed-open-request`
 

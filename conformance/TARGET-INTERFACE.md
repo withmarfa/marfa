@@ -671,6 +671,11 @@ name>` line) and on the names the server uses in the programs folder:
   shell scripts, and the one that stays up runs the build under test as that
   release ("The release"), writing `upgrade.json` itself where a case needs an
   upgrade that does not end.
+- `cli/server-stop.test.ts` runs `marfa server run` and `marfa server stop` over
+  an install `marfa server install` made behind stand-in service managers. It
+  kills `marfa server run` alone, so that its server is left running, and
+  replaces `marfa-server` with a script that ignores a stop. No door or fault
+  leaves a server without its `marfa server run` or deaf to a stop.
 - `cli/upgrade-put-back.test.ts` runs `marfa server upgrade` and `marfa server
 run` over an install `marfa server install` made behind stand-in service
   managers. It replaces the install's programs as the install script does:
@@ -832,10 +837,13 @@ file system gives, which CI's disks cannot.
 ## The command line's time limits
 
 A debug build of `marfa`, which the `device` and `cli` projects drive, reads
-`MARFA_TEST_TRIAL_LIMIT_MS`, `MARFA_TEST_UPGRADE_LIMIT_MS` and
-`MARFA_TEST_LET_GO_MS` in place of the 10 minutes `marfa server run` gives a
-start of a new release to settle, the 2 hours it gives that start's database
-upgrade and the 30 seconds it waits for the last server of the install. A
+`MARFA_TEST_TRIAL_LIMIT_MS`, `MARFA_TEST_UPGRADE_LIMIT_MS`,
+`MARFA_TEST_LET_GO_MS` and `MARFA_TEST_STOP_GRACE_MS` in place of the 10 minutes
+`marfa server run` gives a start of a new release to settle, the 2 hours it
+gives that start's database upgrade, the 30 seconds it waits for the last server
+of the install and the 15 seconds it gives a server to end after a stop. It
+reads `MARFA_TEST_SERVER_END_MS` in place of the 15 seconds `marfa server stop`
+waits for a server its service left running. A
 release build reads none of them. A fixture that sets one tests the bound, not
 the figure it replaces.
 

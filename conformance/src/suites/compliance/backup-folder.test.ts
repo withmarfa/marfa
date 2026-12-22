@@ -1,6 +1,9 @@
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -8,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -881,6 +884,60 @@ describe("a backup folder that lacks a file or its disk", () => {
             signal,
           );
           expect(await attentionOf(server)).toEqual([]);
+        },
+        signal,
+      );
+    },
+  );
+
+  // The claims are bounds on time: a pass on the second try would pass a slow start or stop.
+  it(
+    "serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers",
+    { retry: 0 },
+    async ({ signal }) => {
+      await withFolder(
+        "backup-folder-silent",
+        async (server, root) => {
+          const area = join(root, "files", await instanceIdOf(server));
+          const marker = join(area, ".marfa-store");
+          const store = readFileSync(marker, "utf8");
+          let stalledAt = 0;
+          await server.restart({
+            whileStopped: () => {
+              rmSync(marker);
+              // Opening a FIFO to read waits until something opens it to write.
+              execFileSync("mkfifo", [marker]);
+              stalledAt = Date.now();
+            },
+          });
+          // The commands around the start take the rest of this time.
+          expect(Date.now() - stalledAt).toBeLessThan(20_000);
+          expect((await healthDetail(server)).backups.status).toBe("failing");
+
+          const stopped = await server.restart();
+          expect(stopped).toMatchObject({ code: 0, signal: null });
+          expect(stopped.ms).toBeLessThan(8_000);
+          expect((await healthDetail(server)).backups.status).toBe("failing");
+
+          const answers = openSync(
+            marker,
+            constants.O_WRONLY | constants.O_NONBLOCK,
+          );
+          rmSync(marker);
+          writeFileSync(marker, store);
+          writeFileSync(answers, store);
+          closeSync(answers);
+          await pollUntil(
+            "the folder to be taken",
+            async () =>
+              (await healthDetail(server)).backups.store_error === null
+                ? true
+                : undefined,
+            signal,
+          );
+          await expect(lockHeldOn(area)).rejects.toThrow(
+            "the lock was not taken",
+          );
         },
         signal,
       );

@@ -174,7 +174,7 @@ const LAUNCHCTL = `#!/bin/sh
 case "$1" in
 print) [ -e "$MARFA_AUTOSTART_ROOT/started" ] || exit 1; echo "	state = running" ;;
 bootstrap | kickstart) : > "$MARFA_AUTOSTART_ROOT/started" ;;
-bootout) ;;
+bootout) rm -f "$MARFA_AUTOSTART_ROOT/started" ;;
 *) exit 64 ;;
 esac
 `;
