@@ -841,7 +841,10 @@ describe("a folder with nothing waiting to send whose run would still send, over
       const elsewhere = await w.client().createItem({
         type: "core.bookmark",
         tier: "feed",
-        properties: { title: "Elsewhere", url: "https://example.com/elsewhere" },
+        properties: {
+          title: "Elsewhere",
+          url: "https://example.com/elsewhere",
+        },
       });
       expect(elsewhere.ok, JSON.stringify(elsewhere.error)).toBe(true);
       const made = await w.client().createFolder({
@@ -954,9 +957,7 @@ describe("a folder with nothing waiting to send whose run would still send, over
         expect(text).toContain("[[First]]");
         writeFileSync(path, text.replace("[[First]]", "[[Second]]"));
         const since = w.writes.length;
-        const cut = await withFault("gone-edge-remake-fails", () =>
-          dir.push(),
-        );
+        const cut = await withFault("gone-edge-remake-fails", () => dir.push());
         expect(JSON.stringify(cut)).toContain(
           "injected failure to remake a link whose edge was gone",
         );

@@ -275,7 +275,7 @@ impl Folder {
         Ok((drain, beneath))
     }
 
-    /// With the failure that holds every write back, where the restore checks the edit waited on failed.
+    // The error is the failed restore check that holds back every write in the run.
     fn settings_checked(&self) -> Result<(SettingsFileReport, Option<CoreError>)> {
         if self.settings_edit_waits()? {
             self.refuse_if_restored()?;
@@ -286,7 +286,7 @@ impl Folder {
         Ok((self.send_settings_edit()?, None))
     }
 
-    /// `Ok(Err(..))` where the run's restore checks failed: it sends nothing more. A failure that needs the folder added again is returned.
+    // Once the restore checks failed, any error is that failure as `Ok(Err(..))`, unless it needs the folder added again.
     fn held_back<T>(&self, result: Result<T>) -> Result<std::result::Result<T, CoreError>> {
         let Err(error) = result else {
             return result.map(Ok);
