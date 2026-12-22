@@ -151,8 +151,9 @@ describe("plugins from the terminal", () => {
   });
 
   it("says an edited folder is installed with other contents and names the version that installs it", async () => {
-    const name = `${root}-edited-${randomUUID().slice(0, 8)}`;
-    const type = `${root}.edited-thing`;
+    const suffix = randomUUID().slice(0, 8);
+    const name = `${root}-edited-${suffix}`;
+    const type = `${root}.edited-${suffix}`;
     trackType(c.ctx, type);
     const folder = sourceFolder(name, type);
     const first = await c.cli.json<Plugin>(["plugins", "install", folder]);
