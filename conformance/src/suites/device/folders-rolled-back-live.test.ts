@@ -834,7 +834,7 @@ describe("a folder with nothing waiting to send whose run would still send, over
   );
 
   it(
-    "sends no link whose name a stopped push left waiting on its lookup to a server put back, and stops",
+    "sends no link whose name an earlier push left waiting on its lookup to a server put back, and stops",
     async () => {
       const w = await world("rolled-back-link-name");
       // Outside the folder's slice, so only the server's title lookup names it.
