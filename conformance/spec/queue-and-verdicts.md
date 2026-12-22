@@ -692,7 +692,7 @@ When the server answers a transition `409 state_conflict`, other than a write `d
 
 ### `queue-and-verdicts/write-in-bin-refused`
 
-If a caller writes the tags or an extension namespace of an item the copy holds in the bin, or moves such an item to the bin, then a device MUST refuse it in the `not_found` class carrying the server's code `item_not_found`, queueing nothing.
+If a caller writes the tags or an extension namespace of an item the copy holds in the bin, or queues a `delete_item` or `trash_named_item` write of such an item, then a device MUST refuse it in the `not_found` class carrying the server's code `item_not_found`, queueing nothing.
 
 **Reason:** the server refuses each such write `404 item_not_found` (`items/write-in-bin`), so queued it could only be refused. A copy that still shows the item in the bin after another writer restored it refuses too, as it refuses any write it judges from its copy; the write can be made again once the copy hears of the restore.
 
@@ -3438,7 +3438,7 @@ If an edge write would leave its from end at an item the copy holds in the bin, 
 
 ### `queue-and-verdicts/edge-part-late-queued`
 
-When an edge write would leave an edge of a type the held catalog gives `cascade_on_delete` `with-hosts` from an item out of the bin to an item the copy holds in the bin, a device MUST queue it.
+When an edge write would leave an edge of a type the held catalog gives `cascade_on_delete` `with-hosts` from an item out of the bin to an item the copy holds in the bin, a device MUST NOT refuse it for that end's being in the bin.
 
 **Reason:** the server writes such an edge, a part that arrives late, and moves the part into the bin with its host (`edges/parts-late-accepted` and `edges/parts-late-binned`), so a comment or a file written offline is not lost to its host's trash.
 
