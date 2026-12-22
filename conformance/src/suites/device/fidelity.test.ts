@@ -1355,7 +1355,7 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // Not mirrored: the device reads `details.errors`, `trashed` and `grant`, none of which this refusal carries, and a scripted `details` on the shared refusal builder would put it on every refusal.
+        // Not mirrored: a scripted `details` on the shared refusal builder would put it on every refusal.
         absent: ["error.details"],
       },
     );
