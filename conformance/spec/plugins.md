@@ -400,11 +400,11 @@ When `POST /plugins` updates a plugin whose connector keeps its source, the serv
 
 ## Changing a connector's code
 
-A connector's settings, its secrets included, follow a newer version of its plugin (`plugins/settings-update-keeps`), and its host runs the code that version names. So a newer version whose connector gives another `code` or `sign_in` than the version installed, or gives one where the version installed gave none or the other way round, asks for a recent sign-in, as the acts of `keys-and-oauth/step-up-recent` do. Installing a plugin that is not installed, a newer version that keeps both, removing a plugin and assigning its connector ask for none.
+A connector's settings, its secrets included, follow a newer version of its plugin (`plugins/settings-update-keeps`), and its host runs the code that version names. So a newer version of a plugin whose installed version has a connector, where the new connector gives another `code` or `sign_in` than the version installed, or gives one where the version installed gave none or the other way round, asks for a recent sign-in, as the acts of `keys-and-oauth/step-up-recent` do. Installing a plugin that is not installed, a newer version that adds a connector to a plugin installed without one, a newer version that keeps both, removing a plugin and assigning its connector ask for none.
 
 ### `plugins/code-step-up-key`
 
-If an API key that holds `schema.write` and `connectors.manage` sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `403 app_sign_in_required` with no `WWW-Authenticate` header.
+If an API key that holds `schema.write` and `connectors.manage` sends `POST /plugins` with a later version of an installed plugin whose installed version has a connector, and whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `403 app_sign_in_required` with no `WWW-Authenticate` header.
 
 **Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`). The owner gives a connector its secrets for the code they chose, so the refusal holds whether or not a secret is set when the version is sent. A person installs such a version from an app they signed in to, or with the private local command.
 
@@ -412,7 +412,7 @@ If an API key that holds `schema.write` and `connectors.manage` sends `POST /plu
 
 ### `plugins/code-step-up-challenge`
 
-If an app's access token that holds `schema.write` and `connectors.manage`, and whose browser session began more than 900 seconds before the request or after it, sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `401 insufficient_user_authentication` with `details.max_age` set to `900`.
+If an app's access token that holds `schema.write` and `connectors.manage`, and whose browser session began more than 900 seconds before the request or after it, sends `POST /plugins` with a later version of an installed plugin whose installed version has a connector, and whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `401 insufficient_user_authentication` with `details.max_age` set to `900`.
 
 **Reason:** the app sends the person to sign in again and installs the version with the new token, as for the acts of `keys-and-oauth/step-up-challenge`, and the answer carries the header of `keys-and-oauth/step-up-challenge-header`.
 
@@ -426,23 +426,23 @@ When the server refuses a request under `plugins/code-step-up-key` or `plugins/c
 
 ### `plugins/code-step-up-recent`
 
-When an app's access token that holds `schema.write` and `connectors.manage`, and whose browser session began at most 900 seconds before the request, sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, the server MUST take the version as `plugins/connector-code-update` says.
+When an app's access token that holds `schema.write` and `connectors.manage`, and whose browser session began at most 900 seconds before the request, sends `POST /plugins` with a later version of an installed plugin whose installed version has a connector, and whose `connector.code` or `connector.sign_in` differs from the version installed, the server MUST take the version as `plugins/connector-code-update` says.
 
 **Tests:** `compliance/plugin-code-step-up.test.ts › takes a newer version that changes its connector's code when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, writing nothing`.
 
 ### `plugins/code-step-up-socket`
 
-When the private local command sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, the server MUST take the version without asking for any sign-in.
+When the private local command sends `POST /plugins` with a later version of an installed plugin whose installed version has a connector, and whose `connector.code` or `connector.sign_in` differs from the version installed, the server MUST take the version without asking for any sign-in.
 
 **Tests:** `compliance/plugin-code-step-up.test.ts › takes a newer version that changes its connector's code or sign-in with no sign-in`.
 
 ### `plugins/code-step-up-not-asked`
 
-When a caller holding `schema.write` and `connectors.manage` sends `POST /plugins` with a plugin with a connector that is not installed, or with a later version of an installed plugin whose `connector.code` and `connector.sign_in` are those of the version installed, the server MUST NOT ask for a recent sign-in for it.
+When a caller holding `schema.write` and `connectors.manage` sends `POST /plugins` with a plugin with a connector that is not installed, with a later version that adds a connector to a plugin installed without one, or with a later version of an installed plugin whose `connector.code` and `connector.sign_in` are those of the version installed, the server MUST NOT ask for a recent sign-in for it.
 
-**Reason:** a plugin that is not installed holds no value for any setting (`plugins/settings-removed`), so its code reaches only what the owner sets once it is installed, and a newer version that keeps its code and sign-in runs the code the owner already gave its settings to.
+**Reason:** a plugin that is not installed, or installed without a connector, holds no value for any setting (`plugins/settings-removed`), so its code reaches only what the owner sets once it is installed, and a newer version that keeps its code and sign-in runs the code the owner already gave its settings to.
 
-**Tests:** `compliance/plugin-code-step-up.test.ts › installs a plugin with a connector and takes a newer version that keeps its connector's code and sign-in with no sign-in asked`.
+**Tests:** `compliance/plugin-code-step-up.test.ts › installs a plugin with a connector, takes a newer version that keeps its connector's code and sign-in, and takes a version that adds a connector, with no sign-in asked`.
 
 ## A newer version
 

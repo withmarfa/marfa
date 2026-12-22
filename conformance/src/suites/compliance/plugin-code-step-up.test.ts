@@ -209,7 +209,7 @@ describe("a key holding schema.write and connectors.manage", () => {
     expect((await held(added.name)).connector).not.toHaveProperty("code");
   });
 
-  it("installs a plugin with a connector and takes a newer version that keeps its connector's code and sign-in with no sign-in asked", async () => {
+  it("installs a plugin with a connector, takes a newer version that keeps its connector's code and sign-in, and takes a version that adds a connector, with no sign-in asked", async () => {
     const kept = plugin();
     await installed(owner, kept.version("1.0.0"), 201);
     const set = await owner.setConnectorSettings(kept.name, {
@@ -229,6 +229,18 @@ describe("a key holding schema.write and connectors.manage", () => {
     expect(newer.data.outcome).toBe("updated");
     expect((await held(kept.name)).version).toBe("1.1.0");
     expect(await apiKeySet(kept.name)).toBe(true);
+
+    // A plugin installed with no connector holds no setting, so a version that adds one is as a first install.
+    const added = plugin();
+    await installed(
+      owner,
+      added.version("1.0.0", {}, { connector: undefined }),
+      201,
+    );
+    const withConnector = await owner.installPlugin(added.version("1.1.0"));
+    expect(withConnector.status, JSON.stringify(withConnector.error)).toBe(200);
+    expect(withConnector.data.outcome).toBe("updated");
+    expect((await held(added.name)).connector).toBeTruthy();
   });
 });
 
