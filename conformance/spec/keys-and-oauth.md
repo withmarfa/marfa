@@ -4990,6 +4990,8 @@ An app's access token that adds, changes or removes a type's guidance takes the 
 
 An app's access token that makes a connector host or a fresh link for one takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/host-step-up-challenge`, `plugins/host-step-up-key`).
 
+An app's access token that installs a newer version of a plugin whose connector's `code` or `sign_in` differs from the version installed takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/code-step-up-challenge`, `plugins/code-step-up-key`).
+
 ### `keys-and-oauth/step-up-recent`
 
 When an app's access token that holds the permission an act in this section takes, and whose browser session began at most 900 seconds before the request, sends that act, the server MUST accept the token's sign-in as recent for that act.

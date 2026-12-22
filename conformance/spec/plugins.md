@@ -4,7 +4,7 @@ A plugin is what an owner adds to Marfa: types under `common.*` or a root of its
 
 A bundle sets `format` to 1 and identifies the plugin by its `name`, `title`, `description`, `mark`, `maker` and `version`. The `marfa` field names the oldest Marfa release it supports. The `types` array holds type definitions with their guidance, and `edge_types` holds edge type definitions. The optional `connector` object describes the plugin's connector: its source, its kinds, its settings, its sign-in and where it runs. `PluginBundle` and `PluginConnector` in `openapi.json` define each field.
 
-`POST /plugins` judges a bundle in this order and answers the first refusal: the bundle's shape, its connector section included, a type under a reserved root, the Marfa release it needs, the caller's permission, a connector without `connectors.manage`, the version installed, a newer version's connector source, the connector's source held elsewhere, a type the plugin did not install, a clash with a type below, a parent outside the bundle the caller may not write, each type's definition and the guidance it adds, changes or removes, what a newer version narrows, each edge type, and each kind's `default_mapping` against the types as installed.
+`POST /plugins` judges a bundle in this order and answers the first refusal: the bundle's shape, its connector section included, a type under a reserved root, the Marfa release it needs, the caller's permission, a connector without `connectors.manage`, the version installed, a newer version's connector source, the caller's sign-in for a newer version that changes its connector's `code` or `sign_in`, the connector's source held elsewhere, a type the plugin did not install, a clash with a type below, a parent outside the bundle the caller may not write, each type's definition and the guidance it adds, changes or removes, what a newer version narrows, each edge type, and each kind's `default_mapping` against the types as installed.
 
 ## Installing
 
@@ -324,9 +324,9 @@ If a bundle's `connector.code` gives a `size` that is not an integer from 1 to 2
 
 ### `plugins/connector-code-update`
 
-When `POST /plugins` sends a later version of an installed plugin whose connector keeps its `source` and gives another `connector.code`, or none, the server MUST answer `200` with `outcome` `updated`.
+When the server takes a later version of an installed plugin for `POST /plugins` whose connector keeps its `source` and gives another `connector.code`, or none, the server MUST answer `200` with `outcome` `updated`.
 
-**Reason:** each version of a plugin carries its own code, so its address and digest change with the version, unlike its source (`plugins/connector-source-same`).
+**Reason:** each version of a plugin carries its own code, so its address and digest change with the version, unlike its source (`plugins/connector-source-same`). Who may send such a version is in `plugins/code-step-up-key` and `plugins/code-step-up-challenge`.
 
 **Tests:** `compliance/plugin-connectors.test.ts › answers a connector's code unchanged to its host, and takes a newer version that changes or drops it`.
 
@@ -397,6 +397,52 @@ If `POST /plugins` sends a later version of an installed plugin with a connector
 When `POST /plugins` updates a plugin whose connector keeps its source, the server MUST keep the connector's host and the key its host minted.
 
 **Tests:** `compliance/connector-hosts.test.ts › keeps a connector's host and key through a newer version of its plugin`.
+
+## Changing a connector's code
+
+A connector's settings, its secrets included, follow a newer version of its plugin (`plugins/settings-update-keeps`), and its host runs the code that version names. So a newer version whose connector gives another `code` or `sign_in` than the version installed, or gives one where the version installed gave none or the other way round, asks for a recent sign-in, as the acts of `keys-and-oauth/step-up-recent` do. Installing a plugin that is not installed, a newer version that keeps both, removing a plugin and assigning its connector ask for none.
+
+### `plugins/code-step-up-key`
+
+If an API key that holds `schema.write` and `connectors.manage` sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `403 app_sign_in_required` with no `WWW-Authenticate` header.
+
+**Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`). The owner gives a connector its secrets for the code they chose, so the refusal holds whether or not a secret is set when the version is sent. A person installs such a version from an app they signed in to, or with the private local command.
+
+**Tests:** `compliance/plugin-code-step-up.test.ts › is refused a newer version that changes its connector's code or sign-in with 403 app_sign_in_required, whether or not a secret is set, and writes nothing`.
+
+### `plugins/code-step-up-challenge`
+
+If an app's access token that holds `schema.write` and `connectors.manage`, and whose browser session began more than 900 seconds before the request or after it, sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `401 insufficient_user_authentication` with `details.max_age` set to `900`.
+
+**Reason:** the app sends the person to sign in again and installs the version with the new token, as for the acts of `keys-and-oauth/step-up-challenge`, and the answer carries the header of `keys-and-oauth/step-up-challenge-header`.
+
+**Tests:** `compliance/plugin-code-step-up.test.ts › takes a newer version that changes its connector's code when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, writing nothing`.
+
+### `plugins/code-step-up-unchanged`
+
+When the server refuses a request under `plugins/code-step-up-key` or `plugins/code-step-up-challenge`, the server MUST write nothing, so that the plugin answers the version installed and its `connector`, and each of its connector's settings keeps the value set for it.
+
+**Tests:** `compliance/plugin-code-step-up.test.ts › is refused a newer version that changes its connector's code or sign-in with 403 app_sign_in_required, whether or not a secret is set, and writes nothing`, `compliance/plugin-code-step-up.test.ts › takes a newer version that changes its connector's code when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, writing nothing`.
+
+### `plugins/code-step-up-recent`
+
+When an app's access token that holds `schema.write` and `connectors.manage`, and whose browser session began at most 900 seconds before the request, sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, the server MUST take the version as `plugins/connector-code-update` says.
+
+**Tests:** `compliance/plugin-code-step-up.test.ts › takes a newer version that changes its connector's code when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, writing nothing`.
+
+### `plugins/code-step-up-socket`
+
+When the private local command sends `POST /plugins` with a later version of an installed plugin whose `connector.code` or `connector.sign_in` differs from the version installed, the server MUST take the version without asking for any sign-in.
+
+**Tests:** `compliance/plugin-code-step-up.test.ts › takes a newer version that changes its connector's code or sign-in with no sign-in`.
+
+### `plugins/code-step-up-not-asked`
+
+When a caller holding `schema.write` and `connectors.manage` sends `POST /plugins` with a plugin with a connector that is not installed, or with a later version of an installed plugin whose `connector.code` and `connector.sign_in` are those of the version installed, the server MUST NOT ask for a recent sign-in for it.
+
+**Reason:** a plugin that is not installed holds no value for any setting (`plugins/settings-removed`), so its code reaches only what the owner sets once it is installed, and a newer version that keeps its code and sign-in runs the code the owner already gave its settings to.
+
+**Tests:** `compliance/plugin-code-step-up.test.ts › installs a plugin with a connector and takes a newer version that keeps its connector's code and sign-in with no sign-in asked`.
 
 ## A newer version
 

@@ -175,7 +175,7 @@ marfa login [OPTIONS]
 | `--print-token` | Print the token set instead of keeping it in the keychain, which this leaves unread and unchanged. The server must come from --url, MARFA_API_URL or a profile. |
 | `--client-id <ID>` | The client id an earlier sign-in registered, where no keychain remembers it; without one the binary registers again. |
 | `--name <NAME>` | The name this sign-in registers under, which is sent to the server and shown to its owner among their sign-ins. Defaults to `marfa on` and this machine's host name without its domain. Giving it registers the binary again. |
-| `--fresh-sign-in` | Ask the owner to sign in again in the browser before approving, so the sign-in counts as recent for fifteen minutes: restoring an archive or a backup, moving the sign-in address, changing where backups and files are kept, changing `allow_private_addresses`, and adding or relinking a connector host ask for one. |
+| `--fresh-sign-in` | Ask the owner to sign in again in the browser before approving, so the sign-in counts as recent for fifteen minutes: restoring an archive or a backup, moving the sign-in address, changing where backups and files are kept, changing `allow_private_addresses`, adding or relinking a connector host, and installing a newer version of a plugin that changes its connector's code or sign-in ask for one. |
 
 ## logout
 
@@ -1752,7 +1752,7 @@ marfa plugins [OPTIONS] <COMMAND>
 
 ### marfa plugins install
 
-Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source.
+Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
 
 ```text
 marfa plugins install [OPTIONS] <NAME_OR_PATH>
