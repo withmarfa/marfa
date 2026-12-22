@@ -702,7 +702,7 @@ If a caller writes the tags or an extension namespace of an item the copy holds 
 
 If a caller queues a transition of an item the copy holds to a state the server's graph does not move it to from the state the copy shows it in, that state included, then a device MUST refuse it in the `validation` class carrying the server's code `invalid_transition`, queueing nothing.
 
-**Reason:** the server moves an item only along its graph (`items/transition`) and answers any other move `400 invalid_transition` (`items/transition-invalid`). The state the copy shows takes in this device's own earlier writes to the item, which reach the server first. A `from` other than that state is refused first (`queue-and-verdicts/transition-from-held`), as the server judges `from` before the graph.
+**Reason:** the server moves an item only along its graph (`items/transition`) and answers any other move `400 invalid_transition` (`items/transition-invalid`). The state the copy shows takes in this device's own earlier writes to the item, which reach the server first. A `from` other than that state is refused first (`queue-and-verdicts/transition-from-held`), as the server judges `from` before the graph. A copy that still shows a state another writer has since moved the item out of refuses too, as it refuses any write it judges from its copy; the move can be made again once the copy hears of the change.
 
 **Tests:** `device/edge-checks-live.test.ts › refuses a move the server's graph does not hold, out of the bin to archived and to the state an item is in, queueing nothing`.
 
