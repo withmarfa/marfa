@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 28;
+pub const SCHEMA_VERSION: i64 = 29;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -35,7 +35,19 @@ pub(super) const UPGRADES: &[&str] = &[
     REFUSAL_HEADS,
     CARRIED_RECORDS,
     JOURNAL_UNANSWERED,
+    FILL_ASIDE,
 ];
+
+const FILL_ASIDE: &str = "
+CREATE TABLE fill_aside (
+  subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
+  id TEXT NOT NULL,
+  item_type TEXT,
+  edge_type TEXT,
+  row TEXT NOT NULL,
+  PRIMARY KEY (subject, id)
+) WITHOUT ROWID;
+";
 
 const JOURNAL_UNANSWERED: &str = "
 ALTER TABLE folder_journal RENAME TO folder_journal_before;

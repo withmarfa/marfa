@@ -81,14 +81,14 @@ impl Receipt {
     }
 }
 
-fn subject_name(subject: Subject) -> &'static str {
+pub(super) fn subject_name(subject: Subject) -> &'static str {
     match subject {
         Subject::Item => "item",
         Subject::Edge => "edge",
     }
 }
 
-fn subject_named(name: &str) -> Result<Subject, CoreError> {
+pub(super) fn subject_named(name: &str) -> Result<Subject, CoreError> {
     match name {
         "item" => Ok(Subject::Item),
         "edge" => Ok(Subject::Edge),
@@ -212,6 +212,7 @@ pub(crate) fn keep_receipt(
         },
         now,
     )?;
+    super::fill_aside::take_answer(conn, subject, &id, removal, answered.as_ref())?;
     let_go_of_events(conn, now, subject, &id)
 }
 
@@ -1011,36 +1012,29 @@ pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
     Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
 }
 
-/// The item types and edge types of the rows the unseen receipts name, as the copy holds them.
-pub(crate) fn unseen_types(
+/// The item types and edge types of the items and edges the kept receipts name, of what a fill set aside, and of the items whose rows an unseen receipt names.
+pub(crate) fn receipt_types(
     conn: &Connection,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
-    let mut types: BTreeSet<String> = conn
-        .prepare_cached(
-            "SELECT DISTINCT items.type FROM row_receipts r
-               JOIN items ON items.id = r.item_id WHERE r.seen = 0",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut edge_types = BTreeSet::new();
-    let item_type = |id: &str| -> Result<Option<String>, CoreError> {
-        Ok(conn
-            .prepare_cached("SELECT type FROM items WHERE id = ?1")?
-            .query_row([id], |row| row.get(0))
-            .optional()?)
-    };
-    for receipt in unseen_receipts(conn, i64::MAX)? {
-        let from = match receipt.subject {
-            Subject::Item => receipt.id.clone(),
-            Subject::Edge => match super::reads::edge_by_id(conn, &receipt.id)? {
-                Some(edge) => {
-                    edge_types.insert(edge.edge_type);
-                    edge.from_id
-                }
-                None => continue,
-            },
-        };
-        types.extend(item_type(&from)?);
+    let (mut types, mut edge_types) = super::fill_aside::types(conn)?;
+    let named: Vec<(Option<String>, Option<String>)> = conn
+        .prepare_cached(&format!(
+            "SELECT items.type, NULL FROM row_receipts r
+               JOIN items ON items.id = r.item_id WHERE r.seen = 0
+             UNION SELECT items.type, NULL FROM answer_receipts r
+               JOIN items ON items.id = r.id WHERE r.subject = 'item' AND {0}
+             UNION SELECT items.type, edges.edge_type FROM answer_receipts r
+               JOIN edges ON edges.id = r.id LEFT JOIN items ON items.id = edges.from_id
+              WHERE r.subject = 'edge' AND {0}",
+            kept("r", 1)
+        ))?
+        .query_map([shown_floor(now_millis())], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (item_type, edge_type) in named {
+        types.extend(item_type);
+        edge_types.extend(edge_type);
     }
     Ok((types, edge_types))
 }
@@ -1446,8 +1440,11 @@ fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
 }
 
 /// Sets aside what the copy holds as the server last answered it, before the copy is cleared.
+///
+/// What a fill set aside comes first: a part-filled copy can hold the restored server's row (`device/shown-set-aside`).
 pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
+    super::fill_aside::promote(conn)?;
     let mut ids = Vec::new();
     for row in conn
         .prepare(
@@ -1496,9 +1493,8 @@ pub(crate) fn hold_unseen(
     conn: &Connection,
     other_reach: Option<&crate::reach::Readable>,
 ) -> Result<(), CoreError> {
-    hold_states(conn)?;
     if restore_held(conn)? {
-        return Ok(());
+        return hold_states(conn);
     }
     let mut unseen = unseen_receipts(conn, i64::MAX)?;
     if let Some(reach) = other_reach {
@@ -1510,13 +1506,20 @@ pub(crate) fn hold_unseen(
         }
         unseen = readable;
     }
-    hold_version_keeping(conn, &unseen)?;
+    before_fill(conn, &unseen)?;
     let named: Vec<(Subject, String)> = unseen
         .into_iter()
         .map(|receipt| (receipt.subject, receipt.id))
         .collect();
     hold_named(conn, &named)?;
     crate::restored_rows::hold_unseen(conn, other_reach)?;
+    super::meta_set(conn, META_CHECKING, "true")
+}
+
+/// Records what judges the rows set aside, while the copy still holds it: the states a trash reads, the rows holding a write that keeps the version, and where the log is read for a purge.
+pub(super) fn before_fill(conn: &Connection, unseen: &[Receipt]) -> Result<(), CoreError> {
+    hold_states(conn)?;
+    hold_version_keeping(conn, unseen)?;
     // The first set-aside wins: a later fill's cursor is past events the copy never took, and its anchor is gone.
     if log_check(conn)?.is_none() {
         // An expiry dropped the cursor and anchor and kept them as the log position.
@@ -1544,7 +1547,7 @@ pub(crate) fn hold_unseen(
             )?;
         }
     }
-    super::meta_set(conn, META_CHECKING, "true")
+    Ok(())
 }
 
 /// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill in place replaces it.
@@ -1643,24 +1646,53 @@ fn hold_named(conn: &Connection, named: &[(Subject, String)]) -> Result<(), Core
 }
 
 fn hold_items(conn: &Connection, ids: &[String]) -> Result<(), CoreError> {
+    beneath_items(conn, ids, &mut super::reads::Unreadable::Refuse, |item| {
+        hold(
+            conn,
+            Subject::Item,
+            &item.id,
+            &serde_json::to_string(&item)?,
+        )
+    })
+}
+
+fn hold_edges(conn: &Connection, edges: Vec<(String, String, String)>) -> Result<(), CoreError> {
+    beneath_edges(conn, edges, |edge| {
+        hold(
+            conn,
+            Subject::Edge,
+            &edge.id,
+            &serde_json::to_string(&edge)?,
+        )
+    })
+}
+
+/// Each item as the server last answered it, beneath its waiting writes; one whose create still waits is passed over.
+pub(super) fn beneath_items(
+    conn: &Connection,
+    ids: &[String],
+    unreadable: &mut super::reads::Unreadable,
+    mut take: impl FnMut(Item) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
     for batch in ids.chunks(500) {
-        for item in super::reads::items_by_ids(conn, batch)? {
-            if !untaken_creates_for_item(conn, &item.id)?.is_empty() {
+        for item in super::reads::items_by_ids_with(conn, batch, unreadable)? {
+            if unreadable.why(&item.id).is_some()
+                || !untaken_creates_for_item(conn, &item.id)?.is_empty()
+            {
                 continue;
             }
-            let held = beneath_item(conn, &item.id)?.unwrap_or(item);
-            hold(
-                conn,
-                Subject::Item,
-                &held.id,
-                &serde_json::to_string(&held)?,
-            )?;
+            take(beneath_item(conn, &item.id)?.unwrap_or(item))?;
         }
     }
     Ok(())
 }
 
-fn hold_edges(conn: &Connection, edges: Vec<(String, String, String)>) -> Result<(), CoreError> {
+/// [`beneath_items`] for edges, each named with its ends.
+pub(super) fn beneath_edges(
+    conn: &Connection,
+    edges: Vec<(String, String, String)>,
+    mut take: impl FnMut(Edge) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
     for (id, from_id, to_id) in edges {
         if !untaken_create_for_edge(conn, &id)?.is_empty()
             || !untaken_creates_for_item(conn, &from_id)?.is_empty()
@@ -1669,13 +1701,12 @@ fn hold_edges(conn: &Connection, edges: Vec<(String, String, String)>) -> Result
             continue;
         }
         let held = match beneath_edge(conn, &id)? {
-            Some(edge) => edge,
-            None => match super::reads::edge_by_id(conn, &id)? {
-                Some(edge) => edge,
-                None => continue,
-            },
+            Some(edge) => Some(edge),
+            None => super::reads::edge_by_id(conn, &id)?,
         };
-        hold(conn, Subject::Edge, &id, &serde_json::to_string(&held)?)?;
+        if let Some(edge) = held {
+            take(edge)?;
+        }
     }
     Ok(())
 }
@@ -1683,7 +1714,8 @@ fn hold_edges(conn: &Connection, edges: Vec<(String, String, String)>) -> Result
 pub(crate) fn held_bytes(conn: &Connection) -> Result<Vec<String>, CoreError> {
     Ok(conn
         .prepare_cached(
-            "SELECT DISTINCT json_extract(row, '$.properties.blob_ref') FROM held_back
+            "SELECT DISTINCT json_extract(row, '$.properties.blob_ref')
+               FROM (SELECT subject, row FROM held_back UNION ALL SELECT subject, row FROM fill_aside)
               WHERE subject = 'item' AND json_valid(row)
                 AND json_type(row, '$.properties.blob_ref') = 'text'",
         )?
@@ -1746,10 +1778,16 @@ pub(crate) fn follow_nothing(conn: &Connection, id: &str) -> Result<(), CoreErro
     Ok(())
 }
 
-pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
+/// Lets go of what the next fill would compare, and keeps what a fill set aside with what judges it.
+pub(crate) fn release_compared(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
+    super::meta_delete(conn, META_CHECKING)
+}
+
+pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
+    release_compared(conn)?;
+    conn.execute("DELETE FROM fill_aside", [])?;
     release_held_states(conn)?;
-    super::meta_delete(conn, META_CHECKING)?;
     super::meta_delete(conn, META_LOG_CHECK)?;
     super::meta_delete(conn, META_KEEPS_VERSION)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
