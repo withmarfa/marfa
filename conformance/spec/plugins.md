@@ -406,7 +406,7 @@ A connector's settings, its secrets included, follow a newer version of its plug
 
 If an API key that holds `schema.write` and `connectors.manage` sends `POST /plugins` with a later version of an installed plugin whose installed version has a connector, and whose `connector.code` or `connector.sign_in` differs from the version installed, then the server MUST answer `403 app_sign_in_required` with no `WWW-Authenticate` header.
 
-**Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`). The owner gives a connector its secrets for the code they chose, so the refusal holds whether or not a secret is set when the version is sent. A person installs such a version from an app they signed in to, or with the private local command.
+**Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`). A newer version keeps the secrets the owner gave the version installed, so its code would read secrets given to other code; the refusal holds whether or not a secret is set when the version is sent, so clearing one first changes nothing. A person installs such a version from an app they signed in to, or with the private local command.
 
 **Tests:** `compliance/plugin-code-step-up.test.ts › is refused a newer version that changes its connector's code or sign-in with 403 app_sign_in_required, whether or not a secret is set, and writes nothing`.
 
