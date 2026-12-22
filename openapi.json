@@ -601,7 +601,7 @@
           },
           "last_activity_at": {
             "type": "string",
-            "description": "When the item or one of its rows last changed, in UTC. A row change moves it and leaves `updated_at` and `version` alone.",
+            "description": "When the item or one of its rows last changed, in UTC. A row change moves it and leaves `updated_at` and `version` alone. An extension write, or a change to `read_only_reason` alone, doesn't move it.",
             "example": "2026-10-03T09:30:00.000Z"
           },
           "trashed_at": {

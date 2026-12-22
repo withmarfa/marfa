@@ -3264,6 +3264,22 @@ When a tag operation writes an item's tags, the server MUST move the item's `upd
 
 **Tests:** `sync/catchup.test.ts › moves when a tag is written, not only when a property is`, `› moves updated_at on every tag operation`.
 
+### `items/extension-updated-at`
+
+When a key writes or deletes an extension namespace on an item and the write commits, the server MUST move the item's `updated_at` and leave its `version` as it stood.
+
+**Reason:** a client that catches up by listing items changed since the latest `updated_at` it holds (`search-and-filters/updated-after`) learns of an extension change only from this move, and the write is announced and moves the time whether or not the data changes, as a tag write does (`items/tag-updated-at`). A refused write leaves `updated_at` as it was.
+
+**Tests:** `sync/catchup.test.ts › moves updated_at and keeps version and last_activity_at on a set and on a delete`, `› leaves updated_at where it was when the write is refused`, `› sees an extension written or deleted after the boundary`.
+
+### `items/extension-last-activity`
+
+When a key writes or deletes an extension namespace on an item, the server MUST leave the item's `last_activity_at` as it stood.
+
+**Reason:** an app's background extension writes must not reorder a list sorted by recent activity, and a tag write moves it (`tables/last-activity`) where an extension write does not.
+
+**Tests:** `sync/catchup.test.ts › moves updated_at and keeps version and last_activity_at on a set and on a delete`.
+
 ### `items/tag-announced`
 
 When `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags` or a bulk `update_tags` action commits for an item, the server MUST announce `metadata.changed`, whether or not the item's tags change.

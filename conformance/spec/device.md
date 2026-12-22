@@ -1244,7 +1244,7 @@ If an event carries a version older than the version of the item or edge the cop
 
 If an event carries the version of the item or edge the copy holds and an `updated_at` before the one held, then a device MUST skip it.
 
-**Reason:** a transition, a delete, a restore and a tag write move `updated_at` and leave the version where it was, so the version alone cannot order them.
+**Reason:** a transition, a delete, a restore, a tag write and an extension write move `updated_at` and leave the version where it was, so the version alone cannot order them.
 
 **Tests:** `device/catch-up.test.ts › skips an event at the version it holds that was stamped before the item it holds`.
 
@@ -3030,7 +3030,7 @@ When a device takes a row batch answer, an undo answer or a `rows.changed` event
 
 While a write a device queued to an item's fields, state, tags or rows waits, a device MUST show as the item's `last_activity_at` the later of the value it holds from the server and the latest time it queued such a write.
 
-**Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers. A blocked or dead write still waits, to be released. A write to an edge or an extension moves nothing on the server, and an undo changes nothing in the copy until its answer.
+**Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers. A blocked or dead write still waits, to be released. A write to an edge moves nothing on the server, an extension write moves `updated_at` and not `last_activity_at` (`items/extension-last-activity`), and an undo changes nothing in the copy until its answer.
 
 **Tests:** `device/last-activity-live.test.ts › shows a waiting row write's time, then the server's last_activity_at once answered though the device clock runs ahead, never moved back by an older rows.changed`, `device/last-activity-live.test.ts › shows a waiting item write's time, then the last_activity_at of the item the server answered though the device clock runs ahead`, `› shows no time from a waiting edge write, extension write or undo, and the time of a waiting tag or state write, though the device clock runs ahead`.
 

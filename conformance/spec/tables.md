@@ -1928,7 +1928,7 @@ If the items `marfa_get` reads do not fit within 40,000 characters once every fi
 
 ### `tables/last-activity`
 
-The server MUST answer on an item `last_activity_at`, the later of when the item was last written and when a row of it last changed.
+The server MUST answer on an item `last_activity_at`, the later of when the item was last written, other than by an extension write (`items/extension-last-activity`) or a change to its `read_only_reason` alone (`items/read-only-reason-activity`), and when a row of it last changed.
 
 **Reason:** a conversation lists by its latest message, and a new row leaves `updated_at` and `version` alone.
 
@@ -2602,11 +2602,11 @@ When `POST /restore` counts an item as a duplicate, the server MUST leave the ro
 
 ### `tables/restore-last-activity`
 
-When `POST /restore` writes an item, the server MUST answer as its `last_activity_at` the later of the `last_activity_at` and the `updated_at` the archive records.
+When `POST /restore` writes an item, the server MUST answer as its `last_activity_at` the `last_activity_at` the archive records.
 
-**Reason:** a conversation restored keeps its place in a list by latest activity (`tables/last-activity-sort`), and a restored row is not new activity.
+**Reason:** a conversation restored keeps its place in a list by latest activity (`tables/last-activity-sort`), and a restored row is not new activity. An extension write moves `updated_at` past `last_activity_at` (`items/extension-last-activity`), so taking the later of the two would move an item up the list on a restore.
 
-**Tests:** `compliance/table-rows-archive.test.ts › keeps an item's last_activity_at through a restore`.
+**Tests:** `compliance/table-rows-archive.test.ts › keeps an item's last_activity_at through a restore`, `compliance/table-rows-archive.test.ts › keeps the last_activity_at an extension write left behind updated_at`.
 
 ### `tables/restore-row-item`
 

@@ -811,6 +811,14 @@ pub(super) fn touch(tx: &Transaction<'_>, item: &Item, at: &str) -> Result<Item>
     stored(tx, &item.id)
 }
 
+pub(super) fn stamp_updated(tx: &Transaction<'_>, item: &Item, at: &str) -> Result<Item> {
+    tx.execute(
+        "UPDATE items SET updated_at = ?2 WHERE seq = ?1",
+        params![item.seq, at],
+    )?;
+    stored(tx, &item.id)
+}
+
 pub(super) fn binned_counts(tx: &Transaction<'_>) -> Result<Vec<(String, String, i64)>> {
     Ok(tx
         .prepare_cached(
