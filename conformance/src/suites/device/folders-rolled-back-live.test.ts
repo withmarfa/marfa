@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -13,6 +14,7 @@ import { basename, join } from "node:path";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil } from "../../utils/wait.js";
 import { requireBinary } from "./harness.js";
 import { TIMEOUT, ageLogPast, value, world } from "./server-restored.shared.js";
 import type { World } from "./server-restored.shared.js";
@@ -125,6 +127,54 @@ async function editedElsewhere(
     expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
     version += 1;
   }
+}
+
+interface WatchRecord {
+  processes: Array<{
+    folders: Array<{ dir: string; watching: boolean; reason: string | null }>;
+  }>;
+}
+
+function watchEntry(on: Mac, dir: string) {
+  const path = join(on.base, "folder-watch.json");
+  if (!existsSync(path)) return undefined;
+  return (JSON.parse(readFileSync(path, "utf8")) as WatchRecord).processes
+    .flatMap((process) => process.folders)
+    .find((folder) => folder.dir === dir);
+}
+
+// `reach/moves-type-topology`: every key's reach moves.
+async function reachMoved(w: World): Promise<void> {
+  const registered = await w.client().registerType({
+    id: `user.reach-${randomUUID().slice(0, 8)}`,
+    fields: { title: { type: "string" } },
+  } as never);
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+}
+
+/** Takes an image, then, where `reach`, moves the reach and has the folder send an edit under the moved reach; returns the image and the text the folder holds. */
+async function sentPastImage(
+  w: World,
+  a: CliFolder,
+  reach: boolean,
+): Promise<string> {
+  const image = await w.original.image();
+  if (reach) await reachMoved(w);
+  edit(a, "before the image", "after the image");
+  if (reach) {
+    // The first push finds the reach moved and sends nothing; the next builds the copy again and sends.
+    const found = value(await a.push());
+    expect(JSON.stringify(found.catch_up)).toContain("reach_changed");
+  }
+  const since = w.writes.length;
+  const pushed = value(await a.push());
+  expect(pushed.drain.answered).toBe(1);
+  // The witness: the recorded writes hold what the folder sends under the moved reach.
+  expect(sentSince(w, since)).not.toEqual([]);
+  expect(
+    (await w.client().getItem(idOf(a))).data?.item.properties,
+  ).toMatchObject({ body: "after the image\n" });
+  return image;
 }
 
 describe("a folder whose own server is rolled back to an earlier point", () => {
@@ -264,21 +314,7 @@ describe("a folder whose own server is rolled back to an earlier point", () => {
         [],
       );
       expect(files(a.dir)).toEqual(on_disk);
-      const record = JSON.parse(
-        readFileSync(join(on.base, "folder-watch.json"), "utf8"),
-      ) as {
-        processes: Array<{
-          folders: Array<{
-            dir: string;
-            watching: boolean;
-            reason: string | null;
-          }>;
-        }>;
-      };
-      const entry = record.processes
-        .flatMap((process) => process.folders)
-        .find((folder) => folder.dir === a.dir);
-      expect(entry, JSON.stringify(record)).toMatchObject({
+      expect(watchEntry(on, a.dir)).toMatchObject({
         watching: false,
         reason: "server_restored",
       });
@@ -377,6 +413,159 @@ describe("a folder whose own server is rolled back to an earlier point", () => {
       expect(bodies).toContain("made after the image\n");
       expect(bodies.filter((body) => body === "unchanged\n")).toHaveLength(1);
       rmSync(aside, { recursive: true, force: true });
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a folder whose server was put back from a copy taken before a reach change", () => {
+  it(
+    "stops when the server was put back from a copy taken before a reach change, and sends nothing",
+    async () => {
+      const w = await world("rolled-back-reach");
+      const { a } = await followed(w, "rolled-back-reach");
+      const image = await sentPastImage(w, a, true);
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const on = files(a.dir);
+      const since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since), "the push sent after the restore").toEqual(
+        [],
+      );
+      expect(files(a.dir), "the push wrote into the directory").toEqual(on);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops when the server was put back from a copy taken with no reach change since, and sends nothing",
+    async () => {
+      const w = await world("rolled-back-reach-witness");
+      const { a } = await followed(w, "rolled-back-reach-witness");
+      const image = await sentPastImage(w, a, false);
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const on = files(a.dir);
+      const since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since)).toEqual([]);
+      expect(files(a.dir)).toEqual(on);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops a folder whose copy a reach change expired with an edit waiting, when its server was put back from a copy taken before the change, and sends nothing",
+    async () => {
+      const w = await world("rolled-back-reach-expired");
+      const { a } = await followed(w, "rolled-back-reach-expired");
+      const image = await sentPastImage(w, a, false);
+      await reachMoved(w);
+      edit(a, "after the image", "waiting here");
+      let since = w.writes.length;
+      // The copy expires and is not built again, so the hydration's read of the log finds the restore.
+      const found = value(await a.push());
+      expect(JSON.stringify(found.catch_up)).toContain("reach_changed");
+      expect(found.drain.undelivered).toBe(1);
+      expect(sentSince(w, since)).toEqual([]);
+      await w.restore(image);
+      const on = files(a.dir);
+      since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since), "the push sent after the restore").toEqual(
+        [],
+      );
+      expect(files(a.dir)).toEqual(on);
+      expect(on["Note.md"]).toContain("waiting here");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops a folder whose server lost a write it sent and changed its reach after the restore, and sends nothing",
+    async () => {
+      const w = await world("rolled-back-reach-write-lost");
+      const { a } = await followed(w, "rolled-back-reach-write-lost");
+      const other = await w.client().createItem({
+        type: "core.note",
+        properties: { title: "Other", body: "elsewhere\n" },
+      });
+      expect(other.ok, JSON.stringify(other.error)).toBe(true);
+      value(await a.push());
+      const image = await w.original.image();
+      // Sent and answered, and never shown back to this folder by a catch-up.
+      edit(a, "before the image", "sent after the image");
+      value(await a.pushSendOnly());
+      await w.restore(image);
+      await reachMoved(w);
+      edit(a, "sent after the image", "waiting here");
+      const since = w.writes.length;
+      // With an edit waiting, the check before sending finds the reach moved first.
+      const found = value(await a.push());
+      expect(JSON.stringify(found.catch_up)).toContain("reach_changed");
+      stopped(await a.push());
+      expect(sentSince(w, since)).toEqual([]);
+      expect(files(a.dir)["Note.md"]).toContain("waiting here");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "ends a watch of the folder started after the server was put back from a copy taken before a reach change, and sends nothing",
+    async (context) => {
+      const w = await world("rolled-back-reach-watch");
+      const { a, mac: on } = await followed(w, "rolled-back-reach-watch");
+      const image = await sentPastImage(w, a, true);
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const on_disk = files(a.dir);
+      const since = w.writes.length;
+      const watch = a.watch();
+      context.onTestFinished(() => watch.stop());
+      await watch.exited();
+      expect(watch.stderr + watch.stdout).toContain("server_restored");
+      expect(sentSince(w, since), "the watch sent after the restore").toEqual(
+        [],
+      );
+      expect(files(a.dir)).toEqual(on_disk);
+      expect(watchEntry(on, a.dir)).toMatchObject({
+        watching: false,
+        reason: "server_restored",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops the folder in a watch of every folder started after the server was put back from a copy taken before a reach change, and sends nothing",
+    async (context) => {
+      const w = await world("rolled-back-reach-watch-every");
+      const { a, mac: on } = await followed(w, "rolled-back-reach-watch-every");
+      const image = await sentPastImage(w, a, true);
+      await w.restore(image);
+      edit(a, "after the image", "waiting here");
+      const on_disk = files(a.dir);
+      const since = w.writes.length;
+      const watch = a.watchEvery();
+      context.onTestFinished(() => watch.stop());
+      await pollUntil(
+        "the watch of every folder to record the folder stopped",
+        () =>
+          watchEntry(on, a.dir)?.reason === "server_restored" ||
+          !watch.running()
+            ? true
+            : undefined,
+        context.signal,
+      );
+      expect(watchEntry(on, a.dir), watch.stderr).toMatchObject({
+        watching: false,
+        reason: "server_restored",
+      });
+      expect(sentSince(w, since), "the watch sent after the restore").toEqual(
+        [],
+      );
+      expect(files(a.dir)).toEqual(on_disk);
     },
     TIMEOUT,
   );
