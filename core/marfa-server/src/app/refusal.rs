@@ -205,10 +205,7 @@ impl Refusal {
     }
 
     pub fn invalid_at(path: &str, message: &str) -> Refusal {
-        Refusal::validation(message.to_string()).with_detail(
-            "errors",
-            serde_json::json!([{ "path": path, "message": message }]),
-        )
+        Refusal::validation(message.to_string()).with_error(path, message)
     }
 
     /// A fault nothing foresaw. `context` goes to the log and nowhere else.
@@ -288,6 +285,32 @@ impl Refusal {
         self.details
             .get_or_insert_default()
             .insert(name.to_string(), value.into());
+        self
+    }
+
+    pub fn with_error(self, path: &str, message: &str) -> Refusal {
+        self.with_detail(
+            "errors",
+            serde_json::json!([{ "path": path, "message": message }]),
+        )
+    }
+
+    pub fn within(mut self, parent: &str) -> Refusal {
+        if let Some(details) = self.details.as_mut() {
+            for entry in details
+                .get_mut("errors")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(path) = entry.get("path").and_then(Value::as_str) {
+                    entry["path"] = Value::from(format!("{parent}{path}"));
+                }
+            }
+            if let Some(Value::String(field)) = details.get_mut("field") {
+                *field = format!("{}.{field}", marfa_rules::pointer::dotted(parent));
+            }
+        }
         self
     }
 

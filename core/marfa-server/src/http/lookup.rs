@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::JsonBody;
-use super::items::{finished, invalid_field, text_of};
+use super::items::{finished, invalid_field, member, text_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
@@ -25,12 +25,17 @@ fn type_of(sent: &Map<String, Value>) -> Result<String> {
     let Some(type_id) = text_of(sent, "type")? else {
         return Err(missing_field("type"));
     };
-    check_id(&type_id, "type")?;
+    check_id(&type_id, "/type")?;
     Ok(type_id)
 }
 
 fn values_of(sent: &Map<String, Value>, field: &str) -> Result<Vec<String>> {
-    let refused = || invalid_field(field, format!("{field} must be a list of strings."));
+    let refused = || {
+        invalid_field(
+            &member(field),
+            format!("{field} must be a list of strings."),
+        )
+    };
     let named = sent
         .get(field)
         .and_then(Value::as_array)
@@ -48,7 +53,7 @@ fn values_of(sent: &Map<String, Value>, field: &str) -> Result<Vec<String>> {
         let value = value.as_str().ok_or_else(refused)?;
         if value.is_empty() && field != "ids" {
             return Err(invalid_field(
-                field,
+                &member(field),
                 format!("{field} holds no empty value."),
             ));
         }
@@ -84,11 +89,11 @@ fn selector_of(sent: &Map<String, Value>, ids_too: bool) -> Result<Selector> {
         return Ok(Selector::Ids(ids));
     }
     let Some(source) = text_of(sent, "source")?.filter(|source| !source.is_empty()) else {
-        return Err(invalid_field("source", "source is named with source_ids."));
+        return Err(invalid_field("/source", "source is named with source_ids."));
     };
     if !sent.contains_key("source_ids") {
         return Err(invalid_field(
-            "source_ids",
+            "/source_ids",
             "source_ids is named with source.",
         ));
     }
@@ -102,7 +107,7 @@ fn edges_asked(sent: &Map<String, Value>) -> Result<bool> {
     let Some(include) = sent.get("include") else {
         return Ok(false);
     };
-    let refused = || invalid_field("include", "include may name edges.");
+    let refused = || invalid_field("/include", "include may name edges.");
     let include = include.as_array().ok_or_else(refused)?;
     if include.iter().any(|entry| entry.as_str() != Some("edges")) {
         return Err(refused());
@@ -139,7 +144,7 @@ pub async fn settle(
         return Err(missing_field("settled_at").into());
     };
     let settled_at = time::rfc3339(&settled_at, "settled_at")
-        .map_err(|error| invalid_field("settled_at", error.message))?;
+        .map_err(|error| invalid_field("/settled_at", error.message))?;
     let Selector::Keys(keys) = selector_of(&sent, false)? else {
         return Err(Refusal::internal("a settle was asked by id").into());
     };

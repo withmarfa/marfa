@@ -287,9 +287,9 @@ async fn a_map_with_a_bad_level_names_each_entry() {
     assert_eq!(
         paths,
         [
-            "type_permissions.core.note",
-            "type_permissions.core.task",
-            "edge_permissions.about",
+            "/type_permissions/core.note",
+            "/type_permissions/core.task",
+            "/edge_permissions/about",
         ]
     );
 }

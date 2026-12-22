@@ -910,23 +910,23 @@ async fn a_table_a_type_cannot_hold_is_refused_at_registration_and_stores_nothin
     let cases = [
         (
             json!({ "lines": { "colums": { "a": { "type": "string" } }, "columns": { "a": { "type": "string" } } } }),
-            "tables.lines.colums",
+            "/tables/lines/colums",
         ),
         (
             json!({ "lines": { "columns": { "a": { "type": "decimal" } } } }),
-            "tables.lines.columns.a.type",
+            "/tables/lines/columns/a/type",
         ),
         (
             json!({ "lines": { "columns": { "a": { "type": "string", "adds_up": "sum" } } } }),
-            "tables.lines.columns.a.adds_up",
+            "/tables/lines/columns/a/adds_up",
         ),
         (
             json!({ "lines": { "columns": { "a": { "type": "item", "type_constraints": ["acme.nothing"] } } } }),
-            "tables.lines.columns.a.type_constraints",
+            "/tables/lines/columns/a/type_constraints",
         ),
         (
             json!({ "lines": { "columns": {} } }),
-            "tables.lines.columns",
+            "/tables/lines/columns",
         ),
     ];
     for (tables, field) in cases {
@@ -949,7 +949,7 @@ async fn a_table_a_type_cannot_hold_is_refused_at_registration_and_stores_nothin
         })
         .collect();
     let refused = instance.register(ledger(Value::Object(crowded))).await;
-    assert_eq!(refused_paths(&refused), vec!["tables".to_string()]);
+    assert_eq!(refused_paths(&refused), vec!["/tables".to_string()]);
     let wide: serde_json::Map<String, Value> = (0..65)
         .map(|n| (format!("c{n}"), json!({ "type": "string" })))
         .collect();
@@ -958,7 +958,7 @@ async fn a_table_a_type_cannot_hold_is_refused_at_registration_and_stores_nothin
         .await;
     assert_eq!(
         refused_paths(&refused),
-        vec!["tables.lines.columns".to_string()]
+        vec!["/tables/lines/columns".to_string()]
     );
     assert!(
         !instance
@@ -987,7 +987,7 @@ async fn a_subtype_inherits_tables_and_may_not_declare_one_again() {
     again["tables"] = json!({ "lines": { "columns": { "other": { "type": "string" } } } });
     let refused = instance.register(again).await;
     assert_eq!(refused.code(), "inheritance_violation", "{}", refused.body);
-    assert_eq!(refused_paths(&refused), vec!["tables.lines".to_string()]);
+    assert_eq!(refused_paths(&refused), vec!["/tables/lines".to_string()]);
 
     let mut restated = child("acme.restated", "acme.ledger", json!({}));
     restated["tables"] = read_back_tables(&instance, "acme.ledger").await;
@@ -1029,7 +1029,7 @@ async fn attaching_a_type_under_an_ancestor_is_refused_where_a_subtype_declares_
         .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
     assert_eq!(refused.code(), "inheritance_violation", "{}", refused.body);
-    assert_eq!(refused_paths(&refused), vec!["parent".to_string()]);
+    assert_eq!(refused_paths(&refused), vec!["/parent".to_string()]);
     let held = instance
         .local(Method::GET, "/types/acme.middle", None)
         .await;
@@ -1191,7 +1191,7 @@ async fn a_parent_may_not_gain_a_table_a_subtype_declares_even_as_the_subtype_de
         .local(Method::PUT, "/types/acme.base", Some(gaining))
         .await;
     assert_eq!(refused.code(), "inheritance_violation", "{}", refused.body);
-    assert_eq!(refused_paths(&refused), vec!["tables.lines".to_string()]);
+    assert_eq!(refused_paths(&refused), vec!["/tables/lines".to_string()]);
     let held = instance.local(Method::GET, "/types/acme.base", None).await;
     assert!(held.body.get("tables").is_none(), "{}", held.body);
 }
@@ -1219,7 +1219,7 @@ async fn attaching_a_type_under_an_ancestor_is_refused_where_a_subtype_declares_
         .local(Method::PUT, "/types/acme.middle", Some(attached))
         .await;
     assert_eq!(refused.code(), "inheritance_violation", "{}", refused.body);
-    assert_eq!(refused_paths(&refused), vec!["parent".to_string()]);
+    assert_eq!(refused_paths(&refused), vec!["/parent".to_string()]);
 }
 
 #[tokio::test]
@@ -1233,7 +1233,7 @@ async fn a_table_key_nothing_reads_is_refused() {
     assert_eq!(refused.code(), "invalid_schema", "{}", refused.body);
     assert_eq!(
         refused_paths(&refused),
-        vec!["tables.lines.mystery".to_string()]
+        vec!["/tables/lines/mystery".to_string()]
     );
 }
 

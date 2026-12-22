@@ -631,13 +631,58 @@ async fn a_refused_write_names_each_fault_by_path_whatever_the_code() {
     );
     let wrong_type = refuse(r#"{"type":"Not A Type","properties":{"body":"x"}}"#).await;
     assert_eq!(wrong_type.code(), "validation_error", "{}", wrong_type.text);
-    for (answer, path) in [(wrong_shape, "held"), (wrong_type, "type")] {
+    for (answer, path) in [(wrong_shape, "/properties/held"), (wrong_type, "/type")] {
         let body = answer.json();
         let entry = &body["error"]["details"]["errors"][0];
         assert_eq!(entry["path"], path, "{}", answer.text);
         assert!(entry["message"].is_string(), "{}", answer.text);
         assert!(entry.get("field").is_none(), "{}", answer.text);
     }
+}
+
+#[tokio::test]
+async fn each_fault_is_named_by_a_pointer_into_the_body_or_by_its_query_parameter() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key("pointed", notes("write")).await;
+    for (sent, path) in [
+        (
+            r#"{"type":"core.note","properties":{"body":"x"},"tags":["ok",""]}"#,
+            "/tags/1",
+        ),
+        (
+            r#"{"type":"core.note","properties":{"body":"x","title":"\ud800"}}"#,
+            "/properties/title",
+        ),
+        (
+            r#"{"type":"core.note","properties":{"body":"x"},"occurred_at":"soon"}"#,
+            "/occurred_at",
+        ),
+        (
+            r#"{"type":"core.note","properties":{"body":"x","held":-0}}"#,
+            "/properties/held",
+        ),
+    ] {
+        let answer = instance.text(&token, Method::POST, "/items", sent).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{sent}: {}",
+            answer.text
+        );
+        let paths: Vec<_> = answer.json()["error"]["details"]["errors"]
+            .as_array()
+            .map(|errors| errors.iter().map(|entry| entry["path"].clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(paths, [path], "{sent}: {}", answer.text);
+    }
+    let listed = instance.get(&token, "/items?limit=many").await;
+    assert_eq!(listed.status, StatusCode::BAD_REQUEST, "{}", listed.text);
+    assert_eq!(
+        listed.json()["error"]["details"]["errors"][0]["path"],
+        "limit",
+        "{}",
+        listed.text
+    );
 }
 
 #[tokio::test]

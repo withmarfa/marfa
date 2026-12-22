@@ -1,3 +1,4 @@
+use marfa_rules::pointer::token;
 use serde_json::{Value, json};
 
 use crate::app::refusal::{Refusal, Result};
@@ -356,14 +357,14 @@ impl Axis {
         let field = self.field();
         let Value::Object(entries) = value else {
             return Err(entry_errors(vec![issue(
-                field,
+                &format!("/{field}"),
                 "The field must be an object of names and levels.",
             )]));
         };
         let mut errors = Vec::new();
         for (name, level) in entries {
             if let Some(problem) = self.entry_problem(name, level) {
-                errors.push(issue(&format!("{field}.{name}"), problem));
+                errors.push(issue(&format!("/{field}/{}", token(name)), problem));
             }
         }
         if errors.is_empty() {
@@ -622,22 +623,22 @@ mod tests {
         );
         assert_eq!(
             paths(Axis::Type, json!({"core.note":"superadmin"})),
-            ["type_permissions.core.note"]
+            ["/type_permissions/core.note"]
         );
         assert!(paths(Axis::Type, json!({"Core.Note":"read","core.note?":"read"})).is_empty());
         assert_eq!(
             paths(Axis::Type, json!({"write":["*"]})),
-            ["type_permissions.write"]
+            ["/type_permissions/write"]
         );
-        assert_eq!(paths(Axis::Type, json!(["*"])), ["type_permissions"]);
+        assert_eq!(paths(Axis::Type, json!(["*"])), ["/type_permissions"]);
         assert_eq!(
             paths(Axis::Edge, json!({"about":"none"})),
-            ["edge_permissions.about"]
+            ["/edge_permissions/about"]
         );
         assert!(paths(Axis::Profile, json!({"username":"write","email":"write"})).is_empty());
         assert_eq!(
             paths(Axis::Profile, json!({"age":"read"})),
-            ["profile_permissions.age"]
+            ["/profile_permissions/age"]
         );
     }
 }

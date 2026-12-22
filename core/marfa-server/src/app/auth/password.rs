@@ -31,7 +31,7 @@ pub fn check_new(password: &str, field: &str) -> Result<()> {
     } else {
         return Ok(());
     };
-    Err(Refusal::invalid_at(field, &message))
+    Err(Refusal::invalid_at(&format!("/{field}"), &message))
 }
 
 fn shape(hash: &str) -> &str {
@@ -561,7 +561,7 @@ mod tests {
         let refused = check_new("short", "new_password").unwrap_err();
         assert_eq!(
             refused.details.unwrap()["errors"][0]["path"],
-            "new_password"
+            "/new_password"
         );
     }
 }

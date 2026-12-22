@@ -68,7 +68,7 @@ pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value
     if let Some(early) = early {
         return Err(match early {
             Early::NoFields => missing_field("fields"),
-            Early::InvalidId => invalid_id("id"),
+            Early::InvalidId => invalid_id("/id"),
             Early::Reserved(root) => {
                 Refusal::new(Code::Forbidden, early.message()).with_detail("namespace", root)
             }
@@ -800,7 +800,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
             Refusal::new(Code::InvalidSchema, "An archived type is not an object")
         })?;
         let id = text_of(definition, "id").unwrap_or_default();
-        check_id(id, "type.id")?;
+        check_id(id, "/id")?;
         if let Some(root) = grammar::platform_root(id) {
             return Err(reserved(
                 id,
@@ -986,7 +986,7 @@ fn early_install_refusal(definition: &Obj, id: &str) -> Result<()> {
         .map_err(|error| Refusal::internal(&format!("the type grammar did not read: {error}")))?;
     match early.filter(|early| early.applies_to_install()) {
         Some(Early::NoFields) => Err(missing_field("fields").with_detail("type_id", id)),
-        Some(_) => Err(invalid_id("types.id").with_detail("type_id", id)),
+        Some(_) => Err(invalid_id("/id").with_detail("type_id", id)),
         None => Ok(()),
     }
 }
@@ -995,7 +995,7 @@ pub fn judge_bundle_types(base: &Registry, definitions: &[Obj]) -> Result<()> {
     let registry = with_set_stored(base, definitions);
     for definition in definitions {
         let id = text_of(definition, "id").unwrap_or_default();
-        check_id(id, "types.id")?;
+        check_id(id, "/id")?;
         early_install_refusal(definition, id)?;
         if let Some(parent) = text_of(definition, "parent")
             && let Some(fault) = parent_chain_fault(&registry, id, parent, 0)
@@ -1021,7 +1021,7 @@ pub fn plan_install(
         .filter_map(|definition| text_of(definition, "id"))
         .collect();
     for id in &ids {
-        check_id(id, "types.id")?;
+        check_id(id, "/id")?;
         if catalog.holds(id)
             && catalog
                 .provenance

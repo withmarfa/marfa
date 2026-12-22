@@ -2293,15 +2293,15 @@ async fn a_view_saved_through_the_tool_takes_the_new_groupings_and_refuses_the_c
     for (group, path) in [
         (
             json!({ "by": "created_at", "bucket": "presence" }),
-            "group.bucket",
+            "/group/bucket",
         ),
         (
             json!({ "by": "status_group", "hidden": ["done"] }),
-            "group.hidden.0",
+            "/group/hidden/0",
         ),
         (
             json!({ "by": "properties.starts_at", "bucket": "presence", "order": ["true"] }),
-            "group.order.0",
+            "/group/order/0",
         ),
     ] {
         let refused = instance
@@ -4066,37 +4066,37 @@ async fn a_row_write_refuses_a_whole_number_a_float_would_change_and_writes_noth
     let cases = [
         (
             r#"{"op":"put","values":{"amount":9007199254740993}}"#.to_string(),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact("9007199254740993", Some("9007199254740992")),
         ),
         (
             format!(r#"{{"op":"put","id":"{kept}","values":{{"amount":9007199254740993}}}}"#),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact("9007199254740993", Some("9007199254740992")),
         ),
         (
             format!(r#"{{"op":"patch","id":"{kept}","values":{{"amount":-9007199254740993}}}}"#),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact("-9007199254740993", Some("-9007199254740992")),
         ),
         (
             format!(r#"{{"op":"put","values":{{"amount":{thirty}}}}}"#),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact(thirty, Some("1.2345678901234568e+29")),
         ),
         (
             format!(r#"{{"op":"patch","id":"{kept}","values":{{"amount":{huge}}}}}"#),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact(&huge, None),
         ),
         (
             r#"{"op":"put","values":{"memo":{"deep":[1,{"n":9007199254740993}]}}}"#.to_string(),
-            "operations.0.values.memo.deep.1.n",
+            "/operations/0/values/memo/deep/1/n",
             inexact("9007199254740993", Some("9007199254740992")),
         ),
         (
             r#"{"op":"put","values":{"amount":-0}}"#.to_string(),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact("-0", Some("0")),
         ),
     ];
@@ -4127,7 +4127,7 @@ async fn a_row_write_refuses_a_whole_number_a_float_would_change_and_writes_noth
         named(&refused),
         (
             Some(2),
-            "operations.2.values.count".to_string(),
+            "/operations/2/values/count".to_string(),
             inexact("9007199254740993", Some("9007199254740992"))
         ),
         "{text}"
@@ -4183,7 +4183,7 @@ async fn the_row_tool_refuses_the_numbers_the_row_door_refuses_and_writes_nothin
     for (operations, path, message) in [
         (
             r#"[{"op":"put","values":{"amount":9007199254740993}}]"#.to_string(),
-            "operations.0.values.amount",
+            "/operations/0/values/amount",
             inexact("9007199254740993", Some("9007199254740992")),
         ),
         (
@@ -4191,12 +4191,12 @@ async fn the_row_tool_refuses_the_numbers_the_row_door_refuses_and_writes_nothin
                 r#"[{{"op":"put","values":{{"amount":1}}}},{{"op":"patch","id":"{}","values":{{"amount":{thirty}}}}}]"#,
                 uuid::Uuid::now_v7()
             ),
-            "operations.1.values.amount",
+            "/operations/1/values/amount",
             inexact(thirty, Some("1.2345678901234568e+29")),
         ),
         (
             r#"[{"op":"put","values":{"memo":{"deep":[9007199254740993]}}}]"#.to_string(),
-            "operations.0.values.memo.deep.0",
+            "/operations/0/values/memo/deep/0",
             inexact("9007199254740993", Some("9007199254740992")),
         ),
     ] {

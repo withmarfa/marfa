@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use marfa_rules::filter::Expression;
 use marfa_rules::filter::sql::{self, Adding};
+use marfa_rules::pointer;
 use rusqlite::Transaction;
 use rusqlite::types::Value as Bound;
 use serde_json::{Map, Value, json};
@@ -39,11 +40,11 @@ pub struct Page {
     pub columns: Option<Vec<String>>,
 }
 
-pub(super) fn invalid(field: &str, message: impl Into<String>) -> Refusal {
+pub(super) fn invalid(path: &str, message: impl Into<String>) -> Refusal {
     let message = message.into();
     Refusal::validation(message.clone())
-        .with_detail("field", field)
-        .with_detail("errors", json!([{ "path": field, "message": message }]))
+        .with_detail("field", pointer::dotted(path))
+        .with_detail("errors", json!([{ "path": path, "message": message }]))
 }
 
 struct Shown<'a> {

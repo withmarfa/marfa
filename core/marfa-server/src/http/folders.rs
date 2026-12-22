@@ -175,7 +175,7 @@ pub async fn withdraw(
     caller.require_reach()?;
     query::only(&uri, &[])?;
     check_item_id(&id)?;
-    let copy = folders::copy_id(Some(&copy))?;
+    let copy = folders::copy_id(Some(&copy), "folder_store_id")?;
     let remaining = folders::withdraw(&app, &caller, id, copy).await?;
     Ok(json_answer(
         StatusCode::OK,

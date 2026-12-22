@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use marfa_rules::plugin_connector::{self, Kind, Setting};
+use marfa_rules::pointer::token;
 use rusqlite::{Transaction, params};
 use serde_json::{Map, Value, json};
 
@@ -383,7 +384,7 @@ pub async fn set(
         let unknown: Vec<Value> = changes
             .keys()
             .filter(|name| !held.declared.iter().any(|setting| &setting.name == *name))
-            .map(|name| json!({ "path": name, "message": format!("{plugin}'s connector declares no setting {name}") }))
+            .map(|name| json!({ "path": format!("/{}", token(name)), "message": format!("{plugin}'s connector declares no setting {name}") }))
             .collect();
         if !unknown.is_empty() {
             return Err(refused(unknown));
@@ -394,7 +395,7 @@ pub async fn set(
             .filter_map(|setting| {
                 let value = changes.get(&setting.name).filter(|value| !value.is_null())?;
                 let why = setting.refuses(value)?;
-                Some(json!({ "path": setting.name, "message": why }))
+                Some(json!({ "path": format!("/{}", token(&setting.name)), "message": why }))
             })
             .collect();
         if !wrong.is_empty() {

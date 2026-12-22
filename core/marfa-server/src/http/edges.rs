@@ -333,19 +333,19 @@ fn asked_of(body: &ReadBody) -> Result<Asked> {
     let create_only = match text_of(&sent, "mode")?.as_deref() {
         None | Some("upsert") => false,
         Some("create_only") => true,
-        Some(_) => return Err(invalid_field("mode", "mode is upsert or create_only.")),
+        Some(_) => return Err(invalid_field("/mode", "mode is upsert or create_only.")),
     };
     let atomic = match sent.get("atomic") {
         None => true,
         Some(Value::Bool(flag)) => *flag,
-        Some(_) => return Err(invalid_field("atomic", "atomic must be a boolean.")),
+        Some(_) => return Err(invalid_field("/atomic", "atomic must be a boolean.")),
     };
     let fanout = match sent.get("enable_fanout") {
         None => false,
         Some(Value::Bool(flag)) => *flag,
         Some(_) => {
             return Err(invalid_field(
-                "enable_fanout",
+                "/enable_fanout",
                 "enable_fanout must be a boolean.",
             ));
         }
@@ -353,7 +353,7 @@ fn asked_of(body: &ReadBody) -> Result<Asked> {
     let entries = match sent.remove("edges") {
         None => return Err(missing_field("edges")),
         Some(Value::Array(entries)) => entries,
-        Some(_) => return Err(invalid_field("edges", "edges must be a list.")),
+        Some(_) => return Err(invalid_field("/edges", "edges must be a list.")),
     };
     if entries.len() > MAX_ENTRIES {
         return Err(

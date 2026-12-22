@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::Response;
 use marfa_rules::error::{RuleError, field_code};
 use marfa_rules::fingerprint::{self, Digest};
+use marfa_rules::pointer::{self, token};
 use marfa_rules::{names, time, validation};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -251,18 +252,26 @@ pub(super) fn check_item_id(id: &str) -> Result<()> {
     validation::id("id", id).map_err(|_| Refusal::new(Code::InvalidId, "Invalid item ID"))
 }
 
-pub(super) fn invalid_field(field: &str, message: impl Into<String>) -> Refusal {
+// `path` is a pointer into the body, or the bare name of a query parameter or a header.
+pub(super) fn invalid_field(path: &str, message: impl Into<String>) -> Refusal {
     let message = message.into();
     Refusal::validation(message.clone())
-        .with_detail("field", field)
-        .with_detail("errors", json!([{ "path": field, "message": message }]))
+        .with_detail("field", pointer::dotted(path))
+        .with_error(path, &message)
+}
+
+pub(super) fn member(field: &str) -> String {
+    format!("/{}", token(field))
 }
 
 pub(super) fn text_of(body: &Map<String, Value>, field: &str) -> Result<Option<String>> {
     match body.get(field) {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(_) => Err(invalid_field(field, format!("{field} must be a string."))),
+        Some(_) => Err(invalid_field(
+            &member(field),
+            format!("{field} must be a string."),
+        )),
     }
 }
 
@@ -272,7 +281,7 @@ pub(super) fn read_only_reason_of(body: &Map<String, Value>) -> Result<Option<Op
         Some(Value::Null) => Ok(Some(None)),
         Some(Value::String(text)) if items::holds_reason(text) => Ok(Some(Some(text.clone()))),
         Some(_) => Err(invalid_field(
-            "read_only_reason",
+            "/read_only_reason",
             "read_only_reason is null or text of 1 to 500 characters, not only spaces.",
         )),
     }
@@ -284,7 +293,7 @@ fn number_of(body: &Map<String, Value>, field: &str) -> Result<Option<f64>> {
         Some(value) => value
             .as_f64()
             .map(Some)
-            .ok_or_else(|| invalid_field(field, format!("{field} must be a number."))),
+            .ok_or_else(|| invalid_field(&member(field), format!("{field} must be a number."))),
     }
 }
 
@@ -294,21 +303,23 @@ pub(super) fn version_of(body: &Map<String, Value>) -> Result<Option<i64>> {
         Some(value) => whole_of(value)
             .filter(|version| *version >= 0)
             .map(Some)
-            .ok_or_else(|| invalid_field("version", whole_range("version", 0))),
+            .ok_or_else(|| invalid_field("/version", whole_range("version", 0))),
     }
 }
 
 const FINGERPRINT_FORM: &str =
     "is the scheme number 1, a colon and 64 lowercase hexadecimal digits.";
 
-fn fingerprint_text(text: Option<&str>, field: &str) -> Result<Digest> {
+fn fingerprint_text(text: Option<&str>, path: &str) -> Result<Digest> {
+    let field = pointer::dotted(path);
     text.and_then(fingerprint::parse)
-        .ok_or_else(|| invalid_field(field, format!("{field} {FINGERPRINT_FORM}")))
+        .ok_or_else(|| invalid_field(path, format!("{field} {FINGERPRINT_FORM}")))
 }
 
-fn needs_version(field: &str, beside: &str) -> Refusal {
+fn needs_version(path: &str, beside: &str) -> Refusal {
+    let field = pointer::dotted(path);
     invalid_field(
-        field,
+        path,
         format!("{field} names the content of the {beside} beside it, so it needs a {beside}."),
     )
 }
@@ -321,11 +332,12 @@ pub(super) fn fingerprint_of(
     let Some(sent) = body.get(field) else {
         return Ok(None);
     };
-    let digest = fingerprint_text(sent.as_str(), field)?;
+    let path = member(field);
+    let digest = fingerprint_text(sent.as_str(), &path)?;
     match body.get(beside) {
-        None => Err(needs_version(field, beside)),
+        None => Err(needs_version(&path, beside)),
         Some(version) if version.as_i64() == Some(0) => Err(invalid_field(
-            field,
+            &path,
             format!(
                 "{field} names the content of a {beside} that exists, so it cannot sit beside {beside} 0."
             ),
@@ -360,7 +372,7 @@ pub(super) fn time_of(body: &Map<String, Value>) -> Result<Option<String>> {
     };
     time::rfc3339(&text, "occurred_at")
         .map(Some)
-        .map_err(|error| invalid_field("occurred_at", error.message))
+        .map_err(|error| invalid_field("/occurred_at", error.message))
 }
 
 fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
@@ -368,14 +380,14 @@ fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
         return Ok(None);
     };
     let Value::Object(listed) = sent else {
-        return Err(invalid_field("edges", "edges must be an object."));
+        return Err(invalid_field("/edges", "edges must be an object."));
     };
     let mut inline = Inline::default();
     for (edge_type, targets) in listed {
-        let field = format!("edges.{edge_type}");
+        let path = format!("/edges/{}", token(edge_type));
         inline
             .listed
-            .push((edge_type.clone(), strings_of(targets, &field)?));
+            .push((edge_type.clone(), strings_of(targets, &path)?));
     }
     Ok(Some(inline))
 }
@@ -397,14 +409,18 @@ fn read_edges_of(
         return Ok(Vec::new());
     };
     let Value::Object(named) = sent else {
-        return Err(invalid_field("read_edges", "read_edges must be an object."));
+        return Err(invalid_field(
+            "/read_edges",
+            "read_edges must be an object.",
+        ));
     };
     let mut read = Vec::new();
     for (edge_type, entries) in named {
         let field = format!("read_edges.{edge_type}");
+        let path = format!("/read_edges/{}", token(edge_type));
         let refused = || {
             invalid_field(
-                &field,
+                &path,
                 format!(
                     "{field} must be a list of edges, each only an id, a version of at least 1 \
                      and an optional fingerprint."
@@ -449,7 +465,7 @@ fn read_edges_of(
             edges.is_some_and(|edges| edges.listed.iter().any(|(listed, _)| listed == edge_type));
         if !replaced {
             return Err(invalid_field(
-                &field,
+                &path,
                 format!("{field} names an edge type that edges does not replace."),
             ));
         }
@@ -465,12 +481,16 @@ pub(super) fn properties_of(body: &mut Map<String, Value>) -> Result<Option<Map<
             validation::property_names(&properties).map_err(ruled)?;
             Ok(Some(properties))
         }
-        Some(_) => Err(invalid_field("properties", "properties must be an object.")),
+        Some(_) => Err(invalid_field(
+            "/properties",
+            "properties must be an object.",
+        )),
     }
 }
 
-pub(super) fn strings_of(value: &Value, field: &str) -> Result<Vec<String>> {
-    let refused = || invalid_field(field, format!("{field} must be a list of strings."));
+pub(super) fn strings_of(value: &Value, path: &str) -> Result<Vec<String>> {
+    let field = pointer::dotted(path);
+    let refused = || invalid_field(path, format!("{field} must be a list of strings."));
     value
         .as_array()
         .ok_or_else(refused)?
@@ -480,7 +500,7 @@ pub(super) fn strings_of(value: &Value, field: &str) -> Result<Vec<String>> {
 }
 
 pub(super) fn tags_of(value: &Value) -> Result<Vec<String>> {
-    let tags = strings_of(value, "tags")?;
+    let tags = strings_of(value, "/tags")?;
     validation::tags(&tags).map_err(ruled)?;
     Ok(tags)
 }
@@ -488,7 +508,7 @@ pub(super) fn tags_of(value: &Value) -> Result<Vec<String>> {
 pub(super) fn declared_type(body: &Map<String, Value>) -> Result<Option<String>> {
     let declared = text_of(body, "type")?;
     if let Some(type_id) = &declared {
-        check_id(type_id, "type")?;
+        check_id(type_id, "/type")?;
     }
     Ok(declared)
 }
@@ -501,14 +521,14 @@ fn copy_of(object: &mut Map<String, Value>) -> Result<Option<String>> {
     };
     let Some(original) = named.as_str() else {
         return Err(invalid_field(
-            "conflicted_copy_of",
+            "/conflicted_copy_of",
             "conflicted_copy_of is the id of the item to keep the copy beside.",
         ));
     };
     validation::id("conflicted_copy_of", original).map_err(ruled)?;
     if let Some(field) = COPY_TAKEN.iter().find(|field| object.contains_key(**field)) {
         return Err(invalid_field(
-            field,
+            &member(field),
             format!(
                 "A conflicted copy takes its {field} from the original, so a request for one names none."
             ),
@@ -535,7 +555,7 @@ pub(super) fn put_from(
     let create_only = match text_of(&sent, "mode")?.as_deref() {
         None | Some("upsert") => false,
         Some("create_only") => true,
-        Some(_) => return Err(invalid_field("mode", "mode is upsert or create_only.")),
+        Some(_) => return Err(invalid_field("/mode", "mode is upsert or create_only.")),
     };
     Ok(Put {
         type_id,
@@ -597,7 +617,7 @@ fn cleared_refusal(error: RuleError) -> Refusal {
         .fields
         .iter()
         .filter(|field| field.code == field_code::SET_AND_CLEARED)
-        .map(|field| field.path.clone())
+        .filter_map(|field| pointer::steps(&field.path).pop())
         .collect();
     let refusal = ruled(error);
     if both.is_empty() {
@@ -630,13 +650,13 @@ pub(super) fn update_from(
     let properties = properties_of(&mut sent)?;
     let clear = sent
         .get("clear_properties")
-        .map(|names| strings_of(names, "clear_properties"))
+        .map(|names| strings_of(names, "/clear_properties"))
         .transpose()?
         .unwrap_or_default();
     let retype = match sent.get("retype") {
         None => false,
         Some(Value::Bool(retype)) => *retype,
-        Some(_) => return Err(invalid_field("retype", "retype must be true or false.")),
+        Some(_) => return Err(invalid_field("/retype", "retype must be true or false.")),
     };
     let (tier, occurred, source_id) = (
         text_of(&sent, "tier")?,
@@ -670,7 +690,7 @@ pub(super) fn update_from(
     let type_id = declared_type(&sent)?;
     if retype && type_id.is_none() {
         return Err(invalid_field(
-            "type",
+            "/type",
             "retype needs the type to move the item to",
         ));
     }
@@ -679,7 +699,7 @@ pub(super) fn update_from(
         Some("replace") => true,
         Some(_) => {
             return Err(invalid_field(
-                "properties_mode",
+                "/properties_mode",
                 "properties_mode is merge or replace.",
             ));
         }
@@ -687,7 +707,7 @@ pub(super) fn update_from(
     let exact = match text_of(&sent, "version_match")?.as_deref() {
         None => false,
         Some("exact") => true,
-        Some(_) => return Err(invalid_field("version_match", "version_match is exact.")),
+        Some(_) => return Err(invalid_field("/version_match", "version_match is exact.")),
     };
     Ok(Update {
         id,
@@ -808,7 +828,7 @@ fn many_of(sent: &Map<String, Value>) -> Result<Many> {
     let Some(include) = sent.get("include") else {
         return Ok(many);
     };
-    for token in strings_of(include, "include")? {
+    for token in strings_of(include, "/include")? {
         match token.as_str() {
             "metadata" => many.metadata = true,
             "extensions" => many.extensions = true,
@@ -817,7 +837,7 @@ fn many_of(sent: &Map<String, Value>) -> Result<Many> {
             "writer" => many.writer = true,
             other => {
                 return Err(invalid_field(
-                    "include",
+                    "/include",
                     format!("include does not take {other}."),
                 ));
             }
@@ -840,7 +860,7 @@ fn ids_of(sent: &Map<String, Value>) -> Result<Vec<String>> {
                 .with_detail("provided", listed.len()),
         );
     }
-    let ids = strings_of(ids, "ids")?;
+    let ids = strings_of(ids, "/ids")?;
     for id in &ids {
         if validation::id("id", id).is_err() {
             return Err(
@@ -899,7 +919,7 @@ pub async fn counts(
         "table" => {
             if !marfa_rules::catalog::api_name(&text) {
                 return Err(invalid_field(
-                    "table",
+                    "/table",
                     "table is a lowercase letter and then at most 63 lowercase letters, digits and underscores.",
                 )
                 .into());
@@ -909,7 +929,7 @@ pub async fn counts(
         _ => {
             if !marfa_rules::filter::edge_type_named(&text) {
                 return Err(invalid_field(
-                    field,
+                    &member(field),
                     format!("{field} names an edge type: not blank, with no space and no closing bracket."),
                 )
                 .into());
@@ -951,18 +971,20 @@ pub async fn titles(
     let Some(listed) = sent.get("names") else {
         return Err(missing_field("names").into());
     };
-    let wanted = strings_of(listed, "names")?;
+    let wanted = strings_of(listed, "/names")?;
     if wanted.len() > MAX_TITLE_NAMES {
-        return Err(
-            invalid_field("names", format!("Maximum {MAX_TITLE_NAMES} names per call")).into(),
-        );
+        return Err(invalid_field(
+            "/names",
+            format!("Maximum {MAX_TITLE_NAMES} names per call"),
+        )
+        .into());
     }
     if wanted
         .iter()
         .any(|name| name.chars().count() > names::MAX_NAME_LENGTH)
     {
         return Err(invalid_field(
-            "names",
+            "/names",
             format!(
                 "A name must contain at most {} characters",
                 names::MAX_NAME_LENGTH
@@ -985,10 +1007,10 @@ pub async fn holders(
     let Some(listed) = sent.get("hashes") else {
         return Err(missing_field("hashes").into());
     };
-    let wanted = strings_of(listed, "hashes")?;
+    let wanted = strings_of(listed, "/hashes")?;
     if wanted.len() > MAX_HOLDER_HASHES {
         return Err(invalid_field(
-            "hashes",
+            "/hashes",
             format!("Maximum {MAX_HOLDER_HASHES} hashes per call"),
         )
         .into());
@@ -998,7 +1020,7 @@ pub async fn holders(
         .map(|hash| {
             Hash::parse(hash).map_err(|_| {
                 invalid_field(
-                    "hashes",
+                    "/hashes",
                     "A hash is sha256: and 64 lowercase hexadecimal digits".to_string(),
                 )
             })
@@ -1019,10 +1041,10 @@ pub async fn addresses(
     let Some(listed) = sent.get("addresses") else {
         return Err(missing_field("addresses").into());
     };
-    let listed = strings_of(listed, "addresses")?;
+    let listed = strings_of(listed, "/addresses")?;
     if listed.is_empty() || listed.len() > MAX_ADDRESSES {
         return Err(invalid_field(
-            "addresses",
+            "/addresses",
             format!("Send from 1 to {MAX_ADDRESSES} addresses."),
         )
         .into());
@@ -1030,11 +1052,10 @@ pub async fn addresses(
     let mut addresses = Vec::with_capacity(listed.len());
     for (at, sent) in listed.into_iter().enumerate() {
         let Some(normalized) = marfa_rules::address::normalized(&sent) else {
-            let path = format!("addresses[{at}]");
             return Err(invalid_field(
-                &path,
+                &format!("/addresses/{at}"),
                 format!(
-                    "{path} is not an absolute URL. Send the page's full address, such as \
+                    "addresses[{at}] is not an absolute URL. Send the page's full address, such as \
                      https://example.com/page."
                 ),
             )
@@ -1045,13 +1066,13 @@ pub async fn addresses(
     let states = match sent.get("state") {
         None => vec!["active".to_string(), "archived".to_string()],
         Some(named) => {
-            let mut states = strings_of(named, "state")?;
+            let mut states = strings_of(named, "/state")?;
             if let Some(other) = states
                 .iter()
                 .find(|state| !ADDRESS_STATES.contains(&state.as_str()))
             {
                 return Err(invalid_field(
-                    "state",
+                    "/state",
                     format!("{other} is not a state: name active, archived, trashed or revoked."),
                 )
                 .into());
@@ -1059,7 +1080,7 @@ pub async fn addresses(
             states.sort();
             states.dedup();
             if states.is_empty() {
-                return Err(invalid_field("state", "state names at least one state.").into());
+                return Err(invalid_field("/state", "state names at least one state.").into());
             }
             states
         }
@@ -1067,13 +1088,13 @@ pub async fn addresses(
     let fields = match sent.get("fields") {
         None => None,
         Some(named) => {
-            let fields = strings_of(named, "fields")?;
+            let fields = strings_of(named, "/fields")?;
             if fields.is_empty()
                 || fields.len() > MAX_ADDRESS_FIELDS
                 || fields.iter().any(|field| field.trim().is_empty())
             {
                 return Err(invalid_field(
-                    "fields",
+                    "/fields",
                     format!("fields names from 1 to {MAX_ADDRESS_FIELDS} fields, none blank."),
                 )
                 .into());
@@ -1084,9 +1105,9 @@ pub async fn addresses(
     let types = match sent.get("type") {
         None => None,
         Some(named) => {
-            let named = strings_of(named, "type")?;
+            let named = strings_of(named, "/type")?;
             let refused =
-                |error: marfa_rules::error::RuleError| invalid_field("type", error.message);
+                |error: marfa_rules::error::RuleError| invalid_field("/type", error.message);
             let entries = marfa_rules::query::type_entries(&named).map_err(refused)?;
             let types = entries
                 .into_iter()
@@ -1101,10 +1122,10 @@ pub async fn addresses(
     };
     let mut hidden = false;
     if let Some(include) = sent.get("include") {
-        for token in strings_of(include, "include")? {
+        for token in strings_of(include, "/include")? {
             if token != "hidden" {
                 return Err(invalid_field(
-                    "include",
+                    "/include",
                     format!("include does not take {token}: it takes hidden."),
                 )
                 .into());
@@ -1142,7 +1163,7 @@ pub async fn set_tags(
         // An archive restore can leave a tag the bound refuses, so `read_tags` is not held to it.
         let read_tags = sent
             .get("read_tags")
-            .map(|read| strings_of(read, "read_tags"))
+            .map(|read| strings_of(read, "/read_tags"))
             .transpose()?;
         let change = Change::SetTags {
             id,
@@ -1212,7 +1233,7 @@ pub async fn add_tags(
         let tags = tags_of(tags)?;
         if tags.is_empty() {
             return Err(invalid_field(
-                "tags",
+                "/tags",
                 "tags must be a non-empty array of strings",
             ));
         }

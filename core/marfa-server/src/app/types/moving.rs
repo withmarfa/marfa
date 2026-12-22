@@ -387,7 +387,7 @@ fn judge(caller: &Caller, catalog: &Catalog, from: &str, to: &str) -> Result<()>
             format!("Marfa ships \"{from}\", and its items stay in it."),
         ));
     }
-    check_id(to, "to")?;
+    check_id(to, "/to")?;
     if to == from {
         return Err(
             Refusal::validation("to names the type the items are in.").with_detail("field", "to")
