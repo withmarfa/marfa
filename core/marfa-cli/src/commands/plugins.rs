@@ -27,7 +27,7 @@ const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
 pub enum PluginsCommand {
-    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source.
+    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
     Install(InstallArgs),
     /// Every installed plugin.
     List,
@@ -1000,6 +1000,7 @@ fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
         Ok(held) if held.is_dir() => {
             let version = args.version.as_deref().unwrap_or(plugin::DEVELOPMENT);
             let text = plugin::bundle_text(&built(path, version)?);
+            crate::hint::folder_built();
             crate::errln!(
                 "built {} at {version}, SHA-256 {}",
                 path.display(),

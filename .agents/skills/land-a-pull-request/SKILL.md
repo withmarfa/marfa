@@ -5,13 +5,11 @@ description: Merge your own Marfa pull request, from draft to merged. Covers the
 
 # Land a pull request
 
-A session merges its own pull request. Nobody else will, and nothing reaches `main` any other way.
-
-Getting finished work to `main` comes first. Run the least CI a change needs and do not wait on CI for its own sake. A red `main` is not a release: whoever sees it fixes it forward.
+A session merges its own pull request. Nobody else will, and nothing reaches `main` any other way. Getting finished work there comes first: run the least CI a change needs. Whoever sees a red `main` fixes it forward.
 
 ## Before you mark it ready
 
-1. **Check the body.** It carries the sections **Summary**, **Changes**, **Testing**, **Notes for reviewers** and **Checklist**. Summary, Changes and Testing are filled in, and every box in the checklist is ticked. The required check `Pull request description` fails until that is true, and editing the body reruns only that check.
+1. **Check the body** against the root `AGENTS.md`, "Getting work to main". Editing the body reruns only the check `Pull request description`.
 2. **Run the quick check locally:** `pnpm test:changed`, with `pnpm typecheck`, `pnpm lint` and `pnpm format:check`. For a change under `core/`, also the checks in `core/AGENTS.md`.
 3. **Get the review its risk calls for,** and state that depth in Notes for reviewers.
 
@@ -22,7 +20,9 @@ Keep a pull request in draft until it is whole. Pieces of work that belong toget
 1. Mark it ready: `gh pr ready <number>`. This starts the full run, and the gate now reports as `Full CI`. A pull request Dependabot opened is ready but held: run `gh pr ready --undo <number>`, then `gh pr ready <number>`, or push a commit to its branch. If Dependabot rebases it afterwards, the new head is held again.
 2. `CodeQL` is not a required check, so a merge does not wait for it. If the change is code, wait for `CodeQL` to finish green before the next step, except in the admin merges below. A change to documentation alone starts no CodeQL run.
 3. Set it to merge when the required checks pass: `gh pr merge <number> --squash --auto --delete-branch`. The required checks are `Full CI` and `Pull request description`.
-4. Watch the run with `gh pr checks <number> --watch --interval 120`; a shorter interval makes enough requests for a few agents at once to use up the account's API limit. If a job failed for a reason outside the change, such as a registry or a package mirror being down, rerun the failed jobs with `gh run rerun <run> --failed`. A contract shard whose test failed counts as a failed job, so that rerun runs it again, and `Rust contract score` and `Full CI` then read its new report. If a test failed and then passed on a rerun, that is a flaky test: say which test on the pull request, and open an issue for it if none exists.
+4. Watch the run with `gh pr checks <number> --watch --interval 120`; a shorter interval lets a few agents at once use up the account's API limit.
+   - If a job failed for a reason outside the change, such as a package mirror being down, rerun the failed jobs with `gh run rerun <run> --failed`.
+   - A test that failed and then passed on a rerun is flaky: say which test on the pull request, and open an issue for it if none exists.
 5. Merge a stack in order, and retarget each pull request to `main` before the branch it sits on is deleted.
 
 A branch does not need to be up to date with `main` to merge. Update it only for a conflict or for something on `main` it needs, never only to be current.
@@ -64,7 +64,7 @@ The only change since that run is a merge or rebase from `main` with no conflict
 
 ### What always waits
 
-**A change to data, access, the contract, a migration or the release waits for `Full CI` to pass,** after an update from `main` too. A fix that changes only tests changes none of these. The push to `main` still runs everything, and a release needs a green `main`, so what a skipped run would have caught is caught there.
+**A change to data, access, the contract, a migration or the release waits for `Full CI` to pass,** after an update from `main` too. A fix that changes only tests changes none of these. The push to `main` runs what a skipped run would have caught.
 
 ## Afterward
 

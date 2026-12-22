@@ -10,7 +10,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::old_buffer_tests::{World, X, Y, Z, copy_tree};
-use super::test_support::unsynced_fixtures;
+use super::registry::tests::{OwnRegistry, own_registry};
+use super::test_support::{Unsynced, unsynced_fixtures};
 use super::*;
 
 type Check = std::result::Result<(), String>;
@@ -559,39 +560,45 @@ impl Explored {
     }
 }
 
-fn explore(count: usize, depth: usize, prefix: &[Step], may_leave: bool) -> (usize, usize) {
+// A registry of the thread's own, so a world on another thread is no folder on this computer that a pull leaves a note to.
+fn alone() -> (Unsynced, OwnRegistry) {
+    (unsynced_fixtures(), own_registry().1)
+}
+
+fn first_node(count: usize, prefix: &[Step], may_leave: bool) -> std::result::Result<Node, String> {
     let notes = [
         (X, "Other.md", "x 0"),
         (Y, "Y.md", "y 0"),
         (Z, "Z.md", "z 0"),
     ];
+    let World {
+        dir,
+        folder,
+        edge_version,
+    } = World::under(
+        serde_json::json!({ "query": { "state": ["active"] } }),
+        &notes[..count],
+    );
+    drop(folder);
+    let mut run = Run {
+        world: World::copied(dir.path(), edge_version),
+        model: Model::of(count),
+    };
+    run.model.over_others = !prefix.is_empty();
+    run.model.may_leave = may_leave;
+    run.refresh();
+    for step in prefix {
+        run.apply(step)
+            .map_err(|why| format!("{why}\nafter {step:?} of {prefix:?}"))?;
+    }
+    run.into_node()
+        .map_err(|why| format!("{why}\nafter {prefix:?} and a settle"))
+}
+
+fn explore(count: usize, depth: usize, prefix: &[Step], may_leave: bool) -> (usize, usize) {
     let first = {
-        let _unsynced = unsynced_fixtures();
-        let World {
-            dir,
-            folder,
-            edge_version,
-        } = World::under(
-            serde_json::json!({ "query": { "state": ["active"] } }),
-            &notes[..count],
-        );
-        drop(folder);
-        let mut run = Run {
-            world: World::copied(dir.path(), edge_version),
-            model: Model::of(count),
-        };
-        run.model.over_others = !prefix.is_empty();
-        run.model.may_leave = may_leave;
-        run.refresh();
-        for step in prefix {
-            if let Err(why) = run.apply(step) {
-                panic!("{why}\nafter {step:?} of {prefix:?}");
-            }
-        }
-        match run.into_node() {
-            Ok(node) => node,
-            Err(why) => panic!("{why}\nafter {prefix:?} and a settle"),
-        }
+        let _alone = alone();
+        first_node(count, prefix, may_leave).unwrap_or_else(|why| panic!("{why}"))
     };
     let explored = Explored {
         visited: Mutex::new(HashMap::new()),
@@ -605,7 +612,7 @@ fn explore(count: usize, depth: usize, prefix: &[Step], may_leave: bool) -> (usi
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                let _unsynced = unsynced_fixtures();
+                let _alone = alone();
                 loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(step) = first.steps.get(at) else {
@@ -721,4 +728,57 @@ fn every_sequence_of_three_steps_where_a_note_may_leave_keeps_each_notes_text_an
         true,
         "moved once, taken at the oldest, may leave",
     );
+}
+
+// The sequence that once failed, replayed while another thread's world holds a file of the second note bound to nothing: that world is not a folder on this one's computer.
+#[test]
+fn the_sequence_after_a_move_and_a_reuse_keeps_each_notes_file_beside_another_threads_world() {
+    let trail = [
+        Step::Edit(0),
+        Step::Move(0),
+        Step::ReuseAt(1, 0),
+        Step::Move(0),
+        Step::Move(0),
+        Step::Save {
+            owner: 0,
+            path: "Other.md".into(),
+            earlier: 0,
+            atomic: false,
+            edited: true,
+        },
+    ];
+    let (prefix, steps) = trail.split_at(3);
+    let replay = || -> Check {
+        let mut node = first_node(2, prefix, false)?;
+        for step in steps {
+            assert!(node.steps.contains(step), "{step:?} is not offered");
+            node = node.after(step)?.0.into_node()?;
+        }
+        Ok(())
+    };
+    let (made, other_made) = std::sync::mpsc::channel::<()>();
+    let (done, replay_done) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let _alone = alone();
+            let other = World::of(&[(Y, "Y.md", "y 0")]);
+            std::fs::write(other.path("Stray.md"), other.read("Y.md").unwrap()).unwrap();
+            // Witness: a world on this thread leaves the second note's file to the other.
+            let shared = replay().unwrap_err();
+            assert!(shared.contains("y has no file"), "{shared}");
+            made.send(()).unwrap();
+            let _ = replay_done.recv();
+        });
+        let replayed = scope
+            .spawn(move || {
+                other_made.recv().unwrap();
+                let _alone = alone();
+                let replayed = replay();
+                drop(done);
+                replayed
+            })
+            .join()
+            .unwrap();
+        replayed.unwrap();
+    });
 }

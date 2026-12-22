@@ -1023,7 +1023,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin
-         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`.
+         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`; a recent sign-in to change its `code` or `sign_in`.
          */
         post: operations["installPlugin"];
         delete?: never;
@@ -10362,7 +10362,7 @@ export interface components {
              */
             updated_at: string;
             /**
-             * @description `installed` for a new plugin, `updated` for a newer version, or `unchanged` when this version is already installed.
+             * @description `installed` for a new plugin, `updated` for a newer version, or `unchanged` when this version is already installed with the same bytes.
              * @enum {string}
              */
             outcome: "installed" | "updated" | "unchanged";
@@ -10453,7 +10453,7 @@ export interface components {
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "forbidden" | "type_not_permitted" | "edge_type_not_permitted";
+                code: "app_sign_in_required" | "forbidden" | "type_not_permitted" | "edge_type_not_permitted";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -10470,7 +10470,7 @@ export interface components {
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "conflict" | "type_exists" | "plugin_child_conflict" | "plugin_narrows" | "connector_source_held" | "plugin_needs_newer_server" | "plugin_version_older" | "instance_changed";
+                code: "conflict" | "type_exists" | "plugin_child_conflict" | "plugin_narrows" | "connector_source_held" | "plugin_needs_newer_server" | "plugin_version_installed" | "plugin_version_older" | "instance_changed";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -25520,7 +25520,7 @@ export interface operations {
             };
             /**
              * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
-             *     - `insufficient_user_authentication`: you are an app adding, changing or removing a type's guidance, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's `code` or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
              */
             401: {
                 headers: {
@@ -25535,9 +25535,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: no `schema.write`, no `connectors.manage` for a `connector` (`details.required_scope`), a type under `core`, `system`, `marfa`, `app` or `user` (`details.namespace`), or guidance from an app-made key.
+             * @description - `forbidden`: a missing scope (`details.required_scope`), a type in a reserved namespace (`details.namespace`), or guidance from an app-made key.
              *     - `type_not_permitted`: no write on a bundle type, or a parent outside it that isn't shipped or under `common`.
              *     - `edge_type_not_permitted`: no write on a bundle edge type.
+             *     - `app_sign_in_required`: a key changing a connector's `code` or `sign_in`.
              */
             403: {
                 headers: {
@@ -25563,13 +25564,14 @@ export interface operations {
                 };
             };
             /**
-             * @description - `plugin_needs_newer_server`: it needs a later Marfa.
+             * @description - `plugin_needs_newer_server`: needs a later Marfa.
+             *     - `plugin_version_installed`: other contents at this version.
              *     - `plugin_version_older`: a later version is installed.
-             *     - `type_exists`: it holds a type it did not install.
-             *     - `plugin_narrows`: a type or its connector narrows. See `details.changes`.
-             *     - `connector_source_held`: its connector's source is held.
+             *     - `type_exists`: holds a type it did not install.
+             *     - `plugin_narrows`: a type or connector narrows.
+             *     - `connector_source_held`: its source is held.
              *     - `plugin_child_conflict`: a type below clashes.
-             *     - `conflict`: an edge type is held in another shape.
+             *     - `conflict`: an edge type differs.
              */
             409: {
                 headers: {

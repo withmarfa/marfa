@@ -1946,7 +1946,7 @@ A plugin's source folder holds `plugin.json` (its identity, with no version), `t
 
 When `marfa plugins install` is given a path, not written as a plugin's name, to a file that holds one JSON object, the CLI MUST send the file's bytes unchanged as the body of `POST /plugins` and print the server's answer.
 
-**Reason:** a new install or update records the file's SHA-256 as its `fingerprint` (`plugins/install-fingerprint`). Submitting the installed version returns its existing fingerprint (`plugins/update-same-version`).
+**Reason:** a new install or update records the file's SHA-256 as its `fingerprint` (`plugins/install-fingerprint`). Submitting the installed version again, with the same bytes, returns its existing fingerprint (`plugins/update-same-version`).
 
 **Tests:** `cli/plugins.test.ts › installs a plugin from a bundle file and from a source folder, and lists, reads and removes it`.
 
@@ -1963,6 +1963,14 @@ When `marfa plugins mapping set` is given a file that holds, as JSON or as YAML,
 When `marfa plugins install` is given the path of a source folder, not written as a plugin's name, the CLI MUST send to `POST /plugins` the bytes of the bundle `marfa plugins bundle` writes from it, at the version `--version` names or `0.0.0` without it, and print their SHA-256 on standard error.
 
 **Tests:** `cli/plugins.test.ts › installs a plugin from a bundle file and from a source folder, and lists, reads and removes it`, `cli/plugins-release.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+
+### `cli/plugins-install-folder-edited`
+
+If `marfa plugins install` is given the path of a source folder and the server answers `409 plugin_version_installed` or `409 plugin_version_older`, then the CLI MUST exit 1, install nothing and, without `--json`, print on its own line after the refusal the command it was given with `--version` set to the next patch of `details.installed`, keeping `--url` and `--profile`, leaving out `--key` and quoting each word for a shell, and no such line if the next patch is not a version.
+
+**Reason:** a folder builds at `0.0.0` without `--version`, so an edited folder installed again is the usual way to reach the refusal, and the next edit reaches the older one; the person needs the next step and never needs to remove a plugin, which drops its settings. The hint is not in `--json`'s `error.message` (`cli/command-unreachable-hint-not-in-json`).
+
+**Tests:** `cli/plugins.test.ts › says an edited folder is installed with other contents and names the version that installs it`.
 
 ### `cli/plugins-install-name`
 

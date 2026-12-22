@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -148,6 +148,77 @@ describe("plugins from the terminal", () => {
     expect(
       (await c.cli.json<{ id: string }>(["types", "get", fileType])).id,
     ).toBe(fileType);
+  });
+
+  it("says an edited folder is installed with other contents and names the version that installs it", async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const name = `${root}-edited-${suffix}`;
+    const type = `${root}.edited-${suffix}`;
+    trackType(c.ctx, type);
+    const folder = sourceFolder(name, type);
+    const first = await c.cli.json<Plugin>(["plugins", "install", folder]);
+    expect(first).toMatchObject({ version: "0.0.0", outcome: "installed" });
+    const again = await c.cli.json<Plugin>(["plugins", "install", folder]);
+    expect(again).toMatchObject({ outcome: "unchanged" });
+    expect(again.fingerprint).toBe(first.fingerprint);
+    const edit = (text: string) =>
+      writeFileSync(join(folder, "types", `${type}.md`), text);
+    edit("Use it for more.\n");
+
+    const text = await c.cli.run(["plugins", "install", folder]);
+    expect(text.code).toBe(1);
+    const lines = text.stderr.trim().split("\n");
+    const refusal = lines.find((line) =>
+      line.includes("plugin_version_installed"),
+    );
+    expect(refusal).toContain(
+      `${name} 0.0.0 is installed with other contents.`,
+    );
+    expect(refusal).not.toContain("--version");
+    expect(lines.at(-1)).toBe(
+      `  marfa plugins install ${folder} --version 0.0.1`,
+    );
+
+    const json = await c.cli.refused(["plugins", "install", folder]);
+    expect(json.envelope.error.server?.code).toBe("plugin_version_installed");
+    expect(json.envelope.error.message).toContain(
+      `${name} 0.0.0 is installed with other contents.`,
+    );
+    expect(json.envelope.error.message).not.toContain("--version");
+    const held = await c.cli.json<Plugin>(["plugins", "get", name]);
+    expect(held.fingerprint).toBe(first.fingerprint);
+
+    const next = await c.cli.json<Plugin>([
+      "plugins",
+      "install",
+      folder,
+      "--version",
+      "0.0.1",
+    ]);
+    expect(next).toMatchObject({ version: "0.0.1", outcome: "updated" });
+
+    edit("Use it for even more.\n");
+    const older = await c.cli.run(["plugins", "install", folder]);
+    expect(older.code).toBe(1);
+    expect(older.stderr).toContain("plugin_version_older");
+    expect(older.stderr.trim().split("\n").at(-1)).toBe(
+      `  marfa plugins install ${folder} --version 0.0.2`,
+    );
+
+    const spaced = join(dirname(folder), "my edited plugin");
+    cpSync(folder, spaced, { recursive: true });
+    const aimed = await c.cli.run([
+      "--url",
+      c.cli.url,
+      "plugins",
+      "install",
+      spaced,
+    ]);
+    expect(aimed.code).toBe(1);
+    expect(aimed.stderr.trim().split("\n").at(-1)).toBe(
+      `  marfa --url ${c.cli.url} plugins install '${spaced}' --version 0.0.2`,
+    );
+    await c.cli.run(["plugins", "remove", name]);
   });
 
   it("sets a connector's mapping from a YAML file at the version read, shows it, refuses a stale version and counts a rewrite", async () => {

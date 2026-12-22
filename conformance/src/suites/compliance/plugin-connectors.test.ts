@@ -453,13 +453,18 @@ describe("the connector section", () => {
     expect(self.data.connectors[0].connector).toEqual(connector);
     expect(self.data.connectors[0].connector.code).toEqual(code);
 
+    // A change to the code needs a recent sign-in, which a key never has.
+    const local = new MarfaClient({
+      baseUrl: origin.apiUrl,
+      controlSocket: origin.controlSocket,
+    });
     const moved = {
       url: "https://example.com/releases/v1.1.0/entries.connector.mjs",
       sha256:
         "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
       size: 2097152,
     };
-    const newer = await owner.installPlugin(
+    const newer = await local.installPlugin(
       connectorBundle(name, root, source, {
         version: "1.1.0",
         connector: connectorSection(type, source, { code: moved }),
@@ -471,7 +476,7 @@ describe("the connector section", () => {
     expect(after.data.connectors[0].version).toBe("1.1.0");
     expect(after.data.connectors[0].connector.code).toEqual(moved);
 
-    const dropped = await owner.installPlugin(
+    const dropped = await local.installPlugin(
       connectorBundle(name, root, source, {
         version: "1.2.0",
         connector: connectorSection(type, source),
