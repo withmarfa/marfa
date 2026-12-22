@@ -68,7 +68,7 @@ impl Refused {
     }
 
     pub fn sentence(&self) -> String {
-        format!("{}: {}", self.path, self.message)
+        format!("{}: {}", crate::pointer::dotted(&self.path), self.message)
     }
 }
 
