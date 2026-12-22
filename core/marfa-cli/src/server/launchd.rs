@@ -262,6 +262,40 @@ pub fn installed(name: &str, dir: &Path) -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
+// Ignored, not blocked or caught: a `launchctl` started meanwhile inherits an
+// ignored signal, and Ctrl-C reaches its whole process group.
+struct Held {
+    before: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl Held {
+    fn signals() -> Held {
+        let mut before = Vec::new();
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: both actions are initialized, and `SIG_IGN` runs no code.
+            unsafe {
+                let mut old: libc::sigaction = std::mem::zeroed();
+                let mut ignore: libc::sigaction = std::mem::zeroed();
+                ignore.sa_sigaction = libc::SIG_IGN;
+                libc::sigemptyset(&mut ignore.sa_mask);
+                if libc::sigaction(signal, &ignore, &mut old) == 0 {
+                    before.push((signal, old));
+                }
+            }
+        }
+        Held { before }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        for (signal, old) in &self.before {
+            // SAFETY: `old` is the action `sigaction` handed back.
+            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+        }
+    }
+}
+
 fn bootout(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
     let server = process::server_of(dir);
     let was_loaded = loaded(name);
@@ -369,6 +403,7 @@ pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
     if was_loaded && !changed && !moved && !replaced {
         return Ok(false);
     }
+    let _held = Held::signals();
     bootout(&agent.name, &agent.dir, trace)?;
     match std::fs::remove_file(&other) {
         Ok(()) => {}
@@ -413,6 +448,7 @@ pub fn restart(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
             dir.display()
         )));
     };
+    let _held = Held::signals();
     bootout(name, dir, trace)?;
     bootstrap(&path, name, trace)
 }
