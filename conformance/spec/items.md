@@ -660,6 +660,12 @@ When a plugin's connector key creates an item without naming a `tier`, the serve
 
 **Tests:** `compliance/connector-reach.test.ts › gives a connector's new item the tier of its mapping, the feed by default, whatever the key's default_tier`.
 
+### `items/tier-invalid`
+
+If `POST /items`, `PATCH /items/{id}`, an entry of `POST /items/bulk` or an `update_tier` action of `POST /items/bulk-actions` names a `tier` other than `library` or `feed`, then the server MUST refuse it `validation_error` with `details.errors[0].path` `/tier`.
+
+**Tests:** `compliance/refusal-entries.test.ts › points into what was sent, at every door that writes`.
+
 ### `items/tier-upsert`
 
 When a natural-key upsert names no `tier`, on `POST /items` or `POST /items/bulk`, the server MUST leave the item's tier as it stands.
