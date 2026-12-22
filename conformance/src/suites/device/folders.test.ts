@@ -82,6 +82,7 @@ import {
   settingsFile,
   withoutPlacements,
 } from "./folders.shared.js";
+import { withFault } from "../../utils/device-faults.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
@@ -5830,6 +5831,103 @@ describe("large removals, status and size", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     expect(deletes(harness), "a removal put back was still sent").toEqual([]);
   });
+
+  it.each([
+    ["stops", "put-back-pull-crash"],
+    ["fails", "put-back-pull"],
+  ])(
+    "keeps a restore's missing files out of the bin when its pull %s, and writes them when run again",
+    async (_, fault) => {
+      harness = await sixLessThree(`folder-removal-restore-${fault}`, tight);
+      const first = await harness.folder.push();
+      expect(first.ok && first.value.scan.paused).toBe(3);
+      const restoring = withFault(fault, () => harness!.folder.restore());
+      if (fault === "put-back-pull-crash") {
+        await expect(restoring).rejects.toThrow(/could not be run/);
+      } else {
+        expect((await restoring).ok).toBe(false);
+      }
+
+      await pastTheGrace();
+      for (let pass = 0; pass < 2; pass += 1) {
+        const pushed = await harness.folder.push();
+        expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+        // The witness: the same push paused the three missing files before the restore.
+        expect(
+          pushed.ok && pushed.value.scan.paused,
+          "a file the restore meant to put back was read as deleted",
+        ).toBe(0);
+      }
+      expect(deletes(harness), "a removal put back was sent").toEqual([]);
+
+      const again = await harness.folder.restore();
+      expect(again.ok, JSON.stringify(again)).toBe(true);
+      for (let n = 0; n < 3; n += 1) {
+        expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(
+          true,
+        );
+      }
+      await pastTheGrace();
+      expect((await harness.folder.push()).ok).toBe(true);
+      expect(deletes(harness)).toEqual([]);
+
+      // Once written back, a file the person deletes goes to the bin.
+      rmSync(join(harness.dir, "note-0.md"));
+      expect((await harness.folder.push()).ok).toBe(true);
+      await pastTheGrace();
+      expect((await harness.folder.push()).ok).toBe(true);
+      expect(deletes(harness)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["stops", "put-back-pull-crash"],
+    ["fails", "put-back-pull"],
+  ])(
+    "keeps a held file kept to be written back out of the bin when the write-back's pull %s, and writes it at the next pull",
+    async (_, fault) => {
+      const id = "01a00000-0000-7000-8000-0000000005f0";
+      harness = await folderHarness(`folder-held-write-back-${fault}`, {
+        items: {
+          "core.note": [
+            { item: { id, properties: { title: "Gone", body: "g\n" } } },
+          ],
+        },
+      });
+      scriptFolderWrites(harness);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      // An unreadable list of folders holds the missing file rather than send its delete.
+      const registry = readFileSync(harness.registry);
+      writeFileSync(harness.registry, "");
+      rmSync(join(harness.dir, "Gone.md"));
+      expect((await harness.folder.push()).ok).toBe(true);
+      await pastTheGrace();
+      const held = await harness.folder.push();
+      expect(held.ok && held.value.scan.unsure.map((f) => f.path)).toEqual([
+        "Gone.md",
+      ]);
+
+      const keeping = withFault(fault, () =>
+        harness!.folder.keepHeld(["Gone.md"], { writeBack: true }),
+      );
+      if (fault === "put-back-pull-crash") {
+        await expect(keeping).rejects.toThrow(/could not be run/);
+      } else {
+        expect((await keeping).ok).toBe(false);
+      }
+      writeFileSync(harness.registry, registry);
+      expect((await harness.folder.push()).ok).toBe(true);
+      await pastTheGrace();
+      expect((await harness.folder.push()).ok).toBe(true);
+      expect(
+        deletes(harness),
+        "a file kept to be written back was sent to the bin",
+      ).toEqual([]);
+
+      expect((await harness.folder.pull()).ok).toBe(true);
+      expect(read(harness, "Gone.md")).toContain(id);
+    },
+  );
 
   it("counts as put back only the files a restore wrote, and keeps the item of one it could not", async () => {
     const files = [0, 1, 2, 3, 4, 5].map((n) =>
