@@ -265,7 +265,6 @@ impl Folder {
         }
     }
 
-    /// The failure that holds every write back, where the run may send any, the drain's own and the change naming the item beneath included.
     fn sends_checked(&self, gate: &mut Gate) -> Result<Option<CoreError>> {
         if gate.0.is_none()
             && self.unsent()? == 0

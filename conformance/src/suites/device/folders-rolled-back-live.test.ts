@@ -779,7 +779,7 @@ describe("a folder with nothing waiting to send whose run would still send, over
   );
 
   it(
-    "sends no move of a conflicted copy's link that a stopped push left due to a server put back, and stops",
+    "sends no move of a conflicted copy's placement that a stopped push left due to a server put back, and stops",
     async () => {
       const w = await world("rolled-back-copy-placement");
       const { a, folder } = await followed(w, "rolled-back-copy-placement");
