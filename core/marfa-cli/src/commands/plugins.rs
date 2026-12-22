@@ -425,7 +425,10 @@ pub fn run(
         _ => return run_offline(command, out),
     };
     let remote = remote()?;
-    let answer = remote.json(&request)?;
+    let answer = remote.json(&request).map_err(|error| match &command {
+        PluginsCommand::Install(args) => edited_folder(error, args),
+        _ => error,
+    })?;
     match &command {
         PluginsCommand::Install(args) => installed(&remote, args, answer, out),
         PluginsCommand::Remove { .. } => out.report(&answer, removed_words),
@@ -916,6 +919,47 @@ fn json_of(yaml: yaml_rust2::Yaml) -> Result<Value, String> {
         }
         Yaml::Alias(_) | Yaml::BadValue => return Err("it holds a value JSON cannot".into()),
     })
+}
+
+/// Says how to install a folder's edit when the server holds the folder's version with other contents.
+fn edited_folder(error: CliError, args: &InstallArgs) -> CliError {
+    let CliError::Refused {
+        status,
+        code,
+        message,
+        retry_after_seconds,
+        details,
+        request_id,
+    } = error
+    else {
+        return error;
+    };
+    let next = details
+        .as_deref()
+        .and_then(|held| held["installed"].as_str())
+        .and_then(plugin::Version::parse)
+        .map(|installed| plugin::Version(installed.0, installed.1, installed.2 + 1));
+    let message = match next {
+        Some(next)
+            if code == "plugin_version_installed"
+                && !plugin::is_name(&args.source)
+                && Path::new(&args.source).is_dir() =>
+        {
+            format!(
+                "{message} To install your changes, give a later version: marfa plugins install {} --version {next}",
+                args.source
+            )
+        }
+        _ => message,
+    };
+    CliError::Refused {
+        status,
+        code,
+        message,
+        retry_after_seconds,
+        details,
+        request_id,
+    }
 }
 
 fn installed_words(answer: &Value) -> String {

@@ -402,9 +402,17 @@ When `POST /plugins` updates a plugin whose connector keeps its source, the serv
 
 ### `plugins/update-same-version`
 
-When `POST /plugins` sends a bundle of the version of the plugin installed, the server MUST answer `200` with the installed plugin and `outcome` `unchanged`, and write nothing.
+When `POST /plugins` sends a bundle of the version of the plugin installed whose SHA-256 equals the installed `fingerprint`, the server MUST answer `200` with the installed plugin and `outcome` `unchanged`, and write nothing.
 
 **Tests:** `compliance/plugins.test.ts › answers 200 unchanged to the same version again, and 409 plugin_version_older to an older one`.
+
+### `plugins/update-same-version-changed`
+
+If `POST /plugins` sends a bundle of the version of the plugin installed whose SHA-256 differs from the installed `fingerprint`, then the server MUST answer `409 plugin_version_installed` with `details.installed` the version, `details.fingerprint` the installed digest and `details.sent` the bundle's, and write nothing.
+
+**Reason:** a version names one set of bytes, so an edit installs only as a later version; answering `unchanged` would drop the edit without a word. The check holds for every client and every version, `0.0.0` included.
+
+**Tests:** `compliance/plugins.test.ts › refuses 409 plugin_version_installed a bundle of the installed version with other contents, and writes nothing`.
 
 ### `plugins/update-older`
 

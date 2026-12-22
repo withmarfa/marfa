@@ -10362,7 +10362,7 @@ export interface components {
              */
             updated_at: string;
             /**
-             * @description `installed` for a new plugin, `updated` for a newer version, or `unchanged` when this version is already installed.
+             * @description `installed` for a new plugin, `updated` for a newer version, or `unchanged` when this version is already installed with the same bytes.
              * @enum {string}
              */
             outcome: "installed" | "updated" | "unchanged";
@@ -10470,7 +10470,7 @@ export interface components {
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "conflict" | "type_exists" | "plugin_child_conflict" | "plugin_narrows" | "connector_source_held" | "plugin_needs_newer_server" | "plugin_version_older" | "instance_changed";
+                code: "conflict" | "type_exists" | "plugin_child_conflict" | "plugin_narrows" | "connector_source_held" | "plugin_needs_newer_server" | "plugin_version_installed" | "plugin_version_older" | "instance_changed";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -25564,6 +25564,7 @@ export interface operations {
             };
             /**
              * @description - `plugin_needs_newer_server`: it needs a later Marfa.
+             *     - `plugin_version_installed`: that version is installed with other contents. See `details.installed`, `details.fingerprint` and `details.sent`.
              *     - `plugin_version_older`: a later version is installed.
              *     - `type_exists`: it holds a type it did not install.
              *     - `plugin_narrows`: a type or its connector narrows. See `details.changes`.

@@ -484,6 +484,39 @@ describe("a newer version of an installed plugin", () => {
     });
   });
 
+  it("refuses 409 plugin_version_installed a bundle of the installed version with other contents, and writes nothing", async () => {
+    const part = fresh();
+    const id = `sameversion${part}.thing`;
+    const sent = single(`same-version-${part}`, id, { version: "0.0.0" });
+    const installed = await owner.installPlugin(sent);
+    expect(installed.status, JSON.stringify(installed.error)).toBe(201);
+    // The witness: the same bytes again are answered unchanged.
+    const again = await owner.installPlugin(sent);
+    expect(again.status, JSON.stringify(again.error)).toBe(200);
+    expect(again.data.outcome).toBe("unchanged");
+    const edited = {
+      ...sent,
+      types: [{ ...sent.types[0], description: "A thing, edited." }],
+    };
+    const refused = await owner.installPlugin(edited);
+    expect(refused.status).toBe(409);
+    expect(refused.error?.error.code).toBe("plugin_version_installed");
+    expect(refused.error?.error.details).toEqual({
+      installed: "0.0.0",
+      fingerprint: installed.data.fingerprint,
+      sent: createHash("sha256").update(JSON.stringify(edited)).digest("hex"),
+    });
+    expect((await owner.getType(id)).data.description).toBe(
+      "A thing a plugin brings.",
+    );
+    expect((await owner.getPlugin(sent.name)).data.fingerprint).toBe(
+      installed.data.fingerprint,
+    );
+    const later = await owner.installPlugin({ ...edited, version: "0.0.1" });
+    expect(later.status, JSON.stringify(later.error)).toBe(200);
+    expect(later.data.outcome).toBe("updated");
+  });
+
   it("refuses 403 the same or an older version to a key without write on an edge type's stored reverse name", async () => {
     const part = fresh();
     const [forward, reverse] = [`watches-${part}`, `watched-by-${part}`];
@@ -518,7 +551,7 @@ describe("a newer version of an installed plugin", () => {
       { "*": "write" },
       { [forward]: "write", [reverse]: "write" },
     );
-    const again = await both.installPlugin(watched("1.0.0", false));
+    const again = await both.installPlugin(watched("1.0.0", true));
     expect(again.status, JSON.stringify(again.error)).toBe(200);
     expect(again.data.outcome).toBe("unchanged");
     const older = await both.installPlugin(watched("0.9.0", false));

@@ -69,7 +69,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const name of [`${root}-file`, `${root}-folder`]) {
+  for (const name of [`${root}-file`, `${root}-folder`, `${root}-edited`]) {
     await c.cli.run(["plugins", "remove", name]);
   }
   await cleanup(c.ctx);
@@ -148,6 +148,38 @@ describe("plugins from the terminal", () => {
     expect(
       (await c.cli.json<{ id: string }>(["types", "get", fileType])).id,
     ).toBe(fileType);
+  });
+
+  it("says an edited folder is installed with other contents and names the version that installs it", async () => {
+    const name = `${root}-edited`;
+    const type = `${root}.edited-thing`;
+    trackType(c.ctx, type);
+    const folder = sourceFolder(name, type);
+    const first = await c.cli.json<Plugin>(["plugins", "install", folder]);
+    expect(first).toMatchObject({ version: "0.0.0", outcome: "installed" });
+    const again = await c.cli.json<Plugin>(["plugins", "install", folder]);
+    expect(again).toMatchObject({ outcome: "unchanged" });
+    expect(again.fingerprint).toBe(first.fingerprint);
+    writeFileSync(join(folder, "types", `${type}.md`), "Use it for more.\n");
+    const edited = await c.cli.refused(["plugins", "install", folder]);
+    expect(edited.code).toBe(1);
+    expect(edited.envelope.error.server?.code).toBe("plugin_version_installed");
+    expect(edited.envelope.error.message).toContain(
+      `${name} 0.0.0 is installed with other contents.`,
+    );
+    expect(edited.envelope.error.message).toContain(
+      `marfa plugins install ${folder} --version 0.0.1`,
+    );
+    const held = await c.cli.json<Plugin>(["plugins", "get", name]);
+    expect(held.fingerprint).toBe(first.fingerprint);
+    const next = await c.cli.json<Plugin>([
+      "plugins",
+      "install",
+      folder,
+      "--version",
+      "0.0.1",
+    ]);
+    expect(next).toMatchObject({ version: "0.0.1", outcome: "updated" });
   });
 
   it("sets a connector's mapping from a YAML file at the version read, shows it, refuses a stale version and counts a rewrite", async () => {
