@@ -157,6 +157,8 @@ pub struct Fixed {
     pub no_locks: Option<PathBuf>,
     #[cfg(feature = "test-hooks")]
     pub network_share: Option<PathBuf>,
+    #[cfg(feature = "test-hooks")]
+    pub macos_access: Option<PathBuf>,
     pub tuning: Tuning,
     pub max_connections: usize,
     pub max_connections_per_address: usize,
@@ -270,7 +272,7 @@ impl Reader<'_> {
 /// A server built without test hooks cannot run them, so it will not start asking for any.
 #[cfg(not(feature = "test-hooks"))]
 fn refuse_hooks(reader: &mut Reader) {
-    const NAMES: [&str; 7] = [
+    const NAMES: [&str; 8] = [
         "MARFA_TEST_HOOKS",
         "MARFA_TEST_CLOCK_OFFSET_MS",
         "MARFA_TEST_CONTRACT_VERSION",
@@ -278,6 +280,7 @@ fn refuse_hooks(reader: &mut Reader) {
         "MARFA_TEST_TUNING",
         "MARFA_TEST_NO_LOCKS",
         "MARFA_TEST_NETWORK_SHARE",
+        "MARFA_TEST_MACOS_ACCESS",
     ];
     for name in NAMES {
         let Some(text) = reader.environment.get(name) else {
@@ -340,6 +343,8 @@ impl Fixed {
         let no_locks = reader.take("MARFA_TEST_NO_LOCKS", absolute_path);
         #[cfg(feature = "test-hooks")]
         let network_share = reader.take("MARFA_TEST_NETWORK_SHARE", absolute_path);
+        #[cfg(feature = "test-hooks")]
+        let macos_access = reader.take("MARFA_TEST_MACOS_ACCESS", absolute_path);
         #[cfg(not(feature = "test-hooks"))]
         refuse_hooks(&mut reader);
         #[cfg(feature = "test-hooks")]
@@ -385,6 +390,8 @@ impl Fixed {
             no_locks,
             #[cfg(feature = "test-hooks")]
             network_share,
+            #[cfg(feature = "test-hooks")]
+            macos_access,
             tuning,
             max_connections,
             max_connections_per_address,
@@ -411,6 +418,7 @@ impl Fixed {
             let tuning = hooked("MARFA_TEST_TUNING");
             let no_locks = hooked("MARFA_TEST_NO_LOCKS");
             let network_share = hooked("MARFA_TEST_NETWORK_SHARE");
+            let macos_access = hooked("MARFA_TEST_MACOS_ACCESS");
             for (name, value) in offset
                 .into_iter()
                 .chain(contract)
@@ -418,6 +426,7 @@ impl Fixed {
                 .chain(tuning)
                 .chain(no_locks)
                 .chain(network_share)
+                .chain(macos_access)
             {
                 problems.push(rule::line(name, "needs MARFA_TEST_HOOKS to be true", value));
             }

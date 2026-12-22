@@ -4165,6 +4165,7 @@ export interface components {
          *         "copies_waiting": 0,
          *         "last_backup_files_waiting": 0,
          *         "store_error": null,
+         *         "folder_access": null,
          *         "damaged_parts": 0,
          *         "archived_files": 0,
          *         "archived_backups": []
@@ -4294,6 +4295,11 @@ export interface components {
                 last_backup_files_waiting?: number | null;
                 /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there and a destination that can't be used. Present only for a caller that holds `instance.read`. */
                 store_error?: string | null;
+                /**
+                 * @description What macOS says about Marfa's access to the backup folder: `asking` while it waits for an answer, `refused`, or `null`. `store_error` says what to do. Present only for a caller that holds `instance.read`, and only when the destination is a folder.
+                 * @enum {string|null}
+                 */
+                folder_access?: "asking" | "refused" | null;
                 /**
                  * @description How many parts a check found altered or, in a backup folder, unreadable, and not since stored again or found whole, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
                  * @example 0

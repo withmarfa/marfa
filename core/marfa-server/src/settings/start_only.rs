@@ -111,6 +111,10 @@ pub const DECLARED: &[Declared] = &[
         "MARFA_TEST_NETWORK_SHARE",
         "A folder the server treats, with everything under it, as on a network file system.",
     ),
+    hook(
+        "MARFA_TEST_MACOS_ACCESS",
+        "A file whose lines each name an answer macOS gives about access, asking or refused, and the folder it is about.",
+    ),
 ];
 
 #[derive(Debug)]

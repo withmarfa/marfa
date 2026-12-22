@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use marfa_rules::folder_access;
 use tokio::sync::Notify;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -15,6 +16,8 @@ use crate::db::Db;
 use crate::failure::Failure;
 
 const JUDGED_AT_ONCE: usize = 4;
+
+const LOOKED_AT_AFTER: Duration = Duration::from_secs(2);
 
 type Opened = Result<Folder, Failure>;
 
@@ -63,6 +66,12 @@ fn outside(root: &Path, kept: &[(&'static str, PathBuf)]) -> Result<(), Failure>
     folder::outside(root, &kept)
 }
 
+async fn asked_about(root: &Path) -> Option<Failure> {
+    let looked = root.to_path_buf();
+    let asking = tokio::task::spawn_blocking(move || folder_access::asking(&looked)).await;
+    Some(folder::withheld_as(root, &asking.ok()??))
+}
+
 impl Folders {
     pub fn new(instance: &str, kept: Vec<(&'static str, PathBuf)>) -> Folders {
         Folders {
@@ -81,6 +90,8 @@ impl Folders {
         Some(judged.unwrap_or_else(|_| Err(client_failed())))
     }
 
+    // `None` for a folder that does not answer in `wait`. A refusal because macOS is asking
+    // leaves the opening under way.
     pub async fn open(&self, db: &Db, root: &Path, wait: Duration) -> Option<Opened> {
         let locator = folder::area_in(root, &self.instance).display().to_string();
         let recorded = match db.read(move |tx| rows::folder_at(tx, &locator)).await {
@@ -90,7 +101,16 @@ impl Folders {
         let earlier = self.late.openings().remove(root);
         let mut opening = earlier.unwrap_or_else(|| self.begin(root, recorded.clone()));
         loop {
-            let answer = match timeout_at(opening.began + wait, &mut opening.answer).await {
+            let look = opening.began + wait.min(LOOKED_AT_AFTER);
+            let mut answered = timeout_at(look, &mut opening.answer).await;
+            let mut asking = None;
+            if answered.is_err() {
+                asking = asked_about(root).await;
+                if asking.is_none() {
+                    answered = timeout_at(opening.began + wait, &mut opening.answer).await;
+                }
+            }
+            let answer = match answered {
                 Ok(answer) => answer.ok(),
                 Err(_) => {
                     // The opening looks for itself here under this same lock once it has answered.
@@ -100,7 +120,7 @@ impl Folders {
                         Err(TryRecvError::Closed) => None,
                         Err(TryRecvError::Empty) => {
                             openings.insert(root.to_path_buf(), opening);
-                            return None;
+                            return asking.map(Err);
                         }
                     }
                 }
@@ -126,6 +146,9 @@ impl Folders {
             let opened = {
                 let root = root.clone();
                 tokio::task::spawn_blocking(move || {
+                    if let Some(refused) = folder_access::refused(&root) {
+                        return Err(folder::withheld_as(&root, &refused));
+                    }
                     outside(&root, &kept)?;
                     Folder::open(&root, &instance, named, &lent)
                 })

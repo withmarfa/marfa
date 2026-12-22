@@ -2,13 +2,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use marfa_rules::folder_access::Access;
 use serde_json::Value;
 
 use super::destination::{Destination, claim_waits, folder_not_there};
 use super::records::{archived_backups, files_waiting, state};
 use super::{REPLICATION, stock};
 use crate::app::App;
-use crate::app::blobs::folder::Folder;
+use crate::app::blobs::folder::{self as backup_folder, Folder};
 use crate::app::blobs::upkeep::said_by_address;
 use crate::app::blobs::{self, Wanted};
 use crate::app::faults::HOLD_DISK_PROBE;
@@ -21,6 +22,7 @@ enum Look {
     Gone,
     Held(String),
     Waits(String),
+    Withheld(StoreFault, String),
 }
 
 /// What a look at the folder finds. A refusal that is `ResourceBusy` is another server's lock,
@@ -50,8 +52,27 @@ pub enum StoreFault {
     FolderHeld,
     FolderWaits,
     FolderSilent,
+    FolderAsking,
+    FolderRefused,
     Refused,
     Unusable,
+}
+
+impl StoreFault {
+    fn of(access: Access) -> StoreFault {
+        match access {
+            Access::Asking => StoreFault::FolderAsking,
+            Access::Refused => StoreFault::FolderRefused,
+        }
+    }
+
+    fn folder_access(self) -> Option<&'static str> {
+        match self {
+            StoreFault::FolderAsking => Some("asking"),
+            StoreFault::FolderRefused => Some("refused"),
+            _ => None,
+        }
+    }
 }
 
 pub struct BackupHealth {
@@ -81,6 +102,7 @@ fn store_trouble(
             }
             Some(Some(Look::Held(error))) => return Some((StoreFault::FolderHeld, error)),
             Some(Some(Look::Waits(error))) => return Some((StoreFault::FolderWaits, error)),
+            Some(Some(Look::Withheld(fault, error))) => return Some((fault, error)),
             Some(None) => {
                 let error = format!(
                     "The backup folder {} did not answer in time.",
@@ -96,6 +118,18 @@ fn store_trouble(
 
 impl App {
     async fn folder_there(&self, folder: &Arc<Folder>) -> Option<Look> {
+        let root = folder.root().to_path_buf();
+        let answered = self.folder_looked_at(folder).await;
+        if matches!(answered, None | Some(Look::Gone))
+            && let Some(held) = backup_folder::withheld(&root).await
+            && let Some(access) = held.folder_access
+        {
+            return Some(Look::Withheld(StoreFault::of(access), held.message));
+        }
+        answered
+    }
+
+    async fn folder_looked_at(&self, folder: &Arc<Folder>) -> Option<Look> {
         let looking = self.backups.looking.clone();
         if looking.swap(true, Ordering::AcqRel) {
             return None;
@@ -202,14 +236,18 @@ impl App {
             store_trouble(destination, looked, refused)
         });
         let unusable = match (&destination, &attachment) {
-            (None, Some(Ok(attached))) => attached.trouble().map(str::to_string),
-            (None, Some(Err(unsettled))) => Some(unsettled.to_string()),
+            (None, Some(Ok(attached))) => attached.trouble().map(|trouble| {
+                let access = attached.folder_access();
+                let fault = access.map_or(StoreFault::Unusable, StoreFault::of);
+                (fault, trouble.to_string())
+            }),
+            (None, Some(Err(unsettled))) => Some((StoreFault::Unusable, unsettled.to_string())),
             _ => None,
         };
         let refused = refusal.is_some();
         let trouble = refusal
-            .or(unusable)
             .map(|error| (StoreFault::Unusable, error))
+            .or(unusable)
             .or(trouble);
         let fault = trouble.as_ref().map(|(fault, _)| *fault);
         let store_error = trouble.map(|(_, error)| error);
@@ -244,6 +282,10 @@ impl App {
             (Some(_), false, false, None) => "ok",
         };
         health.insert("status".into(), status.into());
+        if kind == Some("folder") {
+            let access = fault.and_then(StoreFault::folder_access);
+            health.insert("folder_access".into(), access.into());
+        }
         if let Some(state) = state {
             health.insert("last_backup".into(), state.last_backup.into());
             health.insert("last_backup_at".into(), state.last_backup_at.into());
@@ -276,7 +318,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::app::blobs::folder as backup_folder;
     use crate::app::blobs::upkeep::object_store_said;
 
     #[test]

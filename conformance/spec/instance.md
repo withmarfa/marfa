@@ -90,11 +90,17 @@ While the object store or the backup folder does not take the copies that wait f
 
 ### `instance/attention-backup-store-title`
 
-While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `The backup folder is not there` while the disk of the backup folder is not there, `The backup folder is not answering` while a look at it does not answer, and, except where `instance/attention-backup-folder-held` names the title, otherwise `Files are waiting for their copy in the object store` or `Files are waiting for their copy in the backup folder`.
+While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `The backup folder is not there` while the disk of the backup folder is not there, `The backup folder is not answering` while a look at it does not answer and macOS is not asking about it, and, except where `instance/attention-backup-folder-held` or `instance/attention-backup-folder-access` names the title, otherwise `Files are waiting for their copy in the object store` or `Files are waiting for their copy in the backup folder`.
 
 **Reason:** a run that copied nothing because one file was refused is not a store that is gone, and the title says what is known.
 
 **Tests:** `compliance/backup-folder.test.ts › says at once in health and attention that the folder's disk is not there, with the files that wait, and clears once it is back and replication has caught up`, `compliance/blob-store-silent.test.ts › answers health within its deadline, names the store and the files that wait, and clears once the store answers and replication has caught up`, `› tells one file the object store refused as files waiting for their copy, not as a store that is gone`.
+
+### `instance/attention-backup-folder-access`
+
+While macOS keeps the backup folder from the server, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `macOS is asking about access to the backup folder` while it is asking and `macOS does not let Marfa use the backup folder` once it refuses.
+
+**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
 
 ### `instance/attention-backup-folder-held`
 
@@ -1094,6 +1100,20 @@ When the folder `backup_path` names answers after the server started without it,
 
 **Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`.
 
+### `instance/backup-folder-allowed-taken`
+
+When macOS allows the server's access to the folder `backup_path` names after it refused that access, the server MUST take the folder into use with no write to `/config` and no restart.
+
+**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
+
+### `instance/backup-folder-access-refusal`
+
+If a backup run ends without a backup because macOS is asking about the server's access to the backup folder or refuses that access, then the server MUST answer it with `503 blob_store_unavailable` and a message that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.
+
+**Reason:** "Operation not permitted" and "did not answer in time" send the owner to the disk, which works.
+
+**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`, `› says that macOS is asking about a backup folder in use, or refused it, when a look at it does not answer or a write to it fails`.
+
 ### `instance/backup-one-destination-refused`
 
 If a write to `/config` would leave both `object_store_bucket` and `backup_path` set, then the server MUST answer `400 validation_error` naming the one the write sets.
@@ -1588,11 +1608,25 @@ While another Marfa server holds the lock of the backup folder's files area and 
 
 ### `instance/backup-health-folder-answers-in-time`
 
-While a look at the backup folder's disk does not answer, the server MUST answer `GET /health` within three seconds with `backups.status` `failing` and a `backups.store_error` that says the folder did not answer in time.
+While a look at the backup folder's disk does not answer, the server MUST answer `GET /health` within three seconds with `backups.status` `failing` and, except where `instance/backup-health-folder-access-said` gives the reason, a `backups.store_error` that says the folder did not answer in time.
 
 **Reason:** a mount that hangs holds the look for as long as it likes, and the report that names it must not hang with it.
 
 **Tests:** `compliance/backup-folder.test.ts › answers health within three seconds and says the folder is not answering while a look at its mount hangs`.
+
+### `instance/backup-health-folder-access`
+
+Where `backup_path` is set, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer `backups.folder_access` as `asking` while an open of the backup folder waits because macOS is asking about the server's access to it, `refused` while macOS refuses that access, and `null` otherwise.
+
+**Reason:** a program that has just set the folder waits for the answer, and it reads a code where a person reads `backups.store_error`.
+
+**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`, `› says that macOS is asking about a backup folder in use, or refused it, when a look at it does not answer or a write to it fails`, `› answers a write of backup_path with a folder macOS is asking about, and says so in health`.
+
+### `instance/backup-health-folder-access-said`
+
+While macOS is asking about the server's access to the backup folder or refuses that access, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer a `backups.store_error` that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.
+
+**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
 
 ### `instance/backup-health-store-clears`
 
@@ -3218,13 +3252,19 @@ Where test hooks are on and `MARFA_TEST_RELEASE` names a release, the server MUS
 
 If `MARFA_TEST_NO_LOCKS` is set and `MARFA_TEST_HOOKS` is not true when the server starts, then the server MUST refuse to start and name `MARFA_TEST_NO_LOCKS`.
 
-**Tests:** `compliance/test-hooks.test.ts › refuses a folder with no locks without MARFA_TEST_HOOKS, naming the setting`, `compliance/hook-free-server.test.ts › refuses a folder with no locks and a folder on a network share, naming each setting`.
+**Tests:** `compliance/test-hooks.test.ts › refuses a folder with no locks without MARFA_TEST_HOOKS, naming the setting`, `compliance/hook-free-server.test.ts › refuses a folder with no locks, a folder on a network share and a file of macOS's answers, naming each setting`.
 
 ### `instance/test-network-share-needs-hooks`
 
 If `MARFA_TEST_NETWORK_SHARE` is set and `MARFA_TEST_HOOKS` is not true when the server starts, then the server MUST refuse to start and name `MARFA_TEST_NETWORK_SHARE`.
 
-**Tests:** `compliance/test-hooks.test.ts › refuses a folder on a network share without MARFA_TEST_HOOKS, naming the setting`, `compliance/hook-free-server.test.ts › refuses a folder with no locks and a folder on a network share, naming each setting`.
+**Tests:** `compliance/test-hooks.test.ts › refuses a folder on a network share without MARFA_TEST_HOOKS, naming the setting`, `compliance/hook-free-server.test.ts › refuses a folder with no locks, a folder on a network share and a file of macOS's answers, naming each setting`.
+
+### `instance/test-macos-access-needs-hooks`
+
+If `MARFA_TEST_MACOS_ACCESS` is set and `MARFA_TEST_HOOKS` is not true when the server starts, then the server MUST refuse to start and name `MARFA_TEST_MACOS_ACCESS`.
+
+**Tests:** `compliance/test-hooks.test.ts › refuses a file of macOS's answers without MARFA_TEST_HOOKS, naming the setting`, `compliance/hook-free-server.test.ts › refuses a folder with no locks, a folder on a network share and a file of macOS's answers, naming each setting`.
 
 ### `instance/test-release-settles`
 
@@ -4439,6 +4479,7 @@ The environment variables below are read once, when the server starts. Each is n
 | `MARFA_TEST_TUNING`                 | None                                                 | Comma-separated `name=value` pairs                                 | Changes a timing or a batch size the server fixes: `interval.<job>` or `interval.*` in milliseconds (neither reaches `backup`, whose interval is the stored `backup_interval_seconds`, and `interval.backup` is refused), `housekeeping_poll_ms`, `write_wait_ms`, `upload_idle_ms`, `blob_read_idle_ms`, `inbound_idle_ms`, `connector_hold_ms` or `fingerprint_fill_pause_ms` (the pause between pages of the fingerprint fill, `0` by default) in milliseconds, or `enrichment_batch`, `blob_replicate_batch`, `blob_replicate_batch_bytes`, `blob_integrity_batch`, `blob_integrity_batch_bytes` or `fingerprint_fill_batch` (the versions a page of the fingerprint fill walks, `500` by default). Needs `MARFA_TEST_HOOKS`. |
 | `MARFA_TEST_NO_LOCKS`               | None                                                 | An absolute path                                                   | A folder under which every lock the server tries, except an update's lock beside the programs, fails as on a file system that takes no locks. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `MARFA_TEST_NETWORK_SHARE`          | None                                                 | An absolute path                                                   | A folder the server finds, with everything under it, to be on a network file system. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `MARFA_TEST_MACOS_ACCESS`           | None                                                 | An absolute path                                                   | A file whose lines, each `asking <folder>` or `refused <folder>`, say what macOS answers about access to that folder and everything in it. The server reads it again each time it opens a folder. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `MARFA_MAX_CONNECTIONS`             | `1024`                                               | Whole number, 1 to 1000000                                         | The most connections the public listener, with the tunnel listener while a link to Marfa Cloud is linking or linked, holds open at once. The server lowers it at start where the open-file limit leaves too little room ("Open connections").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `MARFA_MAX_CONNECTIONS_PER_ADDRESS` | `256`                                                | Whole number, 1 to 1000000                                         | The most connections the public listener holds open for one caller address, where the listener does not believe a forwarded address. An IPv6 address counts with the rest of its /64. A value above `MARFA_MAX_CONNECTIONS` has no effect.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MARFA_BLOB_PATH`                   | `./data/blobs`                                       | Any text                                                           | The folder of the disk store, where every upload lands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |

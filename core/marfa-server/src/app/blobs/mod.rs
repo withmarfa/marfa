@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use futures_util::StreamExt;
+use marfa_rules::folder_access::Access;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -168,12 +169,17 @@ pub struct Attached {
     s3: Option<Arc<S3>>,
     folder: Option<Arc<Folder>>,
     trouble: Option<String>,
+    folder_access: Option<Access>,
     asks: u64,
 }
 
 impl Attached {
     pub fn trouble(&self) -> Option<&str> {
         self.trouble.as_deref()
+    }
+
+    pub fn folder_access(&self) -> Option<Access> {
+        self.folder_access
     }
 
     pub fn kept(&self) -> Option<Kept> {
@@ -225,6 +231,7 @@ impl Attached {
             s3: None,
             folder: None,
             asks: 0,
+            folder_access: failure.folder_access,
             trouble: Some(format!(
                 "{message}. Until the {place} can be used, no file is copied there, no backup is \
                  taken and no file is purged."
@@ -244,6 +251,7 @@ pub struct Blobs {
     record_doubted: AtomicBool,
     settings_doubted: AtomicU64,
     folders: Folders,
+    refused: Arc<tokio::sync::Notify>,
     gate: Arc<Gate>,
     faults: Arc<Faults>,
     signer: link::Signer,
@@ -371,6 +379,7 @@ async fn object_store(
 const FOLDER_DEADLINE: Duration = Duration::from_secs(30);
 const FOLDER_START_WAIT: Duration = Duration::from_secs(3);
 const LET_GO_WAIT: Duration = Duration::from_millis(300);
+const REFUSED_LOOK_EVERY: Duration = Duration::from_secs(5);
 
 fn does_not_read(keys: &[&str]) -> Failure {
     Failure::start(format!(
@@ -411,6 +420,7 @@ async fn taking(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duratio
             s3: None,
             folder: None,
             trouble: None,
+            folder_access: None,
             asks: 0,
         },
         Wanted::Unreadable(keys) => {
@@ -427,6 +437,7 @@ async fn taking(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duratio
                 wanted,
                 folder: None,
                 trouble: None,
+                folder_access: None,
                 asks: 0,
             },
             Err(failure) => Attached::troubled(wanted, failure),
@@ -437,6 +448,7 @@ async fn taking(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duratio
                 wanted,
                 s3: None,
                 trouble: None,
+                folder_access: None,
                 asks: 0,
             },
             Some(Err(failure)) => Attached::troubled(wanted, failure),
@@ -462,6 +474,7 @@ async fn refilling(db: &Db, wanted: Wanted, root: &Path) -> std::result::Result<
                     wanted,
                     folder: None,
                     trouble: None,
+                    folder_access: None,
                     asks: 0,
                 });
             }
@@ -572,6 +585,7 @@ impl Blobs {
             record_doubted: AtomicBool::new(false),
             settings_doubted: AtomicU64::new(0),
             folders,
+            refused: Arc::default(),
             gate: Arc::new(Gate::default()),
             faults,
             signer,
@@ -632,6 +646,14 @@ impl Blobs {
             return Err(unsettled());
         }
         Ok(attached)
+    }
+
+    fn refused_folder(&self) -> Option<PathBuf> {
+        let attached = self.attached.load();
+        match (&attached.wanted, attached.folder_access) {
+            (Wanted::Folder(root), Some(Access::Refused)) => Some(root.clone()),
+            _ => None,
+        }
     }
 
     pub fn trouble(&self) -> Option<String> {
@@ -1265,12 +1287,33 @@ impl App {
 
     pub(super) fn take_late_folders(self: &Arc<App>) {
         let (app, late) = (Arc::downgrade(self), self.blobs.folders.late.clone());
+        let changed = self.blobs.refused.clone();
         tokio::spawn(async move {
             loop {
-                late.answered().await;
+                let refused = {
+                    let Some(app) = app.upgrade() else { return };
+                    app.blobs.refused_folder()
+                };
+                let look_again = async {
+                    match refused {
+                        Some(root) => {
+                            tokio::time::sleep(REFUSED_LOOK_EVERY).await;
+                            folder::withheld(&root).await.is_none()
+                        }
+                        None => std::future::pending().await,
+                    }
+                };
+                let taken = tokio::select! {
+                    () = late.answered() => true,
+                    given = look_again => given,
+                    () = changed.notified() => false,
+                };
                 let Some(app) = app.upgrade() else { return };
                 if *app.stop.borrow() {
                     return;
+                }
+                if !taken {
+                    continue;
                 }
                 if let Err(refused) = app.follow_stores(Retry::Trouble).await {
                     tracing::error!(%refused, "A backup folder that answered late was not taken");
@@ -1344,7 +1387,10 @@ impl App {
 
     pub(crate) async fn settle_folder(&self, folder: &Arc<Folder>) -> Result<()> {
         let deadline = self.blobs.check();
-        let late = || {
+        let late = || async {
+            if let Some(held) = folder::withheld(folder.root()).await {
+                return Refusal::new(Code::BlobStoreUnavailable, held.message);
+            }
             Refusal::new(
                 Code::BlobStoreUnavailable,
                 format!(
@@ -1355,7 +1401,7 @@ impl App {
             )
         };
         if folder.claim_unended() {
-            return Err(late());
+            return Err(late().await);
         }
         self.faults.hold(HOLD_FOLDER_SETTLE, None).await;
         let locator = folder.files().root().display().to_string();
@@ -1367,11 +1413,14 @@ impl App {
             .within(deadline, move |folder| folder.settle(recorded), |()| {})
             .await
         {
-            Err(_) => Err(late()),
+            Err(_) => Err(late().await),
             Ok(Ok(())) => Ok(()),
             // The record stays in doubt, so the next follow tries again.
             Ok(Err(error)) => {
                 tracing::warn!(%error, "The backup folder's claim by an adopt could not be settled");
+                if let Some(held) = folder::withheld(folder.root()).await {
+                    return Err(Refusal::new(Code::BlobStoreUnavailable, held.message));
+                }
                 Err(Refusal::new(
                     Code::BlobStoreUnavailable,
                     format!(
@@ -1467,6 +1516,9 @@ impl App {
                 continue;
             };
             blobs.record_doubted.store(false, Ordering::SeqCst);
+            if next.folder_access == Some(Access::Refused) {
+                blobs.refused.notify_one();
+            }
             match &next.trouble {
                 Some(trouble) => tracing::error!("{trouble}"),
                 None => tracing::info!("The store beside the disk follows the settings"),

@@ -834,6 +834,14 @@ folder there to be on a network file system, `nfs`. Each is refused unless the
 hooks are on. A fixture uses them for what a backup or blob folder on such a
 file system gives, which CI's disks cannot.
 
+`--env MARFA_TEST_MACOS_ACCESS=<file>`, an absolute path, boots the target with macOS's
+answers about access read from that file, on every system. Each line is
+`asking <folder>` or `refused <folder>`, for that folder and everything in it,
+and the target reads the file again each time it opens a folder, so a fixture
+changes or removes a line to answer for the owner. A folder under `asking` does
+not open while the line stands, and one under `refused` fails to open. It is
+refused unless the hooks are on.
+
 ## The command line's time limits
 
 A debug build of `marfa`, which the `device` and `cli` projects drive, reads

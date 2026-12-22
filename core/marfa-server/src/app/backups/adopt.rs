@@ -3,14 +3,14 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
-use super::destination::Destination;
+use super::destination::{Destination, folder_withheld};
 use super::records::{forget_backups, named_in};
 use super::wording::counted;
 use super::{Flagged, REPLICATION, found, running};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::blobs::disk::{Claim, PENDING, waits};
-use crate::app::blobs::folder::{Adoptable, Folder, Unanswered};
+use crate::app::blobs::folder::{self as backup_folder, Adoptable, Folder, Unanswered};
 use crate::app::blobs::{Attached, Blobs, unsettled};
 use crate::app::faults::{
     FAIL_STORES_RECORD, FAIL_STORES_RECORD_LOST, HOLD_FOLDER_CLAIM, HOLD_FOLDER_MARKER,
@@ -134,23 +134,35 @@ fn forgets(tx: &Transaction<'_>, store: &str, fingerprint: &str) -> Result<Forge
     })
 }
 
-fn unanswered(root: &str, what: &str) -> Refusal {
+const ANSWERING: &str = "Check that its disk is mounted and answering, then try again.";
+
+async fn advised(folder: &Folder, advice: &str) -> String {
+    match backup_folder::withheld(folder.root()).await {
+        Some(held) => held.message,
+        None => advice.to_string(),
+    }
+}
+
+async fn unanswered(folder: &Folder, what: &str) -> Refusal {
+    let (root, next) = (folder.root().display(), advised(folder, ANSWERING).await);
     Refusal::new(
         Code::BlobStoreUnavailable,
-        format!(
-            "The backup folder {root} {what}. Check that its disk is mounted and answering, then \
-             try again."
-        ),
+        format!("The backup folder {root} {what}. {next}"),
     )
 }
 
-fn looked_at_failed(root: &str, error: &std::io::Error) -> Refusal {
+async fn looked_at_failed(folder: &Folder, error: &std::io::Error) -> Refusal {
     tracing::warn!(%error, "The backup folder could not be looked at to adopt it");
     let next = if error.kind() == std::io::ErrorKind::PermissionDenied {
-        "Let the server read and write the folder, then try again."
+        advised(
+            folder,
+            "Let the server read and write the folder, then try again.",
+        )
+        .await
     } else {
-        "Check that its disk is mounted and answering, then try again."
+        advised(folder, ANSWERING).await
     };
+    let root = folder.root().display();
     Refusal::new(
         Code::BlobStoreUnavailable,
         format!(
@@ -223,21 +235,22 @@ impl App {
         folder: &Arc<Folder>,
         followed: Result<Arc<Attached>>,
     ) -> Result<()> {
-        let root = folder.root().display().to_string();
         if folder.claim_unended() {
-            return Err(unanswered(
-                &root,
-                "has not answered an earlier adopt, so nothing was adopted",
-            ));
+            let what = "has not answered an earlier adopt, so nothing was adopted";
+            return Err(unanswered(folder, what).await);
         }
         if !self.blobs.settled() {
             return Err(followed.err().unwrap_or_else(unsettled));
         }
-        let found = tokio::time::timeout(self.blobs.check(), folder.run(Folder::adoptable))
-            .await
-            .map_err(|_| unanswered(&root, "did not answer in time, so nothing was adopted"))?
-            .map_err(|error| looked_at_failed(&root, &error))?;
-        not_adoptable(folder, found)
+        let looking = folder.run(Folder::adoptable);
+        match tokio::time::timeout(self.blobs.check(), looking).await {
+            Ok(Ok(found)) => not_adoptable(folder, found),
+            Ok(Err(error)) => Err(looked_at_failed(folder, &error).await),
+            Err(_) => {
+                let what = "did not answer in time, so nothing was adopted";
+                Err(unanswered(folder, what).await)
+            }
+        }
     }
 
     async fn followed(self: &Arc<App>) -> Result<Result<Arc<Attached>>> {
@@ -298,11 +311,12 @@ impl App {
 
     /// The backup folder's fingerprint, read without making a folder in it.
     async fn fingerprint_of(&self, folder: &Arc<Folder>) -> Result<String> {
-        let root = folder.root().display().to_string();
-        tokio::time::timeout(self.blobs.check(), folder.run(Folder::fingerprint))
-            .await
-            .map_err(|_| unanswered(&root, "did not answer in time"))?
-            .map_err(|error| looked_at_failed(&root, &error))
+        let looking = folder.run(Folder::fingerprint);
+        match tokio::time::timeout(self.blobs.check(), looking).await {
+            Ok(Ok(fingerprint)) => Ok(fingerprint),
+            Ok(Err(error)) => Err(looked_at_failed(folder, &error).await),
+            Err(_) => Err(unanswered(folder, "did not answer in time").await),
+        }
     }
 
     /// Judges an adopt's confirmation alone, before the folder is looked at.
@@ -334,11 +348,11 @@ impl App {
                 ));
             }
             Marker::Unanswered => {
-                return Err(unanswered(
-                    root,
-                    &format!(
-                        "did not answer in time when it was given the new store's marker. \
-                         {forgot} Backups wait until it answers"
+                return Err(Refusal::new(
+                    Code::BlobStoreUnavailable,
+                    format!(
+                        "The backup folder {root} did not answer in time when it was given the \
+                         new store's marker. {forgot} Backups wait until it answers. {ANSWERING}"
                     ),
                 ));
             }
@@ -420,7 +434,7 @@ impl App {
             Ok(Ok((claim, Ok(fingerprint)))) => (claim, fingerprint),
             Ok(Ok((claim, Err(error)))) => {
                 let kept = self.give_up_claim(&folder, claim).await;
-                return with_claim(looked_at_failed(&root, &error), kept);
+                return with_claim(looked_at_failed(&folder, &error).await, kept);
             }
             Ok(Err(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 return Err(Refusal::new(
@@ -431,22 +445,25 @@ impl App {
                     ),
                 ));
             }
-            Ok(Err(error)) => return Err(not_claimed(&root, &error)),
+            Ok(Err(error)) => {
+                return Err(match backup_folder::withheld(folder.root()).await {
+                    Some(held) => folder_withheld(held),
+                    None => not_claimed(&root, &error),
+                });
+            }
             Err(Unanswered::Busy) => {
-                return Err(unanswered(
-                    &root,
-                    "has not answered an earlier adopt, so nothing was adopted",
-                ));
+                let what = "has not answered an earlier adopt, so nothing was adopted";
+                return Err(unanswered(&folder, what).await);
             }
             // The claim goes on: it is given up once it answers, or held for the next follow.
             Err(Unanswered::Late) => {
                 self.blobs.doubt_record();
+                let next = advised(&folder, ANSWERING).await;
                 return Ok(Adopting::ClaimKept(Refusal::new(
                     Code::BlobStoreUnavailable,
                     format!(
                         "Nothing was adopted, but the backup folder {root} did not answer in time \
-                         and may keep this adopt's claim. Check that its disk is mounted and \
-                         answering, then try again."
+                         and may keep this adopt's claim. {next}"
                     ),
                 )));
             }

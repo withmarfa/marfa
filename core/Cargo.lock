@@ -2906,6 +2906,7 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "regex",
+ "rustix",
  "ryu",
  "serde",
  "serde_json",

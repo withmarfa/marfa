@@ -15,6 +15,7 @@ use crate::app::blobs::store::ByteStream;
 use crate::app::blobs::upkeep::object_store_said;
 use crate::app::blobs::{self, Attached, Kept, unsettled};
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::failure::Failure;
 
 const LIST_DEADLINE: Duration = Duration::from_secs(30);
 const LOOK_DEADLINE: Duration = Duration::from_secs(5);
@@ -43,6 +44,10 @@ fn folder_failed(folder: &Folder, what: &str, why: &str) -> Refusal {
             folder.root().display()
         ),
     )
+}
+
+pub(super) fn folder_withheld(held: Failure) -> Refusal {
+    Refusal::new(Code::BlobStoreUnavailable, held.message)
 }
 
 pub(super) fn claim_waits(untaken: &std::io::Error) -> String {
@@ -115,7 +120,10 @@ impl Destination {
         match self {
             Destination::Bucket(_) => self.failed_while(what, object_store_said(error)).await,
             Destination::Folder(folder) if error.kind() == std::io::ErrorKind::TimedOut => {
-                folder_failed(folder, what, &error.to_string())
+                match backup_folder::withheld(folder.root()).await {
+                    Some(held) => folder_withheld(held),
+                    None => folder_failed(folder, what, &error.to_string()),
+                }
             }
             Destination::Folder(_) => self.failed_while(what, &error.to_string()).await,
         }
@@ -129,6 +137,9 @@ impl Destination {
             }
             Destination::Folder(folder) => folder,
         };
+        if let Some(held) = backup_folder::withheld(folder.root()).await {
+            return folder_withheld(held);
+        }
         let look = folder.run(|folder| Ok(folder.files().reach()));
         match blobs::store::within(LOOK_DEADLINE, look).await {
             Ok(Err(None)) => Refusal::new(Code::BlobStoreUnavailable, folder_not_there(folder)),

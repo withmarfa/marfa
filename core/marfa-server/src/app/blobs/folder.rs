@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt;
 use futures_util::stream;
+use marfa_rules::folder_access::{self, Withheld};
 use uuid::Uuid;
 
 use super::disk::{self, Disk, Lent, Place};
@@ -23,6 +24,9 @@ pub const BACKUPS: &str = "backups";
 pub const PARTS: &str = "backup-parts";
 pub const FILES: &str = "files";
 const PARTIAL: &str = ".partial";
+
+// Health answers within three seconds, two of which its look at the folder may already have taken.
+const HELD_AFTER: Duration = Duration::from_millis(300);
 
 pub type Lock = Arc<disk::Area>;
 
@@ -84,6 +88,16 @@ pub enum Adoptable {
     Foreign(String),
     Claimed(String),
     Unmarked,
+}
+
+pub fn withheld_as(root: &Path, withheld: &Withheld) -> Failure {
+    Failure::withheld(&format!("the backup folder {}", root.display()), withheld)
+}
+
+pub async fn withheld(root: &Path) -> Option<Failure> {
+    let looked = root.to_path_buf();
+    let found = tokio::task::spawn_blocking(move || folder_access::withheld(&looked, HELD_AFTER));
+    Some(withheld_as(root, &found.await.ok()??))
 }
 
 fn born(meta: &Metadata) -> Option<String> {
