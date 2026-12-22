@@ -564,6 +564,8 @@ describe("a folder round trip", () => {
       dir: first,
       removed: false,
       reason: `${join(realpathSync(dir), "a")} is now a symbolic link`,
+      folder: expect.any(String),
+      copy: expect.any(String),
     });
     expect(
       existsSync(join(second, ".marfa", "core.sqlite")),
