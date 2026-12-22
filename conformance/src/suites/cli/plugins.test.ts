@@ -167,10 +167,13 @@ describe("plugins from the terminal", () => {
     const text = await c.cli.run(["plugins", "install", folder]);
     expect(text.code).toBe(1);
     const lines = text.stderr.trim().split("\n");
-    expect(lines.at(-2)).toContain(
+    const refusal = lines.find((line) =>
+      line.includes("plugin_version_installed"),
+    );
+    expect(refusal).toContain(
       `${name} 0.0.0 is installed with other contents.`,
     );
-    expect(lines.at(-2)).not.toContain("--version");
+    expect(refusal).not.toContain("--version");
     expect(lines.at(-1)).toBe(
       `  marfa plugins install ${folder} --version 0.0.1`,
     );
