@@ -1198,10 +1198,10 @@ fn by_direction<'i, 'k>(
     (forward, reverse)
 }
 
-// An inline edge carries no properties of its own, so its faults stand at its list in `edges`,
-// each message naming the property it lacks.
-fn inline_at(name: &str) -> impl Fn(Refusal) -> Refusal {
-    let path = Value::from(format!("/edges/{}", token(name)));
+// An edge named by its type and other end carries no properties of its own, so its faults stand
+// where it was named, each message naming the property it lacks.
+pub(crate) fn named_at(path: String) -> impl Fn(Refusal) -> Refusal {
+    let path = Value::from(path);
     move |mut refusal| {
         let errors = refusal
             .details
@@ -1300,13 +1300,13 @@ pub(crate) fn inline_gates(
         if !new.is_empty() {
             writing
                 .judge_properties(kind, &Map::new(), By::Inline)
-                .map_err(inline_at(&kind.id))?;
+                .map_err(named_at(format!("/edges/{}", token(&kind.id))))?;
         }
     }
     for (name, kind, _) in &incoming {
         writing
             .judge_properties(kind, &Map::new(), By::Inline)
-            .map_err(inline_at(name))?;
+            .map_err(named_at(format!("/edges/{}", token(name))))?;
     }
     let mut ends = Vec::new();
     for (kind, new, kept) in &named {

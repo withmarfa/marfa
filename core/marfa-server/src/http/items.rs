@@ -279,6 +279,27 @@ pub(super) fn text_of(body: &Map<String, Value>, field: &str) -> Result<Option<S
     }
 }
 
+pub(super) fn one_of(
+    body: &Map<String, Value>,
+    field: &str,
+    allowed: &[&str],
+) -> Result<Option<String>> {
+    let Some(text) = text_of(body, field)? else {
+        return Ok(None);
+    };
+    if allowed.contains(&text.as_str()) {
+        return Ok(Some(text));
+    }
+    Err(invalid_field(
+        &member(field),
+        format!("{field} is one of {}.", allowed.join(", ")),
+    ))
+}
+
+pub(super) fn tier_of(body: &Map<String, Value>) -> Result<Option<String>> {
+    one_of(body, "tier", &["library", "feed"])
+}
+
 pub(super) fn read_only_reason_of(body: &Map<String, Value>) -> Result<Option<Option<String>>> {
     match body.get("read_only_reason") {
         None => Ok(None),
@@ -572,7 +593,7 @@ pub(super) fn put_from(
         create_only,
         version: version_of(&sent)?,
         fingerprint: fingerprint_of(&sent, "fingerprint", "version")?,
-        tier: text_of(&sent, "tier")?,
+        tier: tier_of(&sent)?,
         capture_latitude: number_of(&sent, "capture_latitude")?,
         capture_longitude: number_of(&sent, "capture_longitude")?,
         tags: sent.get("tags").map(tags_of).transpose()?,
@@ -663,7 +684,7 @@ pub(super) fn update_from(
         Some(_) => return Err(invalid_field("/retype", "retype must be true or false.")),
     };
     let (tier, occurred, source_id) = (
-        text_of(&sent, "tier")?,
+        tier_of(&sent)?,
         sent.get("occurred_at").cloned(),
         text_of(&sent, "source_id")?,
     );

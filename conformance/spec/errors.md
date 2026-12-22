@@ -24,7 +24,7 @@ When the server carries `details.errors` in the `error` object of a refusal, wha
 
 **Reason:** a client or a device reads every fault of every code from the same two members, and follows one pointer to what it sent, so none keeps a table of which code names its fault in which form.
 
-**Tests:** `compliance/refusal-entries.test.ts › names a refused property in path, with its message, on an invalid_properties refusal`, `› names a refused type in path, with its message, on a validation_error refusal`, `› names a refused schema member in path, with its message, on an invalid_schema refusal`, `› names each fault by a JSON pointer into the body, whatever the code, and a query parameter by its name`, `› names a fault in a call of an MCP tool by a pointer into the tool's arguments`.
+**Tests:** `compliance/refusal-entries.test.ts › names a refused property in path, with its message, on an invalid_properties refusal`, `› names a refused type in path, with its message, on a validation_error refusal`, `› names a refused schema member in path, with its message, on an invalid_schema refusal`, `› names each fault by a JSON pointer into the body, whatever the code, and a query parameter by its name`, `› names a fault in a call of an MCP tool by a pointer into the tool's arguments`, `› points into what was sent, at every door that writes`.
 
 ### `errors/field-beside-entries`
 

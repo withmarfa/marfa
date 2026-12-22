@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, json_answer};
 use super::body::{Bag, ReadBody};
-use super::items::{Sent, invalid_field, keyed, member, missing_member, text_of};
+use super::items::{Sent, invalid_field, keyed, member, missing_member, one_of, text_of, tier_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
@@ -31,7 +31,6 @@ const FILTER: [&str; 8] = [
 const MOVE_FIELDS: [&str; 4] = ["to", "properties", "dry_run", "confirm"];
 const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
 const TARGET_STATES: [&str; 3] = ["active", "archived", "trashed"];
-const TIERS: [&str; 2] = ["library", "feed"];
 const DEFAULT_CAP: i64 = 10_000;
 const MOST: i64 = 50_000;
 const MAX_ADDED_TAGS: usize = 100;
@@ -84,19 +83,6 @@ fn flag(sent: &Map<String, Value>, field: &str) -> Result<bool> {
             format!("{field} must be a boolean."),
         )),
     }
-}
-
-fn one_of(sent: &Map<String, Value>, field: &str, allowed: &[&str]) -> Result<Option<String>> {
-    let Some(text) = text_of(sent, field)? else {
-        return Ok(None);
-    };
-    if allowed.contains(&text.as_str()) {
-        return Ok(Some(text));
-    }
-    Err(invalid_field(
-        &member(field),
-        format!("{field} is one of {}.", allowed.join(", ")),
-    ))
 }
 
 fn strings(sent: &Map<String, Value>, field: &str) -> Result<Option<Vec<String>>> {
@@ -187,7 +173,7 @@ fn filter_ask(filter: &Map<String, Value>) -> Result<Ask> {
         types,
         states: States::Named(vec![state]),
         source: text_of(filter, "source")?,
-        tier: one_of(filter, "tier", &TIERS)?,
+        tier: tier_of(filter)?,
         tags: search::filter_tags(
             strings(filter, "tags")?
                 .unwrap_or_default()
@@ -251,19 +237,23 @@ fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Ve
                     format!("add names at most {MAX_ADDED_TAGS} tags."),
                 ));
             }
-            validation::tags(&add).map_err(ruled)?;
+            validation::tags(&add).map_err(|error| {
+                ruled(error).repointed(|path| path.replacen("/tags", "/add", 1))
+            })?;
             Action::UpdateTags {
                 add,
                 remove: remove.unwrap_or_default(),
             }
         }
         "update_tier" => Action::UpdateTier {
-            tier: required(one_of(sent, "tier", &TIERS)?, "tier")?,
+            tier: required(tier_of(sent)?, "tier")?,
         },
         "update_properties" => match sent.get("patch") {
             None => return Err(missing_member("patch")),
             Some(Value::Object(patch)) => {
-                validation::property_names(patch).map_err(ruled)?;
+                validation::property_names(patch).map_err(|error| {
+                    ruled(error).repointed(|path| path.replacen("/properties", "/patch", 1))
+                })?;
                 Action::UpdateProperties {
                     patch: patch.clone(),
                 }

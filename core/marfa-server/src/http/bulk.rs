@@ -9,7 +9,7 @@ use super::answer::Answer;
 use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
     Sent, declared_type, fingerprint_of, inline_of, invalid_field, keyed, member, missing_member,
-    properties_of, read_only_reason_of, strings_of, tags_of, text_of, time_of, version_of,
+    properties_of, read_only_reason_of, strings_of, tags_of, text_of, tier_of, time_of, version_of,
 };
 use super::query;
 use crate::app::App;
@@ -104,7 +104,7 @@ fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
             create_only,
             version: version_of(&sent)?,
             fingerprint: fingerprint_of(&sent, "fingerprint", "version")?,
-            tier: text_of(&sent, "tier")?,
+            tier: tier_of(&sent)?,
             tags: sent.get("tags").map(tags_of).transpose()?,
             read_tags: sent
                 .get("read_tags")
@@ -160,8 +160,10 @@ pub(super) fn asked_from(
     {
         return Err(rollback(index, refusal));
     }
-    for entry in declared.iter().flatten() {
-        judge_text(entry)?;
+    for (index, entry) in declared.iter().enumerate() {
+        if let Ok(entry) = entry {
+            judge_text(entry).map_err(|refusal| refusal.within(&format!("/items/{index}")))?;
+        }
     }
     let create_only = mode == "create_only";
     Ok(Asked {

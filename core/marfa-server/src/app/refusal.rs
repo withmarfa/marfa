@@ -296,23 +296,30 @@ impl Refusal {
         )
     }
 
-    pub fn within(mut self, parent: &str) -> Refusal {
-        if let Some(details) = self.details.as_mut() {
-            for entry in details
-                .get_mut("errors")
-                .and_then(Value::as_array_mut)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(path) = entry.get("path").and_then(Value::as_str) {
-                    entry["path"] = Value::from(format!("{parent}{path}"));
-                }
-            }
-            if let Some(Value::String(field)) = details.get_mut("field") {
-                *field = format!("{}.{field}", marfa_rules::pointer::dotted(parent));
+    pub fn repointed(mut self, to: impl Fn(&str) -> String) -> Refusal {
+        for entry in self
+            .details
+            .as_mut()
+            .and_then(|details| details.get_mut("errors"))
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(path) = entry.get("path").and_then(Value::as_str) {
+                entry["path"] = Value::from(to(path));
             }
         }
         self
+    }
+
+    pub fn within(self, parent: &str) -> Refusal {
+        let mut refusal = self.repointed(|path| format!("{parent}{path}"));
+        if let Some(details) = refusal.details.as_mut()
+            && let Some(Value::String(field)) = details.get_mut("field")
+        {
+            *field = format!("{}.{field}", marfa_rules::pointer::dotted(parent));
+        }
+        refusal
     }
 
     /// Never reaches the envelope.
