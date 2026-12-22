@@ -15,6 +15,8 @@ import { Cli, requireBinary } from "./harness.js";
 
 let server: FreshServer;
 let cli: Cli;
+// Adding or relinking a host needs a recent sign-in, which a key never has.
+let onSocket: Cli;
 let owner: MarfaClient;
 
 beforeAll(async () => {
@@ -32,6 +34,7 @@ beforeAll(async () => {
   });
   expect(made.status, JSON.stringify(made.error)).toBe(201);
   cli = new Cli(requireBinary(), server.apiUrl, made.data.key!);
+  onSocket = cli.viaSocket(server.controlSocket);
   owner = new MarfaClient({ baseUrl: server.apiUrl, apiKey: made.data.key! });
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -60,7 +63,7 @@ describe("connector hosts from the terminal", () => {
   it("makes, lists, reads, links and removes a host, printing its one-time link", async () => {
     await removeEveryHost();
     const name = `Studio ${fresh()}`;
-    const added = await cli.run(["hosts", "add", name]);
+    const added = await onSocket.run(["hosts", "add", name]);
     expect(added.code, added.stderr).toBe(0);
     const link = added.stdout.match(/\S+\/connect#\S+/)?.[0];
     expect(link, added.stdout).toBeDefined();
@@ -74,7 +77,7 @@ describe("connector hosts from the terminal", () => {
     const read = await cli.run(["--json", "hosts", "get", name]);
     expect(read.code, read.stderr).toBe(0);
     expect(JSON.parse(read.stdout).id).toBe(id);
-    const relinked = await cli.run(["hosts", "link", name]);
+    const relinked = await onSocket.run(["hosts", "link", name]);
     expect(relinked.code, relinked.stderr).toBe(0);
     const fresh_link = relinked.stdout.match(/\S+\/connect#\S+/)?.[0];
     expect(fresh_link).toBeDefined();
@@ -90,12 +93,36 @@ describe("connector hosts from the terminal", () => {
     expect((await owner.getConnectorHost(id!)).status).toBe(404);
   });
 
+  it("tells a key that adding or relinking a host takes a person, and adds and relinks one on the private local command", async () => {
+    const name = `Keyed ${fresh()}`;
+    for (const args of [
+      ["hosts", "add", name],
+      ["hosts", "link", name],
+    ]) {
+      const refused = await cli.run(args);
+      expect(refused.code, args.join(" ")).toBe(1);
+      expect(refused.stderr).toContain("a person does it from an app");
+      expect(refused.stderr).toContain("private local command");
+      const json = await cli.refused(args);
+      expect(json.envelope.error.server?.code).toBe("app_sign_in_required");
+      if (args[1] === "add") {
+        const hosts = await owner.listConnectorHosts();
+        expect(hosts.data.data.map((host) => host.name)).not.toContain(name);
+        const added = await onSocket.run(args);
+        expect(added.code, added.stderr).toBe(0);
+      }
+    }
+    const relinked = await onSocket.run(["hosts", "link", name]);
+    expect(relinked.code, relinked.stderr).toBe(0);
+    expect(relinked.stdout).toMatch(/\/connect#\S+/);
+  });
+
   it("lists each host's name, whether it is linked, when it last looked and its connectors", async () => {
     await removeEveryHost();
     const idle = `Idle ${fresh()}`;
-    expect((await cli.run(["hosts", "add", idle])).code).toBe(0);
+    expect((await onSocket.run(["hosts", "add", idle])).code).toBe(0);
     const busy = `Busy ${fresh()}`;
-    const added = await cli.run(["--json", "hosts", "add", busy]);
+    const added = await onSocket.run(["--json", "hosts", "add", busy]);
     expect(added.code, added.stderr).toBe(0);
     const { link } = JSON.parse(added.stdout) as { link: string };
     const redeemed = await owner.redeemConnectorLink({
@@ -136,7 +163,7 @@ describe("connector hosts from the terminal", () => {
   it("installs a plugin with a connector onto a host with --host, and names the one host it could use without it", async () => {
     await removeEveryHost();
     const only = `Only ${fresh()}`;
-    expect((await cli.run(["hosts", "add", only])).code).toBe(0);
+    expect((await onSocket.run(["hosts", "add", only])).code).toBe(0);
     const unassigned = `unassigned-${fresh()}`;
     const named = await cli.run(["plugins", "install", bundleFile(unassigned)]);
     expect(named.code, named.stderr).toBe(0);
@@ -144,7 +171,7 @@ describe("connector hosts from the terminal", () => {
     expect((await owner.getPlugin(unassigned)).data.connector_host).toBeNull();
 
     const second = `Second ${fresh()}`;
-    expect((await cli.run(["hosts", "add", second])).code).toBe(0);
+    expect((await onSocket.run(["hosts", "add", second])).code).toBe(0);
     const assigned = `assigned-${fresh()}`;
     const onto = await cli.run([
       "plugins",
@@ -169,7 +196,7 @@ describe("connector hosts from the terminal", () => {
 
   it("assigns a connector to a host and to none, and says what removing its plugin stops and keeps", async () => {
     const host = `Assigning ${fresh()}`;
-    expect((await cli.run(["hosts", "add", host])).code).toBe(0);
+    expect((await onSocket.run(["hosts", "add", host])).code).toBe(0);
     const name = `moving-${fresh()}`;
     expect((await cli.run(["plugins", "install", bundleFile(name)])).code).toBe(
       0,

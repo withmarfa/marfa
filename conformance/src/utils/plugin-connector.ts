@@ -86,14 +86,18 @@ export type LinkedHost = {
   keyId: string;
 };
 
+// Making a host needs a recent sign-in, which a key never has.
 export async function linkedHost(
-  server: Pick<FreshServer, "apiUrl">,
-  owner: MarfaClient,
+  server: Pick<FreshServer, "apiUrl" | "controlSocket">,
   name: string,
 ): Promise<LinkedHost> {
-  const made = await owner.createConnectorHost(name);
+  const local = new MarfaClient({
+    baseUrl: server.apiUrl,
+    controlSocket: server.controlSocket,
+  });
+  const made = await local.createConnectorHost(name);
   expect(made.status, JSON.stringify(made.error)).toBe(201);
-  const redeemed = await owner.redeemConnectorLink({ code: made.data.code });
+  const redeemed = await local.redeemConnectorLink({ code: made.data.code });
   expect(redeemed.status, JSON.stringify(redeemed.error)).toBe(201);
   return {
     id: made.data.host.id,
