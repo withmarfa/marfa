@@ -224,7 +224,7 @@ fn count(value: usize) -> u64 {
 
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
-        "removal" | "query" | "gone" => None,
+        "removal" | "query" | "gone" | "put_back" => None,
         "refused" | "default_edge_refused" => Some(Code::Refused),
         "credential_refused" => Some(Code::CredentialRefused),
         "encoding" | "unreadable" => Some(Code::Unreadable),
@@ -263,7 +263,7 @@ fn local_snapshot(status: &StatusReport) -> Snapshot {
             status
                 .files
                 .iter()
-                .filter(|file| file.status == "waiting")
+                .filter(|file| file.status == "waiting" && file.flag != Some("put_back"))
                 .count(),
         ),
         paused_removals: count(status.paused.disk.saturating_add(status.paused.pull)),
@@ -1540,6 +1540,7 @@ pub(in crate::folder) mod tests {
         let status = StatusReport {
             files: vec![
                 file("secret.md", None, "waiting"),
+                file("restored.md", Some("put_back"), "waiting"),
                 file("paused.md", Some("removal"), "held"),
                 file("bad.md", Some("unreadable"), "held"),
             ],

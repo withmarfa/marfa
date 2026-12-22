@@ -2760,6 +2760,28 @@ When the person keeps a held file with `--write-back`, the folder's query holds 
 
 **Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder whose unmatched files are then removed, until the person keeps its item and writes it back`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`.
 
+### `folder-files/missing-file-held-write-back-kept`
+
+If a keep of a held file with `--write-back` fails or stops before its pull writes the file again, then a device MUST NOT delete that file's item at a later push.
+
+**Reason:** the person kept the item and asked for its file, so the file still missing is one the device has not yet written, not one the person deleted.
+
+**Tests:** `device/folders.test.ts › keeps a held file kept to be written back out of the bin when the write-back's pull %s, and writes it at the next pull`.
+
+### `folder-files/missing-file-held-write-back-retried`
+
+When a pull runs after a keep of a held file with `--write-back` failed or stopped before its pull wrote the file again, the folder's query holds its item and no other item's file stands at the held path, a device MUST write the item's file again at the held path.
+
+**Tests:** `device/folders.test.ts › keeps a held file kept to be written back out of the bin when the write-back's pull %s, and writes it at the next pull`.
+
+### `folder-files/missing-file-held-write-back-released`
+
+If a keep of a held file with `--write-back` fails or stops before its pull writes the file again, and the item is then in the bin, purged or in a state outside the folder's query, then a device MUST release the held path's binding at its next pull.
+
+**Reason:** no pull writes the file of an item the folder no longer holds, and the scan never reads the missing file as deleted, so nothing else ends its binding.
+
+**Tests:** `device/folders.test.ts › lets go of a held file a stopped keep did not write back once its item goes to the bin`.
+
 ### `folder-files/missing-file-held-settled`
 
 When the person settles a held file and the device queues its item's deletion, finds it moved, finds its item gone, ends the folder's binding of the file, or records the file to be written back, a device MUST stop holding it.

@@ -2240,6 +2240,13 @@ impl Folder {
                 }
                 continue;
             }
+            // folder-guards/restore-interrupted-kept, folder-files/missing-file-held-write-back-kept: a file marked to be put back is not yet written.
+            if bound.content_hash == super::removal::PUT_BACK {
+                if held {
+                    state::journal_clear(&*self.core.conn()?, &path, &item_id)?;
+                }
+                continue;
+            }
             if quick && !held {
                 scan.walk_again = true;
                 continue;

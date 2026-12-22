@@ -359,6 +359,15 @@ impl Folder {
                     "removal",
                     "is gone with more files than the removal threshold lets go at once, so its item is not deleted: `folders confirm` deletes it, and `folders restore` or putting it back cancels that",
                 )
+            } else if bound.content_hash == super::removal::PUT_BACK {
+                FileStatus {
+                    waits: vec!["pull"],
+                    ..FileStatus::new(&bound.path, at, "waiting")
+                }
+                .because(
+                    "put_back",
+                    "is to be written back, so no delete is sent: a pull writes it while the folder's query holds its item, and lets it go once its item is in the bin, purged or in a state the folder does not hold",
+                )
             } else if crate::store::items_by_ids(
                 &*self.core.conn()?,
                 std::slice::from_ref(&bound.item_id),
