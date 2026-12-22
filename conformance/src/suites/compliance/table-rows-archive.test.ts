@@ -70,6 +70,7 @@ const made = {
   sourceTables: new Map<string, TableSummary[]>(),
   lastActivity: "",
   updatedAt: "",
+  extended: { lastActivity: "", updatedAt: "" },
 };
 
 let ctx: TestContext;
@@ -290,6 +291,12 @@ beforeAll(async () => {
   const read = (await ok(origin.getItem(second.id))).item;
   made.lastActivity = read.last_activity_at!;
   made.updatedAt = read.updated_at!;
+  await ok(origin.setItemExtension(target.id, "archive-ns", { a: 1 }));
+  const extended = (await ok(origin.getItem(target.id))).item;
+  made.extended = {
+    lastActivity: extended.last_activity_at!,
+    updatedAt: extended.updated_at!,
+  };
 
   const exported = await origin.exportArchive({});
   expect(exported.status).toBe(200);
@@ -581,6 +588,13 @@ describe("rows in an archive", () => {
     const read = (await ok(restoredInto.getItem(made.second))).item;
     expect(read.last_activity_at).toBe(made.lastActivity);
     expect(read.updated_at).toBe(made.updatedAt);
+  });
+
+  it("keeps the last_activity_at an extension write left behind updated_at", async () => {
+    expect(made.extended.lastActivity < made.extended.updatedAt).toBe(true);
+    const read = (await ok(restoredInto.getItem(made.target))).item;
+    expect(read.last_activity_at).toBe(made.extended.lastActivity);
+    expect(read.updated_at).toBe(made.extended.updatedAt);
   });
 
   it("matches the rows a restore writes", async () => {

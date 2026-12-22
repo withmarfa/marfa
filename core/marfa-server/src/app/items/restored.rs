@@ -154,9 +154,7 @@ pub fn restore(
     })?;
     let created_at = required_instant(item, "created_at")?;
     let updated_at = required_instant(item, "updated_at")?;
-    let last_activity_at = Some(required_instant(item, "last_activity_at")?)
-        .filter(|at| *at > updated_at)
-        .unwrap_or_else(|| updated_at.clone());
+    let last_activity_at = required_instant(item, "last_activity_at")?;
     let occurred_at = required_instant(item, "occurred_at")?;
     let trashed_at = instant(item.get("trashed_at"), "trashed_at")?;
     let restored_at = instant(line.get("restored_at"), "restored_at")?;
