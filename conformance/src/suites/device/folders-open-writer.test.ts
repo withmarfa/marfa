@@ -692,6 +692,41 @@ describe("a file a program holds open for writing", () => {
     expect(keptNames(harness)).toEqual([]);
   });
 
+  it("keeps what a program wrote to a file it set aside under its kept name, where a person saved over the path and no numbered name beside it is free", async () => {
+    const harness = await noteFolder("folder-open-writer-none-free");
+    holdOpen(harness);
+    write("first half\n");
+    await setAsideUnknown(harness);
+    expect(keptNames(harness)).toHaveLength(1);
+
+    write("second half\n");
+    close();
+    const saved = read(harness, "Note.md").replace(
+      "first half\n",
+      "first half\nsaved by the person\n",
+    );
+    put(harness, "Note.md", saved);
+    // Directories take every number the kept file could be moved to, and a pull reads none of them as a file.
+    for (let n = 2; n <= 10_001; n += 1) {
+      mkdirSync(join(harness.dir, `Note (${String(n)}).md`));
+    }
+    const pushed = await push(harness);
+    expect(read(harness, "Note.md")).toContain("saved by the person\n");
+    const kept = keptNames(harness);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(/^\.marfa-kept-.+\.tmp$/);
+    expect(
+      read(harness, kept[0]!),
+      "what a program wrote to a file set aside was not kept",
+    ).toContain("first half\nsecond half\n");
+    expect(
+      [...(pushed.pull?.flagged ?? []), ...pushed.scan.flagged].map((file) => [
+        file.path,
+        file.flag,
+      ]),
+    ).toContainEqual([kept[0], "kept"]);
+  });
+
   it("keeps a file it set aside while a program holds it open, and deletes it once the program closes it unchanged", async () => {
     const harness = await noteFolder("folder-open-writer-held");
     holdOpen(harness);

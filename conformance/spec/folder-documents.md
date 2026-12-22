@@ -1560,9 +1560,17 @@ When the file system refuses the rename that follows an item's title, a device M
 
 ### `folder-documents/title-rename-numbered`
 
-When the name the device makes from a document's new title is taken by another file or by another item's placement, a device MUST rename the file to the first free name numbered as `folder-files/placement-collision-number` numbers it.
+When the name the device makes from a document's new title is taken by another file or by another item's placement and a name numbered from 2 to 10001 beside it is free, a device MUST rename the file to the first free name numbered as `folder-files/placement-collision-number` numbers it.
 
 **Tests:** `device/folders-placement.test.ts › numbers the name a new title makes where another file has it`.
+
+### `folder-documents/title-rename-none-free`
+
+If the name the device makes from a document's new title is taken by another file or by another item's placement and no name numbered from 2 to 10001 beside it is free, then a device MUST NOT rename the file.
+
+**Reason:** the file keeps its name and its new title, so the item stays written rather than waiting for a number to come free.
+
+**Tests:** `device/folders-placement.test.ts › keeps the name of a note whose new title makes a taken name where no numbered name beside it is free`.
 
 ### `folder-documents/title-rename-outside`
 

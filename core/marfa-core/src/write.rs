@@ -11,6 +11,7 @@ use crate::{
     Completeness, Core, CoreError, Draft, Edit, FOLDER_TYPE, Item, ItemState, QueuedWrite, Result,
     Seen, TagsWrite, Tier, WriteKind, body, catch_up, edge_rules, store,
 };
+use marfa_rules::lifecycle::{self, Write as BinWrite};
 
 pub(crate) fn refuse_invalid_names(
     tags: &[String],
@@ -19,6 +20,30 @@ pub(crate) fn refuse_invalid_names(
     marfa_rules::validation::tags(tags)?;
     marfa_rules::validation::property_names(properties)?;
     Ok(marfa_rules::integers::refuse_in_value(properties)?)
+}
+
+// `items/write-in-bin`
+fn in_bin(id: &str) -> CoreError {
+    CoreError::NotFound {
+        server: None,
+        code: "item_not_found".into(),
+        message: format!("{id} is in the bin in this working copy; restore it to change it"),
+    }
+}
+
+fn refuse_unheld_or_binned(conn: &Connection, completeness: Completeness, id: &str) -> Result<()> {
+    let Some(state) = store::held_state(conn, id)? else {
+        store::refuse_unless_held(completeness)?;
+        return Err(CoreError::NotFound {
+            server: None,
+            code: "item_not_found".into(),
+            message: format!("{id} is not a row this copy holds"),
+        });
+    };
+    if lifecycle::bin_refuses(&state, BinWrite::Item) {
+        return Err(in_bin(id));
+    }
+    Ok(())
 }
 
 /// The server refuses a `system.*` write through the item operations to every key (`items/system-types`).
@@ -985,6 +1010,9 @@ impl Core {
         payload: &str,
     ) -> Result<QueuedWrite> {
         let id = held.id.as_str();
+        if kind.deletes_item() && lifecycle::bin_refuses(held.state.as_str(), BinWrite::Item) {
+            return Err(in_bin(id));
+        }
         refuse_system_type(&held.r#type)?;
         if let Some(from) = from.filter(|from| *from != held.state) {
             return Err(CoreError::Validation {
@@ -995,6 +1023,20 @@ impl Core {
                     "expected": from.as_str(),
                     "actual": held.state.as_str(),
                 }))),
+            });
+        }
+        if kind == WriteKind::TransitionItem
+            && !lifecycle::moves(held.state.as_str(), state.as_str())
+        {
+            return Err(CoreError::Validation {
+                server: None,
+                code: "invalid_transition".into(),
+                message: format!(
+                    "{id} cannot move from {} to {}",
+                    held.state.as_str(),
+                    state.as_str()
+                ),
+                details: None,
             });
         }
         let deleting = kind.deletes_item();
@@ -1071,14 +1113,7 @@ impl Core {
         let mut conn = self.conn()?;
         let completeness = store::refuse_unless_writable(&conn)?;
         store::refuse_removing(&conn, id)?;
-        if !store::item_held(&conn, id)? {
-            store::refuse_unless_held(completeness)?;
-            return Err(CoreError::NotFound {
-                server: None,
-                code: "item_not_found".into(),
-                message: format!("{id} is not a row this copy holds"),
-            });
-        }
+        refuse_unheld_or_binned(&conn, completeness, id)?;
         let depends_on = store::untaken_creates_for_item(&conn, id)?;
         let tx = conn.transaction()?;
         store::hold_beneath_item(&tx, id)?;
@@ -1173,14 +1208,7 @@ impl Core {
             marfa_rules::integers::refuse_inexact_integers(payload)?;
         }
         store::refuse_removing(&conn, id)?;
-        if !store::item_held(&conn, id)? {
-            store::refuse_unless_held(completeness)?;
-            return Err(CoreError::NotFound {
-                server: None,
-                code: "item_not_found".into(),
-                message: format!("{id} is not a row this copy holds"),
-            });
-        }
+        refuse_unheld_or_binned(&conn, completeness, id)?;
         let depends_on = store::untaken_creates_for_item(&conn, id)?;
         let tx = conn.transaction()?;
         let queued = store::enqueue(

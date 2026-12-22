@@ -885,6 +885,26 @@ describe("files moved out of their path", () => {
     expect(moved()).toEqual([]);
   });
 
+  it("keeps a second save under its kept name where no numbered name beside the file is free, and reports it", async () => {
+    await changedElsewhere([note(1, "Kept", "as it was\n")]);
+    // Directories take every number a save could be moved to, and a pull reads none of them as a file.
+    for (let n = 2; n <= 10_001; n += 1) {
+      mkdirSync(join(folder!.dir, `Kept (${String(n)}).md`));
+    }
+    process.env.MARFA_TEST_FAULT =
+      "save-after-last-look=Kept.md,save-during-put-back=Kept.md";
+    const pulled = await pull();
+    delete process.env.MARFA_TEST_FAULT;
+    expect(read("Kept.md")).toContain("as it was\nsaved after the last look\n");
+    const kept = moved();
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(/^\.marfa-kept-.+\.tmp$/);
+    expect(read(kept[0]!)).toContain("saved again\n");
+    expect(pulled.flagged.map((file) => [file.path, file.flag])).toContainEqual(
+      [kept[0], "kept"],
+    );
+  });
+
   it("puts a save back when a pull is cut off after moving it out of its path", async () => {
     await changedElsewhere([note(1, "Kept", "as it was\n")]);
     process.env.MARFA_TEST_FAULT =
@@ -1252,6 +1272,7 @@ describe("files moved out of their path", () => {
     ).toEqual(["folder.yaml"]);
     const kept = moved();
     expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(/^\.marfa-kept-.+\.tmp$/);
     expect(read(kept[0]!)).toContain("saved again\n");
     const report = await scan();
     expect(report.flagged.map((file) => [file.path, file.flag])).toContainEqual(

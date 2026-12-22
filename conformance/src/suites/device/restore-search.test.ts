@@ -64,21 +64,6 @@ describe("an item that leaves the bin is found again", () => {
     expect(plain.ok && plain.value.map((hit) => hit.item.id)).toContain(ZEBRA);
   });
 
-  it("finds an item moved from the bin to the archive", async () => {
-    harness = await started("transition-search");
-    expect((await harness.device.deleteItem(ZEBRA)).ok).toBe(true);
-    expect(await found(harness, "zebra")).not.toContain(ZEBRA);
-
-    const moved = await harness.device.transitionItem(ZEBRA, "archived");
-    expect(moved.ok, JSON.stringify(moved)).toBe(true);
-    const hits = await harness.device.search("zebra", { state: "archived" });
-    expect(hits.ok, JSON.stringify(hits)).toBe(true);
-    expect(
-      hits.ok && hits.value.map((hit) => hit.item.id),
-      "an item moved from the bin to the archive was not found",
-    ).toContain(ZEBRA);
-  });
-
   it("finds an item moved from the bin to active", async () => {
     harness = await started("transition-active-search");
     expect((await harness.device.deleteItem(ZEBRA)).ok).toBe(true);

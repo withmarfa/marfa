@@ -22,6 +22,7 @@ pub mod group;
 pub mod idempotency;
 pub mod integers;
 pub mod json_text;
+pub mod lifecycle;
 pub mod mime;
 pub mod names;
 pub mod number;

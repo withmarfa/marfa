@@ -154,6 +154,14 @@ pub fn pins(conn: &Connection) -> Result<Vec<String>, CoreError> {
     Ok(rows.collect::<Result<Vec<String>, _>>()?)
 }
 
+pub(crate) fn held_state(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached("SELECT state FROM items WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
 pub fn item_held(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn
         .query_row_cached("SELECT 1 FROM items WHERE id = ?1", [id], |_| Ok(()))

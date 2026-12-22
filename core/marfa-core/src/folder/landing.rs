@@ -1099,9 +1099,19 @@ pub(crate) fn keep_beside(
         return Ok(name.to_path_buf());
     }
     loop {
-        let kept = super::placement::beside(&target, |candidate| {
+        // folder-files/write-displaced-none-free
+        let Some(kept) = super::placement::beside(&target, |candidate| {
             dir.entry_kind(Path::new(candidate)).is_ok()
-        });
+        }) else {
+            guard.ledger.kept(
+                name,
+                true,
+                format!(
+                    "it was saved while Marfa replaced or removed {target}, another file took that name, and no numbered name beside it is free; move it back yourself"
+                ),
+            );
+            return Ok(name.to_path_buf());
+        };
         match rename_new_at(guard.aside, name, dir, Path::new(&kept)) {
             Ok(()) => {
                 guard.ledger.kept(
@@ -2590,5 +2600,43 @@ mod tests {
         assert_eq!(place.read("note.md"), b"first half\nsecond half\n");
         drop(writer);
         place.clean();
+    }
+
+    #[test]
+    fn a_save_with_no_free_numbered_name_stays_under_its_kept_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("Note.md"), b"another save").unwrap();
+        for n in 2..2 + super::super::placement::NUMBERS_TRIED {
+            std::fs::write(root.join(format!("Note ({n}).md")), b"").unwrap();
+        }
+        let handle = Directory::open(&root).unwrap();
+        let ledger = Memory::default();
+        let guard = Guard {
+            aside: &handle,
+            ledger: &ledger,
+            beside: true,
+            writers: &Census::default(),
+        };
+        let keep = |save: &str| {
+            std::fs::write(root.join(save), b"the person's save").unwrap();
+            keep_beside(&handle, guard, Path::new("Note.md"), Path::new(save)).unwrap()
+        };
+
+        let kept = keep(".marfa-save-1.tmp");
+        assert_eq!(kept, Path::new(".marfa-save-1.tmp"));
+        assert_eq!(
+            std::fs::read(root.join(&kept)).unwrap(),
+            b"the person's save"
+        );
+        assert_eq!(ledger.kept.borrow()[0].0, kept);
+
+        // The witness: with one number free, the save moves there.
+        std::fs::remove_file(root.join("Note (5000).md")).unwrap();
+        assert_eq!(keep(".marfa-save-2.tmp"), Path::new("Note (5000).md"));
+        assert_eq!(
+            std::fs::read(root.join("Note (5000).md")).unwrap(),
+            b"the person's save"
+        );
     }
 }
