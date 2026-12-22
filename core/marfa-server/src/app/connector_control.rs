@@ -1,5 +1,6 @@
 use marfa_rules::connector::{self, Connector};
 use marfa_rules::plugin_connector;
+use marfa_rules::pointer::token;
 use marfa_rules::schema::Problem;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
@@ -457,14 +458,19 @@ fn asked(
     let mut problems: Vec<Problem> = held
         .keys()
         .filter(|member| !["kind", "item_id", "mapping"].contains(&member.as_str()))
-        .map(|member| problem(member, "Is not a member of a preview request."))
+        .map(|member| {
+            problem(
+                &format!("/{}", token(member)),
+                "Is not a member of a preview request.",
+            )
+        })
         .collect();
     let kind = held
         .get("kind")
         .and_then(Value::as_str)
         .and_then(|name| connector.kind(name));
     if kind.is_none() {
-        problems.push(problem("kind", "Must name a kind this connector brings."));
+        problems.push(problem("/kind", "Must name a kind this connector brings."));
     }
     let item_id = match held.get("item_id") {
         None | Some(Value::Null) => None,
@@ -473,14 +479,14 @@ fn asked(
                 .is_some_and(|(_, source)| source == connector.source);
             if !under {
                 problems.push(problem(
-                    "item_id",
+                    "/item_id",
                     "Must be the id of an item this connector brought.",
                 ));
             }
             Some(id.clone())
         }
         Some(_) => {
-            problems.push(problem("item_id", "Must be the id of an item, as text."));
+            problems.push(problem("/item_id", "Must be the id of an item, as text."));
             None
         }
     };
@@ -488,7 +494,7 @@ fn asked(
         None | Some(Value::Null) => None,
         Some(draft @ Value::Object(_)) => match kind {
             Some(kind) => {
-                match connector::read_draft(draft, connector, kind, rules, "mapping", &may_write) {
+                match connector::read_draft(draft, connector, kind, rules, "/mapping", &may_write) {
                     Ok(entry) => Some(entry.to_json()),
                     Err(faults) => {
                         problems.extend(faults);
@@ -499,7 +505,7 @@ fn asked(
             None => None,
         },
         Some(_) => {
-            problems.push(problem("mapping", "Must be an object: a kind's mapping."));
+            problems.push(problem("/mapping", "Must be an object: a kind's mapping."));
             None
         }
     };
@@ -656,7 +662,7 @@ fn result_faults(result: &Map<String, Value>, target: Option<&str>) -> Vec<Probl
         .filter(|member| !RESULT_MEMBERS.contains(&member.as_str()))
         .map(|member| {
             problem(
-                &format!("result.{member}"),
+                &format!("/result/{}", token(member)),
                 "Is not a member of a rendered result.",
             )
         })
@@ -664,36 +670,36 @@ fn result_faults(result: &Map<String, Value>, target: Option<&str>) -> Vec<Probl
     match target {
         Some(target) if result.get("type").and_then(Value::as_str) == Some(target) => {}
         Some(target) => problems.push(problem(
-            "result.type",
+            "/result/type",
             &format!("Must be the kind's target type, {target}."),
         )),
         None => problems.push(problem(
-            "result.type",
+            "/result/type",
             "The connector no longer has the kind, so nothing can be rendered for it.",
         )),
     }
     if !result.get("properties").is_some_and(Value::is_object) {
         problems.push(problem(
-            "result.properties",
+            "/result/properties",
             "Must be an object of the rendered fields.",
         ));
     }
     if result.get("title").is_some_and(|title| !title.is_string()) {
-        problems.push(problem("result.title", "Must be text."));
+        problems.push(problem("/result/title", "Must be text."));
     }
     if result.get("tags").is_some_and(|tags| {
         !tags
             .as_array()
             .is_some_and(|tags| tags.iter().all(Value::is_string))
     }) {
-        problems.push(problem("result.tags", "Must be a list of text."));
+        problems.push(problem("/result/tags", "Must be a list of text."));
     }
     if result
         .get("source_item")
         .is_some_and(|item| !item.is_string() && !item.is_null())
     {
         problems.push(problem(
-            "result.source_item",
+            "/result/source_item",
             "Must be the id of the item rendered, or null.",
         ));
     }
@@ -711,7 +717,12 @@ fn answer_of(body: &Value, target: Option<&str>) -> Result<(Option<String>, Opti
     let mut problems: Vec<Problem> = held
         .keys()
         .filter(|member| *member != "result" && *member != "error")
-        .map(|member| problem(member, "Is not a member of a preview's answer."))
+        .map(|member| {
+            problem(
+                &format!("/{}", token(member)),
+                "Is not a member of a preview's answer.",
+            )
+        })
         .collect();
     let result = match held.get("result") {
         None => None,
@@ -720,14 +731,17 @@ fn answer_of(body: &Value, target: Option<&str>) -> Result<(Option<String>, Opti
             let text = result.to_string();
             if text.len() > RESULT_CAP {
                 problems.push(problem(
-                    "result",
+                    "/result",
                     &format!("Must be at most {RESULT_CAP} bytes written as JSON."),
                 ));
             }
             Some(text)
         }
         Some(_) => {
-            problems.push(problem("result", "Must be an object: the rendered fields."));
+            problems.push(problem(
+                "/result",
+                "Must be an object: the rendered fields.",
+            ));
             None
         }
     };
@@ -738,7 +752,7 @@ fn answer_of(body: &Value, target: Option<&str>) -> Result<(Option<String>, Opti
         }
         Some(_) => {
             problems.push(problem(
-                "error",
+                "/error",
                 &format!("Must be text of 1 to {ERROR_CAP} characters."),
             ));
             None
