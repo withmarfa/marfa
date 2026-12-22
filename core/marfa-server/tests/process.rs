@@ -62,13 +62,14 @@ impl Server {
                 lines.lock().unwrap().push(line);
             }
         });
-        let port = port.recv_timeout(Duration::from_secs(20)).unwrap();
-        Server {
+        let mut server = Server {
             child,
             socket,
-            port,
+            port: 0,
             log,
-        }
+        };
+        server.port = port.recv_timeout(Duration::from_secs(20)).unwrap();
+        server
     }
 
     fn signal(&self, name: &str) {
