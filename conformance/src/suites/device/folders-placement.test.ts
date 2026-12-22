@@ -4117,7 +4117,9 @@ describe("where a file sits", () => {
     });
 
     it("keeps the other note's placement where a held old buffer is at its path and no numbered name beside it is free", async () => {
-      const { edges, held } = await twoNotesPlaced("title-old-buffer-none-free");
+      const { edges, held } = await twoNotesPlaced(
+        "title-old-buffer-none-free",
+      );
       const buffer = await otherTakesItsPlace(harness!, ["Roadmap"]);
       put(
         harness!,
