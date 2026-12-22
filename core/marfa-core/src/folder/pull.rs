@@ -217,6 +217,9 @@ impl PullReport {
 
 const NO_FREE_NAME: &str = "another item has its path, and there is no free numbered name beside it: other files take them or the folder's lists leave them out";
 
+// folder-files/placement-bound-elsewhere-reason
+const BOUND_THERE: &str = "another item's file is at the path";
+
 const SETTLED_THERE: &str = "another item's file is at the path, and there is no free numbered name beside it: other files take them or the folder's lists leave them out";
 
 pub(super) const NOT_INSIDE: &str = "it is not inside the folder: a directory on its path is a symbolic link or no longer a directory";
@@ -1335,7 +1338,9 @@ impl Folder {
         let rebound = occupied
             && bound.is_none()
             && self.read(&path).is_ok_and(|found| found == bytes)
-            && state::bound_at(&*self.core.conn()?, &want)?.is_none();
+            && !state::bound_paths(&*self.core.conn()?)?
+                .iter()
+                .any(|(held, _)| marfa_rules::names::same(held, &want));
         if occupied && !rebound {
             if leaving.is_some_and(|leaving| leaving.contains(&marfa_rules::names::folded(&want))) {
                 return Ok(PlacementWrite::Waiting);
@@ -1347,6 +1352,11 @@ impl Folder {
                         && (held.held.is_some() || held.holds_refusal())
                 }) {
                 "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
+            } else if state::bound_paths(&*self.core.conn()?)?
+                .iter()
+                .any(|(held, id)| *id != item.id && marfa_rules::names::same(held, &want))
+            {
+                BOUND_THERE
             } else {
                 "a file the folder did not write is at the path"
             };

@@ -2540,68 +2540,151 @@ describe("where a file sits", () => {
     expect(changed.value.pull?.unwritten).toBe(1);
   });
 
-  it("moves a written file item beside its path and writes the item placed there first, where both hold the same bytes", async () => {
-    const bytes = Buffer.from("the same bytes in two items");
-    const [written, arriving] = [
-      "01a00000-0000-7000-8000-0000000016s1",
-      "01a00000-0000-7000-8000-0000000016s2",
+  it("numbers the item placed there first at its own numbered name where a written item keeps its path", async () => {
+    const [claimant, settledId] = [
+      "01a00000-0000-7000-8000-0000000016t1",
+      "01a00000-0000-7000-8000-0000000016t2",
     ];
-    const file = (id: string) => ({
-      id,
-      type: "core.file",
-      properties: {
-        title: "Shared.bin",
-        blob_ref: hashOf(bytes),
-        mime_type: "application/octet-stream",
-      },
-    });
+    // Every numbered name but the claimant's own is left out.
     const placed = await placedHarness(
-      "placement-same-bytes",
-      [{ ...file(written), title: "Shared.bin", path: "Shared.bin" }],
-      { query: { types: ["core.file"] } },
+      "placement-none-free-claimant-numbered",
+      [
+        { id: claimant, title: "Claimant", path: "Shared (2).md" },
+        { id: settledId, title: "Settled", path: "Shared.md" },
+      ],
+      { ignore: ["* (*).md", "!Shared (2).md"] },
     );
     harness = placed.harness;
-    scriptBlob(harness.server, bytes);
     expect((await harness.folder.pull()).ok).toBe(true);
-    expect(readFileSync(join(harness.dir, "Shared.bin"))).toEqual(bytes);
+    expect(idIn(harness, "Shared (2).md")).toBe(claimant);
+    expect(idIn(harness, "Shared.md")).toBe(settledId);
 
-    const edges = placed.edges;
-    const next = () => String(edges.events.length + 2);
-    edges.events.push(
-      copyItemEvent(next(), "item.created", wireItem(file(arriving))),
+    placed.edges.relocate(claimant, harness.settings.id, "Shared.md");
+    const claimed = await harness.folder.push();
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true);
+    if (!claimed.ok) return;
+    expect([claimed.value.pull?.unwritten, claimed.value.pull?.beside]).toEqual(
+      [0, 1],
     );
-    // Made before the written item's placement, so it ranks first.
-    const edge: WireEdgeOptions = {
-      id: randomUUID(),
-      from_id: arriving,
-      to_id: harness.settings.id,
-      edge_type: "in-folder",
-      properties: { path: "Shared.bin" },
-      created_at: "2026-01-01T00:00:00.000Z",
-    };
-    edges.hold(edge);
-    edges.events.push(
-      edgeEvent(next(), "edge.created", wireEdge(edges.edges.get(edge.id)!)),
-    );
-    const pushed = await harness.folder.push();
-    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    if (!pushed.ok) return;
-    const status = await harness.folder.status();
-    expect(status.ok, JSON.stringify(status)).toBe(true);
-    if (!status.ok) return;
+    expect(idIn(harness, "Shared.md")).toBe(settledId);
+    expect(idIn(harness, "Shared (2).md")).toBe(claimant);
     expect(
-      status.value.files
-        .filter((file) => file.path.endsWith(".bin"))
-        .map((file) => [file.path, file.item_id])
+      readdirSync(harness.dir)
+        .filter((name) => name.endsWith(".md"))
         .sort(),
-      "a file was bound to another item because the two hold the same bytes",
-    ).toEqual([
-      ["Shared (2).bin", written],
-      ["Shared.bin", arriving],
-    ]);
-    expect(readFileSync(join(harness.dir, "Shared (2).bin"))).toEqual(bytes);
-    expect(readFileSync(join(harness.dir, "Shared.bin"))).toEqual(bytes);
+    ).toEqual(["Shared (2).md", "Shared.md"]);
   });
+
+  it("says another item's file is at the path for an item placed at the path of an item left unwritten", async () => {
+    const [claimant, settledId, mover] = [
+      "01a00000-0000-7000-8000-0000000016u1",
+      "01a00000-0000-7000-8000-0000000016u2",
+      "01a00000-0000-7000-8000-0000000016u3",
+    ];
+    const placed = await placedHarness(
+      "placement-none-free-chained",
+      [
+        { id: claimant, title: "Claimant", path: "Claimant.md" },
+        { id: settledId, title: "Settled", path: "Shared.md" },
+        { id: mover, title: "Mover", path: "Mover.md" },
+      ],
+      { ignore: ["* (*).md"] },
+    );
+    harness = placed.harness;
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(idIn(harness, "Claimant.md")).toBe(claimant);
+
+    placed.edges.relocate(claimant, harness.settings.id, "Shared.md");
+    placed.edges.relocate(mover, harness.settings.id, "Claimant.md");
+    const claimed = await harness.folder.push();
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true);
+    if (!claimed.ok) return;
+    const flagged = claimed.value.pull?.flagged ?? [];
+    expect(flagged).toContainEqual({
+      path: "Shared.md",
+      flag: "unwritten",
+      reason: expect.stringContaining("another item's file is at the path"),
+      item: claimant,
+    });
+    expect(
+      flagged.find((flag) => flag.item === mover),
+      "the item was told a stray file is at the path",
+    ).toEqual({
+      path: "Claimant.md",
+      flag: "unwritten",
+      reason: "another item's file is at the path",
+      item: mover,
+    });
+    expect(idIn(harness, "Claimant.md")).toBe(claimant);
+    expect(idIn(harness, "Shared.md")).toBe(settledId);
+  });
+
+  // The lower-case path is the same file to a Mac, and two files to a device that keeps case.
+  it.each(["Shared.bin", "shared.bin"])(
+    "moves a written file item beside its path and writes the item placed there first, where both hold the same bytes (%s)",
+    async (claimed) => {
+      const bytes = Buffer.from("the same bytes in two items");
+      const [written, arriving] = [
+        "01a00000-0000-7000-8000-0000000016s1",
+        "01a00000-0000-7000-8000-0000000016s2",
+      ];
+      const file = (id: string) => ({
+        id,
+        type: "core.file",
+        properties: {
+          title: "Shared.bin",
+          blob_ref: hashOf(bytes),
+          mime_type: "application/octet-stream",
+        },
+      });
+      const placed = await placedHarness(
+        "placement-same-bytes",
+        [{ ...file(written), title: "Shared.bin", path: "Shared.bin" }],
+        { query: { types: ["core.file"] } },
+      );
+      harness = placed.harness;
+      scriptBlob(harness.server, bytes);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      expect(readFileSync(join(harness.dir, "Shared.bin"))).toEqual(bytes);
+
+      const edges = placed.edges;
+      const next = () => String(edges.events.length + 2);
+      edges.events.push(
+        copyItemEvent(next(), "item.created", wireItem(file(arriving))),
+      );
+      // Made before the written item's placement, so it ranks first.
+      const edge: WireEdgeOptions = {
+        id: randomUUID(),
+        from_id: arriving,
+        to_id: harness.settings.id,
+        edge_type: "in-folder",
+        properties: { path: claimed },
+        created_at: "2026-01-01T00:00:00.000Z",
+      };
+      edges.hold(edge);
+      edges.events.push(
+        edgeEvent(next(), "edge.created", wireEdge(edges.edges.get(edge.id)!)),
+      );
+      const pushed = await harness.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      if (!pushed.ok) return;
+      const status = await harness.folder.status();
+      expect(status.ok, JSON.stringify(status)).toBe(true);
+      if (!status.ok) return;
+      expect(
+        status.value.files
+          .filter((file) => file.path.endsWith(".bin"))
+          .map((file) => [file.path, file.item_id])
+          .sort(),
+        "a file was bound to another item because the two hold the same bytes",
+      ).toEqual([
+        ["Shared (2).bin", written],
+        [claimed, arriving],
+      ]);
+      expect(readFileSync(join(harness.dir, "Shared (2).bin"))).toEqual(bytes);
+      expect(readFileSync(join(harness.dir, claimed))).toEqual(bytes);
+    },
+  );
 
   it("places a new item under the most specific first placement naming its type", async () => {
     const image = Buffer.from("an image the server holds");

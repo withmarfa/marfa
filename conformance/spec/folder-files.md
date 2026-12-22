@@ -842,11 +842,11 @@ If a pull would write an item at a numbered sibling path, every name numbered fr
 
 **Reason:** the item that claims the path has no file there yet, so keeping the written item in place stops one contested name from leaving both items without changes.
 
-**Tests:** `device/folders-placement.test.ts › keeps a written item at its path and leaves the item placed there first unwritten where no numbered name beside it is free`.
+**Tests:** `device/folders-placement.test.ts › keeps a written item at its path and leaves the item placed there first unwritten where no numbered name beside it is free`, `device/folders-placement.test.ts › numbers the item placed there first at its own numbered name where a written item keeps its path`.
 
 ### `folder-files/placement-collision-none-free-claimant`
 
-When a device leaves an item's file at its path under `folder-files/placement-collision-none-free-settled`, a device MUST leave the item that claimed the path unwritten and count it `unwritten`.
+When a device leaves an item's file at its path under `folder-files/placement-collision-none-free-settled` and no name numbered from 2 to 10001 beside the path is free under `folder-files/placement-collision-free` for the item that claimed the path, a device MUST leave that item unwritten and count it `unwritten`.
 
 **Tests:** `device/folders-placement.test.ts › keeps a written item at its path and leaves the item placed there first unwritten where no numbered name beside it is free`.
 
@@ -858,13 +858,21 @@ When a device leaves an item unwritten under `folder-files/placement-collision-n
 
 **Tests:** `device/folders-placement.test.ts › keeps a written item at its path and leaves the item placed there first unwritten where no numbered name beside it is free`.
 
+### `folder-files/placement-bound-elsewhere-reason`
+
+When a pull leaves an item unwritten because another item's bound file is at the item's path, a device MUST give the item's `unwritten` flag a reason that says another item's file is at the path.
+
+**Reason:** the file there is the folder's own, so the reason for a file the folder did not write would send the person looking for a stray file.
+
+**Tests:** `device/folders-placement.test.ts › says another item's file is at the path for an item placed at the path of an item left unwritten`.
+
 ### `folder-files/placement-collision-same-bytes`
 
-When a pull writes an item at a path where another item's file is bound and that file holds the bytes the item would be written with, a device MUST keep that file bound to the other item.
+When a pull writes an item at a path equal to the path of another item's bound file without regard to case or Unicode normalization, and that file holds the bytes the item would be written with, a device MUST keep that file bound to the other item.
 
 **Reason:** two file items can hold the same bytes, and matching bytes do not make one item's file the other's.
 
-**Tests:** `device/folders-placement.test.ts › moves a written file item beside its path and writes the item placed there first, where both hold the same bytes`.
+**Tests:** `device/folders-placement.test.ts › moves a written file item beside its path and writes the item placed there first, where both hold the same bytes (%s)`.
 
 ### `folder-files/placement-collision-count`
 
