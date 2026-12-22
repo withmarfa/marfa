@@ -518,7 +518,9 @@ describe("saving a mapping", () => {
         kinds: { issue: { target_type: target, fields: {} } },
       });
       expect(refused.status, target).toBe(400);
-      expect(paths(refused.error), target).toEqual(["/kinds/issue/target_type"]);
+      expect(paths(refused.error), target).toEqual([
+        "/kinds/issue/target_type",
+      ]);
     }
     const narrow = await another(["connectors.manage"], {
       [`${plugin.source}.*`]: "write",
