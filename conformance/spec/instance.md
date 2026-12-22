@@ -1066,11 +1066,27 @@ While the backup folder or the object store the settings name cannot be used, wh
 
 ### `instance/backup-folder-inside-refused`
 
-If a write to `/config` sets `backup_path` to a folder inside the data directory or the blob folder, judged where symbolic links lead, then the server MUST answer `400 validation_error` naming `backup_path`.
+If a write to `/config` sets `backup_path` to a folder that is inside the data directory or the blob folder as written, or that is found within five seconds to be inside one where symbolic links lead, then the server MUST answer `400 validation_error` naming `backup_path`.
 
 **Reason:** a backup there is lost with what it backs up.
 
 **Tests:** `compliance/backup-folder.test.ts › refuses a backup folder inside its data directory or its blob folder, judged where links lead, and makes none`.
+
+### `instance/backup-folder-silent-write`
+
+If a write to `/config` sets `backup_path` to a folder that is outside the data directory and the blob folder as written, and its disk does not say within five seconds where its symbolic links lead, then the server MUST accept that value.
+
+**Reason:** a disk that is asleep, away on a network or waiting for the owner's permission is not a wrong setting, and `instance/backup-folder-inside-unused` holds once it answers.
+
+**Tests:** `compliance/backup-folder.test.ts › accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder`.
+
+### `instance/backup-folder-inside-unused`
+
+While `backup_path` names a folder that is inside the data directory or the blob folder where symbolic links lead, the server MUST make nothing in it and report why in `backups.store_error`.
+
+**Reason:** the links may have changed, or been out of reach, since the write that set it.
+
+**Tests:** `compliance/backup-folder.test.ts › accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder`.
 
 ### `instance/backup-folder-unlocked-start`
 

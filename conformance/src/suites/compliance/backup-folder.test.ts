@@ -1899,6 +1899,54 @@ describe("where backups may go", () => {
     }
   });
 
+  it("accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder", async ({
+    signal,
+  }) => {
+    const blobs = tempFolder("marfa-backup-blobs-");
+    const server = await bootFreshServer("backup-folder-unjudged", {
+      ...DISK,
+      MARFA_BLOB_PATH: blobs,
+    });
+    const outside = tempFolder("marfa-backup-outside-");
+    try {
+      const { local } = clientsFor(server);
+      const linked = join(outside, "into-the-blobs");
+      symlinkSync(blobs, linked);
+      const path = join(linked, "backups");
+      mkdirSync(path);
+      await server.setFault("hold:backup-folder-judge");
+      try {
+        const plain = await local.patchConfig({
+          backup_path: join(blobs, "backups"),
+        });
+        expect(refusedPaths(plain).map((error) => error.path)).toEqual([
+          "backup_path",
+        ]);
+        const set = await local.patchConfig({ backup_path: path });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+      } finally {
+        await server.clearFault();
+      }
+      const unusable = await pollUntil(
+        "the folder to be reported unusable",
+        async () => (await healthDetail(server)).backups.store_error,
+        signal,
+      );
+      expect(unusable).toContain("inside the blob folder");
+      expect(readdirSync(path)).toEqual([]);
+
+      // The witness: once its links are read, the same folder is refused.
+      const errors = refusedPaths(
+        await local.patchConfig({ backup_path: path }),
+      );
+      expect(errors.map((error) => error.path)).toEqual(["backup_path"]);
+    } finally {
+      await server.stop();
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(blobs, { recursive: true, force: true });
+    }
+  });
+
   it("reports a backup folder that does not exist as unusable, keeps serving files, makes none, and takes it once it exists", async ({
     signal,
   }) => {
