@@ -1966,7 +1966,7 @@ When `marfa plugins install` is given the path of a source folder, not written a
 
 ### `cli/plugins-install-folder-edited`
 
-If `marfa plugins install` builds the path of a source folder and the server answers `409 plugin_version_installed` or `409 plugin_version_older`, then the CLI MUST exit 1, install nothing and, without `--json`, print on its own line after the refusal the command it was given with `--version` set to the next patch of `details.installed`, keeping `--url` and `--profile`, leaving out `--key` and quoting each word for a shell, and no such line if the next patch is not a version.
+If `marfa plugins install` is given the path of a source folder and the server answers `409 plugin_version_installed` or `409 plugin_version_older`, then the CLI MUST exit 1, install nothing and, without `--json`, print on its own line after the refusal the command it was given with `--version` set to the next patch of `details.installed`, keeping `--url` and `--profile`, leaving out `--key` and quoting each word for a shell, and no such line if the next patch is not a version.
 
 **Reason:** a folder builds at `0.0.0` without `--version`, so an edited folder installed again is the usual way to reach the refusal, and the next edit reaches the older one; the person needs the next step and never needs to remove a plugin, which drops its settings. The hint is not in `--json`'s `error.message` (`cli/command-unreachable-hint-not-in-json`).
 
