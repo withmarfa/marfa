@@ -121,12 +121,24 @@ fn drain_checked(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRep
     }
 }
 
+// With writes waiting, a run that holds sends records that it could not make its restore check.
+fn no_server_unless<'a>(core: &'a Core, stop: &AtomicBool) -> Result<&'a Http> {
+    let unreached = match core.http() {
+        Ok(http) => return Ok(http),
+        Err(error) => error,
+    };
+    if !store::waiting_writes(&*core.conn()?)?.is_empty() {
+        core.cleared_to_send(stop)?;
+    }
+    Err(unreached)
+}
+
 fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainReport, Cut> {
     crate::catch_up::refuse_if_stopped(stop)?;
     // Queued writes and their natural-key lookups name the copy's instance
     // so a replacement refuses them even after the pass confirmed the origin.
     // Credential renewal uses the exempt authentication endpoints.
-    let (http, generation) = crate::catch_up::naming_instance(core, core.http()?)?;
+    let (http, generation) = crate::catch_up::naming_instance(core, no_server_unless(core, stop)?)?;
     let mut pass = ReachChange::default();
     pass.confirmation = http.confirmation().cloned();
     let mut report = DrainReport::empty();
