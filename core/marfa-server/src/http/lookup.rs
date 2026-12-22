@@ -8,14 +8,14 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::JsonBody;
-use super::items::{finished, invalid_field, member, text_of};
+use super::items::{finished, invalid_field, member, missing_member, text_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::{self, Change};
 use crate::app::items::{self, Keys, Selector};
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::types::{check_id, missing_field};
+use crate::app::types::check_id;
 
 const LOOKUP_FIELDS: [&str; 6] = ["type", "links", "source", "source_ids", "ids", "include"];
 const SETTLE_FIELDS: [&str; 5] = ["type", "links", "source", "source_ids", "settled_at"];
@@ -23,7 +23,7 @@ const MAX_VALUES: usize = 500;
 
 fn type_of(sent: &Map<String, Value>) -> Result<String> {
     let Some(type_id) = text_of(sent, "type")? else {
-        return Err(missing_field("type"));
+        return Err(missing_member("type"));
     };
     check_id(&type_id, "/type")?;
     Ok(type_id)
@@ -141,7 +141,7 @@ pub async fn settle(
     let sent = body.object(&SETTLE_FIELDS).await?;
     let type_id = type_of(&sent)?;
     let Some(settled_at) = text_of(&sent, "settled_at")? else {
-        return Err(missing_field("settled_at").into());
+        return Err(missing_member("settled_at").into());
     };
     let settled_at = time::rfc3339(&settled_at, "settled_at")
         .map_err(|error| invalid_field("/settled_at", error.message))?;

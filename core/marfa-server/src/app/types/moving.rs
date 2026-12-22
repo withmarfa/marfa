@@ -390,7 +390,8 @@ fn judge(caller: &Caller, catalog: &Catalog, from: &str, to: &str) -> Result<()>
     check_id(to, "/to")?;
     if to == from {
         return Err(
-            Refusal::validation("to names the type the items are in.").with_detail("field", "to")
+            Refusal::invalid_at("/to", "to names the type the items are in.")
+                .with_detail("field", "to"),
         );
     }
     if !catalog.holds(to) {

@@ -454,3 +454,66 @@ async fn emptying_the_bin_leaves_no_search_work_pending() {
     assert_eq!(instance.count("SELECT count(*) FROM items"), 0);
     assert_eq!(instance.count(pending), 0);
 }
+
+#[tokio::test]
+async fn a_write_refused_with_a_field_names_it_in_an_entry_too() {
+    let instance = Instance::start().await;
+    let note = instance.note(&[]).await;
+    let transition = format!("/items/{note}/transition");
+    for (path, body, field, entry) in [
+        (transition.as_str(), json!({}), "state", "/state"),
+        ("/items/trash", json!({}), "ids", "/ids"),
+        (
+            "/items/trash",
+            json!({ "ids": [note, "no id"] }),
+            "ids",
+            "/ids/1",
+        ),
+        ("/items/trash-named", json!({}), "items", "/items"),
+        ("/items/tombstones", json!({}), "type", "/type"),
+        (
+            "/items/tombstones",
+            json!({ "type": "core.note", "links": ["x"] }),
+            "settled_at",
+            "/settled_at",
+        ),
+        ("/items/bulk-actions", json!({}), "action", "/action"),
+        (
+            "/items/bulk-actions",
+            json!({ "action": "update_properties", "filter": { "type": "core.note" } }),
+            "patch",
+            "/patch",
+        ),
+        ("/folders", json!({}), "title", "/title"),
+        ("/views", json!({}), "title", "/title"),
+    ] {
+        let refused = instance.call(Method::POST, path, Some(body.clone())).await;
+        named(&refused, field, entry);
+    }
+    for path in [format!("/folders/{note}"), format!("/views/{note}")] {
+        let refused = instance.call(Method::PATCH, &path, Some(json!({}))).await;
+        named(&refused, "version", "/version");
+    }
+    instance.ledger_type().await;
+    let moving = format!("/types/{LEDGER}/move");
+    for body in [json!({}), json!({ "to": LEDGER })] {
+        let refused = instance.call(Method::POST, &moving, Some(body)).await;
+        named(&refused, "to", "/to");
+    }
+    for act in ["restore", "purge"] {
+        let path = format!("/items/{note}/{act}");
+        let refused = instance.local(Method::POST, &path, None).await;
+        named(&refused, "version", "version");
+    }
+}
+
+fn named(refused: &Reply, field: &str, entry: &str) {
+    let details = &refused.landed(StatusCode::BAD_REQUEST)["error"]["details"];
+    assert_eq!(details["field"], field, "{}", refused.text);
+    assert_eq!(details["errors"][0]["path"], entry, "{}", refused.text);
+    assert!(
+        details["errors"][0]["message"].is_string(),
+        "{}",
+        refused.text
+    );
+}

@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use super::answer::{Answer, text_answer};
 use super::body::{Bag, JsonBody, only_declared};
 use super::items::{
-    Named, Sent, check_item_id, finished, invalid_field, keyed, named_base, named_version, text_of,
+    Named, Sent, check_item_id, finished, invalid_field, keyed, missing_member, named_base,
+    named_version, text_of,
 };
 use super::query;
 use crate::app::App;
@@ -46,7 +47,7 @@ pub async fn transition(
         let sent = only_declared(body.object(Bag::Whole)?, &TRANSITION_FIELDS)?;
         check_item_id(&id)?;
         let Some(state) = text_of(&sent, "state")? else {
-            return Err(missing_field("state"));
+            return Err(missing_member("state"));
         };
         if !STATES.contains(&state.as_str()) {
             return Err(invalid_field(
@@ -132,7 +133,7 @@ pub async fn purge(
 
 fn trash_ids(sent: &Map<String, Value>) -> Result<Vec<String>> {
     let Some(named) = sent.get("ids") else {
-        return Err(missing_field("ids"));
+        return Err(missing_member("ids"));
     };
     let Some(named) = named.as_array() else {
         return Err(invalid_field("/ids", "ids must be a list of item IDs."));
@@ -145,14 +146,15 @@ fn trash_ids(sent: &Map<String, Value>) -> Result<Vec<String>> {
     }
     let mut seen = HashSet::new();
     let mut ids = Vec::with_capacity(named.len());
-    for id in named {
+    for (index, id) in named.iter().enumerate() {
         let Some(id) = id.as_str() else {
             return Err(invalid_field("/ids", "ids must be a list of item IDs."));
         };
         if validation::id("ids", id).is_err() {
             return Err(
                 Refusal::new(Code::InvalidId, format!("Invalid item ID: {id}"))
-                    .with_detail("field", "ids"),
+                    .with_detail("field", "ids")
+                    .with_error(&format!("/ids/{index}"), "Invalid item ID."),
             );
         }
         if seen.insert(id) {
@@ -206,7 +208,7 @@ pub async fn trash(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> A
 fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
     let unread = || invalid_field("/items", "items must be a list of objects with an id.");
     let Some(listed) = sent.get("items") else {
-        return Err(missing_field("items"));
+        return Err(missing_member("items"));
     };
     let Some(listed) = listed.as_array() else {
         return Err(unread());
@@ -389,7 +391,7 @@ async fn owner_act(
 ) -> std::result::Result<Response, Refusal> {
     caller.require_local()?;
     let Some(version) = named_version(uri)? else {
-        return Err(missing_field("version"));
+        return Err(missing_field("version").with_error("version", "Required."));
     };
     check_item_id(&id)?;
     let change = Change::Owner { act, id, version };

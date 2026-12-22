@@ -100,8 +100,13 @@ pub fn refuse_inexact_integers_in(text: &str, bag: Option<&str>) -> Result<(), R
     Err(inexact_refusal(bag.unwrap_or_default(), &found))
 }
 
-pub fn refuse_inexact_integers_under(text: &str, bag: &[&str]) -> Result<(), RuleError> {
-    let found = inexact_integers(text, Some(bag), true);
+/// The path is a pointer from `root`, where `bag` sits.
+pub fn refuse_inexact_integers_under(
+    text: &str,
+    root: &[&str],
+    bag: &[&str],
+) -> Result<(), RuleError> {
+    let found = inexact_integers(text, Some(&[root, bag].concat()), true);
     if found.is_empty() {
         return Ok(());
     }
@@ -318,13 +323,13 @@ mod tests {
     #[test]
     fn a_nested_bag_is_judged_alone_and_the_first_path_is_named_from_inside_it() {
         let text = r#"{"id": 1152921504606846976, "params": {"arguments": {"version": 9007199254740993, "properties": {"a": [1, 1152921504606846976]}}}}"#;
-        let bag = ["params", "arguments", "properties"];
-        let refused = refuse_inexact_integers_under(text, &bag).unwrap_err();
+        let (root, bag) = (["params", "arguments"], ["properties"]);
+        let refused = refuse_inexact_integers_under(text, &root, &bag).unwrap_err();
         let paths: Vec<&str> = refused.fields.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["/params/arguments/properties/a/1"]);
+        assert_eq!(paths, ["/properties/a/1"]);
         let elsewhere =
             r#"{"params": {"arguments": {"version": 9007199254740993, "properties": {"a": 1}}}}"#;
-        assert!(refuse_inexact_integers_under(elsewhere, &bag).is_ok());
+        assert!(refuse_inexact_integers_under(elsewhere, &root, &bag).is_ok());
     }
 
     #[test]

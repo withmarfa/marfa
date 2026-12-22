@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, json_answer};
 use super::body::{Bag, ReadBody};
-use super::items::{Sent, invalid_field, keyed, member, text_of};
+use super::items::{Sent, invalid_field, keyed, member, missing_member, text_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
@@ -15,7 +15,7 @@ use crate::app::items::write::{Done, ruled};
 use crate::app::jobs::{self, Action, Asked};
 use crate::app::query::{Ask, Filter, States};
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::types::{self, Move, check_id, missing_field};
+use crate::app::types::{self, Move, check_id};
 
 const COMMON: [&str; 5] = ["action", "filter", "dry_run", "max_items", "enable_fanout"];
 const FILTER: [&str; 8] = [
@@ -214,7 +214,7 @@ fn cap_of(sent: &Map<String, Value>) -> Result<i64> {
 }
 
 fn required<T>(found: Option<T>, field: &str) -> Result<T> {
-    found.ok_or_else(|| missing_field(field))
+    found.ok_or_else(|| missing_member(field))
 }
 
 fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Vec<String>>)> {
@@ -261,7 +261,7 @@ fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Ve
             tier: required(one_of(sent, "tier", &TIERS)?, "tier")?,
         },
         "update_properties" => match sent.get("patch") {
-            None => return Err(missing_field("patch")),
+            None => return Err(missing_member("patch")),
             Some(Value::Object(patch)) => {
                 validation::property_names(patch).map_err(ruled)?;
                 Action::UpdateProperties {

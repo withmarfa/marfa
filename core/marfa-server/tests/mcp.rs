@@ -360,6 +360,11 @@ async fn a_number_the_rest_api_refuses_is_refused_by_the_tools_and_never_rounded
         )
         .await;
     assert_eq!(created.code(), "invalid_properties", "{}", created.value);
+    assert_eq!(
+        created.value["error"]["details"]["errors"][0]["path"], "/properties/n",
+        "{}",
+        created.value
+    );
     let listed = instance
         .call(&token, Method::GET, "/items?type=core.note", None)
         .await;
@@ -370,10 +375,15 @@ async fn a_number_the_rest_api_refuses_is_refused_by_the_tools_and_never_rounded
         .raw_tool(
             &token,
             "marfa_update",
-            &format!(r#"{{"id":"{id}","version":1,"properties":{{"n":{big}}}}}"#),
+            &format!(r#"{{"id":"{id}","version":1,"properties":{{"list":[1,{{"a/b":{big}}}]}}}}"#),
         )
         .await;
     assert_eq!(updated.code(), "invalid_properties", "{}", updated.value);
+    assert_eq!(
+        updated.value["error"]["details"]["errors"][0]["path"], "/properties/list/1/a~1b",
+        "{}",
+        updated.value
+    );
     // The witnesses: digits a float keeps, and the same number as a string, are saved as sent.
     let kept = instance
         .raw_tool(

@@ -407,6 +407,7 @@ describe("outbound webhooks", () => {
     const errors = wildcard.error?.error.details?.errors as
       { path: string; message: string }[] | undefined;
     expect(errors?.[0]?.path).toBe("/events/0");
+    expect(wildcard.error?.error.details?.field).toBe("events");
 
     const named = await client.createWebhook({
       url: receiver.hookUrl("wildcard-control"),

@@ -1,6 +1,8 @@
 use super::{Axis, Caller, Level, Permission};
 use crate::app::blobs::Lender;
+use crate::app::items::file_fields::BLOB_REF;
 use crate::app::refusal::{Code, Refusal, Result};
+use marfa_rules::pointer::pointer;
 
 impl Caller {
     /// The blob doors for a caller whose type map reaches no type, refused ahead of the hash.
@@ -56,7 +58,11 @@ impl Caller {
             "blob_ref names bytes this credential has not uploaded and may not read. Upload \
              them with this credential, then write the item again.",
         )
-        .with_detail("field", "blob_ref"))
+        .with_detail("field", BLOB_REF)
+        .with_error(
+            &pointer(["properties", BLOB_REF]),
+            "Names bytes this credential has not uploaded and may not read.",
+        ))
     }
 
     pub fn reads_every_blob(&self) -> bool {

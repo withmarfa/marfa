@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext, TypeSchema } from "../../client/types.js";
-import { createTestContext, cleanup, trackItem } from "../../utils/setup.js";
+import {
+  createTestContext,
+  cleanup,
+  trackItem,
+  trackKey,
+} from "../../utils/setup.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -126,8 +131,11 @@ describe("every entry of details.errors names its fault in path", () => {
         { from_id: note.data.item.id, edge_type: "related-to" },
         "to_id",
       ],
+      [`/items/${note.data.item.id}/transition`, {}, "state"],
+      ["/items/trash", {}, "ids"],
+      ["/items/trash-named", {}, "items"],
     ] as const) {
-      const method = path.startsWith("/items/") ? "PATCH" : "POST";
+      const method = field === "version" ? "PATCH" : "POST";
       const refused = await client.rawRequest(path, { method, body });
       expect(refused.status, path).toBe(400);
       expect(refused.error?.error.code).toBe("missing_required_field");
@@ -135,6 +143,86 @@ describe("every entry of details.errors names its fault in path", () => {
         (refused.error?.error.details as { field?: string } | undefined)?.field,
       ).toBe(field);
       expectNamedByPath(entriesOf(refused.error), `/${field}`);
+    }
+  });
+
+  it("names a blob_ref the credential may not read in an entry, on a create and on a bulk page's entry", async () => {
+    const source = `${ctx.source}-files`;
+    const minted = await client.createKey({
+      label: "refusal-entries-files",
+      source,
+      type_permissions: { "core.file": "write", "core.note": "write" },
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    trackKey(ctx, minted.data.id);
+    const writer = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
+    const file = {
+      type: "core.file",
+      properties: {
+        blob_ref: `sha256:${"0".repeat(63)}7`,
+        mime_type: "text/plain",
+        title: "a file",
+      },
+    };
+    const refused = await writer.createItem(file);
+    expect(refused.status).toBe(404);
+    expect(refused.error?.error.code).toBe("blob_not_found");
+    expect(refused.error?.error.details?.field).toBe("blob_ref");
+    expectNamedByPath(entriesOf(refused.error), "/properties/blob_ref");
+
+    const page = await writer.bulkItems({
+      items: [{ type: "core.note", properties: { body: "kept" } }, file],
+      atomic: false,
+    });
+    expect(page.ok, JSON.stringify(page.error)).toBe(true);
+    const [kept, errored] = page.data.results;
+    expect(kept?.outcome).toBe("created");
+    if (kept?.id) trackItem(ctx, kept.id);
+    expect(errored?.outcome).toBe("errored");
+    expect(errored?.error?.code).toBe("blob_not_found");
+    expectNamedByPath(
+      entriesOf(errored?.error && { error: errored.error }),
+      "/properties/blob_ref",
+    );
+  });
+
+  it("names a fault in a call of an MCP tool by a pointer into the tool's arguments", async () => {
+    // Text bodies, so the digits reach the server as written.
+    for (const [args, path] of [
+      [
+        `{"type":"core.note","properties":{"body":"x","held":9007199254740993}}`,
+        "/properties/held",
+      ],
+      [
+        `{"type":"core.note","properties":{"body":"x","deep":[1,{"a/b":-0}]}}`,
+        "/properties/deep/1/a~1b",
+      ],
+      [`{"type":"core.note","properties":{"body":5}}`, "/properties/body"],
+    ] as const) {
+      const res = await fetch(new URL("/mcp", apiUrl), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"marfa_create","arguments":${args}}}`,
+      });
+      expect(res.status, args).toBe(200);
+      const answer = (await res.json()) as {
+        result: { isError?: boolean; content: { text: string }[] };
+      };
+      expect(answer.result.isError, args).toBe(true);
+      const refused = JSON.parse(answer.result.content[0]?.text ?? "{}") as {
+        error: { details?: unknown };
+      };
+      expect(
+        entriesOf(refused).map((entry) => entry["path"]),
+        args,
+      ).toEqual([path]);
     }
   });
 });
