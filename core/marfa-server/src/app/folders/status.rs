@@ -195,11 +195,22 @@ pub async fn withdraw(app: &App, caller: &Caller, folder_id: String, copy: Strin
                 params![folder_id, copy, by.kind, by.id],
             )?;
         }
-        Ok(tx.query_row(
-            "SELECT COUNT(*) FROM folder_status WHERE folder_id = ?1 AND folder_store_id = ?2",
-            params![folder_id, copy],
-            |row| row.get(0),
-        )?)
+        let left = tx
+            .prepare_cached(
+                "SELECT sign_in_kind, sign_in_id FROM folder_status \
+                 WHERE folder_id = ?1 AND folder_store_id = ?2",
+            )?
+            .query_map(params![folder_id, copy], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut remaining = 0;
+        for (kind, id) in left {
+            if stands(tx, &kind, &id, &unit.at)? {
+                remaining += 1;
+            }
+        }
+        Ok(remaining)
     })
     .await
 }

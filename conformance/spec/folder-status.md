@@ -268,9 +268,9 @@ When a credential that writes `system.folder`, or a private local command, sends
 
 ### `folder-status/withdraw-remaining`
 
-When the server deletes reports under `folder-status/withdraw` or `folder-status/withdraw-every-sign-in`, the server MUST answer `remaining` with the number of reports of that copy the folder still holds.
+When the server deletes reports under `folder-status/withdraw` or `folder-status/withdraw-every-sign-in`, the server MUST answer `remaining` with the number of reports of that copy from sign-ins that still stand that the folder still holds.
 
-**Reason:** a device that removed a copy says its report stays while another sign-in's report of it still counts.
+**Reason:** a device that removed a copy says its report stays while another standing sign-in's report of it still counts.
 
 **Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`.
 

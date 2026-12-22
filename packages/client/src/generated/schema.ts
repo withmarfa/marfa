@@ -7137,7 +7137,7 @@ export interface components {
              * @enum {boolean}
              */
             ok: true;
-            /** @description How many reports of the copy the folder still holds, from other sign-ins. `0` once the folder's totals and attention leave the copy out. */
+            /** @description How many reports of the copy the folder still holds from other sign-ins that still stand. `0` once the folder's totals and attention leave the copy out. */
             remaining: number;
         };
         /** @description What a new file takes where its frontmatter leaves a blank. */
@@ -37807,7 +37807,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true` and `remaining`, the reports of the copy that other sign-ins still hold. Once `remaining` is `0`, `GET /folders/{id}/status` no longer lists the copy, and the folder's totals leave it out. */
+            /** @description Returns `ok: true` and `remaining`, the reports of the copy that other standing sign-ins still hold. Once `remaining` is `0`, `GET /folders/{id}/status` no longer lists the copy, and the folder's totals leave it out. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

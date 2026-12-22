@@ -421,3 +421,27 @@ async fn an_owner_withdraws_a_revoked_keys_kept_report_of_a_copy() {
         vec![vec!["kept".to_string()]]
     );
 }
+
+#[tokio::test]
+async fn a_revoked_keys_report_is_not_counted_as_remaining() {
+    let instance = Instance::start().await;
+    let (_, owner) = instance.key("owner").await;
+    let (old, old_key) = instance.key_at("old", "read").await;
+    let (_, new_key) = instance.key_at("new", "read").await;
+    let folder = instance.folder(&owner).await;
+    instance.report(&old_key, &folder, "shared", 1).await;
+    instance.report(&new_key, &folder, "shared", 1).await;
+    let revoked = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/keys/{old}"));
+    let revoked = Instance::send(&instance.control, revoked, Value::Null).await;
+    assert!(revoked.status.is_success(), "{}", revoked.text);
+
+    let withdrawn = instance.withdraw(&new_key, &folder, "shared").await;
+    assert_eq!(
+        withdrawn.body,
+        json!({ "ok": true, "remaining": 0 }),
+        "{}",
+        withdrawn.text
+    );
+}

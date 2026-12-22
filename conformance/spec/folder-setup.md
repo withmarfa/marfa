@@ -1266,7 +1266,7 @@ When a removal deletes a folder's state and no other Marfa instance answers at t
 
 ### `folder-setup/remove-report-own-server`
 
-When `folders remove` withdraws the report of a copy whose working copy records the server it was hydrated from, the CLI MUST send the withdrawal to that server with the credential kept for it, and never with a credential named for another server.
+When `folders remove` withdraws the report of a copy whose working copy records the server it was hydrated from, the CLI MUST send the withdrawal to that server, with the credential the command names for that server or else the one kept for it, and never with a credential named for another server.
 
 **Reason:** a removal reaches the folder's own server as a watch of every folder does (`folder-sync/watch-every-own-server`), so an owner who names no server, or another one, still withdraws the report.
 
@@ -1296,7 +1296,7 @@ When `folders remove` deletes a folder's state, the CLI MUST report the copy's `
 
 If the server answers a removal's withdrawal with `remaining` above `0`, then the CLI MUST report `report` as `kept`.
 
-**Reason:** another sign-in's report of the copy still counts in the folder's health, and only a credential that writes `system.folder` withdraws it.
+**Reason:** a report of the copy from another sign-in that still stands counts in the folder's health, and only a credential that writes `system.folder` withdraws it.
 
 **Tests:** `cli/folder-copy-report.test.ts › says a removed copy's report stays while another sign-in's report of it remains`.
 
