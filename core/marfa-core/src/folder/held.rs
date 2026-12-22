@@ -217,11 +217,7 @@ impl Folder {
         if marked.is_empty() {
             return Ok(());
         }
-        let pull = self.pull_putting_back(
-            marked
-                .iter()
-                .map(|(path, item_id)| (path.as_str(), item_id.as_str())),
-        )?;
+        let pull = self.pull_putting_back()?;
         for (path, item_id) in marked {
             if self.settle_put_back(path, item_id)? {
                 settled.written_back.push(path.clone());

@@ -268,17 +268,21 @@ impl Folder {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let settings = self.settings()?;
-        let (disk, pull) = {
+        let (missing, pull) = {
             let conn = self.core.conn()?;
-            (
-                state::paused(&conn, state::Removal::Disk)?,
-                state::paused(&conn, state::Removal::Pull)?,
-            )
+            let mut missing = state::paused(&conn, state::Removal::Disk)?;
+            // A restore that failed or stopped before its pull wrote them left these marked.
+            for bound in state::every_bound(&conn)? {
+                if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
+                    missing.push(bound.path);
+                }
+            }
+            (missing, state::paused(&conn, state::Removal::Pull)?)
         };
         let members = self.members(&settings)?;
-        let attachments = self.written_with_documents(&settings, &members, &disk)?;
+        let attachments = self.written_with_documents(&settings, &members, &missing)?;
         let mut marked = Vec::new();
-        for path in &disk {
+        for path in &missing {
             let (bound, held) = {
                 let conn = self.core.conn()?;
                 let Some(bound) = state::bound_at(&conn, path)? else {
@@ -355,11 +359,7 @@ impl Folder {
             state::set_paused(&conn, state::Removal::Disk, &[])?;
             state::set_paused(&conn, state::Removal::Pull, &[])?;
         }
-        let pull = self.pull_putting_back(
-            marked
-                .iter()
-                .map(|(path, item_id)| (path.as_str(), item_id.as_str())),
-        )?;
+        let pull = self.pull_putting_back()?;
         let mut not_written_back = Vec::new();
         for (path, item_id) in &marked {
             if self.settle_put_back(path, item_id)? {
@@ -383,32 +383,19 @@ impl Folder {
         })
     }
 
-    // A failed pull unbinds the marked files it did not write; a stop leaves them marked, and the scan holds them.
-    pub(super) fn pull_putting_back<'a>(
-        &self,
-        marked: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Result<PullReport> {
+    // A failed or stopped pull leaves the files marked: the scan holds them, and the next pull writes them.
+    pub(super) fn pull_putting_back(&self) -> Result<PullReport> {
         #[cfg(debug_assertions)]
-        if crate::fault::named("put-back-pull-crash").is_some() {
-            eprintln!("crashing before the put-back pull as MARFA_TEST_FAULT asks");
-            std::process::abort();
-        }
-        #[cfg(debug_assertions)]
-        let pulled = if crate::fault::named("put-back-pull").is_some() {
-            Err(crate::CoreError::Store("put-back-pull".into()))
-        } else {
-            self.pull()
-        };
-        #[cfg(not(debug_assertions))]
-        let pulled = self.pull();
-        if pulled.is_err() {
-            for (path, item_id) in marked {
-                if self.settle_put_back(path, item_id).is_err() {
-                    break;
-                }
+        {
+            if crate::fault::named("put-back-pull-crash").is_some() {
+                eprintln!("crashing before the put-back pull as MARFA_TEST_FAULT asks");
+                std::process::abort();
+            }
+            if crate::fault::named("put-back-pull").is_some() {
+                return Err(crate::CoreError::Store("put-back-pull".into()));
             }
         }
-        pulled
+        self.pull()
     }
 
     // Whether a pull wrote the marked file; if not, its row is unbound, and a later pull writes it as any unbound item.
