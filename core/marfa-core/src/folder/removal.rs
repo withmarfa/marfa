@@ -382,9 +382,7 @@ impl Folder {
             pull,
         })
     }
-}
 
-impl Folder {
     // A failed pull unbinds the marked files it did not write; a stop leaves them marked, and the scan holds them.
     pub(super) fn pull_putting_back<'a>(
         &self,
