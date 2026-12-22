@@ -1166,7 +1166,7 @@ When a device reports a folder's sync health, a device MUST send only `folder_st
 
 ### `folder-sync/report-pending-uploads`
 
-While a folder inventory is complete, a device MUST report as `pending_uploads` the number of files `folders status` lists as `waiting`.
+While a folder inventory is complete, a device MUST report as `pending_uploads` the number of files `folders status` lists as `waiting`, other than a file flagged `put_back`, which waits for a pull to write it back, not to be sent.
 
 **Tests:** `device/folder-health.test.ts › counts the files its status shows waiting as pending uploads`, `› counts no problem for a file whose item is already in the bin`.
 

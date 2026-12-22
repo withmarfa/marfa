@@ -227,7 +227,7 @@ fn local_snapshot(status: &StatusReport) -> Snapshot {
             status
                 .files
                 .iter()
-                .filter(|file| file.status == "waiting")
+                .filter(|file| file.status == "waiting" && file.flag != Some("put_back"))
                 .count(),
         ),
         paused_removals: count(status.paused.disk.saturating_add(status.paused.pull)),
@@ -1446,6 +1446,7 @@ pub(in crate::folder) mod tests {
         let status = StatusReport {
             files: vec![
                 file("secret.md", None, "waiting"),
+                file("restored.md", Some("put_back"), "waiting"),
                 file("paused.md", Some("removal"), "held"),
                 file("bad.md", Some("unreadable"), "held"),
             ],
