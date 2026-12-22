@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::app::auth::claim;
+use crate::app::blobs::LET_GO_WAIT;
 use crate::app::instance::VERSION;
 use crate::app::{
     App, blocking, cloud, housekeeping, jobs, take_files, transfers, updates, webhooks,
@@ -26,7 +27,7 @@ use crate::open_files;
 use crate::settings::Accepted;
 use crate::telemetry::FLUSH_WITHIN;
 
-// These and `LEAVE_WITHIN` in `main.rs` add up to less than the eight seconds of
+// These, `LET_GO_WAIT` and `LEAVE_WITHIN` in `main.rs` add up to less than the nine seconds of
 // `instance/stop-exits-in-time`.
 const STOP_WAIT: Duration = Duration::from_millis(6500);
 const CLOSE_AFTER_WAIT: Duration = Duration::from_millis(700);
@@ -262,15 +263,14 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     app.transfers.detach();
     let close_by = STOP_WAIT + CLOSE_AFTER_WAIT;
     let left = close_by.saturating_sub(stopping_at.elapsed());
-    let closed = tokio::time::timeout(left, app.close()).await;
-    if closed.is_err() {
+    let closed = app.close_within(left).await;
+    if !closed {
         tracing::error!("The database was still in use when the stop's wait ended");
     }
-    telemetry.stop(
-        FLUSH_WITHIN.min((close_by + FLUSH_AFTER_CLOSE).saturating_sub(stopping_at.elapsed())),
-    );
+    let flush_by = close_by + LET_GO_WAIT + FLUSH_AFTER_CLOSE;
+    telemetry.stop(FLUSH_WITHIN.min(flush_by.saturating_sub(stopping_at.elapsed())));
     claim.release();
-    Ok(match (answered.is_ok() && closed.is_ok(), restarting) {
+    Ok(match (answered.is_ok() && closed, restarting) {
         (true, true) => updates::RESTART_STATUS,
         (true, false) => 0,
         (false, _) => 1,

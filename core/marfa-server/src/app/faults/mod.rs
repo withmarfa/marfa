@@ -80,6 +80,7 @@ macro_rules! point_list {
         FAIL_TABLE_ROWS_PAGE = Fail "table-rows-page" Write;
         FAIL_TABLE_ROWS_SCAN = Fail "table-rows-scan" Write;
         HOLD_DISK_PROBE = Hold "disk-probe" None;
+        HOLD_FOLDER_JUDGE = Hold "backup-folder-judge" None;
         HOLD_METRICS = Hold "metrics" None;
         FAIL_JOB_ROW = Fail "job-row" Nth;
         FAIL_INBOUND_RECEIPT = Fail "inbound-receipt" Nth;

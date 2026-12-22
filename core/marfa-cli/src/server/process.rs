@@ -18,6 +18,15 @@ impl Server {
     pub fn runs(&self) -> bool {
         Server::with_id(self.id as libc::pid_t) == Some(*self)
     }
+
+    /// Reads the process again first, so that no other program is sent the signal.
+    pub fn ask_to_end(&self, dir: &Path) {
+        let id = self.id as libc::pid_t;
+        if system::is_server_of(id, dir) && self.runs() {
+            // SAFETY: `kill` takes no pointer.
+            unsafe { libc::kill(id, libc::SIGTERM) };
+        }
+    }
 }
 
 /// The server of the install in `dir`, whichever process is its parent now. systemd ends every process of its unit, so only macOS needs this.
@@ -115,6 +124,10 @@ mod system {
         if Path::new(OsStr::from_bytes(program)).file_name() != Some(OsStr::new(SERVER)) {
             return false;
         }
+        // `marfa server run` gives its server no arguments; a run with some only answers a question, such as `--can-open`.
+        if arguments != 1 {
+            return false;
+        }
         let wanted = [INSTALL_DIR.as_bytes(), b"=", dir.as_os_str().as_bytes()].concat();
         parts
             .skip_while(|part| part.is_empty())
@@ -169,6 +182,11 @@ mod tests {
         for (program, arguments, environment) in [
             ("/opt/bin/marfa", vec!["marfa"], vec![set]),
             (program, vec![program, set], vec!["HOME=/x"]),
+            (
+                program,
+                vec![program, "--can-open", "/srv/marfa/data/marfa.db"],
+                vec![set],
+            ),
             (
                 program,
                 vec![program],

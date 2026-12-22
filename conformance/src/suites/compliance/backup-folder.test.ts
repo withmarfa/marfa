@@ -40,6 +40,7 @@ import { same } from "../../utils/drill.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
@@ -916,7 +917,7 @@ describe("a backup folder that lacks a file or its disk", () => {
 
           const stopped = await server.restart();
           expect(stopped).toMatchObject({ code: 0, signal: null });
-          expect(stopped.ms).toBeLessThan(8_000);
+          expect(stopped.ms).toBeLessThan(STOP_WITHIN_MS);
           expect((await healthDetail(server)).backups.status).toBe("failing");
 
           const answers = openSync(
@@ -1892,6 +1893,54 @@ describe("where backups may go", () => {
       const taken = await local.patchConfig({ backup_path: `${outside}/` });
       expect(taken.status, JSON.stringify(taken.error)).toBe(200);
       expect((taken.data as Record<string, unknown>).backup_path).toBe(outside);
+    } finally {
+      await server.stop();
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(blobs, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder", async ({
+    signal,
+  }) => {
+    const blobs = tempFolder("marfa-backup-blobs-");
+    const server = await bootFreshServer("backup-folder-unjudged", {
+      ...DISK,
+      MARFA_BLOB_PATH: blobs,
+    });
+    const outside = tempFolder("marfa-backup-outside-");
+    try {
+      const { local } = clientsFor(server);
+      const linked = join(outside, "into-the-blobs");
+      symlinkSync(blobs, linked);
+      const path = join(linked, "backups");
+      mkdirSync(path);
+      await server.setFault("hold:backup-folder-judge");
+      try {
+        const plain = await local.patchConfig({
+          backup_path: join(blobs, "backups"),
+        });
+        expect(refusedPaths(plain).map((error) => error.path)).toEqual([
+          "backup_path",
+        ]);
+        const set = await local.patchConfig({ backup_path: path });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+      } finally {
+        await server.clearFault();
+      }
+      const unusable = await pollUntil(
+        "the folder to be reported unusable",
+        async () => (await healthDetail(server)).backups.store_error,
+        signal,
+      );
+      expect(unusable).toContain("inside the blob folder");
+      expect(readdirSync(path)).toEqual([]);
+
+      // The witness: once its links are read, the same folder is refused.
+      const errors = refusedPaths(
+        await local.patchConfig({ backup_path: path }),
+      );
+      expect(errors.map((error) => error.path)).toEqual(["backup_path"]);
     } finally {
       await server.stop();
       rmSync(outside, { recursive: true, force: true });

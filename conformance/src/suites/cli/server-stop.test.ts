@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,14 +9,15 @@ import { pollUntil } from "../../utils/wait.js";
 
 // The waits of 15 seconds are shortened through the variables a debug build of `marfa` reads (`TARGET-INTERFACE.md`).
 
-function stop(
+function marfaServer(
   install: Supervised,
+  command: string[],
   env: Record<string, string> = {},
 ): Promise<{ code: unknown; stderr: string }> {
   return new Promise((done) => {
     execFile(
       join(install.programs, "marfa"),
-      ["server", "stop", "--dir", install.dir],
+      ["server", ...command, "--dir", install.dir],
       {
         env: {
           PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -29,6 +30,18 @@ function stop(
       (error, _stdout, stderr) => done({ code: error?.code ?? 0, stderr }),
     );
   });
+}
+
+/** Kills `marfa server run` alone and gives the process ID of the server it leaves. */
+async function leftRunning(install: Supervised): Promise<number> {
+  install.service.signal("SIGKILL");
+  await install.service.exited;
+  await install.healthy();
+  const { port } = new URL(install.apiUrl);
+  const listening = ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"];
+  const server = Number(execFileSync("/usr/sbin/lsof", listening));
+  expect(processAlive(server)).toBe(true);
+  return server;
 }
 
 describe("stopping a native server", () => {
@@ -62,25 +75,42 @@ while :; do sleep 0.1; done
   });
 
   it(
-    "names a server the service left running, and returns 0 only once it has ended",
+    "asks a server the service left running to end, and returns 0 once it has",
     ON_MACOS,
     async () => {
       const install = await supervised();
-      install.service.signal("SIGKILL");
-      await install.service.exited;
-      await install.healthy();
+      const server = await leftRunning(install);
 
-      const refused = await stop(install, { MARFA_TEST_SERVER_END_MS: "1000" });
-      expect(refused.code, refused.stderr).toBe(3);
-      const server = Number(/process (\d+)/.exec(refused.stderr)?.[1]);
-      expect(processAlive(server), refused.stderr).toBe(true);
-
-      const stopping = stop(install);
-      process.kill(server, "SIGTERM");
-      const stopped = await stopping;
+      const stopped = await marfaServer(install, ["stop"]);
       expect(stopped.code, stopped.stderr).toBe(0);
       expect(processAlive(server)).toBe(false);
       await expect(fetch(`${install.apiUrl}/health`)).rejects.toThrow();
+    },
+  );
+
+  it(
+    "names a server that does not end, and starts no other beside it",
+    ON_MACOS,
+    async () => {
+      const install = await supervised();
+      const server = await leftRunning(install);
+      const loaded = join(install.home, "started");
+      expect(existsSync(loaded)).toBe(true);
+      process.kill(server, "SIGSTOP");
+
+      const wait = { MARFA_TEST_SERVER_END_MS: "1000" };
+      for (const command of ["upgrade", "stop"]) {
+        const refused = await marfaServer(install, [command], wait);
+        expect(refused.code, refused.stderr).toBe(3);
+        expect(refused.stderr).toContain(`process ${server}`);
+        expect(processAlive(server), refused.stderr).toBe(true);
+        expect(existsSync(loaded), `${command} started another`).toBe(false);
+      }
+
+      process.kill(server, "SIGCONT");
+      const stopped = await marfaServer(install, ["stop"]);
+      expect(stopped.code, stopped.stderr).toBe(0);
+      expect(processAlive(server)).toBe(false);
     },
   );
 });

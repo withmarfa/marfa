@@ -127,6 +127,13 @@ pub enum Wanted {
 }
 
 impl Wanted {
+    fn folder(&self) -> Option<&Path> {
+        match self {
+            Wanted::Folder(root) => Some(root),
+            _ => None,
+        }
+    }
+
     pub fn of(settings: &Settings) -> Wanted {
         match ObjectStoreSettings::of(settings) {
             Ok(Some(bucket)) => {
@@ -370,7 +377,7 @@ async fn object_store(
 
 const FOLDER_DEADLINE: Duration = Duration::from_secs(30);
 const FOLDER_START_WAIT: Duration = Duration::from_secs(3);
-const LET_GO_WAIT: Duration = Duration::from_millis(300);
+pub const LET_GO_WAIT: Duration = Duration::from_millis(300);
 
 fn does_not_read(keys: &[&str]) -> Failure {
     Failure::start(format!(
@@ -405,6 +412,7 @@ async fn attach(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duratio
 }
 
 async fn taking(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duration) -> Attached {
+    folders.late.want(wanted.folder());
     match &wanted {
         Wanted::Disk => Attached {
             wanted,
@@ -668,16 +676,16 @@ impl Blobs {
     }
 
     pub async fn let_go(&self) {
-        if let Some(folder) = self.folder() {
-            let letting = tokio::task::spawn_blocking(move || folder.let_go());
-            if tokio::time::timeout(LET_GO_WAIT, letting).await.is_err() {
-                tracing::warn!(
-                    "The backup folder did not answer, so the stop does not wait for it"
-                );
+        let (disk, folder) = (self.disk.clone(), self.folder());
+        let letting = tokio::task::spawn_blocking(move || {
+            disk.let_go();
+            if let Some(folder) = folder {
+                folder.let_go();
             }
+        });
+        if tokio::time::timeout(LET_GO_WAIT, letting).await.is_err() {
+            tracing::warn!("A folder of files did not answer, so the stop does not wait for it");
         }
-        let disk = self.disk.clone();
-        let _ = tokio::task::spawn_blocking(move || disk.let_go()).await;
     }
 
     async fn let_go_of(&self, old: Arc<Attached>) {
@@ -690,8 +698,9 @@ impl Blobs {
         &self,
         root: PathBuf,
         wait: Duration,
+        faults: Arc<Faults>,
     ) -> Option<std::result::Result<(), Failure>> {
-        self.folders.judge(root, wait).await
+        self.folders.judge(root, wait, faults).await
     }
 
     pub fn replace_folder_store(
@@ -1255,6 +1264,8 @@ impl App {
     /// A queued follow covers requests made before it reads the settings.
     pub fn ask_stores_to_follow(self: &Arc<App>) {
         self.blobs.asks.fetch_add(1, Ordering::SeqCst);
+        let wanted = Wanted::of(&self.settings.live());
+        self.blobs.folders.late.want(wanted.folder());
         if !self.blobs.asked.swap(true, Ordering::SeqCst) {
             let app = self.clone();
             tokio::spawn(async move {
@@ -2010,37 +2021,86 @@ mod tests {
             .unwrap()
     }
 
+    /// A backup folder whose disk stays silent until `answer`: reading a FIFO waits for a writer.
+    struct Silent {
+        dir: tempfile::TempDir,
+        marker: PathBuf,
+    }
+
+    impl Silent {
+        fn new() -> Silent {
+            let dir = tempfile::TempDir::new().unwrap();
+            let area = folder::area_in(dir.path(), "instance");
+            fs::create_dir_all(&area).unwrap();
+            let marker = area.join(MARKER);
+            let made = std::process::Command::new("mkfifo").arg(&marker).status();
+            assert!(made.unwrap().success());
+            Silent { dir, marker }
+        }
+
+        fn wanted(&self) -> Wanted {
+            Wanted::Folder(self.dir.path().to_path_buf())
+        }
+
+        fn answer(&self) {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let writer = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.marker);
+            fs::remove_file(&self.marker).unwrap();
+            writer.unwrap().write_all(b"").unwrap();
+        }
+    }
+
+    const SOON: Duration = Duration::from_millis(100);
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_folder_that_does_not_answer_is_opened_once_however_often_it_is_asked() {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let (dir, db) = (tempfile::TempDir::new().unwrap(), database());
-        let area = folder::area_in(dir.path(), "instance");
-        fs::create_dir_all(&area).unwrap();
-        // Reading a FIFO waits until something writes to it.
-        let marker = area.join(MARKER);
-        let made = std::process::Command::new("mkfifo").arg(&marker).status();
-        assert!(made.unwrap().success());
+        let (silent, db) = (Silent::new(), database());
         let folders = Folders::new("instance", Vec::new());
-        let wanted = || Wanted::Folder(dir.path().to_path_buf());
         for _ in 0..5 {
-            let attached = attach(&db, wanted(), &folders, Duration::from_millis(100)).await;
+            let attached = attach(&db, silent.wanted(), &folders, SOON).await;
             assert!(attached.trouble.is_some());
+            // Turning away and back joins the opening that is still under way.
+            attach(&db, Wanted::Disk, &folders, SOON).await;
         }
+        let attached = attach(&db, silent.wanted(), &folders, SOON).await;
+        assert!(attached.trouble.is_some());
         assert_eq!(folders.under_way(), 1);
 
-        let writer = fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&marker);
-        fs::remove_file(&marker).unwrap();
-        writer.unwrap().write_all(b"").unwrap();
+        silent.answer();
         tokio::time::timeout(Duration::from_secs(10), folders.late.answered())
             .await
             .expect("nothing said that the folder answered");
-        let attached = attach(&db, wanted(), &folders, Duration::from_millis(100)).await;
+        let attached = attach(&db, silent.wanted(), &folders, SOON).await;
         assert!(attached.trouble.is_none(), "{:?}", attached.trouble);
+        assert!(silent.marker.exists());
         assert_eq!(folders.under_way(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_that_answers_after_the_owner_turned_away_is_not_written_to() {
+        let (silent, db) = (Silent::new(), database());
+        let folders = Folders::new("instance", Vec::new());
+        let attached = attach(&db, silent.wanted(), &folders, SOON).await;
+        assert!(attached.trouble.is_some());
+        attach(&db, Wanted::Disk, &folders, SOON).await;
+
+        silent.answer();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while folders.under_way() > 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the opening did not end");
+        assert!(!silent.marker.exists(), "the folder was taken");
+
+        let attached = attach(&db, silent.wanted(), &folders, FOLDER_DEADLINE).await;
+        assert!(attached.trouble.is_none(), "{:?}", attached.trouble);
+        assert!(silent.marker.exists());
     }
 
     async fn held_by_a_backup(db: &Db, folders: &Folders, root: &Path) -> (Attached, folder::Lock) {
