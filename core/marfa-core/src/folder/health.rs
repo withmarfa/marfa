@@ -188,7 +188,7 @@ fn count(value: usize) -> u64 {
 
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
-        "removal" | "query" | "gone" => None,
+        "removal" | "query" | "gone" | "put_back" => None,
         "refused" | "default_edge_refused" => Some(Code::Refused),
         "credential_refused" => Some(Code::CredentialRefused),
         "encoding" | "unreadable" => Some(Code::Unreadable),

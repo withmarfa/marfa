@@ -5936,17 +5936,37 @@ describe("large removals, status and size", () => {
       ]),
     );
 
-    const gone = marked[0]?.item_id ?? "";
-    expect((await harness.folder.device().deleteItem(gone)).ok).toBe(true);
+    // A report of the folder's health counts no problem for the marked files.
+    expect((await harness.folder.pushSendOnly()).ok).toBe(true);
+    const sent = harness.server.requests.filter(
+      (request) =>
+        request.method === "PUT" &&
+        request.pathname === `/folders/${harness!.settings.id}/status`,
+    );
+    expect(
+      JSON.parse(sent.at(-1)?.body ?? "{}").problems,
+      "a file to be written back was counted as a problem",
+    ).toEqual([]);
+
+    for (const file of marked) {
+      expect(
+        (await harness.folder.device().deleteItem(file.item_id ?? "")).ok,
+      ).toBe(true);
+    }
     expect((await harness.folder.pull()).ok).toBe(true);
     const released = await harness.folder.status();
+    expect(released.ok, JSON.stringify(released)).toBe(true);
+    if (!released.ok) return;
     expect(
-      released.ok && released.value.files.map((file) => file.path),
-      "the binding of a file whose item went to the bin was kept",
-    ).not.toContain("note-0.md");
-    expect(existsSync(join(harness.dir, "note-0.md"))).toBe(false);
-    for (const n of [1, 2]) {
-      expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(true);
+      released.value.files.filter((file) => /^note-[012]\.md$/.test(file.path)),
+      "a binding of a file whose item went to the bin was kept",
+    ).toEqual([]);
+    expect(
+      released.value.paused,
+      "releasing the files counted toward a removal threshold",
+    ).toEqual({ disk: 0, pull: 0, additions: 0, outside_query: 0 });
+    for (let n = 0; n < 3; n += 1) {
+      expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(false);
     }
   });
 
