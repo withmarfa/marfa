@@ -45,8 +45,9 @@ pub struct LoginArgs {
     /// Ask the owner to sign in again in the browser before approving, so
     /// the sign-in counts as recent for fifteen minutes: restoring an archive
     /// or a backup, moving the sign-in address, changing where backups and
-    /// files are kept, changing `allow_private_addresses`, and adding or
-    /// relinking a connector host ask for one.
+    /// files are kept, changing `allow_private_addresses`, adding or
+    /// relinking a connector host, and installing a newer version of a plugin
+    /// that changes its connector's code or sign-in ask for one.
     #[arg(long)]
     pub fresh_sign_in: bool,
 }

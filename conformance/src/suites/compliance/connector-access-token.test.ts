@@ -1416,7 +1416,10 @@ describe("a sign-in's secrets", () => {
     const first = await connector.client.getConnectorAccessToken(connector.id);
     expect(first.status, JSON.stringify(first.error)).toBe(200);
     const from = provider.asked.length;
-    const updated = await owner.installPlugin(newerVersion(connector, null));
+    // A change to the sign-in needs a recent sign-in, which a key never has.
+    const updated = await ownerOf(server).installPlugin(
+      newerVersion(connector, null),
+    );
     expect(updated.status, JSON.stringify(updated.error)).toBe(200);
     const read = await connector.client.readOwnConnectorSettings(connector.id);
     expect(read.status, JSON.stringify(read.error)).toBe(200);
@@ -1439,7 +1442,7 @@ describe("a sign-in's secrets", () => {
     const first = await connector.client.getConnectorAccessToken(connector.id);
     expect(first.status, JSON.stringify(first.error)).toBe(200);
     const from = provider.asked.length;
-    const updated = await owner.installPlugin(
+    const updated = await ownerOf(server).installPlugin(
       newerVersion(connector, { ...SIGN_IN, token_setting: "spare" }),
     );
     expect(updated.status, JSON.stringify(updated.error)).toBe(200);
@@ -1474,7 +1477,7 @@ describe("a sign-in's secrets", () => {
   it("answers the sign-in as none once an update names another token setting, where it was signed in", async () => {
     const connector = await signedIn("renamed-status");
     expect((await statusOf(connector.name)).status).toBe("signed_in");
-    const updated = await owner.installPlugin(
+    const updated = await ownerOf(server).installPlugin(
       newerVersion(connector, { ...SIGN_IN, token_setting: "spare" }),
     );
     expect(updated.status, JSON.stringify(updated.error)).toBe(200);

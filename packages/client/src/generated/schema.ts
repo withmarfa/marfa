@@ -1023,7 +1023,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin
-         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`.
+         * @description Installs a plugin's bundle in one write and records the plugin on each type. Needs `schema.write`, write on each type and edge type name, and `connectors.manage` for a `connector`; a recent sign-in to change its `code` or `sign_in`.
          */
         post: operations["installPlugin"];
         delete?: never;
@@ -10453,7 +10453,7 @@ export interface components {
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "forbidden" | "type_not_permitted" | "edge_type_not_permitted";
+                code: "app_sign_in_required" | "forbidden" | "type_not_permitted" | "edge_type_not_permitted";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -25520,7 +25520,7 @@ export interface operations {
             };
             /**
              * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
-             *     - `insufficient_user_authentication`: you are an app adding, changing or removing a type's guidance, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's `code` or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
              */
             401: {
                 headers: {
@@ -25535,9 +25535,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: no `schema.write`, no `connectors.manage` for a `connector` (`details.required_scope`), a type under `core`, `system`, `marfa`, `app` or `user` (`details.namespace`), or guidance from an app-made key.
+             * @description - `forbidden`: a missing scope (`details.required_scope`), a type in a reserved namespace (`details.namespace`), or guidance from an app-made key.
              *     - `type_not_permitted`: no write on a bundle type, or a parent outside it that isn't shipped or under `common`.
              *     - `edge_type_not_permitted`: no write on a bundle edge type.
+             *     - `app_sign_in_required`: a key changing a connector's `code` or `sign_in`.
              */
             403: {
                 headers: {

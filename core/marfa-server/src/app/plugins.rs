@@ -348,6 +348,15 @@ fn require_install(caller: &Caller, bundle: &Obj, catalog: &Catalog) -> Result<(
     Ok(())
 }
 
+fn changes_code_or_sign_in(held: &Installed, bundle: &Obj) -> bool {
+    let (Some(before), Some(after)) = (connector_of(&held.manifest), connector_of(bundle)) else {
+        return false;
+    };
+    ["code", "sign_in"]
+        .iter()
+        .any(|key| before.get(*key) != after.get(*key))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Installed,
@@ -413,6 +422,9 @@ pub async fn install(
             }
             if let Some(held) = &held {
                 require_same_connector(held, &bundle)?;
+                if changes_code_or_sign_in(held, &bundle) {
+                    caller.require_step_up(Permission::ConnectorsManage, &unit.at)?;
+                }
             }
             let recorded = connector_hosts::record(unit.tx(), &name)?.is_some();
             let new_source = connector_of(&bundle)
