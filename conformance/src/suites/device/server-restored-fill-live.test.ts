@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Outcome } from "../../device/protocol.js";
 import { Gate, withFault } from "../../utils/device-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { pollUntil } from "../../utils/wait.js";
 import {
   expired,
   keptBlocked,
+  made,
   note,
   sent,
   TIMEOUT,
@@ -27,13 +27,7 @@ async function written(w: World): Promise<Written> {
   const edited = await note(w.client(), "before the backup");
   value(await w.device.catchUp());
   const image = await w.image();
-  const create = value(
-    await w.device.create({
-      type: "core.note",
-      properties: { title: "made since the backup" },
-    }),
-  );
-  const made = create.item_id ?? "";
+  const created = await made(w.device, "made since the backup");
   value(
     await w.device.update(edited.id, {
       properties: { title: "after the backup" },
@@ -43,37 +37,16 @@ async function written(w: World): Promise<Written> {
   await sent(w.device);
   value(
     await w.device.createEdge({
-      from_id: edited.id,
-      to_id: made,
-      edge_type: "references",
+      source: edited.id,
+      target: created,
+      type: "comments-on",
     }),
   );
   await sent(w.device);
   value(await w.device.catchUp());
   const [edge] = value(await w.device.edgesFrom(edited.id));
   expect(edge, "the server took no edge").toBeDefined();
-  return { image, made, edited: edited.id, edge: edge?.id ?? "" };
-}
-
-/** Runs `meanwhile` once a hydration has filled the copy and before it replays the log. */
-async function whileFilling<T>(
-  label: string,
-  hydrate: () => Promise<Outcome<T>>,
-  meanwhile: () => Promise<void>,
-  signal: AbortSignal,
-): Promise<Outcome<T>> {
-  const gate = new Gate(tempFolder(`marfa-${label}-`), "gate-hydration-replay");
-  return withFault(gate.env.MARFA_TEST_FAULT ?? "", async () => {
-    const hydration = hydrate();
-    await pollUntil(
-      "the hydration to fill before its replay",
-      () => (gate.reached() === 1 ? true : undefined),
-      signal,
-    );
-    await meanwhile();
-    gate.release("all");
-    return hydration;
-  });
+  return { image, made: created, edited: edited.id, edge: edge?.id ?? "" };
 }
 
 async function keptAndPutBack(w: World, lost: Written): Promise<void> {
@@ -93,15 +66,17 @@ async function keptAndPutBack(w: World, lost: Written): Promise<void> {
 describe("a server restored behind work the stream had shown this device, while the device fills its copy", () => {
   it(
     "keeps an item, an edit and an edge made since the backup where the server is restored during the fill",
-    async ({ signal }) => {
+    async () => {
       const w = await world("restored-during-fill");
       const lost = await written(w);
-      const filled = await whileFilling(
-        "restored-during-fill",
-        () => w.device.hydrate(["core.note"], "library"),
-        () => w.restore(lost.image),
-        signal,
-      );
+      let restoring: Promise<void> | undefined;
+      w.answerInstead(async (method, path) => {
+        if (method === "GET" && path === "/items")
+          await (restoring ??= w.restore(lost.image));
+        return undefined;
+      });
+      const filled = await w.device.hydrate(["core.note"], "library");
+      expect(restoring, "the hydration read no page").toBeDefined();
       expect(expired(filled)).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
       await keptAndPutBack(w, lost);
@@ -118,8 +93,8 @@ describe("a server restored behind work the stream had shown this device, while 
       const filled = value(
         await w.device.hydrate(["core.note", "core.task"], "library"),
       );
-      expect(filled.restarted).toBe("head_past_log");
       await keptAndPutBack(w, lost);
+      expect(filled.restarted).toBe("head_past_log");
     },
     TIMEOUT,
   );
@@ -143,8 +118,8 @@ describe("a server restored behind work the stream had shown this device, while 
       const filled = value(
         await w.device.hydrate(["core.note", "core.task"], "library"),
       );
-      expect(filled.restarted).toBe("head_past_log");
       await keptAndPutBack(w, lost);
+      expect(filled.restarted).toBe("head_past_log");
     },
     TIMEOUT,
   );
@@ -155,36 +130,37 @@ describe("a server restored behind work the stream had shown this device, while 
       const w = await world("changed-during-fill");
       const own = await written(w);
       const other = await note(w.client(), "elsewhere");
-      const purged = value(
-        await w.device.create({
-          type: "core.note",
-          properties: { title: "purged elsewhere" },
-        }),
-      ).item_id;
+      const purged = await made(w.device, "purged elsewhere");
       await sent(w.device);
       value(await w.device.catchUp());
-      const filled = await whileFilling(
-        "changed-during-fill",
-        () => w.device.hydrate(["core.note"], "library"),
-        async () => {
-          const held = await w.client().getItem(own.edited);
-          const edited = await w.client().updateItem(own.edited, {
-            version: held.data.item.version,
-            properties: { title: "edited elsewhere" },
-          });
-          expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
-          const edge = await w.client().getEdge(own.edge);
-          const moved = await w.client().updateEdge(own.edge, {
-            version: edge.data.edge.version,
-            to_id: other.id,
-          });
-          expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
-          expect((await w.client().deleteItem(purged ?? "")).ok).toBe(true);
-          expect((await w.client().purgeItem(purged ?? "")).ok).toBe(true);
-        },
-        signal,
+      const gate = new Gate(
+        tempFolder("marfa-changed-during-fill-"),
+        "gate-hydration-replay",
       );
-      value(filled);
+      await withFault(gate.env.MARFA_TEST_FAULT ?? "", async () => {
+        const hydration = w.device.hydrate(["core.note"], "library");
+        await pollUntil(
+          "the hydration to fill before its replay",
+          () => (gate.reached() === 1 ? true : undefined),
+          signal,
+        );
+        const held = await w.client().getItem(own.edited);
+        const edited = await w.client().updateItem(own.edited, {
+          version: held.data.item.version,
+          properties: { title: "edited elsewhere" },
+        });
+        expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+        const edge = await w.client().getEdge(own.edge);
+        const moved = await w.client().updateEdge(own.edge, {
+          version: edge.data.edge.version,
+          to_id: other.id,
+        });
+        expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+        expect((await w.client().deleteItem(purged)).ok).toBe(true);
+        expect((await w.client().purgeItem(purged)).ok).toBe(true);
+        gate.release("all");
+        value(await hydration);
+      });
       expect(await keptBlocked(w.device)).toEqual([]);
       expect(value(await w.device.get(own.edited)).properties.title).toBe(
         "edited elsewhere",
@@ -192,7 +168,7 @@ describe("a server restored behind work the stream had shown this device, while 
       expect(
         value(await w.device.edgesFrom(own.edited)).map((edge) => edge.to_id),
       ).toEqual([other.id]);
-      expect((await w.device.get(purged ?? "")).ok).toBe(false);
+      expect((await w.device.get(purged)).ok).toBe(false);
       expect(value(await w.device.catchUp()).applied).toBe(0);
     },
     TIMEOUT,
