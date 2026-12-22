@@ -366,7 +366,7 @@ impl Folder {
                 }
                 .because(
                     "put_back",
-                    "is to be written back, so no delete is sent: the next pull writes it, or lets it go if its item left the folder",
+                    "is to be written back, so no delete is sent: a pull writes it while the folder's query holds its item, and lets it go once its item is in the bin, purged or in a state the folder does not hold",
                 )
             } else if crate::store::items_by_ids(
                 &*self.core.conn()?,

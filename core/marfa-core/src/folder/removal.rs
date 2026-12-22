@@ -271,7 +271,7 @@ impl Folder {
         let (missing, pull) = {
             let conn = self.core.conn()?;
             let mut missing = state::paused(&conn, state::Removal::Disk)?;
-            // A restore that failed or stopped before its pull wrote them left these marked.
+            // A restore or keep that failed or stopped before its pull wrote them left these marked.
             for bound in state::every_bound(&conn)? {
                 if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
                     missing.push(bound.path);

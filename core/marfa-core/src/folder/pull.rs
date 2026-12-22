@@ -1860,7 +1860,7 @@ impl Folder {
                     format!("the file could not be read to tell whether it changed: {reason}"),
                 ),
                 Departing::Yes => going.push(row),
-                // folder-guards/restore-interrupted-released: nothing to take away, so the threshold does not count it.
+                // folder-guards/restore-interrupted-released, folder-files/missing-file-held-write-back-released: nothing to take away, so the threshold does not count it.
                 Departing::Unwritten => {
                     report.ended += self.end_placement(&row.item_id, &row.path)?;
                     let conn = self.core.conn()?;
