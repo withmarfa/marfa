@@ -840,6 +840,7 @@ describe("the scripted answers match the server's", () => {
         same: [
           "acknowledged",
           "item.state",
+          "item.trashed_by_server",
           "item.version",
           "item.properties",
           "item.source_id",

@@ -801,7 +801,7 @@ When the `feed-expiry` job moves an item to the bin, the server MUST carry `tras
 
 **Reason:** a client that follows the event stream sees a clean-up and a person's delete as the same event, and one that sends deletes on must not send this one (`items/server-mark`).
 
-**Tests:** `compliance/trashed-by-server.test.ts › marks the item.trashed of an expired item, of its child and of its part, live, replayed and delivered to a webhook, and not of an item a key moved`.
+**Tests:** `compliance/trashed-by-server.test.ts › marks the item.trashed of an expired item, of its child and of its part, live, replayed and delivered to a webhook, and answers false on that of an item a key moved`.
 
 ### `housekeeping/feed-expiry-key-freed`
 

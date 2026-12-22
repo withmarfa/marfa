@@ -155,7 +155,7 @@ async function framesOf(
 }
 
 describe("an item in the bin that no one moved there", () => {
-  it("marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and none a key moved", async ({
+  it("marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and not what a key moved", async ({
     signal,
   }) => {
     const type = await feedType();
@@ -225,9 +225,10 @@ describe("an item in the bin that no one moved there", () => {
       for (const [name, id] of Object.entries(moved)) {
         const item = items.get(id);
         expect(item?.state, `${door}: the ${name} a key moved`).toBe("trashed");
-        expect(item, `${door}: the ${name} a key moved`).not.toHaveProperty(
-          "trashed_by_server",
-        );
+        expect(
+          item?.trashed_by_server,
+          `${door}: the ${name} a key moved`,
+        ).toBe(false);
       }
       expect(items.get(active)?.state, door).toBe("active");
       expect(items.get(active), door).not.toHaveProperty("trashed_by_server");
@@ -267,7 +268,7 @@ describe("an item in the bin that no one moved there", () => {
     expect((await read(id)).trashed_by_server).toBe(true);
   });
 
-  it("marks the item.trashed of an expired item, of its child and of its part, live, replayed and delivered to a webhook, and not of an item a key moved", async ({
+  it("marks the item.trashed of an expired item, of its child and of its part, live, replayed and delivered to a webhook, and answers false on that of an item a key moved", async ({
     signal,
   }) => {
     const label = `trashed-${String(++sequence)}`;
@@ -317,12 +318,12 @@ describe("an item in the bin that no one moved there", () => {
       }
       const own = await itemFor(moved);
       expect(own?.state, path).toBe("trashed");
-      expect(own, path).not.toHaveProperty("trashed_by_server");
+      expect(own?.trashed_by_server, path).toBe(false);
     }
     expect((await writer.deleteWebhook(hook.data.id)).ok).toBe(true);
   });
 
-  it("marks the item.purged of an expired item that a key purged and of one the sweep purged, and not of an item a key moved", async ({
+  it("marks the item.purged of an expired item that a key purged and of one the sweep purged, and answers false on that of an item a key moved", async ({
     signal,
   }) => {
     const type = await feedType();
@@ -352,14 +353,13 @@ describe("an item in the bin that no one moved there", () => {
         expect(purged(id)?.trashed_by_server, `${path}: ${id}`).toBe(true);
       }
       for (const id of moved) {
-        expect(purged(id), `${path}: ${id}`).toBeDefined();
-        expect(purged(id), path).not.toHaveProperty("trashed_by_server");
+        expect(purged(id)?.trashed_by_server, `${path}: ${id}`).toBe(false);
       }
     }
     expect((await writer.getItem(byKey, "any")).status).toBe(404);
   });
 
-  it("drops the mark when the item leaves the bin, and keeps it off when a key moves the item there again", async ({
+  it("drops the mark when the item leaves the bin, and answers false when a key moves the item there again", async ({
     signal,
   }) => {
     const type = await feedType();
@@ -397,8 +397,39 @@ describe("an item in the bin that no one moved there", () => {
     for (const id of ids) {
       const again = await read(id);
       expect(again.state).toBe("trashed");
-      expect(again).not.toHaveProperty("trashed_by_server");
+      expect(again.trashed_by_server).toBe(false);
     }
+  });
+
+  it("keeps the mark on an expired item that a key then deletes, and answers the delete 404", async ({
+    signal,
+  }) => {
+    const id = await add(await feedType(), "expired");
+    await expire(signal);
+
+    const refused = await writer.deleteItem(id);
+    expect(refused.status).toBe(404);
+    expect(refused.error?.error.code).toBe("item_not_found");
+    expect((await read(id)).trashed_by_server).toBe(true);
+  });
+
+  it("answers false beside the cascade mark on a part linked to a host already in the bin", async ({
+    signal,
+  }) => {
+    const type = await feedType();
+    const host = await add(type, "host");
+    const part = await add(type, "late part");
+    expect((await writer.deleteItem(host)).ok).toBe(true);
+
+    const marks = { trashed_by_cascade: true, trashed_by_server: false };
+    for (const [path, events] of await framesOf(
+      () => link(part, host, partOf),
+      signal,
+    )) {
+      const frame = frameOf(events, "item.trashed", part)?.data as Framed;
+      expect(frame?.item, path).toMatchObject(marks);
+    }
+    expect(await read(part)).toMatchObject(marks);
   });
 });
 
@@ -430,7 +461,7 @@ describe("an archive of an item in the bin that no one moved there", () => {
     expect(lineOf(expired).trashed_by).toBeNull();
     expect(lineOf(moved).trashed_by?.kind).toBe("key");
 
-    // Named on the lines it is false of: neither may take it from the line.
+    // Named on the lines it is untrue of: neither may take it from the line.
     const named = editLineFile(archive.data, "items", () =>
       ndjson(
         lines.map((line) =>
@@ -458,7 +489,7 @@ describe("an archive of an item in the bin that no one moved there", () => {
     expect(kept.trashed_by_server).toBe(true);
     const own = await read(moved, reader);
     expect(own.state).toBe("trashed");
-    expect(own).not.toHaveProperty("trashed_by_server");
+    expect(own.trashed_by_server).toBe(false);
     expect(await read(active, reader)).not.toHaveProperty("trashed_by_server");
   });
 });

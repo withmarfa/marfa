@@ -288,7 +288,7 @@ impl Item {
             trashed_with_type: named
                 .filter(|_| matches!(shown, Marks::Logged))
                 .map(|mark| mark.with_type.as_str()),
-            trashed_by_server: self.binned_without_mover().then_some(true),
+            trashed_by_server: (self.state == "trashed").then(|| self.binned_without_mover()),
             read_only,
             read_only_reason: self.read_only_reason.as_deref(),
             web_url: links.map(|links| links.web_url(&self.id)),

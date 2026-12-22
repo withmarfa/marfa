@@ -3698,7 +3698,7 @@ export interface components {
             trashed_by_cascade?: boolean;
             /** @description The ID of the item whose trash took this one into the trash, beside `trashed_by_cascade`, whatever became of that item since. Present only if you can read that item's type. */
             trashed_with?: string;
-            /** @description Always `true` where present: the item is in the trash and Marfa has no record of anyone moving it there, as when feed expiry moved it. Present while it stays in the trash. Absent on an item that a sign-in, a key or an app moved. */
+            /** @description `true` if Marfa has no record of who trashed the item, as when feed expiry did. `false` if it records a sign-in, a key or an app. Absent on an item outside the trash. If it's missing on an item in the trash, who trashed it isn't known. */
             trashed_by_server?: boolean;
             /** @description The item's outbound edges you can read, by edge type, each the first page that `GET /items/{id}/edges` continues. Empty if `source_filter` leaves the item out. Absent where an operation doesn't return edges, such as a listing without `include=edges`. */
             edges?: {
@@ -8743,7 +8743,7 @@ export interface components {
                 };
             };
         };
-        /** @description An item event: a change to an item, or, as `metadata.changed`, to its tags or extensions. Except on a copy stream, you receive it only if your source filter shows the item. */
+        /** @description An item event: a change to an item, or, as `metadata.changed`, to its tags or extensions. Except on a copy stream, you receive it only if your source filter shows the item. If you send deletes on to another service, skip an item with `trashed_by_cascade` or `trashed_by_server` set to `true`: nobody chose to delete that item itself. An item in the trash without `trashed_by_server` is from an event Marfa recorded before it had that field, so who trashed the item isn't known. */
         ItemEventFrame: {
             /**
              * @description The event, which is also the frame's `event:`.
