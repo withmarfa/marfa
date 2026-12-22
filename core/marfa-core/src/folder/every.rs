@@ -37,10 +37,9 @@ pub const MISSING: &str = "missing";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unwatched {
-    /// The error code, such as `first_sync_waiting`, `reading_handle`,
-    /// `unauthorized`, `signed_out` or `instance_changed`, `watch` where the
-    /// watch itself failed, [`MACOS_ASKING`] or [`MACOS_REFUSED`] where macOS
-    /// keeps the directory from this program,
+    /// The error code, such as `first_sync_waiting`, `unauthorized` or `instance_changed`,
+    /// `watch` where the watch itself failed, [`MACOS_ASKING`](super::MACOS_ASKING) or
+    /// [`MACOS_REFUSED`](super::MACOS_REFUSED) where macOS keeps the directory from this program,
     /// or [`MISSING`] where its directory cannot be found.
     pub code: String,
     pub message: String,
