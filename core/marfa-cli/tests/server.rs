@@ -190,6 +190,17 @@ put_back() {
   echo "marfa-server will not start on the database (exit status 78); so the programs that last ran on this install were put back" >> "$2"
 }
 echo "$*" >> "$H/launchctl.log"
+# `interrupt` names a signal to send, as a terminal or a dropped session would,
+# to this process and to marfa once the agent is unloaded. A launchctl that was
+# ended by it never writes `survived`.
+interrupt_here() {
+  [ -e "$S/interrupt" ] || return 0
+  sig=$(cat "$S/interrupt")
+  [ "$1" = bootout ] && kill -"$sig" "$PPID"
+  kill -"$sig" $$
+  echo "$1" >> "$H/survived"
+  return 0
+}
 label=$(printf '%s' "$*" | sed -n 's/.*so\.marfa\.server\.\([a-z0-9_-]*\).*/\1/p')
 spawn() {
   [ -e "$H/loaded-$label" ] || return 0
@@ -228,13 +239,14 @@ case "$1" in
   bootstrap)
     [ -e "$H/bootstrap-fails" ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
     label=$(basename "$3" .plist | sed 's/^so\.marfa\.server\.//')
-    touch "$H/loaded-$label"; rm -f "$H/stopped-$label"; begin "$3" ;;
+    touch "$H/loaded-$label"; rm -f "$H/stopped-$label"; interrupt_here bootstrap; begin "$3" ;;
   kickstart)
     rm -f "$H/stopped-$label"; f="$H/Library/LaunchAgents/so.marfa.server.$label.plist"; [ -e "$f" ] || f="$H/../install/so.marfa.server.$label.plist"; begin "$f" ;;
   bootout)
     [ -e "$H/restart-fails" ] && { echo "Boot-out failed: 5: Input/output error" >&2; exit 5; }
     [ -e "$H/restart-ignored" ] || rm -f "$H/pid-$label"
-    rm -f "$H/loaded-$label" "$S"/go-*; settled ;;
+    rm -f "$H/loaded-$label" "$S"/go-*; settled
+    interrupt_here bootout ;;
 esac
 "#;
 
@@ -518,7 +530,7 @@ impl Rig {
         }
         let output = output_of(&mut command);
         (
-            output.status.code().unwrap(),
+            output.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&output.stdout).into_owned(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
@@ -2759,6 +2771,61 @@ fn a_native_run_that_finds_the_service_not_answering_on_its_port_restarts_it() {
     rig.native_installed(&["--access", "local"]);
     assert_eq!(rig.restarts(), restarts + 1, "{}", rig.manager_log());
     assert!(answers(rig.port));
+}
+
+#[cfg(target_os = "macos")]
+const HELD_SIGNALS: [&str; 3] = ["INT", "TERM", "HUP"];
+
+#[cfg(target_os = "macos")]
+fn survives_a_signal_between_unload_and_load(rig: &Rig, signal: &str, again: &[&str]) {
+    let survived = rig.home().join("survived");
+    fs::write(rig.state.join("interrupt"), signal).unwrap();
+    let (code, stdout, stderr) = rig.native(again);
+    fs::remove_file(rig.state.join("interrupt")).unwrap();
+    assert_eq!(code, 0, "{signal}: {stdout}\n{stderr}");
+    assert!(
+        rig.home().join("loaded-marfa").exists(),
+        "{signal} left the agent unloaded: {}",
+        rig.manager_log()
+    );
+    assert_eq!(
+        fs::read_to_string(survived).unwrap_or_default(),
+        "bootout\nbootstrap\n",
+        "{signal} ended a launchctl: {}",
+        rig.manager_log()
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_signal_between_the_unload_and_the_load_of_a_restart_leaves_the_agent_loaded() {
+    for signal in HELD_SIGNALS {
+        let rig = Rig::new(&format!("n-held-restart-{signal}"));
+        rig.native_installed(&["--access", "local"]);
+        fs::remove_file(rig.state.join(format!("go-{}", rig.port))).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while answers(rig.port) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        survives_a_signal_between_unload_and_load(&rig, signal, &["--access", "local"]);
+        assert!(answers(rig.port));
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_signal_between_the_unload_and_the_load_of_a_changed_agent_leaves_it_loaded() {
+    for signal in HELD_SIGNALS {
+        let rig = Rig::new(&format!("n-held-on-{signal}"));
+        let address = ["--address", "https://marfa.example.com"];
+        rig.native_installed(&[&["--access", "proxy"], &address[..]].concat());
+        survives_a_signal_between_unload_and_load(
+            &rig,
+            signal,
+            &[&["--access", "cloudflare"], &address[..]].concat(),
+        );
+        assert!(answers(rig.port));
+    }
 }
 
 #[test]
