@@ -860,7 +860,7 @@ When a device leaves an item unwritten under `folder-files/placement-collision-n
 
 ### `folder-files/placement-bound-elsewhere-reason`
 
-When a pull leaves an item unwritten because another item's bound file is at the item's path, a device MUST give the item's `unwritten` flag a reason that says another item's file is at the path.
+When a pull leaves an item unwritten because another item's bound file is at the item's path, and `folder-files/placement-collision-held-reason` does not apply, a device MUST give the item's `unwritten` flag a reason that says another item's file is at the path.
 
 **Reason:** the file there is the folder's own, so the reason for a file the folder did not write would send the person looking for a stray file.
 
