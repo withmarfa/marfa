@@ -3030,7 +3030,7 @@ If a key holding `config.manage` sends `PATCH /config` with a key the server doe
 
 ### `instance/config-audit`
 
-When the server accepts `PUT /config`, the server MUST record an audit entry with the `action` `config.update`, the `resource_type` `config` and as `key_id` the credential that wrote: the key's id or `local:process` for the private local process.
+When the server accepts `PUT /config`, the server MUST record an audit entry with the `action` `config.update`, the `resource_type` `config` and as `key_id` the credential that wrote: the key's id, the sign-in ID `GET /grants` lists for an app, or `local:process` for the private local process.
 
 **Tests:** `compliance/instance-config.test.ts › records a config.update audit entry for the key that wrote, and none for a refused write`.
 

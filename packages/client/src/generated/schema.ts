@@ -8533,7 +8533,7 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description The ID of the credential that acted, or `null` if the entry names none, as for Marfa's own housekeeping.
+             * @description The ID of the credential that acted: a key's ID, an app's sign-in ID as `GET /grants` lists it, `owner:<session ID>` for the owner's browser, or `local:process` for the local command. `null` if the entry names none, as for Marfa's own housekeeping.
              * @example 01a1011c-6264-7f44-88f4-78dde6c478dc
              */
             key_id: string | null;
