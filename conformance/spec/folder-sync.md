@@ -148,6 +148,20 @@ When a folder push’s catch-up fails environmentally, the CLI MUST report why c
 
 **Tests:** `device/folders.test.ts › pulls at a push that cannot reach the server, and says the catch-up failed`.
 
+### `folder-sync/no-server-writes-undelivered`
+
+If a device syncs a folder it opened with no server while the folder's writes wait, then a device MUST report a write undelivered.
+
+**Reason:** a copy opened without a server cannot make the restore checks (`folder-setup/restored-checked-before-send`), so the writes wait for a sync that names one.
+
+**Tests:** `device/binding-folders-no-server.test.ts › syncs a folder with no server while a write waits: reports the write undelivered and writes out the copy it holds`.
+
+### `folder-sync/no-server-pull`
+
+If a device syncs a folder it opened with no server while the folder's writes wait, then a device MUST write out the copy it holds.
+
+**Tests:** `device/binding-folders-no-server.test.ts › syncs a folder with no server while a write waits: reports the write undelivered and writes out the copy it holds`.
+
 ### `folder-sync/pull-catchup-failure-pull`
 
 When a folder pull's catch-up fails environmentally but its copy remains usable, a device MUST pull from the held copy.

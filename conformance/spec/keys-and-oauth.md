@@ -4988,6 +4988,8 @@ These acts restore a whole archive or backup, move where people sign in, change 
 
 An app's access token that adds, changes or removes a type's guidance takes the same recent sign-in, with the same challenge (`types/guidance-app-challenge`). Writing guidance is not one of the acts above: agents read guidance as instructions, so it asks that the owner is present at the app now, but a key the owner made still writes it, and a key an app made never does (`types/guidance-app-made`).
 
+An app's access token that makes a connector host or a fresh link for one takes the same recent sign-in, with the same challenge, and a key is refused it (`plugins/host-step-up-challenge`, `plugins/host-step-up-key`).
+
 ### `keys-and-oauth/step-up-recent`
 
 When an app's access token that holds the permission an act in this section takes, and whose browser session began at most 900 seconds before the request, sends that act, the server MUST accept the token's sign-in as recent for that act.

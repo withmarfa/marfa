@@ -175,7 +175,7 @@ marfa login [OPTIONS]
 | `--print-token` | Print the token set instead of keeping it in the keychain, which this leaves unread and unchanged. The server must come from --url, MARFA_API_URL or a profile. |
 | `--client-id <ID>` | The client id an earlier sign-in registered, where no keychain remembers it; without one the binary registers again. |
 | `--name <NAME>` | The name this sign-in registers under, which is sent to the server and shown to its owner among their sign-ins. Defaults to `marfa on` and this machine's host name without its domain. Giving it registers the binary again. |
-| `--fresh-sign-in` | Ask the owner to sign in again in the browser before approving, so the sign-in counts as recent for fifteen minutes: restoring an archive or a backup, moving the sign-in address, changing where backups and files are kept, and changing `allow_private_addresses` ask for one. |
+| `--fresh-sign-in` | Ask the owner to sign in again in the browser before approving, so the sign-in counts as recent for fifteen minutes: restoring an archive or a backup, moving the sign-in address, changing where backups and files are kept, changing `allow_private_addresses`, and adding or relinking a connector host ask for one. |
 
 ## logout
 
@@ -1686,7 +1686,7 @@ marfa hosts [OPTIONS] <COMMAND>
 
 ### marfa hosts add
 
-Make a connector host, a machine that runs connectors, and print its one-time link. Give the link to the host program once, within 15 minutes. Requires `connectors.manage`.
+Make a connector host, a machine that runs connectors, and print its one-time link. Give the link to the host program once, within 15 minutes. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
 
 ```text
 marfa hosts add [OPTIONS] <NAME>
@@ -1718,7 +1718,7 @@ marfa hosts get [OPTIONS] <HOST>
 
 ### marfa hosts link
 
-Make a fresh one-time link for a host, to move it to a new machine. Redeeming it revokes the host's key. Requires `connectors.manage`.
+Make a fresh one-time link for a host, to move it to a new machine. Redeeming it revokes the host's key. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
 
 ```text
 marfa hosts link [OPTIONS] <HOST>

@@ -85,7 +85,7 @@ beforeAll(async () => {
       "audit.read",
     ])
   ).client;
-  host = await linkedHost(server, owner, "sign-in host");
+  host = await linkedHost(server, "sign-in host");
   issuer = await issuerOrigin(server);
   await server.setFault(`sign-in-provider=${provider.origin}`);
 }, FRESH_SERVER_TIMEOUT_MS);

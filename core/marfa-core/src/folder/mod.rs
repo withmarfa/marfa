@@ -1880,6 +1880,8 @@ mod narrow_pull_tests;
 #[cfg(test)]
 mod new_file_tests;
 #[cfg(test)]
+mod no_server_tests;
+#[cfg(test)]
 mod none_free_tests;
 #[cfg(test)]
 mod old_buffer_model_tests;

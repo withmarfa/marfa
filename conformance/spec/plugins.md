@@ -568,11 +568,11 @@ When the server refuses a restore under `plugins/restore-connector-permission` o
 
 A connector host is one machine that runs connectors. The owner makes a host and links it once with a one-time link; the host then holds a key of its own and mints a key for each connector assigned to it. Every door in this section but `POST /connector-hosts/redeem` and the operations under `/connector-hosts/self` needs `connectors.manage`.
 
-The doors judge in this order and answer the first refusal. `POST /connector-hosts`: the caller's permission, then the body. `GET /connector-hosts/{id}`, `POST /connector-hosts/{id}/link` and `DELETE /connector-hosts/{id}`: the caller's permission, then the host. `PUT /plugins/{name}/connector`: the caller's permission, the body, the plugin, its connector, then the host. `PUT /plugins/{name}/connector/interval`: the caller's permission, the body, the plugin, then its connector. `POST /connector-hosts/redeem`: the rate limit, the instance `X-Marfa-Instance-Id` names, the body, then the code. `GET /connector-hosts/self`: the credential. `POST /connector-hosts/self/connectors/{plugin}/key`: the credential, then the plugin. `PUT /connector-hosts/self/connectors/{plugin}/sandbox`: the credential, the body, then the assignment and its current key.
+The doors judge in this order and answer the first refusal. `POST /connector-hosts`: the caller's permission, the body, then the caller's sign-in. `POST /connector-hosts/{id}/link`: the caller's permission, the host, then the caller's sign-in. `GET /connector-hosts/{id}` and `DELETE /connector-hosts/{id}`: the caller's permission, then the host. `PUT /plugins/{name}/connector`: the caller's permission, the body, the plugin, its connector, then the host. `PUT /plugins/{name}/connector/interval`: the caller's permission, the body, the plugin, then its connector. `POST /connector-hosts/redeem`: the rate limit, the instance `X-Marfa-Instance-Id` names, the body, then the code. `GET /connector-hosts/self`: the credential. `POST /connector-hosts/self/connectors/{plugin}/key`: the credential, then the plugin. `PUT /connector-hosts/self/connectors/{plugin}/sandbox`: the credential, the body, then the assignment and its current key.
 
 ### `plugins/host-create`
 
-When a caller holding `connectors.manage` sends `POST /connector-hosts` with a `name`, the server MUST answer `201` with `host`, holding the host as `plugins/host-read` gives it, and the one-time link as `link`, `code` and `expires_at`.
+When the server makes a host for `POST /connector-hosts` with a `name`, the server MUST answer `201` with `host`, holding the host as `plugins/host-read` gives it, and the one-time link as `link`, `code` and `expires_at`.
 
 **Tests:** `compliance/connector-hosts.test.ts › makes a host and a one-time link that answers the code once, in the link's fragment, for 15 minutes`.
 
@@ -638,7 +638,7 @@ The server MUST NOT answer a one-time link's `code` again in any answer after th
 
 ### `plugins/link-fresh`
 
-When a caller holding `connectors.manage` sends `POST /connector-hosts/{id}/link`, the server MUST answer `200` with `host` and a new one-time link as `link`, `code` and `expires_at`.
+When the server makes a fresh link for `POST /connector-hosts/{id}/link`, the server MUST answer `200` with `host` and a new one-time link as `link`, `code` and `expires_at`.
 
 **Reason:** a fresh link moves a host to a new machine.
 
@@ -703,6 +703,44 @@ Where the limiter is on, when the requests to `POST /connector-hosts/redeem` fro
 **Reason:** the door takes no credential, so it is held to the caller's address as the device grant's code lookup is.
 
 **Tests:** `compliance/connector-hosts.test.ts › refuses 429 rate_limited redemptions from one address past ten in fifteen minutes`.
+
+## Adding or relinking a host
+
+A host's key mints the key of every connector assigned to that host, and that key reads the connector's secrets. Making a host and making a fresh link for one each hand a machine a host's key, so each asks for a recent sign-in as the acts of `keys-and-oauth/step-up-recent` do. Assigning a connector to a host, or to none, asks for none.
+
+### `plugins/host-step-up-key`
+
+If an API key that holds `connectors.manage` sends `POST /connector-hosts` with a valid `name`, or `POST /connector-hosts/{id}/link` for a host that exists, then the server MUST answer `403 app_sign_in_required` with no `WWW-Authenticate` header.
+
+**Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`). A person adds or relinks a host from an app they signed in to, or with the private local command.
+
+**Tests:** `compliance/connector-host-step-up.test.ts › is refused making a host or a fresh link with 403 app_sign_in_required, and makes neither, so it never holds a host's key`.
+
+### `plugins/host-step-up-challenge`
+
+If an app's access token that holds `connectors.manage`, and whose browser session began more than 900 seconds before the request or after it, sends `POST /connector-hosts` with a valid `name`, or `POST /connector-hosts/{id}/link` for a host that exists, then the server MUST answer `401 insufficient_user_authentication` with `details.max_age` set to `900`.
+
+**Reason:** the app sends the person to sign in again and retries with the new token, as for the acts of `keys-and-oauth/step-up-challenge`, and the answer carries the header of `keys-and-oauth/step-up-challenge-header`.
+
+**Tests:** `compliance/connector-host-step-up.test.ts › makes a host and a fresh link when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, making neither`.
+
+### `plugins/host-step-up-unchanged`
+
+When the server refuses a request under `plugins/host-step-up-key` or `plugins/host-step-up-challenge`, the server MUST make no host and no link, and leave the host's key and unredeemed link as they were.
+
+**Tests:** `compliance/connector-host-step-up.test.ts › is refused making a host or a fresh link with 403 app_sign_in_required, and makes neither, so it never holds a host's key`, `compliance/connector-host-step-up.test.ts › makes a host and a fresh link when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, making neither`.
+
+### `plugins/host-step-up-recent`
+
+When an app's access token that holds `connectors.manage`, and whose browser session began at most 900 seconds before the request, sends `POST /connector-hosts` with a valid `name`, or `POST /connector-hosts/{id}/link` for a host that exists, the server MUST make the host or the link.
+
+**Tests:** `compliance/connector-host-step-up.test.ts › makes a host and a fresh link when its owner signed in within fifteen minutes, and is challenged with 401 insufficient_user_authentication and max_age once that was longer ago, making neither`.
+
+### `plugins/host-step-up-socket`
+
+When the private local command sends `POST /connector-hosts` with a valid `name`, or `POST /connector-hosts/{id}/link` for a host that exists, the server MUST make the host or the link without asking for any sign-in.
+
+**Tests:** `compliance/connector-host-step-up.test.ts › makes a host and a fresh link with no sign-in`.
 
 ## A host's key
 
