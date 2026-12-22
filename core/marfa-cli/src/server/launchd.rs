@@ -265,6 +265,7 @@ fn bootout(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
 fn await_end(server: Option<Server>, dir: &Path) -> Result<(), CliError> {
     let wait = test_hooks::server_end_wait(SERVER_END_WAIT);
     let began = Instant::now();
+    let mut asked = None;
     while let Some(left) = server
         .filter(Server::runs)
         .or_else(|| process::server_of(dir))
@@ -275,6 +276,10 @@ fn await_end(server: Option<Server>, dir: &Path) -> Result<(), CliError> {
                 dir.display(),
                 id = left.id
             )));
+        }
+        if asked != Some(left) {
+            left.ask_to_end(dir);
+            asked = Some(left);
         }
         std::thread::sleep(POLL);
     }
@@ -360,17 +365,13 @@ pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
 }
 
 pub fn start(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
-    if !loaded(name) {
-        let Some(path) = installed(name, dir) else {
-            return Err(CliError::Usage(format!(
-                "{} has no launchd agent: `marfa server install` writes it",
-                dir.display()
-            )));
-        };
-        return bootstrap(&path, name, trace);
-    }
+    // Looked for before the agent, which starts one of its own.
+    let server = process::server_of(dir);
     if running(name) {
         return Ok(());
+    }
+    if server.is_some() || !loaded(name) {
+        return restart(name, dir, trace);
     }
     if trace {
         crate::errln!("  $ launchctl kickstart {}", target(name));
@@ -391,21 +392,14 @@ pub fn at_login(name: &str) -> bool {
 }
 
 pub fn restart(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
-    if !loaded(name) {
-        return start(name, dir, trace);
-    }
-    if trace {
-        crate::errln!("  $ launchctl kickstart -k {}", target(name));
-    }
-    let ran = run(&["kickstart", "-k", &target(name)])?;
-    if ran.status.success() {
-        return Ok(());
-    }
-    Err(CliError::Install(format!(
-        "`launchctl kickstart -k {}` failed: {}",
-        target(name),
-        said(&ran)
-    )))
+    let Some(path) = installed(name, dir) else {
+        return Err(CliError::Usage(format!(
+            "{} has no launchd agent: `marfa server install` writes it",
+            dir.display()
+        )));
+    };
+    bootout(name, dir, trace)?;
+    bootstrap(&path, name, trace)
 }
 
 /// Stops the agent's process and unloads it. An agent that starts at login
