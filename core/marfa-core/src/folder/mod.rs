@@ -1885,8 +1885,6 @@ mod outside_tests;
 #[cfg(test)]
 mod pull_write_tests;
 #[cfg(all(test, debug_assertions))]
-mod put_back_kept_tests;
-#[cfg(all(test, debug_assertions))]
 mod put_back_tests;
 #[cfg(test)]
 mod quiet_watch_tests;

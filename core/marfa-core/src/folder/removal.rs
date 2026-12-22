@@ -362,7 +362,7 @@ impl Folder {
         )?;
         let mut not_written_back = Vec::new();
         for (path, item_id) in &marked {
-            if self.put_back(path, item_id)? {
+            if self.settle_put_back(path, item_id)? {
                 continue;
             }
             not_written_back.push(
@@ -396,9 +396,7 @@ impl Folder {
             std::process::abort();
         }
         #[cfg(debug_assertions)]
-        let pulled = if crate::fault::fails(|| "put-back-pull")
-            || crate::fault::named("put-back-pull").is_some()
-        {
+        let pulled = if crate::fault::named("put-back-pull").is_some() {
             Err(crate::CoreError::Store("put-back-pull".into()))
         } else {
             self.pull()
@@ -407,7 +405,7 @@ impl Folder {
         let pulled = self.pull();
         if pulled.is_err() {
             for (path, item_id) in marked {
-                if self.put_back(path, item_id).is_err() {
+                if self.settle_put_back(path, item_id).is_err() {
                     break;
                 }
             }
@@ -415,8 +413,8 @@ impl Folder {
         pulled
     }
 
-    // Bound with the mark, a file no pull wrote waits for the next pull; unbound, nothing reads it as deleted.
-    pub(super) fn put_back(&self, path: &str, item_id: &str) -> Result<bool> {
+    // Whether a pull wrote the marked file; if not, its row is unbound, and a later pull writes it as any unbound item.
+    pub(super) fn settle_put_back(&self, path: &str, item_id: &str) -> Result<bool> {
         let conn = self.core.conn()?;
         // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
         if state::every_bound_to_item(&conn, item_id)?

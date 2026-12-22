@@ -223,7 +223,7 @@ impl Folder {
                 .map(|(path, item_id)| (path.as_str(), item_id.as_str())),
         )?;
         for (path, item_id) in marked {
-            if self.put_back(path, item_id)? {
+            if self.settle_put_back(path, item_id)? {
                 settled.written_back.push(path.clone());
                 continue;
             }
