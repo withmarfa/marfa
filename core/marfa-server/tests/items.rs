@@ -1930,3 +1930,110 @@ async fn a_page_of_equal_and_changed_entries_counts_and_announces_the_changed() 
 fn urlencoding(text: &str) -> String {
     form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
+
+// Holds the writer while `request` queues its job write, drops `request`, then lets the writer go.
+async fn dropped_while_its_write_waits(instance: &Instance, request: impl Future) {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (taken, running) = tokio::sync::oneshot::channel::<()>();
+    let app = instance.app.clone();
+    let blocker = tokio::spawn(async move {
+        let busy = move |_: &rusqlite::Transaction<'_>| {
+            let _ = taken.send(());
+            let _ = held.recv();
+            Ok(())
+        };
+        app.db.write(marfa_server::db::Write::own(), busy).await
+    });
+    running.await.unwrap();
+    let mut request = Box::pin(request);
+    std::future::poll_fn(|cx| {
+        assert!(request.as_mut().poll(cx).is_pending());
+        let queued = instance.app.faults.queued_writes();
+        if queued.contains(&Some("items.bulk_action")) {
+            return std::task::Poll::Ready(());
+        }
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
+    })
+    .await;
+    drop(request);
+    release.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
+}
+
+async fn until(what: &str, mut done: impl AsyncFnMut() -> bool) {
+    for _ in 0..500 {
+        if done().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what}");
+}
+
+#[tokio::test]
+async fn a_bulk_action_whose_request_is_dropped_during_the_write_still_runs() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key("bulk", json!({ "*": "write" })).await;
+    let item = instance.note(&token, "trashed in the end").await;
+    let id = item["id"].as_str().unwrap().to_string();
+    let path = format!("/items?state=any&filter=id%20eq%20%22{id}%22");
+    marfa_server::app::jobs::start(&instance.app);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let body = json!({
+        "action": "transition",
+        "state": "trashed",
+        "filter": { "type": "core.note" },
+    });
+    let request = instance.call(&token, Method::POST, "/items/bulk-actions", body);
+    dropped_while_its_write_waits(&instance, request).await;
+
+    until("the dropped request's job never ran", async || {
+        instance.get(&token, &path).await.json()["data"][0]["state"] == "trashed"
+    })
+    .await;
+    instance.app.close().await;
+}
+
+#[tokio::test]
+async fn a_type_move_whose_request_is_dropped_during_the_write_still_runs() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key("movers", json!({ "*": "write" })).await;
+    for id in ["user.from", "user.to"] {
+        let made = instance
+            .local(
+                Method::POST,
+                "/types",
+                json!({ "id": id, "version": 1, "fields": { "note": { "type": "string" } } }),
+            )
+            .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    }
+    let made = instance
+        .call(
+            &token,
+            Method::POST,
+            "/items",
+            json!({ "type": "user.from", "properties": { "note": "moved in the end" } }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let path = format!("/items/{}", made.json()["item"]["id"].as_str().unwrap());
+    marfa_server::app::jobs::start(&instance.app);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let request = instance.call(
+        &token,
+        Method::POST,
+        "/types/user.from/move",
+        json!({ "to": "user.to" }),
+    );
+    dropped_while_its_write_waits(&instance, request).await;
+
+    until("the dropped request's move never ran", async || {
+        instance.get(&token, &path).await.json()["item"]["type"] == "user.to"
+    })
+    .await;
+    instance.app.close().await;
+}

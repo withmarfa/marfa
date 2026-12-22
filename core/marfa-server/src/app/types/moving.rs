@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use arc_swap::ArcSwap;
 use marfa_rules::type_move::{self, Holder, Reason};
 use rusqlite::Transaction;
@@ -463,7 +465,7 @@ pub(crate) async fn dry_run(
 }
 
 pub async fn move_type(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     from: String,
     asked: Move,
@@ -495,13 +497,15 @@ pub async fn move_type(
             .await?;
         return Ok((200, kept));
     }
-    let queued = app
-        .write(caller, "items.bulk_action", move |unit| {
+    let (door, who) = (app.clone(), caller.clone());
+    let queued = jobs::written(app, async move {
+        door.write(&who, "items.bulk_action", move |unit| {
             queue(unit, &cache, from, asked, claim.as_ref(), None)
         })
-        .await?;
+        .await
+    })
+    .await?;
     let body = queued.ok_or_else(|| Refusal::internal("a move without a guard did not start"))?;
-    app.jobs.wake();
     Ok((202, body))
 }
 
@@ -515,22 +519,21 @@ pub(crate) struct Taking<'a> {
 pub(crate) type Guard<'a> = Box<dyn FnOnce(&Unit<'_, '_>, &Taking<'_>) -> Result<bool> + Send + 'a>;
 
 pub(crate) async fn start_guarded(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     from: String,
     asked: Move,
     guard: Guard<'static>,
 ) -> Result<Option<String>> {
     let cache = app.catalog_handle();
-    let queued = app
-        .write(caller, "items.bulk_action", move |unit| {
+    let (door, who) = (app.clone(), caller.clone());
+    jobs::written(app, async move {
+        door.write(&who, "items.bulk_action", move |unit| {
             queue(unit, &cache, from, asked, None, Some(guard))
         })
-        .await?;
-    if queued.is_some() {
-        app.jobs.wake();
-    }
-    Ok(queued)
+        .await
+    })
+    .await
 }
 
 fn queue(

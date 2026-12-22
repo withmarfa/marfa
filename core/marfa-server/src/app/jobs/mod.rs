@@ -1,6 +1,7 @@
 mod store;
 mod worker;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -17,6 +18,7 @@ use super::housekeeping::{DAY_MS, Report, Run};
 use super::idempotency::{self, Claim, Need};
 use super::items::Selected;
 use super::items::write::RowAct;
+use super::provenance;
 use super::query::{self, Ask};
 use super::refusal::{Code, Refusal, Result};
 use super::types::Listed;
@@ -260,8 +262,24 @@ fn selection_moved() -> Refusal {
     )
 }
 
+// Its own task, so a request that goes away cancels neither the write nor the wake after it.
+pub(crate) async fn written<T, F>(app: &Arc<App>, write: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T>> + Send + 'static,
+{
+    let app = app.clone();
+    tokio::spawn(provenance::carried(async move {
+        let done = write.await;
+        app.jobs.wake();
+        done
+    }))
+    .await
+    .map_err(|_| Refusal::internal("a bulk action did not finish"))?
+}
+
 pub async fn queue(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     asked: Asked,
     claim: Option<Claim>,
@@ -316,8 +334,9 @@ pub async fn queue(
     }
     app.faults.hold(HOLD_JOB_SELECTED, None).await;
     let queued = Queued { action, fanout };
-    let answered = app
-        .write(caller, "items.bulk_action", move |unit| {
+    let (door, who) = (app.clone(), caller.clone());
+    let answered = written(app, async move {
+        door.write(&who, "items.bulk_action", move |unit| {
             if purge {
                 unit.caller.require(super::access::Permission::ItemsPurge)?;
             }
@@ -331,8 +350,9 @@ pub async fn queue(
             }
             Ok(body)
         })
-        .await?;
-    app.jobs.wake();
+        .await
+    })
+    .await?;
     Ok((202, answered))
 }
 
@@ -367,9 +387,10 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
         .await
 }
 
-pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
-    let answered = app
-        .write(caller, "items.bulk_action.cancel", move |unit| {
+pub async fn cancel(app: &Arc<App>, caller: &Caller, id: String) -> Result<Value> {
+    let (door, who) = (app.clone(), caller.clone());
+    written(app, async move {
+        door.write(&who, "items.bulk_action.cancel", move |unit| {
             let tx = unit.tx();
             let job = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             unit.caller.require_job_cancel(&job.holder)?;
@@ -381,9 +402,9 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
             let job = store::by_id(tx, &id)?.ok_or_else(not_found)?;
             Ok(answer(&job))
         })
-        .await?;
-    app.jobs.wake();
-    Ok(answered)
+        .await
+    })
+    .await
 }
 
 pub async fn gc(app: Arc<App>, run: Run) -> Result<Report> {
