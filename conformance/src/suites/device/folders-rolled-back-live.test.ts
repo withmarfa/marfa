@@ -152,7 +152,7 @@ async function reachMoved(w: World): Promise<void> {
   expect(registered.status, JSON.stringify(registered.error)).toBe(201);
 }
 
-/** Takes an image, then, where `reach`, moves the reach and has the folder send an edit under the moved reach; returns the image and the text the folder holds. */
+/** Takes an image, moves the reach where `reach`, has the folder send an edit, and returns the image. */
 async function sentPastImage(
   w: World,
   a: CliFolder,
@@ -169,7 +169,7 @@ async function sentPastImage(
   const since = w.writes.length;
   const pushed = value(await a.push());
   expect(pushed.drain.answered).toBe(1);
-  // The witness: the recorded writes hold what the folder sends under the moved reach.
+  // The witness: the recorded writes hold what the folder sends.
   expect(sentSince(w, since)).not.toEqual([]);
   expect(
     (await w.client().getItem(idOf(a))).data?.item.properties,
