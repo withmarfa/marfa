@@ -10,6 +10,14 @@ pub(super) fn documents_read() -> usize {
 }
 
 thread_local! {
+    pub(super) static DISK_LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn disk_looks() -> usize {
+    DISK_LOOKS.with(std::cell::Cell::get)
+}
+
+thread_local! {
     pub(super) static FILES_CAPTURED: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     pub(super) static FILES_READ: std::cell::Cell<usize> =

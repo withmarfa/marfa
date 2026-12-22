@@ -647,6 +647,45 @@ fn a_second_old_buffer_held_where_the_other_note_waits_for_its_file_gives_it_a_n
 }
 
 #[test]
+fn a_held_old_buffer_with_no_free_numbered_name_beside_it_keeps_the_save_and_the_other_note() {
+    let mut world = World::under(
+        json!({ "query": {}, "ignore": ["Other (*"] }),
+        &[(X, "Other.md", "x one"), (Y, "Y.md", "y one")],
+    );
+    let old = world.read("Other.md").unwrap();
+    world.place(X, "Moved.md");
+    world.place(Y, "Other.md");
+    world.save("Other.md", &old.replace("x one", "x one more"), false);
+    world.folder.scan().unwrap();
+    let edited = world
+        .read("Moved.md")
+        .unwrap()
+        .replace("x one more", "x edit");
+    std::fs::write(world.path("Moved.md"), edited).unwrap();
+    for n in 2..2 + super::placement::NUMBERS_TRIED {
+        std::fs::write(world.path(&format!("Other ({n}).md")), "").unwrap();
+    }
+    world.save("Other.md", &old.replace("x one", "x stale"), false);
+    world.folder.scan().unwrap();
+    world.folder.scan().unwrap();
+    let pulled = world.folder.pull().unwrap();
+    assert!(world.read("Other.md").unwrap().contains("x stale"));
+    let placed = world.folder.placement(Y).unwrap().unwrap();
+    assert_eq!(super::placement::path_of(&placed), Some("Other.md"));
+    assert!(
+        pulled
+            .flagged
+            .iter()
+            .any(|flagged| flagged.item.as_deref() == Some(Y) && flagged.flag == "unwritten"),
+        "{:?}",
+        pulled.flagged
+    );
+    assert_eq!(world.body(Y), "y one");
+    assert_eq!(world.state(Y), ItemState::Active);
+    assert_eq!(world.deletes(), 0);
+}
+
+#[test]
 fn a_save_first_held_by_a_scan_that_keeps_files_still_gives_the_other_note_a_file() {
     let (world, old) = y_in_the_place_of_x(&["Moved.md", "Final.md"]);
     let edited = world.read("Final.md").unwrap().replace("x one", "x edit");

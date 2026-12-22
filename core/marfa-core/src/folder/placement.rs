@@ -873,20 +873,21 @@ pub(super) fn same_path(one: &str, other: &str) -> bool {
     matches!((cleaned(one), cleaned(other)), (Some(one), Some(other)) if marfa_rules::names::same(&one, &other))
 }
 
-pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(super) const NUMBERS_TRIED: u64 = 10_000;
+
+pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
     let (dir, name) = match path.rsplit_once('/') {
         Some((dir, name)) => (format!("{dir}/"), name),
         None => (String::new(), path),
     };
     let (stem, extension) = super::names::split_extension(name);
     let (stem, _) = super::names::unnumbered(stem);
-    (2u64..)
+    (2..2 + NUMBERS_TRIED)
         .map(|n| {
             let name = super::names::fitted(stem, &format!(" ({n}){extension}"));
             format!("{dir}{name}")
         })
         .find(|candidate| !taken(candidate))
-        .unwrap_or_else(|| path.to_string())
 }
 
 pub(super) fn suited(item: &Item, path: &str, catalog: &Catalog) -> bool {
@@ -916,21 +917,50 @@ mod tests {
     fn a_path_beside_takes_the_first_free_number_from_the_bare_name() {
         let taken = ["Shared (2).md", "Shared (3).md"];
         let free = |candidate: &str| taken.contains(&candidate);
-        assert_eq!(beside("Shared.md", free), "Shared (4).md");
-        assert_eq!(beside("Shared (2).md", free), "Shared (4).md");
-        assert_eq!(beside("a/Plan (x).md", |_| false), "a/Plan (x) (2).md");
-        assert_eq!(beside("README", |_| false), "README (2)");
+        assert_eq!(beside("Shared.md", free).as_deref(), Some("Shared (4).md"));
+        assert_eq!(
+            beside("Shared (2).md", free).as_deref(),
+            Some("Shared (4).md")
+        );
+        assert_eq!(
+            beside("a/Plan (x).md", |_| false).as_deref(),
+            Some("a/Plan (x) (2).md")
+        );
+        assert_eq!(beside("README", |_| false).as_deref(), Some("README (2)"));
         let cut = format!("{}.md", "\u{65e5}".repeat(84));
         let numbered = beside(&format!("a/{cut}"), |_| false);
-        assert_eq!(numbered, format!("a/{} (2).md", "\u{65e5}".repeat(82)));
+        assert_eq!(
+            numbered,
+            Some(format!("a/{} (2).md", "\u{65e5}".repeat(82)))
+        );
         let long = format!("{}.md", "x".repeat(252));
         let taken = [format!("{} (2).md", "x".repeat(248))];
         assert_eq!(
             beside(&long, |candidate| taken
                 .iter()
                 .any(|held| held == candidate)),
-            format!("{} (3).md", "x".repeat(248))
+            Some(format!("{} (3).md", "x".repeat(248)))
         );
+    }
+
+    #[test]
+    fn a_path_beside_finds_a_free_number_past_thousands_of_copies() {
+        let copies: HashSet<String> = (2..3000).map(|n| format!("Note ({n}).md")).collect();
+        assert_eq!(
+            beside("Note.md", |candidate| copies.contains(candidate)).as_deref(),
+            Some("Note (3000).md")
+        );
+    }
+
+    #[test]
+    fn a_path_beside_is_none_when_every_number_is_taken() {
+        let asked = std::cell::Cell::new(0);
+        let every = |_: &str| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        assert_eq!(beside("Note.md", every), None);
+        assert_eq!(asked.get(), NUMBERS_TRIED);
     }
 
     fn moved_and_refused_as_stale(url: String) -> (tempfile::TempDir, Folder) {

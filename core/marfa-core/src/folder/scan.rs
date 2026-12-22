@@ -3766,8 +3766,7 @@ impl Folder {
                     .is_some_and(|path| placement::same_path(path, &bound.path))
             });
             if at_path && !state::item_in_folder(&*self.core.conn()?, &other)? {
-                self.place_beside_file_at(&other, &bound.path)?;
-                placed = true;
+                placed |= self.place_beside_file_at(&other, &bound.path)?;
             }
             let conn = self.core.conn()?;
             if let Some(mut now) = state::bound_at(&conn, &bound.path)?
@@ -3787,21 +3786,27 @@ impl Folder {
         Self::unbind_item_at(&*self.core.conn()?, path, item_id)
     }
 
-    fn place_beside_file_at(&self, item_id: &str, path: &str) -> Result<()> {
+    fn place_beside_file_at(&self, item_id: &str, path: &str) -> Result<bool> {
         let placed = self.placed_here()?;
         let bound = state::bound_paths(&*self.core.conn()?)?;
+        let lists = self.settings()?.lists()?;
         let taken = |candidate: &str| {
-            self.exists(self.root.join(candidate))
+            !lists.takes(candidate)
                 || placed
                     .get(&marfa_rules::names::folded(candidate))
                     .is_some_and(|edges| edges.iter().any(|edge| edge.from_id != item_id))
                 || bound
                     .iter()
                     .any(|(held, _)| marfa_rules::names::same(held, candidate))
+                || !self.writes_at(&lists, candidate)
+                || self.exists(self.root.join(candidate))
         };
-        let numbered = placement::beside(path, taken);
+        // folder-files/replaced-file-none-free
+        let Some(numbered) = placement::beside(path, taken) else {
+            return Ok(false);
+        };
         self.place(item_id, &numbered, &self.withheld()?)?;
-        Ok(())
+        Ok(true)
     }
 
     fn unbind_if_still(&self, bound: &state::Bound) -> Result<()> {
