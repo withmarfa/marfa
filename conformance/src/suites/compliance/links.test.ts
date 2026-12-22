@@ -158,8 +158,8 @@ describe("a type's link", () => {
       expect(refused.status, `link_field ${String(link_field)}`).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
-      expect(errors?.map((e) => e.field)).toContain("link_field");
+        { path: string }[] | undefined;
+      expect(errors?.map((e) => e.path)).toContain("link_field");
     }
     expect((await client.getType(id)).status).toBe(404);
     // The witness: the same body naming the string field registers.
@@ -186,8 +186,8 @@ describe("a type's link", () => {
       expect(refused.status, `link_field ${link_field}`).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
-      expect(errors?.map((e) => e.field)).toContain("link_field");
+        { path: string }[] | undefined;
+      expect(errors?.map((e) => e.path)).toContain("link_field");
     }
     expect((await client.getType(id)).status).toBe(404);
     // The witness: both are string fields the type may declare.
@@ -227,8 +227,8 @@ describe("a type's link", () => {
       expect(refused.status, JSON.stringify(fields)).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
-      expect(errors?.map((e) => e.field)).toContain("fields.vendor_id");
+        { path: string }[] | undefined;
+      expect(errors?.map((e) => e.path)).toContain("fields.vendor_id");
     }
     expect((await client.getType(parent)).data.fields.vendor_id?.type).toBe(
       "string",
@@ -319,8 +319,8 @@ describe("a type's link", () => {
       expect(refused.status, `link_field ${String(link_field)}`).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
-      expect(errors?.map((e) => e.field)).toContain("link_field");
+        { path: string }[] | undefined;
+      expect(errors?.map((e) => e.path)).toContain("link_field");
       expect((await client.getType(id)).data.link_field).toBe("vendor_id");
     }
     // The witness: the same replacement naming a string field lands.

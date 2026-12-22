@@ -187,8 +187,8 @@ describe("type inheritance rule", () => {
     expect(loosened.status).toBe(400);
     expect(loosened.error?.error.code).toBe("inheritance_violation");
     expect(
-      (loosened.error?.error.details?.errors as { field: string }[]).map(
-        (e) => e.field,
+      (loosened.error?.error.details?.errors as { path: string }[]).map(
+        (e) => e.path,
       ),
     ).toContain("fields.url.required");
     expect((await client.getType(`${strictParent}.loosened`)).status).toBe(404);
@@ -222,8 +222,8 @@ describe("type inheritance rule", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("inheritance_violation");
     expect(
-      (refused.error?.error.details?.errors as { field: string }[]).map(
-        (e) => e.field,
+      (refused.error?.error.details?.errors as { path: string }[]).map(
+        (e) => e.path,
       ),
     ).toContain("fields.url.type");
     expect(Object.keys((await client.getType(childId)).data.fields)).toEqual([
@@ -343,8 +343,8 @@ describe("type inheritance rule", () => {
       "the update door answered the inheritance rule with another code than the registration door does",
     ).toBe("inheritance_violation");
     const errors = changed.error?.error.details?.errors as
-      Array<{ field: string; code?: string }> | undefined;
-    expect(errors?.map((error) => [error.field, error.code])).toContainEqual([
+      Array<{ path: string; code?: string }> | undefined;
+    expect(errors?.map((error) => [error.path, error.code])).toContainEqual([
       "fields.count.type",
       "inheritance_violation",
     ]);
@@ -406,8 +406,8 @@ describe("type inheritance rule", () => {
     ).toBe(400);
     expect(refusedShape.error?.error.code).toBe("inheritance_violation");
     const shape = refusedShape.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(shape?.map((error) => error.field)).toEqual(["parent"]);
+      Array<{ path: string }> | undefined;
+    expect(shape?.map((error) => error.path)).toEqual(["parent"]);
 
     const loose = await chainBelowAParent({
       count: { type: "integer" },

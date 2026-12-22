@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 type Fields = Record<string, FieldDefinition>;
-type Errors = { field: string; code?: string }[] | undefined;
+type Errors = { path: string; code?: string }[] | undefined;
 
 const nextId = () => `user.rules-${ctx.runId}-${String(++sequence)}`;
 
@@ -200,7 +200,7 @@ describe("a range, a currency and a list of entries in a type", () => {
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       expect(
         errorsOf(refused)?.some(
-          (e) => e.field === named || e.field.startsWith(`${named}.`),
+          (e) => e.path === named || e.path.startsWith(`${named}.`),
         ),
         `${what}: ${JSON.stringify(errorsOf(refused))}`,
       ).toBe(true);
@@ -226,9 +226,7 @@ describe("a range, a currency and a list of entries in a type", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(
-      errorsOf(refused)?.some(
-        (e) => e.field === "display_hints.name_from_body",
-      ),
+      errorsOf(refused)?.some((e) => e.path === "display_hints.name_from_body"),
       JSON.stringify(errorsOf(refused)),
     ).toBe(true);
     expect((await client.getType(id)).status).toBe(404);
@@ -272,7 +270,7 @@ describe("a value in a field with a range, a currency or entries", () => {
   }
 
   const fieldsOf = (response: { error?: { error: { details?: unknown } } }) =>
-    errorsOf(response)?.map((e) => e.field);
+    errorsOf(response)?.map((e) => e.path);
 
   it("takes a value at each bound and refuses one past it", async () => {
     for (const properties of [
@@ -326,7 +324,7 @@ describe("a value in a field with a range, a currency or entries", () => {
     expect(
       (
         bulk.data.results[1]?.error?.details as { errors?: Errors } | undefined
-      )?.errors?.map((e) => e.field),
+      )?.errors?.map((e) => e.path),
     ).toContain("score");
 
     const id = nextId();
@@ -505,7 +503,7 @@ describe("a value in a field with a range, a currency or entries", () => {
     expect(
       (
         bulk.data.results[0]?.error?.details as { errors?: Errors } | undefined
-      )?.errors?.map((e) => e.field),
+      )?.errors?.map((e) => e.path),
     ).toContain("contacts.1.value");
 
     const id = nextId();
@@ -764,7 +762,7 @@ describe("a conflicted copy is judged as a create of its type", () => {
     const refused = await collide("n", 7, "not a number");
     expect(refused.stale.status, JSON.stringify(refused.stale.data)).toBe(400);
     expect(refused.stale.error?.error.code).toBe("invalid_properties");
-    expect(errorsOf(refused.stale)?.map((e) => e.field)).toContain("n");
+    expect(errorsOf(refused.stale)?.map((e) => e.path)).toContain("n");
     expect(await listed(), "a copy was written").toEqual(refused.before);
     const kept = await client.getItem(refused.id);
     expect(kept.data.item.version).toBe(refused.moved.version);
@@ -895,7 +893,7 @@ describe("a string whose format is a kind of its own", () => {
       properties: { list: [{ m: "not a url" }] },
     });
     expect(refused.status).toBe(400);
-    expect(errorsOf(refused)?.map((e) => e.field)).toContain("list.0.m");
+    expect(errorsOf(refused)?.map((e) => e.path)).toContain("list.0.m");
   });
 
   it("is refused as a member where the kind is one an entry does not take", async () => {
@@ -905,7 +903,7 @@ describe("a string whose format is a kind of its own", () => {
     });
     expect(refused.status).toBe(400);
     expect(
-      errorsOf(refused)?.map((e) => e.field),
+      errorsOf(refused)?.map((e) => e.path),
       JSON.stringify(refused.error),
     ).toContain("fields.list.items_fields.m.type");
     // The witness: as a field of its own, the same definition registers.
@@ -964,7 +962,7 @@ describe("a child and a claim of compatibility", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("inheritance_violation");
       expect(
-        errorsOf(refused)?.map((e) => e.field),
+        errorsOf(refused)?.map((e) => e.path),
         what,
       ).toContain(named);
     }
@@ -994,9 +992,7 @@ describe("a child and a claim of compatibility", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("inheritance_violation");
-    expect(errorsOf(refused)?.map((e) => e.field)).toContain(
-      "fields.n.minimum",
-    );
+    expect(errorsOf(refused)?.map((e) => e.path)).toContain("fields.n.minimum");
 
     // The witness: a parent range the child already sits inside is taken.
     const taken = await client.replaceType(parent, {
@@ -1048,7 +1044,7 @@ describe("a child and a claim of compatibility", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("inheritance_violation");
       expect(
-        errorsOf(refused)?.map((e) => e.field),
+        errorsOf(refused)?.map((e) => e.path),
         what,
       ).toContain("fields.contacts.items_fields");
     }

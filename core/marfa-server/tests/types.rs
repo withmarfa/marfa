@@ -848,7 +848,7 @@ fn refused_paths(reply: &Reply) -> Vec<String> {
         .map(|errors| {
             errors
                 .iter()
-                .map(|error| error["field"].as_str().unwrap_or("").to_string())
+                .map(|error| error["path"].as_str().unwrap_or("").to_string())
                 .collect()
         })
         .unwrap_or_default()

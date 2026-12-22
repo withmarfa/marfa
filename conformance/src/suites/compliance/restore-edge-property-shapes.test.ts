@@ -106,8 +106,8 @@ describe("an edge type whose properties break the shape rules", () => {
     expect(changed.status, JSON.stringify(changed.error)).toBe(400);
     expect(changed.error?.error.code).toBe("invalid_schema");
     expect(
-      (changed.error?.error.details?.errors as { field: string }[]).map(
-        (error) => error.field,
+      (changed.error?.error.details?.errors as { path: string }[]).map(
+        (error) => error.path,
       ),
     ).toEqual(["property_schema.list.items_type"]);
     const mended = await evolve({
@@ -139,8 +139,8 @@ describe("an edge type whose properties break the shape rules", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(
-      (refused.error?.error.details?.errors as { field: string }[]).map(
-        (error) => error.field,
+      (refused.error?.error.details?.errors as { path: string }[]).map(
+        (error) => error.path,
       ),
     ).toEqual(["property_schema.odd.type"]);
     const listed = await client.listEdgeTypes();

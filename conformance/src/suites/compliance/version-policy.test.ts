@@ -123,8 +123,8 @@ describe("a type's version policy", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toContain(
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toContain(
       "version_policy.daily_snapshot_days",
     );
     // The witness: the windows in order are taken on the same door.
@@ -141,8 +141,8 @@ describe("a type's version policy", () => {
     expect(none.status).toBe(400);
     expect(none.error?.error.code).toBe("invalid_schema");
     expect(
-      (none.error?.error.details?.errors as { field: string }[]).map(
-        (e) => e.field,
+      (none.error?.error.details?.errors as { path: string }[]).map(
+        (e) => e.path,
       ),
     ).toContain("version_policy.max_versions");
     expect((await client.getType(created)).status).toBe(404);

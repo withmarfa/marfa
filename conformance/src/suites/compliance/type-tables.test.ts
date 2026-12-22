@@ -65,8 +65,8 @@ const LINES = {
 
 function errorFields(res: ApiResponse<unknown>): string[] {
   const details = res.error?.error.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field);
+    { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path);
 }
 
 async function refused(

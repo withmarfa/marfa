@@ -115,8 +115,8 @@ async function names(id: string) {
 
 function errorFields(error: unknown): string[] {
   const details = (error as { error: { details?: unknown } }).error.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field).sort();
+    { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path).sort();
 }
 
 const ROWS = [

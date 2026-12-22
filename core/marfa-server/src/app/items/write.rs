@@ -518,7 +518,7 @@ pub(super) fn refuse_undeclared(
     let errors: Vec<Value> = properties
         .keys()
         .filter(|name| !declared.contains_key(*name) && !(own_order && *name == OWN_ORDER))
-        .map(|name| json!({ "field": name, "message": format!("Unrecognized key: \"{name}\"") }))
+        .map(|name| json!({ "path": name, "message": format!("Unrecognized key: \"{name}\"") }))
         .collect();
     if errors.is_empty() {
         return Ok(());
@@ -576,15 +576,10 @@ pub fn ruled(error: RuleError) -> Refusal {
         Rule::UnknownType => Code::UnknownType,
         _ => Code::ValidationError,
     };
-    let named_by = if code == Code::InvalidProperties {
-        "field"
-    } else {
-        "path"
-    };
     let errors: Vec<Value> = error
         .fields
         .iter()
-        .map(|field| json!({ named_by: field.path, "message": field.message }))
+        .map(|field| json!({ "path": field.path, "message": field.message }))
         .collect();
     let refusal = Refusal::new(code, error.message);
     if errors.is_empty() {

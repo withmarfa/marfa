@@ -2258,13 +2258,13 @@ An edge type's `property_schema` declares properties by name, each with a `type`
 
 ### `edges/properties-wrong-type`
 
-If `POST /edges` names a property the edge type's `property_schema` declares with a value that is not of the declared type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /edges` names a property the edge type's `property_schema` declares with a value that is not of the declared type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a wrong-typed value, a value outside an enum and a missing required property with 400 invalid_properties naming the property`.
 
 ### `edges/properties-array-items`
 
-If a write leaves an edge holding, for a property its edge type's `property_schema` declares as an `array`, an element that a value of its `items_type` is not, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property and the element's position in `field`, as `roles.1`.
+If a write leaves an edge holding, for a property its edge type's `property_schema` declares as an `array`, an element that a value of its `items_type` is not, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property and the element's position in `path`, as `roles.1`.
 
 **Reason:** `types/array-items-refused` holds the same for an item.
 
@@ -2272,13 +2272,13 @@ If a write leaves an edge holding, for a property its edge type's `property_sche
 
 ### `edges/properties-enum`
 
-If `POST /edges` names a property the edge type's `property_schema` declares an `enum` with a value outside its `enum_values`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /edges` names a property the edge type's `property_schema` declares an `enum` with a value outside its `enum_values`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a wrong-typed value, a value outside an enum and a missing required property with 400 invalid_properties naming the property`.
 
 ### `edges/properties-required`
 
-If `POST /edges` names no value for a property the edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /edges` names no value for a property the edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Reason:** an edge that names no `properties` holds none, so it breaks the schema of a type that requires one.
 
@@ -2300,13 +2300,13 @@ Where an edge type's `property_schema` declares no property, the server MUST cre
 
 ### `edges/properties-update-wrong-type`
 
-If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value that is not of the type its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value that is not of the type its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a patch that sets a value of the wrong type with 400 invalid_properties naming the property, and changes nothing`.
 
 ### `edges/properties-update-enum`
 
-If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value outside the `enum_values` its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value outside the `enum_values` its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a patch that sets a value outside an enum with 400 invalid_properties naming the property, and changes nothing`.
 
@@ -2318,7 +2318,7 @@ If `PATCH /edges/{id}` is refused `invalid_properties`, then the server MUST lea
 
 ### `edges/properties-update-required`
 
-If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, without a property its `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, without a property its `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Reason:** a patch is judged on the merged result, so one that names none of the required properties passes where the edge holds them and is refused where it does not.
 
@@ -2326,13 +2326,13 @@ If `PATCH /edges/{id}` would leave an edge, judged on the properties as they wou
 
 ### `edges/properties-move`
 
-If `PATCH /edges/{id}` moves an end and would leave the edge, judged on the merged properties, breaking its `property_schema`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` moves an end and would leave the edge, judged on the merged properties, breaking its `property_schema`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › holds a move of an end to the same schema, judged on the merged properties`.
 
 ### `edges/properties-bulk-entry`
 
-If an entry of `POST /edges/bulk` under `atomic: false` would leave an edge, created or merged, breaking its `property_schema`, then the server MUST refuse the entry with `error.code` `invalid_properties` and `error.details.errors` naming the property in `field`.
+If an entry of `POST /edges/bulk` under `atomic: false` would leave an edge, created or merged, breaking its `property_schema`, then the server MUST refuse the entry with `error.code` `invalid_properties` and `error.details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses each broken entry, created or merged, as an errored entry naming the property, and writes the others`.
 
@@ -2344,7 +2344,7 @@ If an entry of `POST /edges/bulk` under `atomic: true` would leave an edge, crea
 
 ### `edges/properties-inline`
 
-If `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names an inline edge of a type whose `property_schema` declares a property `required`, to a to item the item has no edge of that type to, then the server MUST refuse the write `invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names an inline edge of a type whose `property_schema` declares a property `required`, to a to item the item has no edge of that type to, then the server MUST refuse the write `invalid_properties` with `details.errors` naming the property in `path`.
 
 **Reason:** an inline edge carries no properties, so a required property is what it lacks.
 
@@ -2358,7 +2358,7 @@ Where an edge type's `property_schema` declares no `required` property, when `PO
 
 ### `edges/properties-shipped`
 
-If a write names, on an edge of a shipped type other than `in-folder`, a value that is not of the type the type's `property_schema` lists for that property, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If a write names, on an edge of a shipped type other than `in-folder`, a value that is not of the type the type's `property_schema` lists for that property, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › holds a shipped edge type to its property_schema`.
 
@@ -2370,13 +2370,13 @@ When a write names `null` for an optional property its edge type's `property_sch
 
 ### `edges/properties-null-required`
 
-If a write names `null` for a property its edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If a write names `null` for a property its edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › keeps a null on an optional declared property as sent and refuses one on a required property`.
 
 ### `edges/properties-format`
 
-Where an edge type's `property_schema` declares a property as `url`, `email`, `date` or `datetime`, or as a `string` with the `format` `url`, `email` or `date`, or as a `string` with the `format` `currency`, if a write names a value that is not of that format, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+Where an edge type's `property_schema` declares a property as `url`, `email`, `date` or `datetime`, or as a `string` with the `format` `url`, `email` or `date`, or as a `string` with the `format` `currency`, if a write names a value that is not of that format, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › registers a string property with a format as the type of that format, and judges its values on every edge write`, `› judges a datetime property on every edge write, and refuses datetime as a format`, `› keeps a currency property a string with its format, and judges its values on every edge write`.
 

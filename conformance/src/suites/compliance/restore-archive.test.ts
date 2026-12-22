@@ -1791,8 +1791,8 @@ describe("a restore of a registration carrying a key the schema does not define"
       );
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       expect(
-        (refused.error?.error.details?.errors as { field: string }[]).map(
-          (error) => error.field,
+        (refused.error?.error.details?.errors as { path: string }[]).map(
+          (error) => error.path,
         ),
         what,
       ).toEqual([path]);
@@ -1852,8 +1852,8 @@ describe("a restore of an edge type's property formats", () => {
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(
-      (refused.error?.error.details?.errors as { field: string }[]).map(
-        (error) => error.field,
+      (refused.error?.error.details?.errors as { path: string }[]).map(
+        (error) => error.path,
       ),
     ).toEqual(["property_schema.contact.format"]);
     const listed = await client.listEdgeTypes();

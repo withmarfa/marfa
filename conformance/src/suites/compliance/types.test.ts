@@ -265,8 +265,8 @@ describe("type registration and listing", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_schema");
     const errors = r.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toContain("id");
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toContain("id");
 
     // The witness: the same fields with an id register.
     const registered = await client.registerType({
@@ -324,9 +324,9 @@ describe("type registration and listing", () => {
       expect(r.status, name).toBe(400);
       expect(r.error?.error.code, name).toBe("property_shadows_field");
       const errors = r.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(
-        errors?.map((e) => e.field),
+        errors?.map((e) => e.path),
         name,
       ).toEqual([`fields.${name}`]);
       expect((await client.getType(id)).status, name).toBe(404);
@@ -407,8 +407,8 @@ describe("type registration and listing", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_schema");
     const errors = r.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.some((e) => e.field === "fields.count.format")).toBe(true);
+      { path: string }[] | undefined;
+    expect(errors?.some((e) => e.path === "fields.count.format")).toBe(true);
   });
 
   it("stores email and date formats on a string as their own types", async () => {
@@ -444,9 +444,9 @@ describe("type registration and listing", () => {
       expect(refused.status, name).toBe(400);
       expect(refused.error?.error.code, name).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(
-        errors?.some((e) => e.field === "fields.seen.format"),
+        errors?.some((e) => e.path === "fields.seen.format"),
         name,
       ).toBe(true);
     }
@@ -480,8 +480,8 @@ describe("type registration and listing", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toContain("fields.covers.format");
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toContain("fields.covers.format");
     expect((await client.getType(refusedId)).status).toBe(404);
 
     // The witness: the same list takes a format that names a type a list may
@@ -536,9 +536,9 @@ describe("type registration and listing", () => {
         expect(refused.status, label).toBe(400);
         expect(refused.error?.error.code, label).toBe("invalid_schema");
         const errors = refused.error?.error.details?.errors as
-          { field: string }[] | undefined;
+          { path: string }[] | undefined;
         expect(
-          errors?.map((e) => e.field),
+          errors?.map((e) => e.path),
           label,
         ).toContain("fields.code.format");
       }
@@ -623,8 +623,8 @@ describe("type registration and listing", () => {
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const named = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(named?.map((e) => e.field)).toEqual(["compatible_with"]);
+      { path: string }[] | undefined;
+    expect(named?.map((e) => e.path)).toEqual(["compatible_with"]);
     expect((await client.getType(id)).status).toBe(404);
 
     // The witness: the same body without the key registers, and a replacement with it is refused.
@@ -636,8 +636,8 @@ describe("type registration and listing", () => {
     expect(replaced.status, JSON.stringify(replaced.error)).toBe(400);
     expect(replaced.error?.error.code).toBe("invalid_schema");
     const again = replaced.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(again?.map((e) => e.field)).toEqual(["compatible_with"]);
+      { path: string }[] | undefined;
+    expect(again?.map((e) => e.path)).toEqual(["compatible_with"]);
   });
 
   it("refuses a key the type schema does not define, at the top level, in a field and in a block, naming each path", async () => {
@@ -708,9 +708,9 @@ describe("type registration and listing", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(
-        errors?.map((e) => e.field),
+        errors?.map((e) => e.path),
         what,
       ).toEqual(paths);
       expect((await client.getType(id)).status, what).toBe(404);
@@ -737,8 +737,8 @@ describe("type registration and listing", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toEqual([
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toEqual([
       "lable",
       "fields.serves.exclusiveMinimum",
     ]);

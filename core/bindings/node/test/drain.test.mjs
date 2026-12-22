@@ -201,8 +201,11 @@ test("sends each write once however many drains run at once", async (t) => {
   );
 });
 
-/** A server that refuses every create, naming the field it would not take. */
-async function refusing() {
+/**
+ * A server that refuses every create with the given error.
+ * @param {{ code: string, message: string, details: unknown }} refusal
+ */
+async function refusing(refusal) {
   const server = createServer((req, res) => {
     const path = (req.url ?? "").split("?")[0];
     const json = (
@@ -228,13 +231,7 @@ async function refusing() {
     } else if (path === "/keys/current") {
       json(200, { type_permissions: { "*": "write" } });
     } else if (path === "/items" && req.method === "POST") {
-      json(400, {
-        error: {
-          code: "invalid_properties",
-          message: "Invalid properties",
-          details: { errors: [{ field: "title", message: "Too long" }] },
-        },
-      });
+      json(400, { error: refusal });
     } else if (path === "/items") {
       json(200, { data: [], next_cursor: null });
     } else if (path.startsWith("/items/")) {
@@ -262,8 +259,14 @@ async function refusing() {
   };
 }
 
+const tooLong = {
+  code: "invalid_properties",
+  message: "Invalid properties",
+  details: { errors: [{ path: "title", message: "Too long" }] },
+};
+
 test("reads a refusal into its parts, and keeps the refused body until it is discarded", async (t) => {
-  const server = await refusing();
+  const server = await refusing(tooLong);
   t.after(server.close);
   const dir = mkdtempSync(join(tmpdir(), "marfa-node-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -320,4 +323,24 @@ test("reports a missing grant in both the drain and queued blocked verdict", asy
   assert.equal(core.releaseIfBlocked(write.id, BlockedReason.KeySpent), false);
   assert.deepEqual(core.queue(), queued);
   assert.equal(core.releaseIfBlocked(write.id, BlockedReason.CredentialRefused), true);
+});
+
+test("reads the path a validation refusal names into its fields", async (t) => {
+  const message = "occurred_at is a timestamp.";
+  const server = await refusing({
+    code: "validation_error",
+    message,
+    details: { field: "occurred_at", errors: [{ path: "occurred_at", message }] },
+  });
+  t.after(server.close);
+  const dir = mkdtempSync(join(tmpdir(), "marfa-node-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const core = MarfaCore.open(join(dir, "core.sqlite"), server.url, "k");
+  await core.hydrate(["core.note"], SliceTier.Library);
+  core.createItem({ type: "core.note", properties: { title: "a note" } });
+  const verdict = (await core.drain()).verdicts[0]?.verdict;
+  assert.equal(verdict?.verdict, "refused");
+  if (verdict?.verdict !== "refused") return;
+  assert.equal(verdict.refusal.code, "validation_error");
+  assert.deepEqual(verdict.refusal.fields, [{ field: "occurred_at", message }]);
 });

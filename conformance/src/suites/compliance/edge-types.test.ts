@@ -519,8 +519,8 @@ describe("custom edge-type registration", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe(asType.error?.error.code);
     const errors = r.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toContain(
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toContain(
       "property_schema.ripeness.type",
     );
 
@@ -551,8 +551,8 @@ describe("custom edge-type registration", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toEqual([
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toEqual([
       "cascade",
       "property_schema.rank.minimum",
       "property_schema.rank.maximum",

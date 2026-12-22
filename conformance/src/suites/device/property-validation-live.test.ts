@@ -296,8 +296,8 @@ it("refuses an update that sets a bad entry on both paths, naming the field, the
     expect(
       (
         server.error?.error.details as
-          { errors?: { field: string }[] } | undefined
-      )?.errors?.map((e) => e.field),
+          { errors?: { path: string }[] } | undefined
+      )?.errors?.map((e) => e.path),
     ).toContain(member);
     const local = await device.update(made.data.item.id, {
       version: held.value.version,
@@ -364,7 +364,7 @@ it.each([
       expect(server.ok, text).toBe(false);
       expect(server.error?.error.code).toBe("invalid_properties");
       expect(server.error?.error.details?.errors).toEqual([
-        { field, message: message(digits) },
+        { path: field, message: message(digits) },
       ]);
       expect(local.ok, text).toBe(false);
       if (!local.ok) {

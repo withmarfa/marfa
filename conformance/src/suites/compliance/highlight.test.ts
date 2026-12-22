@@ -183,8 +183,8 @@ describe("core.highlight property-level", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("text");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("text");
   });
 
   it("accepts each locator_type variant", async () => {

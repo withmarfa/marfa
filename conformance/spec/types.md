@@ -1036,7 +1036,7 @@ When an item names an `array` field whose `items_type` is a field type other tha
 
 ### `types/array-items-refused`
 
-If a write of an item's properties, by a create, an update, an upsert or an entry of a bulk write, leaves an `array` field holding an element that a field of its `items_type` refuses, and the write is a create, changes the field's value or moves the item to another type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field and the element's position in `field`, as `names.1`.
+If a write of an item's properties, by a create, an update, an upsert or an entry of a bulk write, leaves an `array` field holding an element that a field of its `items_type` refuses, and the write is a create, changes the field's value or moves the item to another type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field and the element's position in `path`, as `names.1`.
 
 **Reason:** this holds at every door and on the properties the item would stand with after the write, so the item is left as it was, and the refusal names the element. An array already stored with a wrong element stands through a write that leaves it as it is (`types/field-tightened-held`).
 
@@ -1044,7 +1044,7 @@ If a write of an item's properties, by a create, an update, an upsert or an entr
 
 ### `types/array-length`
 
-If a write of an item's properties leaves an `array` field holding more elements than its `max_items`, or more than 10,000 where the field names no `max_items`, and the write is a create or changes the field's value, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field in `field`.
+If a write of an item's properties leaves an `array` field holding more elements than its `max_items`, or more than 10,000 where the field names no `max_items`, and the write is a create or changes the field's value, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field in `path`.
 
 **Reason:** a bound includes the number it names, so an array of exactly that many elements is taken. The default keeps a field that names no bound from holding an unbounded list. It is a different limit from the cap on a bulk action (`items/bulk-action-cap`).
 
@@ -1068,7 +1068,7 @@ When an archive restore carries a type whose field has an `items_type` that name
 
 ### `types/range-value-refused`
 
-If a write of an item's properties, by a create, an update, an upsert or an entry of a bulk write, leaves a `number` or `integer` field, or a member of an entry of a list, holding a value below its `minimum` or above its `maximum`, and the write is a create, changes the field's value or moves the item to another type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field in `field`, and for a member the field, the entry's position and the member, as `ratings.1.score`.
+If a write of an item's properties, by a create, an update, an upsert or an entry of a bulk write, leaves a `number` or `integer` field, or a member of an entry of a list, holding a value below its `minimum` or above its `maximum`, and the write is a create, changes the field's value or moves the item to another type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field in `path`, and for a member the field, the entry's position and the member, as `ratings.1.score`.
 
 **Reason:** a bound includes the number it names, so a value equal to it is taken. The check holds at every door and on the properties the item would stand with after the write, as `types/array-items-refused` does. A value stored before a type gained its range stands through a write that leaves it as it is (`types/field-tightened-held`), and a write that changes it is judged. A device refuses the same writes (`device/range-checked`).
 
@@ -1106,7 +1106,7 @@ When an item names an `array` field whose `items_fields` names members, the serv
 
 ### `types/array-entries-refused`
 
-If a write of an item's properties, by a create, an update, an upsert or an entry of a bulk write, leaves an `array` field holding an entry with a member its `items_fields` does not declare, without a member it requires, with a member value its definition refuses, or with no member at all, and the write is a create, changes the field's value or moves the item to another type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field, the entry's position and, except for an entry with no member, the member in `field`, as `emails.1.value`.
+If a write of an item's properties, by a create, an update, an upsert or an entry of a bulk write, leaves an `array` field holding an entry with a member its `items_fields` does not declare, without a member it requires, with a member value its definition refuses, or with no member at all, and the write is a create, changes the field's value or moves the item to another type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the field, the entry's position and, except for an entry with no member, the member in `path`, as `emails.1.value`.
 
 **Reason:** this holds at every door and on the properties the item would stand with after the write, as `types/array-items-refused` does, so an entry stored before the field declared its members stands through a write that leaves it as it is (`types/field-tightened-held`), and a write that changes the field is judged. A device refuses the same writes (`device/entries-checked`).
 

@@ -57,8 +57,8 @@ function columnsOf(item: { properties: Record<string, unknown> }): unknown {
 
 function errorFields(res: ApiResponse<unknown>): string[] {
   const details = res.error?.error.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field).sort();
+    { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path).sort();
 }
 
 const EVERY_KIND: Columns = {

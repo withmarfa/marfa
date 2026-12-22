@@ -1161,7 +1161,7 @@ impl Refusal {
                     .iter()
                     .filter_map(|entry| {
                         Some(FieldRefusal {
-                            field: text(entry.get("field"))?,
+                            field: text(entry.get("path"))?,
                             message: text(entry.get("message")).unwrap_or_default(),
                         })
                     })
@@ -2070,7 +2070,7 @@ mod tests {
         let read = Refusal::read(
             "invalid_properties",
             Some(&envelope(serde_json::json!({
-                "errors": [{ "field": "title", "message": "Too long" }, { "message": "no field" }],
+                "errors": [{ "path": "title", "message": "Too long" }, { "message": "no field" }],
                 "grant": { "kind": "edge_type", "name": "references", "level": "write" },
                 "trashed": true,
             }))),
@@ -2114,5 +2114,32 @@ mod tests {
         let unsent = Refusal::read("the create_item it waits for was refused", None);
         assert_eq!(unsent.reason, "the create_item it waits for was refused");
         assert!(unsent.fields.is_empty() && !unsent.trashed && unsent.grant.is_none());
+    }
+
+    #[test]
+    fn a_refusal_names_a_field_by_the_path_of_each_entry_whatever_the_code() {
+        let body = |code: &str, entry: &str| {
+            format!(
+                r#"{{"error":{{"code":"{code}","message":"no","details":{{"field":"occurred_at","errors":[{entry}]}}}}}}"#
+            )
+        };
+        let field = |name: &str| FieldRefusal {
+            field: name.into(),
+            message: "bad".into(),
+        };
+        for code in ["validation_error", "invalid_properties", "invalid_schema"] {
+            let answer = body(code, r#"{"path":"occurred_at","message":"bad"}"#);
+            let read = Refusal::read(code, Some(&answer));
+            assert_eq!(read.fields, vec![field("occurred_at")], "{code}");
+        }
+        let answer = body(
+            "validation_error",
+            r#"{"field":"occurred_at","message":"bad"}"#,
+        );
+        assert!(
+            Refusal::read("validation_error", Some(&answer))
+                .fields
+                .is_empty()
+        );
     }
 }

@@ -1572,8 +1572,8 @@ describe("item versioning", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
     const errors = refused.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("from");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("from");
     const after = await client.getItem(r.data.item.id);
     expect(after.data.item.version).toBe(2);
     expect(after.data.item.properties.from).toBe("Original");
@@ -1603,8 +1603,8 @@ describe("item versioning", () => {
     expect(move.status).toBe(400);
     expect(move.error?.error.code).toBe("invalid_properties");
     const moveErrors = move.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(moveErrors?.map((e) => e.field)).toContain("title");
+      Array<{ path: string }> | undefined;
+    expect(moveErrors?.map((e) => e.path)).toContain("title");
   });
 
   it("answers an update whose properties are empty or equal to the item's as unchanged at the version held, and writes no version", async () => {

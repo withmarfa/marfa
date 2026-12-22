@@ -30,9 +30,8 @@ const refusedFields = (response: {
   error?: { error: { details?: unknown } };
 }) =>
   (
-    response.error?.error.details as
-      { errors?: { field: string }[] } | undefined
-  )?.errors?.map((e) => e.field);
+    response.error?.error.details as { errors?: { path: string }[] } | undefined
+  )?.errors?.map((e) => e.path);
 
 const event = (attendees: unknown) => ({
   title: "Planning",

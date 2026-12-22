@@ -38,8 +38,8 @@ function errorFields(response: {
   error?: { error: { details?: unknown } };
 }): string[] {
   const details = response.error?.error.details as
-    { errors?: { field: string }[] } | undefined;
-  return details?.errors?.map((e) => e.field) ?? [];
+    { errors?: { path: string }[] } | undefined;
+  return details?.errors?.map((e) => e.path) ?? [];
 }
 
 async function register(schema: Record<string, unknown>): Promise<void> {

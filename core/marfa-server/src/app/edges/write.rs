@@ -448,7 +448,7 @@ impl<'c> Writing<'_, '_, 'c> {
                 let errors: Vec<Value> = error
                     .fields
                     .iter()
-                    .map(|field| json!({ "field": field.path, "message": field.message }))
+                    .map(|field| json!({ "path": field.path, "message": field.message }))
                     .collect();
                 Refusal::new(
                     Code::InvalidProperties,

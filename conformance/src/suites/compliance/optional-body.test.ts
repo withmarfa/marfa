@@ -16,9 +16,9 @@ afterAll(async () => {
 
 function fieldsNamed(error: unknown): string[] {
   const details = (
-    error as { error?: { details?: { errors?: Array<{ field: string }> } } }
+    error as { error?: { details?: { errors?: Array<{ path: string }> } } }
   )?.error?.details;
-  return (details?.errors ?? []).map((e) => e.field);
+  return (details?.errors ?? []).map((e) => e.path);
 }
 
 describe("a built-in type that has a body", () => {

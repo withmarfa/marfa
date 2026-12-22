@@ -633,7 +633,7 @@ describe("a working copy checks the fields its catalog holds", () => {
     scriptWrites(server, {
       create: [
         refusal(400, "invalid_properties", "Properties do not match the type", {
-          errors: [{ field: "added", message: "Required field is missing" }],
+          errors: [{ path: "added", message: "Required field is missing" }],
         }),
       ],
       read: [refusal(404, "item_not_found", "Item not found")],

@@ -59,8 +59,8 @@ function refusedFields(
   error: { error: { details?: Record<string, unknown> } } | undefined,
 ): string[] {
   const errors = error?.error.details?.errors as
-    Array<{ field: string }> | undefined;
-  return [...new Set(errors?.map((found) => found.field))];
+    Array<{ path: string }> | undefined;
+  return [...new Set(errors?.map((found) => found.path))];
 }
 
 beforeAll(async () => {

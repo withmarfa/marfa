@@ -1120,7 +1120,7 @@ describe("the server did not take the write", () => {
     scriptWrites(harness.server, {
       update: [
         refusal(400, "invalid_properties", "Invalid properties", {
-          errors: [{ field: "title", message: "Too long" }, { message: "Bad" }],
+          errors: [{ path: "title", message: "Too long" }, { message: "Bad" }],
         }),
         refusal(403, "type_not_permitted", "this key may not write core.note", {
           grant: { kind: "type", name: "core.note", level: "write" },

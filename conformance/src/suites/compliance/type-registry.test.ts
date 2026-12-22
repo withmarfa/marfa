@@ -516,9 +516,7 @@ describe("type registry", () => {
     const fieldsOf = (r: {
       error?: { error: { details?: Record<string, unknown> } };
     }): string[] =>
-      (r.error?.error.details?.errors as { field: string }[]).map(
-        (e) => e.field,
-      );
+      (r.error?.error.details?.errors as { path: string }[]).map((e) => e.path);
 
     const unrelated = await client.updateItem(before.id, {
       properties: { name: "renamed" },
@@ -1075,8 +1073,8 @@ describe("type registry", () => {
     expect(item.status).toBe(400);
     expect(item.error?.error.code).toBe("invalid_properties");
     const errors = item.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("title");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("title");
   });
 
   it("rejects item with an unregistered type", async () => {

@@ -56,9 +56,8 @@ async function note(): Promise<string> {
 }
 
 function named(error: { details?: unknown } | undefined): string[] {
-  const details = error?.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field).sort();
+  const details = error?.details as { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path).sort();
 }
 
 const BROKEN: [string, Record<string, unknown>, string][] = [
@@ -721,8 +720,8 @@ describe("null and format", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_schema");
     const paths = (
-      r.error?.error.details as { errors?: { field: string }[] } | undefined
-    )?.errors?.map((e) => e.field);
+      r.error?.error.details as { errors?: { path: string }[] } | undefined
+    )?.errors?.map((e) => e.path);
     expect(paths).toEqual(["property_schema.size.format"]);
   });
 

@@ -53,8 +53,8 @@ describe("validation edge cases", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("name");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("name");
   });
 
   it("accepts item with empty tags array", async () => {
@@ -141,8 +141,8 @@ describe("validation edge cases", () => {
     expect(over.status).toBe(400);
     expect(over.error?.error.code).toBe("invalid_properties");
     const errors = over.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("title");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("title");
 
     // The witness: one unit fewer is accepted.
     const edge = await client.createItem(
@@ -165,8 +165,8 @@ describe("validation edge cases", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
     const errors = refused.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("body");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("body");
 
     // The witness: the same text without the NUL is accepted.
     const accepted = await client.createItem(
@@ -747,8 +747,8 @@ describe("type identifier validation", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
     const errors = refused.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("from");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("from");
 
     const read = await client.getItem(id);
     expect(read.data.item.version).toBe(created.data.item.version);

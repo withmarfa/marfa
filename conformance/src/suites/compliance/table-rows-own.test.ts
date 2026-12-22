@@ -682,8 +682,8 @@ describe("an item that keeps a table, and the types around it", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const fields = (
-      refused.error?.error.details as { errors: { field: string }[] }
-    ).errors.map((e) => e.field);
+      refused.error?.error.details as { errors: { path: string }[] }
+    ).errors.map((e) => e.path);
     expect(fields).toEqual(["parent"]);
     expect((await client.getType(top)).data.parent).not.toBe("core.table");
 
@@ -716,8 +716,8 @@ describe("an item that keeps a table, and the types around it", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const fields = (
-      refused.error?.error.details as { errors: { field: string }[] }
-    ).errors.map((e) => e.field);
+      refused.error?.error.details as { errors: { path: string }[] }
+    ).errors.map((e) => e.path);
     expect(fields).toEqual(["parent"]);
     expect((await client.getType(top)).data.parent).not.toBe("core.table");
 
@@ -760,8 +760,8 @@ describe("an item that keeps a table, and the types around it", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const fields = (
-      refused.error?.error.details as { errors: { field: string }[] }
-    ).errors.map((e) => e.field);
+      refused.error?.error.details as { errors: { path: string }[] }
+    ).errors.map((e) => e.path);
     expect(fields).toEqual(["parent"]);
   });
 });

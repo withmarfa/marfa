@@ -615,6 +615,32 @@ async fn a_value_the_contract_refuses_writes_nothing() {
 }
 
 #[tokio::test]
+async fn a_refused_write_names_each_fault_by_path_whatever_the_code() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key("named", notes("write")).await;
+    let refuse = |body: &'static str| {
+        let (instance, token) = (&instance, &token);
+        async move { instance.text(token, Method::POST, "/items", body).await }
+    };
+    let wrong_shape = refuse(r#"{"type":"core.note","properties":{"body":"x","held":-0}}"#).await;
+    assert_eq!(
+        wrong_shape.code(),
+        "invalid_properties",
+        "{}",
+        wrong_shape.text
+    );
+    let wrong_type = refuse(r#"{"type":"Not A Type","properties":{"body":"x"}}"#).await;
+    assert_eq!(wrong_type.code(), "validation_error", "{}", wrong_type.text);
+    for (answer, path) in [(wrong_shape, "held"), (wrong_type, "type")] {
+        let body = answer.json();
+        let entry = &body["error"]["details"]["errors"][0];
+        assert_eq!(entry["path"], path, "{}", answer.text);
+        assert!(entry["message"].is_string(), "{}", answer.text);
+        assert!(entry.get("field").is_none(), "{}", answer.text);
+    }
+}
+
+#[tokio::test]
 async fn a_property_of_a_million_units_is_taken_and_one_more_is_not() {
     let instance = Instance::start().await;
     let (_, token) = instance.key("long", notes("write")).await;

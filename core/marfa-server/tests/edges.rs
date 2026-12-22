@@ -559,7 +559,7 @@ async fn a_bulk_entry_with_an_inexact_integer_is_refused_by_its_position() {
     answer.refused(StatusCode::BAD_REQUEST, "invalid_properties");
     assert_eq!(answer.body["error"]["details"]["index"], 1);
     assert_eq!(
-        answer.body["error"]["details"]["errors"][0]["field"],
+        answer.body["error"]["details"]["errors"][0]["path"],
         "weight"
     );
     assert_eq!(instance.edges_of("parent-of"), 0);

@@ -23,13 +23,12 @@ function nextId(): string {
 }
 
 function names(
-  errors: { field: string }[] | undefined,
+  errors: { path: string }[] | undefined,
   member: string,
 ): boolean {
   return (
-    errors?.some(
-      (e) => e.field === member || e.field.startsWith(`${member}.`),
-    ) ?? false
+    errors?.some((e) => e.path === member || e.path.startsWith(`${member}.`)) ??
+    false
   );
 }
 
@@ -224,7 +223,7 @@ describe("a field's definition", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(names(errors, named), `${what}: ${JSON.stringify(errors)}`).toBe(
         true,
       );
@@ -253,7 +252,7 @@ describe("a field's definition", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
+      { path: string }[] | undefined;
     expect(names(errors, "fields.x.enum_values"), JSON.stringify(errors)).toBe(
       true,
     );
@@ -320,8 +319,8 @@ describe("a datetime or a date field", () => {
     created: Awaited<ReturnType<typeof create>>,
   ): string[] | undefined {
     return (
-      created.error?.error.details?.errors as { field: string }[] | undefined
-    )?.map((e) => e.field);
+      created.error?.error.details?.errors as { path: string }[] | undefined
+    )?.map((e) => e.path);
   }
 
   it("takes every datetime form and refuses one with no zone or an hour past 23", async () => {
@@ -461,8 +460,8 @@ describe("an array field", () => {
   function fields(created: { error?: { error: { details?: unknown } } }) {
     return (
       created.error?.error.details as
-        { errors?: { field: string }[] } | undefined
-    )?.errors?.map((e) => e.field);
+        { errors?: { path: string }[] } | undefined
+    )?.errors?.map((e) => e.path);
   }
 
   const REFUSED: [string, Record<string, unknown>, string][] = [

@@ -18,6 +18,22 @@ When the server carries `details` in the `error` object of a refusal, the server
 
 **Tests:** `compliance/write-refusal-details.test.ts › answers 404 with details.trashed to a key that may read the type, and nothing to one that may not`, `compliance/stream-capacity.test.ts › answers 503 stream_capacity_exhausted to the viewer past the cap, on either stream, and admits one again once a viewer leaves`.
 
+### `errors/entry-path`
+
+When the server carries `details.errors` in the `error` object of a refusal, whatever its code, the server MUST give each entry as an object whose `path` names where the fault is and whose `message` says what it is, both strings.
+
+**Reason:** a client or a device reads every fault of every code from the same two members, so none keeps a table of which code names its fault under which key.
+
+**Tests:** `compliance/refusal-entries.test.ts › names a refused property in path, with its message, on an invalid_properties refusal`, `› names a refused type in path, with its message, on a validation_error refusal`, `› names a refused schema member in path, with its message, on an invalid_schema refusal`.
+
+### `errors/entry-no-field`
+
+The server MUST NOT carry a `field` member in an entry of `details.errors`.
+
+**Reason:** an entry names its fault under `path` alone (`errors/entry-path`), so a reader finds one key, not two.
+
+**Tests:** `compliance/refusal-entries.test.ts › names a refused property in path, with its message, on an invalid_properties refusal`, `› names a refused type in path, with its message, on a validation_error refusal`, `› names a refused schema member in path, with its message, on an invalid_schema refusal`.
+
 ### `errors/status-absent`
 
 The server MUST NOT carry a `status` member in the `error` object of a refusal.

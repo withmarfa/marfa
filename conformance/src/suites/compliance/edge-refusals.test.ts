@@ -217,8 +217,8 @@ describe("POST /edges refusals", () => {
       expect(
         (
           refused.error?.error.details as
-            { errors?: Array<{ field: string }> } | undefined
-        )?.errors?.map((error) => error.field),
+            { errors?: Array<{ path: string }> } | undefined
+        )?.errors?.map((error) => error.path),
         key,
       ).toEqual([key]);
     }

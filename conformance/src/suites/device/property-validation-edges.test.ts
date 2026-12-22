@@ -120,7 +120,7 @@ it.each([
             error: { details?: { errors?: unknown } };
           }
         ).error.details?.errors,
-      ).toEqual([{ field, message: message(digits) }]);
+      ).toEqual([{ path: field, message: message(digits) }]);
       expect(local.ok).toBe(false);
       expect(local.refusal?.raw).toContain(`${field}: ${message(digits)}`);
     };

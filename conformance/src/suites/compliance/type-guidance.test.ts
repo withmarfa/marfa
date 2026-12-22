@@ -43,8 +43,8 @@ const FIELDS = { title: { type: "string" } };
 
 function errorPaths(res: ApiResponse<unknown>): string[] {
   const errors = res.error?.error.details?.errors as
-    { field?: string; path?: string }[] | undefined;
-  return (errors ?? []).map((e) => e.field ?? e.path ?? "");
+    { path?: string }[] | undefined;
+  return (errors ?? []).map((e) => e.path ?? "");
 }
 
 async function refused(

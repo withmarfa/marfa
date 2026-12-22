@@ -68,8 +68,8 @@ async function startsOf(
 }
 
 function fields(details: Record<string, unknown> | undefined): string[] {
-  const errors = (details?.errors ?? []) as { field: string }[];
-  return errors.map((e) => e.field);
+  const errors = (details?.errors ?? []) as { path: string }[];
+  return errors.map((e) => e.path);
 }
 
 describe("a recurring series", () => {

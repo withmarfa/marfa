@@ -19,13 +19,13 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-type Errors = { field: string }[] | undefined;
+type Errors = { path: string }[] | undefined;
 
 const fieldsOf = (response: { error?: { error: { details?: unknown } } }) =>
   (
     (response.error?.error.details as { errors?: Errors } | undefined)
       ?.errors ?? []
-  ).map((error) => error.field);
+  ).map((error) => error.path);
 
 async function create(type: string, properties: Record<string, unknown>) {
   const made = await client.createItem({

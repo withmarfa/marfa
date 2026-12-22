@@ -64,7 +64,7 @@ async function refusedAt(
   expect(res.status).toBe(400);
   expect(res.error?.error.code).toBe("invalid_properties");
   expect(res.error?.error.details?.errors).toEqual([
-    { field, message: message(digits) },
+    { path: field, message: message(digits) },
   ]);
 }
 

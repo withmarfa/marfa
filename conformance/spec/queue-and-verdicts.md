@@ -1322,7 +1322,7 @@ When a read after an answer or a refusal finds no item or edge, and something wr
 
 ### `queue-and-verdicts/refusal-parts`
 
-When a device reports a refusal, whether the server refused a write or blocked it `credential_refused` with an answer, a device MUST read into it the server's `code` and `message`, each entry of `details.errors` naming a `field` with its `message`, and the missing grant in `details.grant` as a `kind`, a `name` and a `level`.
+When a device reports a refusal, whether the server refused a write or blocked it `credential_refused` with an answer, a device MUST read into it the server's `code` and `message`, each entry of `details.errors` naming a `path` with its `message`, and the missing grant in `details.grant` as a `kind`, a `name` and a `level`.
 
 **Reason:** read once, by the device, so every app does not decode the server's text its own way to say which property was wrong.
 
