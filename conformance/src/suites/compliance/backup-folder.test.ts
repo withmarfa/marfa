@@ -1100,19 +1100,22 @@ describe("a backup folder that lacks a file or its disk", () => {
         backup_path: root,
       });
       expect(set.status, JSON.stringify(set.error)).toBe(200);
-      const access = async (expected: string | null) =>
+      const says = async (access: string | null, error: RegExp | null) =>
         pollUntil(
-          `folder_access to be ${String(expected)}`,
-          async () =>
-            (await healthDetail(server)).backups.folder_access === expected
+          `folder_access to be ${String(access)}`,
+          async () => {
+            const { backups } = await healthDetail(server);
+            const said = String(backups.store_error ?? "");
+            const matches = error === null ? said === "" : error.test(said);
+            return backups.folder_access === access && matches
               ? true
-              : undefined,
+              : undefined;
+          },
           signal,
         );
-      await access("asking");
+      await says("asking", /^macOS is asking whether Marfa can use /);
       macOSAnswers(answers);
-      await access(null);
-      expect((await healthDetail(server)).backups.store_error).toBeNull();
+      await says(null, null);
     } finally {
       await server.stop();
     }
