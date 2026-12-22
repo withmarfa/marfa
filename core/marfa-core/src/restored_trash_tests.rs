@@ -209,7 +209,7 @@ fn a_child_restored_since_stays_out_of_the_bin_where_only_unseen_writes_were_set
         params![RESTORED, store::now_millis()],
     )
     .unwrap();
-    store::restored::hold_unseen(&conn).unwrap();
+    store::restored::hold_unseen(&conn, None).unwrap();
     filled(&conn, &["p", "c", "d", "e"], TREE, false);
     assert_eq!(
         put_back(&conn, "p"),

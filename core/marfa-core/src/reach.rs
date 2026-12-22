@@ -353,6 +353,7 @@ impl Before {
 
 pub(crate) fn expire_for_another_instance(conn: &Connection) -> Result<()> {
     expire(conn)?;
+    store::forget_log_position(conn)?;
     store::meta_set(conn, store::META_ANOTHER_INSTANCE, "1")
 }
 
@@ -370,6 +371,7 @@ pub(crate) fn expire(conn: &Connection) -> Result<()> {
     }
     advance_generation(conn)?;
     crate::tables::owe_again(conn)?;
+    store::keep_log_position(conn)?;
     store::forget_cursor(conn)?;
     store::meta_delete(conn, store::META_HYDRATE_STATE)?;
     store::meta_delete(conn, store::META_ITEMS_EXPECTED)?;
@@ -420,6 +422,57 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
 }
 
 const BUILT_UNDER: &str = "reach_built_under";
+
+/// Which of the types an unseen receipt names a credential reads, asked of the server, since an app's token cannot read its own grant.
+#[derive(Default)]
+pub(crate) struct Readable {
+    unread_types: std::collections::HashSet<String>,
+    unread_edge_types: std::collections::HashSet<String>,
+}
+
+impl Readable {
+    pub(crate) fn asked(
+        http: &crate::http::Http,
+        catalog: &marfa_rules::wire::WireCatalog,
+        types: &std::collections::BTreeSet<String>,
+        edge_types: &std::collections::BTreeSet<String>,
+    ) -> Result<Self> {
+        let mut readable = Self::default();
+        for name in types {
+            // A listing of a type passes where the key reads only one of its subtypes, so such a key reads as reading it.
+            let unread = !catalog.types.iter().any(|entry| &entry.id == name)
+                || match http.lists(name, crate::model::SliceTier::All) {
+                    Err(CoreError::Forbidden { code, .. }) if code == "type_not_permitted" => true,
+                    Err(error) => return Err(error),
+                    Ok(()) => false,
+                };
+            if unread {
+                readable.unread_types.insert(name.clone());
+            }
+        }
+        if !edge_types.is_empty() {
+            let read = http.readable_edge_types()?;
+            readable.unread_edge_types = edge_types.difference(&read).cloned().collect();
+        }
+        Ok(readable)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without(types: &[&str], edge_types: &[&str]) -> Self {
+        Self {
+            unread_types: types.iter().map(|name| name.to_string()).collect(),
+            unread_edge_types: edge_types.iter().map(|name| name.to_string()).collect(),
+        }
+    }
+
+    pub(crate) fn reads_type(&self, item_type: &str) -> bool {
+        !self.unread_types.contains(item_type)
+    }
+
+    pub(crate) fn reads_edge_type(&self, edge_type: &str) -> bool {
+        !self.unread_edge_types.contains(edge_type)
+    }
+}
 
 pub(crate) fn built_under(conn: &Connection) -> Result<Option<String>> {
     if let Some(fence) = store::meta_get(conn, FENCE)? {

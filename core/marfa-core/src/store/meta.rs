@@ -39,6 +39,94 @@ pub(crate) fn cursor_fingerprint(conn: &Connection) -> Result<Option<String>, Co
     meta_get(conn, META_CURSOR_FINGERPRINT)
 }
 
+const META_LOG_POSITION: &str = "log_position";
+
+/// The last event a copy took before an expiry dropped its cursor, kept for the next hydration to read the log from (`device/hydrate-log-checked`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LogPosition {
+    pub(crate) instance: String,
+    pub(crate) cursor: String,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) anchor: Option<(u64, String)>,
+    /// The last event the log read after the expiry took, which the next read starts from and compares.
+    pub(crate) progress: Option<LogProgress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LogProgress {
+    pub(crate) cursor: String,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) print: String,
+}
+
+impl LogPosition {
+    /// The cursor a read of the log starts from, with the fingerprint and anchor it compares.
+    pub(crate) fn reading(&self) -> (String, Option<String>, Option<(u64, String)>) {
+        match &self.progress {
+            Some(progress) => (
+                progress.cursor.clone(),
+                progress.fingerprint.clone(),
+                crate::reach::cursor(&progress.cursor).map(|at| (at, progress.print.clone())),
+            ),
+            None => (
+                self.cursor.clone(),
+                self.fingerprint.clone(),
+                self.anchor.clone(),
+            ),
+        }
+    }
+}
+
+/// Keeps the cursor about to be dropped; a copy with none keeps the position an earlier expiry kept.
+pub(crate) fn keep_log_position(conn: &Connection) -> Result<(), CoreError> {
+    let instance = meta_get(conn, META_INSTANCE_ID)?.filter(|instance| !instance.is_empty());
+    let anchor = super::restored::anchor(conn)?;
+    let held = match meta_get(conn, META_EVENT_CURSOR)? {
+        Some(cursor) => Some((cursor, cursor_fingerprint(conn)?)),
+        None => super::refill(conn)?.map(|refill| (refill.cursor, refill.fingerprint)),
+    };
+    let (Some(instance), Some((cursor, fingerprint))) = (instance, held) else {
+        return Ok(());
+    };
+    // A cursor before any event has nothing to compare, but the log since it can still show receipts.
+    if fingerprint.is_none() && anchor.is_none() && crate::reach::cursor(&cursor) != Some(0) {
+        return forget_log_position(conn);
+    }
+    meta_set(
+        conn,
+        META_LOG_POSITION,
+        &serde_json::to_string(&LogPosition {
+            instance,
+            cursor,
+            fingerprint,
+            anchor,
+            progress: None,
+        })?,
+    )
+}
+
+pub(crate) fn log_position(conn: &Connection) -> Result<Option<LogPosition>, CoreError> {
+    Ok(meta_get(conn, META_LOG_POSITION)?.and_then(|held| serde_json::from_str(&held).ok()))
+}
+
+/// Records the last event a log read took, with the receipts it marked seen in the same transaction.
+pub(crate) fn log_progressed(conn: &Connection, progress: LogProgress) -> Result<(), CoreError> {
+    let Some(mut position) = log_position(conn)? else {
+        return Ok(());
+    };
+    position.progress = Some(LogProgress {
+        fingerprint: progress
+            .fingerprint
+            .filter(|print| valid_event_fingerprint(print)),
+        ..progress
+    });
+    meta_set(conn, META_LOG_POSITION, &serde_json::to_string(&position)?)
+}
+
+pub(crate) fn forget_log_position(conn: &Connection) -> Result<(), CoreError> {
+    meta_delete(conn, META_LOG_POSITION)
+}
+
 fn valid_event_fingerprint(print: &str) -> bool {
     print.len() == 32
         && print

@@ -456,11 +456,11 @@ When a drain waits to apply the stream's events before a `write_rows` write, a d
 
 ### `queue-and-verdicts/rows-caught-up-restored`
 
-If the stream a device opens to read the head of the server's event log before a `write_rows` write ends `copy_expired` because the server was restored to an earlier point (`device/expire-log-went-back`), then a device MUST end the drain `copy_expired` without sending the write.
+If the stream a device opens to read the head of the server's event log before a `write_rows` write ends `copy_expired` because the server was restored to an earlier point (`device/expire-log-went-back`, `device/expire-log-behind`), then a device MUST end the drain `copy_expired` without sending the write.
 
 **Reason:** the copy may hold what the restored server lost, and a write sent to it would be judged against content that is gone. The write stays queued, and the next hydration keeps what the server lost (`device/restored-kept`).
 
-**Tests:** `device/server-restored-live.test.ts › sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired`.
+**Tests:** `device/server-restored-live.test.ts › sends no row write to a restored server that has written past the copy's cursor, and ends the drain copy_expired`, `› sends no row write to a server restored to before the copy's cursor, and ends the drain copy_expired`.
 
 ### `queue-and-verdicts/rows-caught-up-unchecked`
 

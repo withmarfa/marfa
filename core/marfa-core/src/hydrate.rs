@@ -5,6 +5,7 @@ mod listings;
 mod pins;
 mod queue;
 mod reached;
+mod replay;
 mod rows;
 mod start;
 
@@ -53,8 +54,8 @@ pub(crate) use rows::{
 use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
 use start::{
-    Built, Start, catalog_differs, expire_if_built_elsewhere, not_in_place, refill_compared,
-    resume_point,
+    Built, Start, catalog_differs, checks_another_reach, expire_if_built_elsewhere, not_in_place,
+    position_checked, readable_now, refill_compared, resume_point,
 };
 
 /// Whether a hydration may clear the copy to fill it.
@@ -207,7 +208,11 @@ fn attempt(
     let plain = &confirmed;
     let http = &under_reach;
     refuse_unheld(&catalog_rows, types, edge_types)?;
-    let start = match restart.or(ended) {
+    let checked = position_checked(core, http, &instance, &fence, &cursor, stop)?;
+    if checked.went == Some(HydrateRestart::ReachChanged) {
+        return Ok(Attempt::Again(HydrateRestart::ReachChanged));
+    }
+    let start = match checked.went.or(restart).or(ended) {
         Some(reason) => Start::Fresh(Some(reason)),
         None => match refill_compared(core, http, stop)? {
             Some(start) => start,
@@ -263,6 +268,7 @@ fn attempt(
         let tx = conn.transaction()?;
         crate::reach::advance_generation(&tx)?;
         store::meta_set(&tx, store::META_SERVER_ORIGIN, &http.origin())?;
+        store::forget_log_position(&tx)?;
         tx.commit()?;
     }
     let resumed = reached.is_some();
@@ -271,6 +277,12 @@ fn attempt(
         None => {
             let counts = counted(plain, types, tier, query);
             let pinned = read_pins(core, http, stop)?;
+            let other_reach =
+                if checked.proven && checks_another_reach(&*core.conn()?, &instance, &fence)? {
+                    Some(readable_now(core, http, &catalog_rows)?)
+                } else {
+                    None
+                };
             let built = Built {
                 instance: &instance,
                 cursor: &cursor,
@@ -313,15 +325,20 @@ fn attempt(
                 }
             } else if store::meta_get(&tx, store::META_INSTANCE_ID)?.as_deref()
                 == Some(instance.as_str())
-                && crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str())
+                && (other_reach.is_some()
+                    || crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str()))
             {
-                // `device/restored-checked-before-clear`; a copy built under another reach is not checked.
-                store::restored::hold_unseen(&tx)?;
+                // `device/restored-checked-before-clear`; under another reach, only once the log showed what it could.
+                if other_reach.is_some() && checked.replayed {
+                    crate::restored_rows::let_go_seen(&tx)?;
+                }
+                store::restored::hold_unseen(&tx, other_reach.as_ref())?;
             } else if !store::restored::restore_held(&tx)? {
                 store::restored::release_held_back(&tx)?;
                 crate::restored_rows::release(&tx)?;
             }
             store::restored::forget_anchor(&tx)?;
+            store::forget_log_position(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_FROM_START)?;
             crate::reach::advance_generation(&tx)?;
             store::meta_set(&tx, store::META_HYDRATE_STATE, store::HYDRATE_IN_PROGRESS)?;

@@ -1680,6 +1680,25 @@ impl Http {
         Ok(root)
     }
 
+    /// The edge types the credential's edge map reads: those `include=counts` gives a count.
+    pub(crate) fn readable_edge_types(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, CoreError> {
+        let plain = Self {
+            reach: None,
+            ..self.clone()
+        };
+        let page: WirePage<serde_json::Value> =
+            plain.get_json(&["edge-types"], &[("include", "counts")])?;
+        Ok(page
+            .data
+            .iter()
+            .filter(|row| row.get("count").is_some_and(|count| !count.is_null()))
+            .filter_map(|row| row.get("id").and_then(serde_json::Value::as_str))
+            .map(str::to_string)
+            .collect())
+    }
+
     pub fn catalog(&self) -> Result<WireCatalog, CoreError> {
         Ok(WireCatalog {
             types: self.types()?,

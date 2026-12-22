@@ -7,9 +7,58 @@ use crate::error::CoreError;
 use crate::http::Http;
 use crate::model::HydrateRestart;
 use crate::sse::{Frame, Frames};
+use crate::wire::EventPayload;
 
 const HEAD_ATTEMPTS: usize = 3;
 const HEAD_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What a frame of a log read says before it is taken: `Err` ends the read with what it found, and `Ok(true)` is an event at or before the cursor.
+pub(super) fn judged(
+    sent: bool,
+    opening: Option<&mut crate::restored::Opening>,
+    kind: &str,
+    id: Option<&str>,
+    payload: &EventPayload,
+    held: &str,
+) -> Result<std::result::Result<bool, HydrateRestart>> {
+    if kind == "stream_cursor" && sent && payload.resume_checked.is_none() {
+        return Err(crate::catch_up::resume_unchecked());
+    }
+    let again = match opening.map(|opening| opening.heard(kind, id, payload)) {
+        Some(crate::restored::Heard::Went(_)) => return Ok(Err(HydrateRestart::HeadPastLog)),
+        Some(crate::restored::Heard::Unchecked) => {
+            return Err(crate::catch_up::resume_unchecked());
+        }
+        Some(crate::restored::Heard::AgedOut) => return Ok(Err(HydrateRestart::HeadAgedOut)),
+        Some(crate::restored::Heard::Again) => true,
+        Some(crate::restored::Heard::Take) | None => false,
+    };
+    if let Some(reason) = crate::catch_up::diverged(kind, payload, held) {
+        return Ok(Err(
+            crate::catch_up::divergence(&reason).unwrap_or(HydrateRestart::HeadPastLog)
+        ));
+    }
+    if kind == "reach_changed" {
+        return Ok(Err(HydrateRestart::ReachChanged));
+    }
+    Ok(Ok(again))
+}
+
+/// The refusal a log read's stream opens with, as what the read found.
+pub(super) fn refused<T>(opened: Result<T>) -> Result<std::result::Result<T, HydrateRestart>> {
+    match opened {
+        Err(CoreError::CopyExpired { reason, .. }) if reason == "reach_changed" => {
+            Ok(Err(HydrateRestart::ReachChanged))
+        }
+        // `device/expire-log-went-back`.
+        Err(CoreError::CopyExpired { reason, .. })
+            if crate::catch_up::divergence(&reason) == Some(HydrateRestart::HeadPastLog) =>
+        {
+            Ok(Err(HydrateRestart::HeadPastLog))
+        }
+        opened => opened.map(Ok),
+    }
+}
 
 /// Reads the log from `from`, sending `fingerprint` for the event at it, as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given.
 pub(super) fn log_held(
@@ -25,19 +74,13 @@ pub(super) fn log_held(
         crate::catch_up::refuse_if_stopped(stop)?;
         let (asked, sent) = (from.to_string(), fingerprint.map(str::to_string));
         // `reach/copy-reach-refused`.
-        let reader = match crate::catch_up::ask_unless_stopped(stop, http, move |http| {
-            http.open_events(Some(&asked), sent.as_deref(), HEAD_READ_TIMEOUT)
-        }) {
-            Err(CoreError::CopyExpired { reason, .. }) if reason == "reach_changed" => {
-                return Ok(Some(HydrateRestart::ReachChanged));
-            }
-            // `device/expire-log-went-back`.
-            Err(CoreError::CopyExpired { reason, .. })
-                if crate::catch_up::divergence(&reason) == Some(HydrateRestart::HeadPastLog) =>
-            {
-                return Ok(Some(HydrateRestart::HeadPastLog));
-            }
-            reader => reader?,
+        let reader = match refused(crate::catch_up::ask_unless_stopped(
+            stop,
+            http,
+            move |http| http.open_events(Some(&asked), sent.as_deref(), HEAD_READ_TIMEOUT),
+        ))? {
+            Ok(reader) => reader,
+            Err(went) => return Ok(Some(went)),
         };
         let opened_under = http.authorization();
         let mut frames = Frames::new(BufReader::new(reader));
@@ -52,32 +95,17 @@ pub(super) fn log_held(
                     let payload =
                         crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
                     let kind = name.as_deref().unwrap_or(&payload.event_type);
-                    if kind == "stream_cursor"
-                        && fingerprint.is_some()
-                        && payload.resume_checked.is_none()
-                    {
-                        return Err(crate::catch_up::resume_unchecked());
-                    }
-                    if let Some(opening) = anchor.as_deref_mut() {
-                        match opening.heard(kind, id.as_deref(), &payload) {
-                            crate::restored::Heard::Went(_) => {
-                                return Ok(Some(HydrateRestart::HeadPastLog));
-                            }
-                            crate::restored::Heard::Unchecked => {
-                                return Err(crate::catch_up::resume_unchecked());
-                            }
-                            crate::restored::Heard::AgedOut => return Ok(None),
-                            crate::restored::Heard::Take | crate::restored::Heard::Again => {}
-                        }
-                    }
-                    if let Some(reason) = crate::catch_up::diverged(kind, &payload, head) {
-                        return Ok(Some(
-                            crate::catch_up::divergence(&reason)
-                                .unwrap_or(HydrateRestart::HeadPastLog),
-                        ));
+                    if let Err(went) = judged(
+                        fingerprint.is_some(),
+                        anchor.as_deref_mut(),
+                        kind,
+                        id.as_deref(),
+                        &payload,
+                        head,
+                    )? {
+                        return Ok(Some(went));
                     }
                     match kind {
-                        "reach_changed" => return Ok(Some(HydrateRestart::ReachChanged)),
                         "stream_incomplete" => {
                             let ended = crate::catch_up::stream_ended(&payload);
                             if renewed || !crate::catch_up::credential_ended_the_stream(&ended) {

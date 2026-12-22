@@ -63,9 +63,21 @@ impl Opening {
         anchored: bool,
         fingerprint: Option<String>,
     ) -> Result<Self> {
+        let anchor = match anchored {
+            true => store::restored::anchor(conn)?,
+            false => None,
+        };
+        Self::compared(cursor, fingerprint, anchor)
+    }
+
+    /// Compares a cursor with the fingerprint or anchor kept beside it, as an expiry keeps them.
+    pub(crate) fn compared(
+        cursor: &str,
+        fingerprint: Option<String>,
+        anchor: Option<(u64, String)>,
+    ) -> Result<Self> {
         let cursor = crate::reach::cursor(cursor).ok_or_else(crate::reach::invalid)?;
-        let anchor = store::restored::anchor(conn)?
-            .filter(|(id, _)| fingerprint.is_none() && anchored && (1..=cursor).contains(id));
+        let anchor = anchor.filter(|(id, _)| fingerprint.is_none() && (1..=cursor).contains(id));
         Ok(Self {
             cursor,
             fingerprint,

@@ -115,6 +115,101 @@ pub(super) fn expire_if_built_elsewhere(
     Ok(interrupted.then_some(reason))
 }
 
+/// A copy of this instance built under another reach, or under one it never recorded, with no restore found.
+pub(super) fn checks_another_reach(
+    conn: &rusqlite::Connection,
+    instance: &str,
+    fence: &str,
+) -> Result<bool> {
+    Ok(
+        store::meta_get(conn, store::META_INSTANCE_ID)?.as_deref() == Some(instance)
+            && crate::reach::built_under(conn)?.as_deref() != Some(fence)
+            && !store::restored::restore_held(conn)?,
+    )
+}
+
+/// What reading the log from the position an expiry kept found.
+pub(super) struct Checked {
+    pub(super) went: Option<HydrateRestart>,
+    /// The log still holds the position, and under another reach showed the receipts each event since it names.
+    pub(super) proven: bool,
+    /// A replay, in this attempt or an earlier one whose progress this attempt proved, marked receipts seen.
+    pub(super) replayed: bool,
+}
+
+/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen.
+pub(super) fn position_checked(
+    core: &Core,
+    http: &Http,
+    instance: &str,
+    fence: &str,
+    head: &str,
+    stop: &AtomicBool,
+) -> Result<Checked> {
+    let unproven = Checked {
+        went: None,
+        proven: false,
+        replayed: false,
+    };
+    let (position, replays) = {
+        let conn = core.conn()?;
+        // A refill compares its own cursor, and a restore already found keeps the copy aside.
+        if store::refilling(&conn)? || store::restored::restore_held(&conn)? {
+            return Ok(unproven);
+        }
+        let Some(position) = store::log_position(&conn)?.filter(|kept| kept.instance == instance)
+        else {
+            return Ok(unproven);
+        };
+        let replays =
+            checks_another_reach(&conn, instance, fence)? && store::restored::any_unseen(&conn)?;
+        (position, replays)
+    };
+    // Progress exists only where a replay committed seen marks with it, so proving the log from it proves those marks too.
+    let replayed_before = position.progress.is_some();
+    let (cursor, fingerprint, anchor) = position.reading();
+    let mut opening = crate::restored::Opening::compared(&cursor, fingerprint, anchor)?;
+    if !opening.compares() && crate::reach::cursor(&cursor) != Some(0) {
+        return Ok(unproven);
+    }
+    let went = if replays {
+        super::replay::replayed(core, http, head, stop)?
+    } else {
+        let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
+        log_held(
+            http,
+            &from,
+            fingerprint.as_deref(),
+            &cursor,
+            Some(&mut opening),
+            stop,
+        )?
+    };
+    Ok(match went {
+        None => Checked {
+            went: None,
+            proven: true,
+            replayed: replays || replayed_before,
+        },
+        Some(HydrateRestart::HeadAgedOut) => unproven,
+        went => Checked {
+            went,
+            proven: false,
+            replayed: false,
+        },
+    })
+}
+
+/// What the credential reads of the types the receipts still unseen name, where a copy of this instance is built under another reach.
+pub(super) fn readable_now(
+    core: &Core,
+    http: &Http,
+    catalog: &WireCatalog,
+) -> Result<crate::reach::Readable> {
+    let (types, edge_types) = store::restored::unseen_types(&*core.conn()?)?;
+    crate::reach::Readable::asked(http, catalog, &types, &edge_types)
+}
+
 pub(super) fn resume_point(
     core: &Core,
     http: &Http,

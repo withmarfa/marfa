@@ -726,16 +726,83 @@ pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Resul
     Ok(())
 }
 
-pub(crate) fn hold_unseen(conn: &Connection) -> Result<()> {
-    let named: Vec<(String, String)> = conn
-        .prepare("SELECT DISTINCT item_id, name FROM row_receipts WHERE seen = 0")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+pub(crate) fn hold_unseen(
+    conn: &Connection,
+    other_reach: Option<&crate::reach::Readable>,
+) -> Result<()> {
+    let named: Vec<(String, String, Option<String>)> = conn
+        .prepare(
+            "SELECT DISTINCT r.item_id, r.name, items.type FROM row_receipts r
+               LEFT JOIN items ON items.id = r.item_id
+              WHERE r.seen = 0",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (item, table) in named {
+    if let Some(reach) = other_reach {
+        let_go_unread(conn, reach)?;
+    }
+    for (item, table, item_type) in named {
+        if let (Some(reach), Some(item_type)) = (other_reach, item_type.as_deref())
+            && !reach.reads_type(item_type)
+        {
+            continue;
+        }
         if holdable(conn, &item, &table)?.is_some() {
             crate::tables::owe_table(conn, &item, &table)?;
         }
     }
+    Ok(())
+}
+
+// An expiry held every table its receipts name, before the new reach was known.
+fn let_go_unread(conn: &Connection, reach: &crate::reach::Readable) -> Result<()> {
+    let held: Vec<(String, String, String)> = conn
+        .prepare(
+            "SELECT h.item_id, h.name, items.type FROM held_tables h
+               JOIN items ON items.id = h.item_id
+              WHERE h.restored = 0",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item, table, item_type) in held {
+        if reach.reads_type(&item_type) {
+            continue;
+        }
+        for from in ["held_rows", "held_outcomes", "held_tables"] {
+            conn.execute(
+                &format!("DELETE FROM {from} WHERE item_id = ?1 AND name = ?2"),
+                params![item, table],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Lets go of each row an expiry set aside that the log has since shown every receipt of.
+pub(crate) fn let_go_seen(conn: &Connection) -> Result<()> {
+    for from in ["held_rows", "held_outcomes"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {from}
+                  WHERE EXISTS (SELECT 1 FROM held_tables h
+                                 WHERE h.item_id = {from}.item_id AND h.name = {from}.name
+                                   AND h.restored = 0)
+                    AND NOT EXISTS (SELECT 1 FROM row_receipts r
+                                     WHERE r.item_id = {from}.item_id AND r.name = {from}.name
+                                       AND r.id = {from}.id AND r.seen = 0)"
+            ),
+            [],
+        )?;
+    }
+    conn.execute(
+        "DELETE FROM held_tables
+          WHERE restored = 0
+            AND NOT EXISTS (SELECT 1 FROM held_rows r
+                             WHERE r.item_id = held_tables.item_id AND r.name = held_tables.name)
+            AND NOT EXISTS (SELECT 1 FROM held_outcomes o
+                             WHERE o.item_id = held_tables.item_id AND o.name = held_tables.name)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -1318,13 +1385,71 @@ mod tests {
         row(&conn, "a", 1, TEN);
         receipt(&conn, "a", TEN, false, false);
         crate::reach::expire(&conn).unwrap();
-        hold_unseen(&conn).unwrap();
+        hold_unseen(&conn, None).unwrap();
         filled(&conn, &[("a", 0, BEFORE)]);
         keep_lost(&conn, "item", "steps").unwrap();
         assert_eq!(
             kept(&conn).first().map(|kept| kept.3.clone()),
             Some(json!([put("a", 1)]))
         );
+    }
+
+    #[test]
+    fn a_check_under_another_reach_keeps_only_the_tables_of_items_the_new_key_reads() {
+        // The witness: a key that still reads the note keeps its lost row, blocked `server_restored`.
+        for (unread, held) in [(&[][..], 1), (&["core.note"][..], 0)] {
+            let conn = copy();
+            row(&conn, "a", 1, TEN);
+            receipt(&conn, "a", TEN, false, false);
+            crate::reach::expire(&conn).unwrap();
+            let reach = crate::reach::Readable::without(unread, &[]);
+            hold_unseen(&conn, Some(&reach)).unwrap();
+            let tables: i64 = conn
+                .query_row("SELECT count(*) FROM held_tables", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(tables, held, "{unread:?}");
+            if held == 0 {
+                continue;
+            }
+            filled(&conn, &[("a", 0, BEFORE)]);
+            keep_lost(&conn, "item", "steps").unwrap();
+            let reasons: Vec<Option<String>> = conn
+                .prepare("SELECT reason FROM queue WHERE kind = 'write_rows'")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(reasons, [Some("server_restored".to_string())]);
+        }
+    }
+
+    #[test]
+    fn a_row_the_log_showed_after_an_expiry_is_let_go_and_one_it_did_not_stays() {
+        let conn = copy();
+        row(&conn, "a", 1, TEN);
+        row(&conn, "b", 1, TEN);
+        receipt(&conn, "a", TEN, false, false);
+        receipt(&conn, "b", TEN, false, false);
+        crate::reach::expire(&conn).unwrap();
+        conn.execute("UPDATE row_receipts SET seen = 1 WHERE id = 'a'", [])
+            .unwrap();
+        let_go_seen(&conn).unwrap();
+        let held: Vec<String> = conn
+            .prepare("SELECT id FROM held_outcomes ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(held, ["b"]);
+        conn.execute("UPDATE row_receipts SET seen = 1", [])
+            .unwrap();
+        let_go_seen(&conn).unwrap();
+        let tables: i64 = conn
+            .query_row("SELECT count(*) FROM held_tables", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tables, 0);
     }
 
     #[test]
@@ -1338,7 +1463,7 @@ mod tests {
                 receipt(&conn, "a", LATER, false, false);
                 match how {
                     "an expiry" => crate::reach::expire(&conn).unwrap(),
-                    "a check before a hydration" => hold_unseen(&conn).unwrap(),
+                    "a check before a hydration" => hold_unseen(&conn, None).unwrap(),
                     _ => hold_copy(&conn).unwrap(),
                 }
                 conn.execute("DELETE FROM table_rows", []).unwrap();
@@ -2063,7 +2188,7 @@ mod tests {
         let conn = copy();
         row(&conn, "a", 1, TEN);
         receipt(&conn, "a", TEN, false, false);
-        hold_unseen(&conn).unwrap();
+        hold_unseen(&conn, None).unwrap();
         let state: String = conn
             .query_row("SELECT state FROM item_tables", [], |row| row.get(0))
             .unwrap();

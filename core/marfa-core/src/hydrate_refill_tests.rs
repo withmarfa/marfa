@@ -40,7 +40,7 @@ pub(crate) fn page(rows: Vec<Value>, next: Option<&str>) -> Answer {
     page_under(rows, next, scripted::FENCE)
 }
 
-fn page_under(rows: Vec<Value>, next: Option<&str>, fence: &str) -> Answer {
+pub(crate) fn page_under(rows: Vec<Value>, next: Option<&str>, fence: &str) -> Answer {
     let body = json!({"data": rows, "next_cursor": next});
     scripted::certified_under(scripted::json(200, &body.to_string()), fence)
 }
@@ -54,7 +54,7 @@ pub(crate) fn head(cursor: &str) -> Answer {
     head_under(cursor, scripted::FENCE)
 }
 
-fn head_under(cursor: &str, fence: &str) -> Answer {
+pub(crate) fn head_under(cursor: &str, fence: &str) -> Answer {
     scripted::stream(
         vec![scripted::copy_marker_under("stream_cursor", cursor, fence)],
         Then::End,
@@ -171,7 +171,7 @@ pub(crate) fn pinned_row() -> Answer {
     pinned_row_under(scripted::FENCE)
 }
 
-fn pinned_row_under(fence: &str) -> Answer {
+pub(crate) fn pinned_row_under(fence: &str) -> Answer {
     let rows = [row("pinned", 1, &[])];
     let body = json!({
         "data": rows.iter().map(|row| row["item"].clone()).collect::<Vec<_>>(),
@@ -1251,7 +1251,7 @@ fn a_restore_keeps_a_read_only_item_only_where_this_device_wrote_to_it() {
     }
 }
 
-fn receipt(core: &Core, id: &str, version: i64, removal: bool, seen: bool) {
+pub(crate) fn receipt(core: &Core, id: &str, version: i64, removal: bool, seen: bool) {
     receipt_of(core, "item", id, version, removal, seen);
 }
 
