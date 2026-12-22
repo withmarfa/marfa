@@ -4,6 +4,7 @@ import { HOLD, jobOf, queue, seed } from "../../utils/bulk-jobs.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
@@ -95,7 +96,7 @@ describe("stopping the server with runs in flight", () => {
     const ended = await server.restart({ signal: "SIGTERM" });
     await run;
     expect(ended.code, "the stop was read as a crash").toBe(0);
-    expect(ended.ms).toBeLessThan(8_000);
+    expect(ended.ms).toBeLessThan(STOP_WITHIN_MS);
 
     // No claim has gone stale, so a job the stop cut off is still in
     // progress here: it is complete only if the run finished first.

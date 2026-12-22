@@ -1517,4 +1517,30 @@ mod tests {
         assert!(taking.await.unwrap_err().is_cancelled());
         assert!(crate::app::blobs::lock_blobs(&area).is_ok());
     }
+
+    #[tokio::test]
+    async fn a_stop_lets_its_backup_folder_go_while_the_database_is_still_in_use() {
+        let (_dir, folder, app) = backing_up_to_a_folder().await;
+        let area = folder
+            .path()
+            .join(backup_folder::FILES)
+            .join(&app.instance_id);
+        assert!(crate::app::blobs::lock_blobs(&area).is_err());
+        let (end, held) = std::sync::mpsc::channel::<()>();
+        let (begin, begun) = tokio::sync::oneshot::channel();
+        let writing = app.clone();
+        let writing = tokio::spawn(async move {
+            let write = writing.db.write(Write::own(), move |_| {
+                let _ = begin.send(());
+                let _ = held.recv();
+                Ok(())
+            });
+            write.await
+        });
+        begun.await.unwrap();
+        assert!(!app.close_within(Duration::from_millis(100)).await);
+        assert!(crate::app::blobs::lock_blobs(&area).is_ok());
+        drop(end);
+        writing.await.unwrap().unwrap();
+    }
 }

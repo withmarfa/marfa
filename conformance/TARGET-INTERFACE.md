@@ -671,11 +671,13 @@ name>` line) and on the names the server uses in the programs folder:
   shell scripts, and the one that stays up runs the build under test as that
   release ("The release"), writing `upgrade.json` itself where a case needs an
   upgrade that does not end.
-- `cli/server-stop.test.ts` runs `marfa server run` and `marfa server stop` over
-  an install `marfa server install` made behind stand-in service managers. It
-  kills `marfa server run` alone, so that its server is left running, and
-  replaces `marfa-server` with a script that ignores a stop. No door or fault
-  leaves a server without its `marfa server run` or deaf to a stop.
+- `cli/server-stop.test.ts` runs `marfa server run`, `marfa server stop` and
+  `marfa server upgrade` over an install `marfa server install` made behind
+  stand-in service managers. It kills `marfa server run` alone, so that its
+  server is left running, finds that server by the port it listens on, and
+  freezes it with `SIGSTOP`. It also replaces `marfa-server` with a script that
+  ignores a stop. No door or fault leaves a server without its `marfa server
+run` or deaf to a stop.
 - `cli/upgrade-put-back.test.ts` runs `marfa server upgrade` and `marfa server
 run` over an install `marfa server install` made behind stand-in service
   managers. It replaces the install's programs as the install script does:
@@ -850,11 +852,11 @@ A debug build of `marfa`, which the `device` and `cli` projects drive, reads
 `marfa server run` gives a start of a new release to settle, the 2 hours it
 gives that start's database upgrade, the 30 seconds it waits for the last server
 of the install and the 15 seconds it gives a server to end after a stop. It
-reads `MARFA_TEST_SERVER_END_MS` in place of the 15 seconds `marfa server stop`
+reads `MARFA_TEST_SERVER_END_MS` in place of the 15 seconds a stop or a restart
 waits for a server its service left running, and `MARFA_TEST_MACOS_ANSWER_MS` in
 place of the 2 minutes a command at a terminal waits for the owner to answer
-macOS. A release build reads none of them. A fixture that sets one tests the bound, not
-the figure it replaces.
+macOS. A release build reads none of them. A fixture that sets one tests the
+bound, not the figure it replaces.
 
 ## Faults
 
@@ -923,6 +925,7 @@ Write holds act before admission because SQLite admits only one writer at a time
 | `hold:inbound-reserved[=<n>]`          | A delivery to an inbound endpoint waits once the bytes it declared are counted among the bytes in flight and before its body is read. With no argument it waits every time; with `=<n>` only the nth time after the fault is set.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `hold:attention=<check>`               | The named check of `GET /attention` waits until the fault is cleared, so it runs out of its time and the answer carries an `unavailable` item naming it. `<check>` is as for `fail:attention`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `hold:disk-probe`                      | The free-space read and the blob folder check of `GET /health` wait until the fault is cleared, so each runs out of its two seconds and its component answers `degraded`, while the other requests are served.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `hold:backup-folder-judge`             | The look at where the links of a `backup_path` being set lead waits until the fault is cleared, so the write runs out of its five seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `hold:metrics`                         | The counting of `GET /metrics` waits inside its read snapshot until the fault is cleared, holding one read connection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `hold:folder-status-read`              | A request for `GET /folders/{id}/status` waits before it reads anything, until the fault is cleared.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `limit:device-owner-instance=<n>`      | The owner lane that counts every device-code lookup an owner session makes across the instance allows `<n>` attempts a window in place of 100. The count stays in the database, so a restart keeps it and the fault is set again after one. One owner reaches its own ten-attempt cap first, so no run of requests reaches the aggregate. No fixture asserts the default of 100 that the statements name: each runs at the lowered count.                                                                                                                                                                                                                                                              |

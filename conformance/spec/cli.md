@@ -2838,7 +2838,15 @@ If the server has not ended 15 seconds after `marfa server run` passed a stop on
 
 Where a launchd agent runs a native install, when a person runs `marfa server stop`, the CLI MUST NOT exit 0 while the install's server runs.
 
-**Tests:** `cli/server-stop.test.ts › names a server the service left running, and returns 0 only once it has ended`.
+**Tests:** `cli/server-stop.test.ts › asks a server the service left running to end, and returns 0 once it has`, `› names a server that does not end, and starts no other beside it`.
+
+### `cli/server-stop-asks-left-running`
+
+Where a launchd agent runs a native install, if the install's server still runs once its agent has stopped, then the CLI MUST send that server `SIGTERM`.
+
+**Reason:** launchd sends its last signal while it stops the agent, and a server that outlived its `marfa server run` may have had none.
+
+**Tests:** `cli/server-stop.test.ts › asks a server the service left running to end, and returns 0 once it has`.
 
 ### `cli/server-stop-names-running`
 
@@ -2846,7 +2854,15 @@ Where a launchd agent runs a native install, if the install's server still runs 
 
 **Reason:** launchd no longer knows that process, so only its ID lets a person end it.
 
-**Tests:** `cli/server-stop.test.ts › names a server the service left running, and returns 0 only once it has ended`.
+**Tests:** `cli/server-stop.test.ts › names a server that does not end, and starts no other beside it`.
+
+### `cli/server-restart-waits`
+
+Where a launchd agent runs a native install, when the CLI restarts its server, as `marfa server upgrade` does, the CLI MUST NOT load the agent again while the install's last server runs.
+
+**Reason:** the lock on the database refuses a second server, so the new one would fail until the last one had ended.
+
+**Tests:** `cli/server-stop.test.ts › names a server that does not end, and starts no other beside it`.
 
 ## Upgrading a native server
 

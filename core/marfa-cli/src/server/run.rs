@@ -46,7 +46,7 @@ const UPGRADE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// A server that outlived its `marfa server run` holds its files until it ends.
 const LET_GO_WAIT: Duration = Duration::from_secs(30);
 
-/// A server ends within eight seconds of a stop (`instance/stop-exits-in-time`), unless its disk holds it.
+/// A server ends within nine seconds of a stop (`instance/stop-exits-in-time`), unless its disk holds it.
 pub const STOP_GRACE: Duration = Duration::from_secs(15);
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -102,7 +102,7 @@ fn forward_stops() {
     on(libc::SIGINT, forward);
 }
 
-/// macOS has no parent-death signal; there the service manager's clean-up of the process group stops the child.
+/// macOS has no parent-death signal; there launchd sends the process group a SIGTERM once this process ends, which a stuck server outlives (macOS 27.2).
 #[cfg(target_os = "linux")]
 fn die_with_the_parent(command: &mut Command) {
     let parent = std::process::id() as libc::pid_t;

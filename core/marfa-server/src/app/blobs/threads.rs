@@ -16,12 +16,8 @@ impl Threads {
     pub fn of(place: Place) -> Threads {
         match place {
             Place::Blobs => Threads::default(),
-            Place::BackupFiles => Threads::at_most(FOLDER_THREADS),
+            Place::BackupFiles => Threads(Some(Arc::new(Semaphore::new(FOLDER_THREADS)))),
         }
-    }
-
-    pub fn at_most(count: usize) -> Threads {
-        Threads(Some(Arc::new(Semaphore::new(count))))
     }
 
     // This waits for a free thread first, so the caller sets the deadline.

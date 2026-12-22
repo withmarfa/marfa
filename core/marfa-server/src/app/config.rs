@@ -741,7 +741,12 @@ async fn check_backup_path(app: &App, request: &Request) -> Result<()> {
         return Ok(());
     };
     let folder = std::path::PathBuf::from(text);
-    match app.blobs.judge_folder(folder, Duration::from_secs(5)).await {
+    let judged = app
+        .blobs
+        .judge_folder(folder, Duration::from_secs(5), app.faults.clone())
+        .await;
+    match judged {
+        // Opening the folder judges it again, so one that leads inside is still never used.
         Some(Ok(())) | None => Ok(()),
         Some(Err(failure)) => Err(invalid(vec![(
             BACKUP_PATH.entry.key.to_string(),

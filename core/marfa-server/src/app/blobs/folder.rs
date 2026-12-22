@@ -280,34 +280,37 @@ fn settled_at_start(area: &Path, recorded: &str) -> (Option<Disk>, Option<String
 
 /// Refuses a folder inside one the instance keeps its data in, since it goes with the data.
 pub fn outside(root: &Path, data: &[(&str, &Path)]) -> Result<(), Failure> {
-    let folder = resolved(root);
-    for (what, dir) in data {
-        let dir = resolved(dir);
-        if folder.starts_with(&dir) {
-            return Err(Failure::start(format!(
-                "backup_path names {}, which is inside the {what} {}. A backup there is lost \
-                 with what it backs up: name a folder outside it, best on another disk.",
-                root.display(),
-                dir.display()
-            )));
-        }
-    }
-    Ok(())
+    let data: Vec<_> = data
+        .iter()
+        .map(|(what, dir)| (what, resolved(dir)))
+        .collect();
+    let inside = |folder: &Path| data.iter().find(|(_, dir)| folder.starts_with(dir));
+    // The path as written needs no answer from a disk that may never give one.
+    let Some((what, dir)) = inside(root).or_else(|| inside(&resolved(root))) else {
+        return Ok(());
+    };
+    Err(Failure::start(format!(
+        "backup_path names {}, which is inside the {what} {}. A backup there is lost with what it \
+         backs up: name a folder outside it, best on another disk.",
+        root.display(),
+        dir.display()
+    )))
 }
 
 impl Folder {
     /// Takes the named folder, which must exist, making only `files/<instance id>/` inside it.
     /// A folder whose files area went away since the server recorded it, such as a disk that
     /// did not mount, is kept as it is, and each backup fails until it is back or the owner
-    /// adopts the folder there now. It blocks.
+    /// adopts the folder there now. `found` is what a probe of that files area answered. It
+    /// blocks.
     pub fn open(
         root: &Path,
         instance: &str,
+        found: disk::Found,
         recorded: Option<String>,
         lent: &Lent,
     ) -> Result<Folder, Failure> {
         let area = area_in(root, instance);
-        let found = Disk::probe(&area, Place::BackupFiles)?;
         let claim_key = resolved(&area);
         let mut kept = None;
         let files = match recorded {

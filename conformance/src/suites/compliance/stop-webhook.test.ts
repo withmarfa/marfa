@@ -2,7 +2,11 @@ import { createServer, type Server } from "node:http";
 import { afterEach, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { pollUntil } from "../../utils/wait.js";
-import { bootFreshServer, type FreshServer } from "../../utils/fresh-server.js";
+import {
+  bootFreshServer,
+  STOP_WITHIN_MS,
+  type FreshServer,
+} from "../../utils/fresh-server.js";
 
 let server: FreshServer | undefined;
 let receiver: Server | undefined;
@@ -87,7 +91,7 @@ it("records a webhook delivery released by shutdown before closing storage", asy
   expect(before.data.data.some((row) => row.status === "pending")).toBe(true);
   const ended = await server!.restart({ signal: "SIGTERM" });
   expect(ended.code).toBe(0);
-  expect(ended.ms).toBeLessThan(8_000);
+  expect(ended.ms).toBeLessThan(STOP_WITHIN_MS);
   const after = await new MarfaClient({
     baseUrl: server!.apiUrl,
     apiKey: server!.workingKey,
@@ -109,6 +113,6 @@ it("exits 0 when an unanswered webhook keeps housekeeping past the stop wait", a
   // The peer never answered: a successful exit after the work budget proves
   // that housekeeping outlived that wait, without timing a synthetic sleep.
   expect(ended.ms).toBeGreaterThanOrEqual(4_000);
-  expect(ended.ms).toBeLessThan(8_000);
+  expect(ended.ms).toBeLessThan(STOP_WITHIN_MS);
   expect(ended.code).toBe(0);
 }, 180_000);
