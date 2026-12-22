@@ -8,7 +8,7 @@ use crate::remote::request::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum HostsCommand {
-    /// Make a connector host, a machine that runs connectors, and print its one-time link. Give the link to the host program once, within 15 minutes. Requires `connectors.manage`.
+    /// Make a connector host, a machine that runs connectors, and print its one-time link. Give the link to the host program once, within 15 minutes. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
     Add {
         /// The name people see for the host, such as the machine's.
         name: String,
@@ -20,7 +20,7 @@ pub enum HostsCommand {
         /// The host's ID or name.
         host: String,
     },
-    /// Make a fresh one-time link for a host, to move it to a new machine. Redeeming it revokes the host's key. Requires `connectors.manage`.
+    /// Make a fresh one-time link for a host, to move it to a new machine. Redeeming it revokes the host's key. Requires `connectors.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
     Link {
         /// The host's ID or name.
         host: String,

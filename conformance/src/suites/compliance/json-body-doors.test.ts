@@ -27,7 +27,7 @@ beforeAll(async () => {
     "compliance",
     "json-body-doors",
   ));
-  host = await linkedHost({ apiUrl }, getManagementClient(), ctx.source);
+  host = await linkedHost({ apiUrl, controlSocket: socket() }, ctx.source);
 });
 
 afterAll(async () => {

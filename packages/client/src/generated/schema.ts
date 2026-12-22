@@ -1339,7 +1339,7 @@ export interface paths {
         put?: never;
         /**
          * Create a connector host
-         * @description Creates a connector host and returns a one-time link that gives the host program its own key. The link works once, within 15 minutes.
+         * @description Creates a connector host and returns a one-time link that gives the host program its own key. The link works once, within 15 minutes. Needs a sign-in from the last fifteen minutes.
          */
         post: operations["createConnectorHost"];
         delete?: never;
@@ -1383,7 +1383,7 @@ export interface paths {
         put?: never;
         /**
          * Create a one-time link
-         * @description Creates a fresh one-time link for a connector host, to move it to a new machine. The link replaces any the host has not redeemed; redeeming it revokes the host's key.
+         * @description Creates a fresh one-time link to move a connector host to a new machine. It replaces any unredeemed link; redeeming it revokes the host's key. Needs a sign-in from the last fifteen minutes.
          */
         post: operations["createConnectorHostLink"];
         delete?: never;
@@ -29777,19 +29777,26 @@ export interface operations {
                     "application/json": components["schemas"]["ValidationErrorRefusal"];
                 };
             };
-            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            /**
+             * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
+             *     - `insufficient_user_authentication`: your app's owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             */
             401: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "WWW-Authenticate": components["headers"]["WWW-Authenticate"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                    "application/json": components["schemas"]["InsufficientUserAuthenticationOrUnauthorizedRefusal"];
                 };
             };
-            /** @description - `forbidden`: you lack `connectors.manage`. */
+            /**
+             * @description - `forbidden`: you lack `connectors.manage`.
+             *     - `app_sign_in_required`: the change needs a recent sign-in, and you are an API key. A person makes it from an app they signed in to, or with the private local command.
+             */
             403: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -29798,7 +29805,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                    "application/json": components["schemas"]["AppSignInRequiredOrForbiddenRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
@@ -30295,19 +30302,26 @@ export interface operations {
                     "application/json": components["schemas"]["ValidationErrorRefusal"];
                 };
             };
-            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            /**
+             * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
+             *     - `insufficient_user_authentication`: your app's owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             */
             401: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "WWW-Authenticate": components["headers"]["WWW-Authenticate"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                    "application/json": components["schemas"]["InsufficientUserAuthenticationOrUnauthorizedRefusal"];
                 };
             };
-            /** @description - `forbidden`: you lack `connectors.manage`. */
+            /**
+             * @description - `forbidden`: you lack `connectors.manage`.
+             *     - `app_sign_in_required`: the change needs a recent sign-in, and you are an API key. A person makes it from an app they signed in to, or with the private local command.
+             */
             403: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -30316,7 +30330,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                    "application/json": components["schemas"]["AppSignInRequiredOrForbiddenRefusal"];
                 };
             };
             /** @description `connector_host_not_found`: no connector host has this ID. */

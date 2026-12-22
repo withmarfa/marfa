@@ -22,6 +22,8 @@ const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 let server: FreshServer;
 let owner: MarfaClient;
 let ownerKeyId: string;
+// Making a host or a fresh link needs a recent sign-in, which a key never has.
+let local: MarfaClient;
 
 beforeAll(async () => {
   server = await bootFreshServer("connector-hosts");
@@ -39,6 +41,10 @@ beforeAll(async () => {
   ]);
   owner = made.client;
   ownerKeyId = made.id;
+  local = new MarfaClient({
+    baseUrl: server.apiUrl,
+    controlSocket: server.controlSocket,
+  });
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -63,7 +69,7 @@ function client(key?: string): MarfaClient {
 describe("making a host", () => {
   it("makes a host and a one-time link that answers the code once, in the link's fragment, for 15 minutes", async () => {
     const before = Date.now() + server.clockOffsetMs;
-    const made = await owner.createConnectorHost("  Studio Mac  ");
+    const made = await local.createConnectorHost("  Studio Mac  ");
     expect(made.status, JSON.stringify(made.error)).toBe(201);
     await expectMatchesSchema("POST", "/connector-hosts", 201, made.data);
     expect(made.data.host).toMatchObject({
@@ -96,7 +102,7 @@ describe("making a host", () => {
 
   it("refuses 403 every host door to a key without connectors.manage", async () => {
     const { name } = await plugin("unmanaged");
-    const made = await owner.createConnectorHost(`unmanaged ${fresh()}`);
+    const made = await local.createConnectorHost(`unmanaged ${fresh()}`);
     const id = made.data.host.id;
     const lacking = (await ownerKey(server, ["schema.write", "keys.mint"]))
       .client;
@@ -124,8 +130,8 @@ describe("making a host", () => {
 
   it("lists and reads hosts with their connectors, and answers 404 connector_host_not_found for one that does not exist", async () => {
     const { name } = await plugin("listed");
-    const first = await owner.createConnectorHost(`listed one ${fresh()}`);
-    const second = await owner.createConnectorHost(`listed two ${fresh()}`);
+    const first = await local.createConnectorHost(`listed one ${fresh()}`);
+    const second = await local.createConnectorHost(`listed two ${fresh()}`);
     expect(
       (await owner.assignConnector(name, second.data.host.id)).status,
     ).toBe(200);
@@ -162,7 +168,7 @@ describe("making a host", () => {
 
 describe("redeeming a link", () => {
   it("redeems a link once, minting a key that holds connectors.host alone, and answers 404 connector_link_not_found to a second use and nothing else minted", async () => {
-    const made = await owner.createConnectorHost(`redeemed ${fresh()}`);
+    const made = await local.createConnectorHost(`redeemed ${fresh()}`);
     const id = made.data.host.id;
     const redeemed = await owner.redeemConnectorLink({ code: made.data.code });
     expect(redeemed.status, JSON.stringify(redeemed.error)).toBe(201);
@@ -199,8 +205,8 @@ describe("redeeming a link", () => {
   });
 
   it("revokes the host's old key when a fresh link is redeemed", async () => {
-    const host = await linkedHost(server, owner, `moved ${fresh()}`);
-    const fresh_link = await owner.linkConnectorHost(host.id);
+    const host = await linkedHost(server, `moved ${fresh()}`);
+    const fresh_link = await local.linkConnectorHost(host.id);
     expect(fresh_link.status, JSON.stringify(fresh_link.error)).toBe(200);
     await expectMatchesSchema(
       "POST",
@@ -223,10 +229,10 @@ describe("redeeming a link", () => {
 
   it("answers 404 connector_link_not_found to an expired code, a code whose host was removed, a replaced code and a made-up one, and mints nothing", async () => {
     const count = (await owner.listKeys()).data.data.length;
-    const replaced = await owner.createConnectorHost(`replaced ${fresh()}`);
-    const replacing = await owner.linkConnectorHost(replaced.data.host.id);
+    const replaced = await local.createConnectorHost(`replaced ${fresh()}`);
+    const replacing = await local.linkConnectorHost(replaced.data.host.id);
     expect(replacing.status).toBe(200);
-    const removed = await owner.createConnectorHost(`removed ${fresh()}`);
+    const removed = await local.createConnectorHost(`removed ${fresh()}`);
     expect((await owner.removeConnectorHost(removed.data.host.id)).status).toBe(
       200,
     );
@@ -247,7 +253,7 @@ describe("redeeming a link", () => {
       expect(refused.status, JSON.stringify(body)).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
     }
-    const ending = await owner.createConnectorHost(`ending ${fresh()}`);
+    const ending = await local.createConnectorHost(`ending ${fresh()}`);
     await server.advanceClock(FIFTEEN_MINUTES_MS + 1_000);
     const expired = await owner.redeemConnectorLink({
       code: ending.data.code,
@@ -260,7 +266,7 @@ describe("redeeming a link", () => {
     }
     // The witness: the replacing link, made before the clock moved, has ended too,
     // and a link made now redeems.
-    const now = await owner.linkConnectorHost(ending.data.host.id);
+    const now = await local.linkConnectorHost(ending.data.host.id);
     expect(
       (await owner.redeemConnectorLink({ code: now.data.code })).status,
     ).toBe(201);
@@ -270,7 +276,7 @@ describe("redeeming a link", () => {
 describe("a host's key", () => {
   it("refuses the host's key 401 on every door but its own, and its own doors 403 to every other credential", async () => {
     const { name, type } = await plugin("gated");
-    const host = await linkedHost(server, owner, `gated ${fresh()}`);
+    const host = await linkedHost(server, `gated ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const doors: [
       string,
@@ -385,8 +391,8 @@ describe("a host's key", () => {
   it("answers a host only the connectors assigned to it, and records when it was last seen", async () => {
     const mine = await plugin("mine");
     const theirs = await plugin("theirs");
-    const host = await linkedHost(server, owner, `seen ${fresh()}`);
-    const other = await linkedHost(server, owner, `other ${fresh()}`);
+    const host = await linkedHost(server, `seen ${fresh()}`);
+    const other = await linkedHost(server, `other ${fresh()}`);
     expect(
       (await owner.getConnectorHost(host.id)).data.last_seen_at,
     ).toBeNull();
@@ -457,7 +463,7 @@ describe("a host's key", () => {
 describe("a connector's key", () => {
   it("mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types", async () => {
     const { name, type } = await plugin("minted");
-    const host = await linkedHost(server, owner, `minting ${fresh()}`);
+    const host = await linkedHost(server, `minting ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const made = await host.client.mintConnectorKey(name);
     expect(made.status, JSON.stringify(made.error)).toBe(201);
@@ -507,8 +513,8 @@ describe("a connector's key", () => {
 
   it("revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned", async () => {
     const { name } = await plugin("remint");
-    const host = await linkedHost(server, owner, `remint ${fresh()}`);
-    const next = await linkedHost(server, owner, `remint next ${fresh()}`);
+    const host = await linkedHost(server, `remint ${fresh()}`);
+    const next = await linkedHost(server, `remint next ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const first = await connectorKey(server, host, name);
     const second = await connectorKey(server, host, name);
@@ -535,7 +541,7 @@ describe("a connector's key", () => {
 
   it("refuses 403 a vendor move to a key a host minted, given grants.manage, which the owner's key gets past", async () => {
     const { name } = await plugin("vendormove");
-    const host = await linkedHost(server, owner, `vendor ${fresh()}`);
+    const host = await linkedHost(server, `vendor ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const made = await host.client.mintConnectorKey(name);
     expect(made.status, JSON.stringify(made.error)).toBe(201);
@@ -562,8 +568,8 @@ describe("a connector's key", () => {
 
   it("answers 404 plugin_not_found to a host minting for a plugin not assigned to it", async () => {
     const { name } = await plugin("unassigned");
-    const host = await linkedHost(server, owner, `unassigned ${fresh()}`);
-    const other = await linkedHost(server, owner, `assigned ${fresh()}`);
+    const host = await linkedHost(server, `unassigned ${fresh()}`);
+    const other = await linkedHost(server, `assigned ${fresh()}`);
     const count = (await owner.listKeys()).data.data.length;
     for (const plugin_name of [name, "no-such-plugin"]) {
       const refused = await host.client.mintConnectorKey(plugin_name);
@@ -585,7 +591,7 @@ describe("a connector's key", () => {
     expect(
       (await owner.installPlugin(connectorBundle(name, root, name))).status,
     ).toBe(201);
-    const host = await linkedHost(server, owner, `updated ${part}`);
+    const host = await linkedHost(server, `updated ${part}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const connector = await connectorKey(server, host, name);
     const updated = await owner.installPlugin(
@@ -612,7 +618,7 @@ describe("assigning and removing", () => {
       "unused",
     );
     expect((await owner.installPlugin(bare)).status).toBe(201);
-    const host = await owner.createConnectorHost(`assigning ${part}`);
+    const host = await local.createConnectorHost(`assigning ${part}`);
     const none = await owner.assignConnector(`bare-${part}`, host.data.host.id);
     expect(none.status).toBe(404);
     expect(none.error?.error.code).toBe("connector_not_found");
@@ -641,7 +647,7 @@ describe("assigning and removing", () => {
   it("removes a host: revokes its key and every connector key it minted, and unassigns its connectors", async () => {
     const one = await plugin("hosted-one");
     const two = await plugin("hosted-two");
-    const host = await linkedHost(server, owner, `removed ${fresh()}`);
+    const host = await linkedHost(server, `removed ${fresh()}`);
     for (const { name } of [one, two]) {
       expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     }
@@ -675,9 +681,9 @@ describe("assigning and removing", () => {
 describe("the record of hosts", () => {
   it("audits making, linking, redeeming and removing a host, assigning a connector and minting its key", async () => {
     const { name } = await plugin("audited");
-    const made = await owner.createConnectorHost(`audited ${fresh()}`);
+    const made = await local.createConnectorHost(`audited ${fresh()}`);
     const id = made.data.host.id;
-    const linked = await owner.linkConnectorHost(id);
+    const linked = await local.linkConnectorHost(id);
     const redeemed = await owner.redeemConnectorLink({
       code: linked.data.code,
     });
@@ -714,7 +720,7 @@ describe("the record of hosts", () => {
 
   it("keeps every link code, host key and connector key out of audit entries, the log and refusals", async () => {
     const { name } = await plugin("secrets");
-    const made = await owner.createConnectorHost(`secrets ${fresh()}`);
+    const made = await local.createConnectorHost(`secrets ${fresh()}`);
     const code = made.data.code as string;
     const redeemed = await owner.redeemConnectorLink({ code });
     const hostKey = redeemed.data.key as string;
@@ -763,7 +769,7 @@ describe("ending a host's key", () => {
 
   it("revokes the connector keys a host minted when its key is revoked, and a second revoke answers as an unknown key", async () => {
     const { name } = await plugin("ended");
-    const host = await linkedHost(server, owner, `ended ${fresh()}`);
+    const host = await linkedHost(server, `ended ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const replaced = await connectorKey(server, host, name);
     const current = await connectorKey(server, host, name);
@@ -818,7 +824,7 @@ describe("ending a host's key", () => {
   });
 
   it("revokes no further key for a host with no connector key, or whose connector key is already revoked or expired", async () => {
-    const bare = await linkedHost(server, owner, `bare ${fresh()}`);
+    const bare = await linkedHost(server, `bare ${fresh()}`);
     const bareRevoke = await owner.revokeKey(bare.keyId);
     expect(bareRevoke.status, JSON.stringify(bareRevoke.error)).toBe(200);
     expect(bareRevoke.data).toEqual({ ok: true });
@@ -830,7 +836,7 @@ describe("ending a host's key", () => {
     expect(await revokeCount(bare.keyId)).toBe(1);
 
     const { name } = await plugin("spent");
-    const spent = await linkedHost(server, owner, `spent ${fresh()}`);
+    const spent = await linkedHost(server, `spent ${fresh()}`);
     expect((await owner.assignConnector(name, spent.id)).status).toBe(200);
     const revokedKey = await connectorKey(server, spent, name);
     expect((await revokedKey.client.getCurrentKey()).status).toBe(200);
@@ -845,7 +851,7 @@ describe("ending a host's key", () => {
     ]);
 
     const { name: expiredName } = await plugin("expired");
-    const aging = await linkedHost(server, owner, `aging ${fresh()}`);
+    const aging = await linkedHost(server, `aging ${fresh()}`);
     expect((await owner.assignConnector(expiredName, aging.id)).status).toBe(
       200,
     );
@@ -871,14 +877,14 @@ describe("ending a host's key", () => {
 
   it("revokes the connector keys minted under a host's old key when a fresh link is redeemed", async () => {
     const { name } = await plugin("relinked");
-    const host = await linkedHost(server, owner, `relinked ${fresh()}`);
+    const host = await linkedHost(server, `relinked ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const replaced = await connectorKey(server, host, name);
     const current = await connectorKey(server, host, name);
     expect((await replaced.client.getCurrentKey()).status).toBe(401);
     expect(await revokeCount(replaced.id)).toBe(1);
     expect((await current.client.getCurrentKey()).status).toBe(200);
-    const link = await owner.linkConnectorHost(host.id);
+    const link = await local.linkConnectorHost(host.id);
     expect(link.status, JSON.stringify(link.error)).toBe(200);
     const redeemed = await owner.redeemConnectorLink({ code: link.data.code });
     expect(redeemed.status, JSON.stringify(redeemed.error)).toBe(201);
@@ -898,7 +904,7 @@ describe("ending a host's key", () => {
 
   it("leaves a key an ordinary key or an app minted when a host's key is revoked", async () => {
     const { name } = await plugin("untouched");
-    const host = await linkedHost(server, owner, `untouched ${fresh()}`);
+    const host = await linkedHost(server, `untouched ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const minted = await connectorKey(server, host, name);
     const part = fresh();

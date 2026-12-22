@@ -409,7 +409,8 @@ pub async fn create(app: &App, caller: &Caller, name: Option<Value>) -> Result<V
     let code = new_code(app)?;
     let origin = app.addresses().sign_in().origin().to_string();
     app.write(caller, CREATED, move |unit| {
-        unit.caller.require(Permission::ConnectorsManage)?;
+        unit.caller
+            .require_step_up(Permission::ConnectorsManage, &unit.at)?;
         let id = uuid::Uuid::now_v7().to_string();
         unit.tx().execute(
             "INSERT INTO connector_hosts (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
@@ -429,6 +430,8 @@ pub async fn link(app: &App, caller: &Caller, id: String) -> Result<Value> {
     app.write(caller, LINKED, move |unit| {
         unit.caller.require(Permission::ConnectorsManage)?;
         let host = found(unit.tx(), &id)?;
+        unit.caller
+            .require_step_up(Permission::ConnectorsManage, &unit.at)?;
         let expires_at = store_link(unit, &id, &code)?;
         unit.tx().execute(
             "UPDATE connector_hosts SET updated_at = ?2 WHERE id = ?1",

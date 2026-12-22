@@ -297,7 +297,7 @@ describe("a connector's settings from the terminal", () => {
     expect(listed.code, listed.stderr).toBe(0);
     expect(listed.stdout + listed.stderr).not.toContain(secret);
 
-    const host = await linkedHost(server, owner, `cli ${fresh()}`);
+    const host = await linkedHost(server, `cli ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const connector = await connectorKey(server, host, name);
     const registered = await connector.client.registerConnector({ name });

@@ -41,7 +41,7 @@ async function assigned() {
   const name = `entries-${root}`;
   const bundle = connectorBundle(name, root, root);
   expect((await owner.installPlugin(bundle)).status).toBe(201);
-  const host = await linkedHost(server, owner, name);
+  const host = await linkedHost(server, name);
   expect((await owner.assignConnector(name, host.id)).status).toBe(200);
   const key = await connectorKey(server, host, name);
   return { name, host, key, bundle, type: `${root}.entry` };
@@ -278,7 +278,7 @@ describe("the sandbox the host used to start a connector", () => {
 
   it("accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall", async () => {
     const { name, host, key, bundle } = await assigned();
-    const other = await linkedHost(server, owner, "Second machine");
+    const other = await linkedHost(server, "Second machine");
     const body = { key_id: key.id, mode: "off", start_sequence: 1 };
     const report = (client: MarfaClient, keyId: string) =>
       client.reportConnectorSandbox(name, { ...body, key_id: keyId });
@@ -366,7 +366,11 @@ describe("the sandbox the host used to start a connector", () => {
       mode: "on" | "off",
     ) => client.reportConnectorSandbox(name, { key_id, start_sequence, mode });
     expect((await report(host.client, key.id, 7, "off")).data).toEqual(off);
-    const link = await owner.linkConnectorHost(host.id);
+    const local = new MarfaClient({
+      baseUrl: server.apiUrl,
+      controlSocket: server.controlSocket,
+    });
+    const link = await local.linkConnectorHost(host.id);
     expect(link.status).toBe(200);
     const redeemed = await owner.redeemConnectorLink({ code: link.data.code });
     expect(redeemed.status).toBe(201);

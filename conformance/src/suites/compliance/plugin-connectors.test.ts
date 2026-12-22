@@ -140,7 +140,11 @@ describe("the connector section", () => {
         name,
       );
     }
-    const host = await owner.createConnectorHost(`wellformed ${part}`);
+    const local = new MarfaClient({
+      baseUrl: origin.apiUrl,
+      controlSocket: origin.controlSocket,
+    });
+    const host = await local.createConnectorHost(`wellformed ${part}`);
     const assigned = await owner.assignConnector(name, host.data.host.id);
     expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
     expect((await owner.getPlugin(name)).data.connector_host).toBe(
@@ -439,7 +443,7 @@ describe("the connector section", () => {
     expect(installed.status, JSON.stringify(installed.error)).toBe(201);
     await expectMatchesSchema("POST", "/plugins", 201, installed.data);
     expect((await owner.getPlugin(name)).data.connector).toEqual(connector);
-    const host = await linkedHost(origin, owner, `code ${part}`);
+    const host = await linkedHost(origin, `code ${part}`);
     const assigned = await owner.assignConnector(name, host.id);
     expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
     const self = await host.client.connectorHostSelf();
@@ -924,7 +928,7 @@ describe("removing a plugin with a connector", () => {
     const source = `removed-${part}`;
     const bundle = connectorBundle(name, root, source);
     expect((await owner.installPlugin(bundle)).status).toBe(201);
-    const host = await linkedHost(origin, owner, `removing ${part}`);
+    const host = await linkedHost(origin, `removing ${part}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const connector = await connectorKey(origin, host, name);
     const registered = await connector.client.registerConnector({
@@ -1006,7 +1010,7 @@ describe("a plugin's connector in an archive", () => {
         )
       ).status,
     ).toBe(201);
-    const host = await linkedHost(origin, owner, `travelling ${part}`);
+    const host = await linkedHost(origin, `travelling ${part}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     await connectorKey(origin, host, name);
     const archive = await owner.exportArchive({ state: "any" });
@@ -1050,7 +1054,7 @@ describe("a plugin's connector in an archive", () => {
     });
     expect(taken.status).toBe(409);
     expect(taken.error?.error.details?.plugin).toBe(name);
-    const there = await elsewhere.createConnectorHost(`restored ${part}`);
+    const there = await local.createConnectorHost(`restored ${part}`);
     expect(
       (await elsewhere.assignConnector(name, there.data.host.id)).status,
     ).toBe(200);

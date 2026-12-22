@@ -103,7 +103,7 @@ beforeAll(async () => {
     bootFreshServer("connector-settings-destination"),
   ]);
   owner = (await ownerKey(origin, OWNER_PERMISSIONS)).client;
-  host = await linkedHost(origin, owner, "settings host");
+  host = await linkedHost(origin, "settings host");
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -1012,7 +1012,7 @@ describe("a connector's secret", () => {
       `${name}/spare`,
     );
 
-    const thereHost = await linkedHost(destination, there, `moved ${fresh()}`);
+    const thereHost = await linkedHost(destination, `moved ${fresh()}`);
     const connector = await running(destination, there, thereHost, name);
     const own = await connector.client.readOwnConnectorSettings(
       connector.registration,
