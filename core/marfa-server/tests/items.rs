@@ -1931,7 +1931,7 @@ fn urlencoding(text: &str) -> String {
     form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
-/// Holds the writer while `request` queues its job write, drops `request`, then lets the writer go.
+// Holds the writer while `request` queues its job write, drops `request`, then lets the writer go.
 async fn dropped_while_its_write_waits(instance: &Instance, request: impl Future) {
     let (release, held) = std::sync::mpsc::channel::<()>();
     let app = instance.app.clone();

@@ -262,8 +262,7 @@ fn selection_moved() -> Refusal {
     )
 }
 
-/// Runs `write` as a task of its own and wakes the worker once it ends, so a request that
-/// goes away neither stops the write nor skips the wake.
+// Its own task, so a request that goes away cancels neither the write nor the wake after it.
 pub(crate) async fn written<T, F>(app: &Arc<App>, write: F) -> Result<T>
 where
     T: Send + 'static,
