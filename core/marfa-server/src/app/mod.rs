@@ -319,6 +319,7 @@ impl App {
             .map_err(|refused| Failure::start(refused.to_string()))?;
         reindex::start(&app);
         fingerprint_fill::start(&app);
+        app.take_late_folders();
         Ok(app)
     }
 
@@ -332,7 +333,7 @@ impl App {
 
     pub async fn close(&self) {
         self.db.close().await;
-        self.blobs.let_go();
+        self.blobs.let_go().await;
     }
 
     pub(crate) fn catalog_handle(&self) -> Arc<ArcSwap<Catalog>> {

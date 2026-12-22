@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::hash::Hash;
+use super::threads::Threads;
 use crate::failure::Failure;
 use crate::folder_lock::{self, DirLocked, Held, Standing};
 use crate::server_lock::Untaken;
@@ -29,6 +30,7 @@ pub struct Disk {
     place: Place,
     held: Mutex<Option<Arc<Area>>>,
     returning: Returning,
+    threads: Threads,
 }
 
 #[derive(Debug)]
@@ -430,6 +432,7 @@ impl Claim {
             place: Place::BackupFiles,
             held: Mutex::new(Some(self.area.clone())),
             returning: Returning::default(),
+            threads: Threads::of(Place::BackupFiles),
         })
     }
 }
@@ -514,6 +517,7 @@ impl Disk {
             place,
             held: Mutex::new(Some(Arc::new(area))),
             returning: Returning::default(),
+            threads: Threads::of(place),
         })
     }
 
@@ -538,6 +542,7 @@ impl Disk {
                 place: Place::BackupFiles,
                 held: Mutex::new(Some(area.clone())),
                 returning: Returning::default(),
+                threads: Threads::of(Place::BackupFiles),
             }),
             // The folder was adopted since the work that holds its lock began.
             Standing::Kept => {
@@ -552,6 +557,7 @@ impl Disk {
                     root: root.to_path_buf(),
                     place: Place::BackupFiles,
                     returning: Returning::default(),
+                    threads: Threads::of(Place::BackupFiles),
                 };
                 disk.wait_for(lent.at(root));
                 Some(disk)
@@ -572,6 +578,7 @@ impl Disk {
             place,
             held: Mutex::default(),
             returning: Returning::default(),
+            threads: Threads::of(place),
         };
         disk.returning.awaited.store(true, Ordering::Release);
         disk
@@ -735,6 +742,18 @@ impl Disk {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn threads(&self) -> &Threads {
+        &self.threads
+    }
+
+    pub async fn run<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&Disk) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let disk = self.clone();
+        self.threads.run(move || work(&disk)).await
     }
 
     pub fn let_go(&self) -> Vec<Weak<Area>> {

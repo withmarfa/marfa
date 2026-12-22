@@ -294,15 +294,14 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
         .collect();
     found.extend(backing(report.backups()));
     if let Some(folder) = app.blobs.folder() {
-        found.extend(
-            health::bounded(move || {
-                let mut found = locking(&folder.files());
-                found.extend(claim_kept(&folder));
-                found
-            })
-            .await
-            .unwrap_or_default(),
-        );
+        let looked = folder.run(|folder| {
+            let mut found = locking(&folder.files());
+            found.extend(claim_kept(folder));
+            Ok(found)
+        });
+        if let Ok(Ok(looked)) = tokio::time::timeout(health::PROBE_WAIT, looked).await {
+            found.extend(looked);
+        }
     }
     found.extend(secrets_to_set(&app.settings.live()));
     found.extend(connector_secrets_to_set(app).await);

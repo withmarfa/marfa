@@ -5,6 +5,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -249,7 +250,7 @@ impl Case {
     async fn run(&self, job: Job) -> Result<(), String> {
         let feed = Feed::new(self.faults.clone());
         tokio::task::spawn_blocking(move || {
-            apply::run(&feed, &job, &|_| {}).map_err(|stopped| stop(&job, stopped))
+            apply::run(&feed, &job, &|_| Ok(())).map_err(|stopped| stop(&job, stopped))
         })
         .await
         .unwrap()
@@ -575,7 +576,7 @@ fn a_second_request_while_one_runs_joins_it_and_the_update_runs_once() {
     let updates = Updates::new(&DatabasePath::Memory);
     assert!(updates.begin("0.0.75"));
     assert!(!updates.begin("0.0.75"), "the second joins");
-    updates.stage("checking");
+    updates.reach("checking", "9.9.9").unwrap();
     assert_eq!(
         updates.state(),
         State::Fetching {
@@ -924,7 +925,7 @@ async fn a_start_that_reaches_the_claim_over_a_kept_record_never_replaces_the_ou
     lock.try_lock().unwrap();
 
     let feed = Feed::new(case.faults.clone());
-    let stopped = tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| {}))
+    let stopped = tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| Ok(())))
         .await
         .unwrap()
         .unwrap_err();
@@ -937,7 +938,7 @@ async fn a_start_that_reaches_the_claim_over_a_kept_record_never_replaces_the_ou
     record.clear_pending().unwrap();
     let job = case.release(&good(OPENS), Some(&"0".repeat(64)), None);
     let feed = Feed::new(case.faults.clone());
-    let stopped = tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| {}))
+    let stopped = tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| Ok(())))
         .await
         .unwrap()
         .unwrap_err();
@@ -969,7 +970,6 @@ fn clearing_staging_keeps_the_staged_marfa_and_the_updates_lock() {
 #[tokio::test(flavor = "multi_thread")]
 async fn work_the_writer_begins_runs_after_the_request_that_asked_for_it_is_gone() {
     use crate::db::{Db, Lock, Options, Write, migrate::MIGRATIONS};
-    use std::time::Duration;
 
     let options = Options {
         path: DatabasePath::Memory,
@@ -1028,6 +1028,86 @@ async fn work_the_writer_begins_runs_after_the_request_that_asked_for_it_is_gone
         .unwrap();
 }
 
+/// Runs an update whose new `marfa` is held in its check of the install, with a stop of the server
+/// before the check answers where `stops`.
+async fn held_in_its_checks(case: &Case, stops: bool) -> Updates {
+    let (asked, answer) = (case.root.join("asked"), case.root.join("answer"));
+    let held = format!(
+        ": > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+        asked.display(),
+        answer.display()
+    );
+    let mut files = good(OPENS);
+    files[0].1 = program_checking("marfa", "0.0.75", OPENS, &held);
+    let job = case.release(&files, None, None);
+    let updates = Updates::new(&DatabasePath::Memory);
+    assert!(updates.begin("0.0.75"));
+    let (feed, applying) = (Feed::new(case.faults.clone()), updates.clone());
+    let applied = tokio::spawn(async move {
+        let now = || "2030-01-02T03:04:05.678Z".to_string();
+        applying.apply(feed, job, now).await;
+    });
+    until("the check of the install", || asked.exists()).await;
+    if stops {
+        updates.stop();
+        updates.settle(Duration::from_secs(5)).await;
+        assert_eq!(
+            updates.state(),
+            State::Idle,
+            "the stop waited for the check"
+        );
+    }
+    fs::write(&answer, "").unwrap();
+    applied.await.unwrap();
+    updates
+}
+
+async fn until(what: &str, met: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !met() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never reached {what}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_in_its_checks_when_the_server_stops_swaps_nothing_and_says_so() {
+    let case = Case::new("stopped");
+    held_in_its_checks(&case, true).await;
+    let staging = case.bin().join(".marfa-update-0.0.75");
+    until("the end of the held check", || !staging.exists()).await;
+    case.untouched();
+    let last = case.record().last().unwrap().unwrap();
+    assert_eq!(last.outcome, "failed");
+    let reason = last.reason.unwrap();
+    assert!(reason.contains("The server was stopped before"), "{reason}");
+
+    let witness = Case::new("not-stopped");
+    let updates = held_in_its_checks(&witness, false).await;
+    assert!(matches!(updates.state(), State::Restarting { .. }));
+    assert!(witness.text("marfa-server").contains("0.0.75"));
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_a_swap_that_has_begun() {
+    let updates = Updates::new(&DatabasePath::Memory);
+    assert!(updates.begin("0.0.75"));
+    updates.reach(apply::SWAPPING, "0.0.75").unwrap();
+    updates.stop();
+    assert!(!updates.standing.borrow().ends_unswapped());
+    let settling = tokio::time::timeout(
+        Duration::from_millis(50),
+        updates.settle(Duration::from_secs(5)),
+    );
+    assert!(settling.await.is_err(), "the stop left the swap part way");
+
+    updates.set(State::Idle);
+    updates.settle(Duration::from_secs(5)).await;
+    assert!(updates.reach(apply::SWAPPING, "0.0.75").is_err());
+}
+
 struct Starting {
     db: crate::db::Db,
     updates: Updates,
@@ -1040,7 +1120,7 @@ fn starting(
     use crate::db::{Db, Lock, Options};
     let options = Options {
         path: DatabasePath::Memory,
-        write_wait: std::time::Duration::from_secs(5),
+        write_wait: Duration::from_secs(5),
         readers: 1,
         migrations,
         reserve: 0,
@@ -1141,7 +1221,7 @@ async fn a_put_back_reads_as_restarting_and_names_the_release_it_goes_back_to() 
         progress_of(updates.state()),
         json!({ "state": "restarting", "release": "0.0.74" })
     );
-    tokio::time::timeout(std::time::Duration::from_secs(1), updates.restart_wanted())
+    tokio::time::timeout(Duration::from_secs(1), updates.restart_wanted())
         .await
         .expect("the server is asked to end");
 }

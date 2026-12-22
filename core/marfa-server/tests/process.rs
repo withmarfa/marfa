@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use marfa_server::app::blobs::MARKER;
 use tempfile::TempDir;
 
 const MAX_BODY: usize = 1024 * 1024;
@@ -570,4 +571,120 @@ fn a_request_nothing_serves_is_answered_in_the_envelope() {
     let options = server.public(&request("OPTIONS", "/health", b""));
     assert_eq!(status(&options), 404);
     assert!(has_code(&options, "not_found"), "{options}");
+}
+
+/// A server on a backup folder it has used, and the path of the folder's marker.
+fn backing_up(dir: &Path, folder: &Path) -> (Command, PathBuf) {
+    let command = || {
+        let mut command = program(dir);
+        command.env("MARFA_BACKUP_PATH", folder);
+        command
+    };
+    let mut first = Server::run(command(), dir.join("control").join("s.sock"));
+    first.signal("-TERM");
+    assert_eq!(first.wait().code(), Some(0));
+    let area = std::fs::read_dir(folder.join("files"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    (command(), area.path().join(MARKER))
+}
+
+/// Puts a FIFO where the marker was, so whatever reads it waits for a writer.
+fn stall_at(marker: &Path) -> String {
+    let id = std::fs::read_to_string(marker).unwrap();
+    std::fs::remove_file(marker).unwrap();
+    let made = Command::new("mkfifo").arg(marker).status().unwrap();
+    assert!(made.success());
+    id
+}
+
+/// Whether the backup folder is a store in use.
+fn folder_in_use(server: &Server) -> bool {
+    let answer = server.control(&request("GET", "/blobs/stores", b""));
+    let body = answer.split_once("\r\n\r\n").unwrap().1;
+    let listed: serde_json::Value = serde_json::from_str(body).unwrap();
+    listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|store| store["kind"] == "folder" && store["detached_at"].is_null())
+}
+
+// Under the 30 seconds a follow of the settings gives the folder.
+const SERVES_WITHIN: Duration = Duration::from_secs(12);
+
+#[test]
+fn a_backup_folder_that_does_not_answer_keeps_no_start_waiting_and_is_taken_once_it_answers() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let dir = TempDir::new().unwrap();
+    let folder = TempDir::new().unwrap();
+    let (command, marker) = backing_up(dir.path(), folder.path());
+    let id = stall_at(&marker);
+
+    let began = Instant::now();
+    let mut server = Server::run(command, dir.path().join("control").join("s.sock"));
+    assert!(began.elapsed() < SERVES_WITHIN, "{:?}", began.elapsed());
+    assert_eq!(
+        status(&server.control(&request("GET", "/health", b""))),
+        200
+    );
+    assert!(!folder_in_use(&server));
+
+    let mut writer = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&marker)
+        .expect("nothing waits for the marker");
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::write(&marker, &id).unwrap();
+    writer.write_all(id.as_bytes()).unwrap();
+    drop(writer);
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !folder_in_use(&server) {
+        assert!(Instant::now() < limit, "the folder was not taken");
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    server.signal("-TERM");
+    assert_eq!(server.wait().code(), Some(0));
+}
+
+#[test]
+fn a_stop_ends_the_server_while_its_backup_folder_does_not_answer() {
+    let dir = TempDir::new().unwrap();
+    let folder = TempDir::new().unwrap();
+    let (command, marker) = backing_up(dir.path(), folder.path());
+    stall_at(&marker);
+
+    let mut server = Server::run(command, dir.path().join("control").join("s.sock"));
+    assert!(!folder_in_use(&server));
+    server.signal("-TERM");
+    assert_eq!(server.wait().code(), Some(0));
+}
+
+#[test]
+fn a_start_that_fails_ends_while_its_backup_folder_does_not_answer() {
+    let dir = TempDir::new().unwrap();
+    let (folder, other) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut command, marker) = backing_up(dir.path(), folder.path());
+    stall_at(&marker);
+    let holder = Server::start(other.path());
+
+    command.env("MARFA_PORT", holder.port.to_string());
+    let mut child = command.stdout(Stdio::null()).spawn().unwrap();
+    let limit = Instant::now() + SERVES_WITHIN;
+    let ended = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > limit {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(ended.expect("the start did not end").code(), Some(1));
 }

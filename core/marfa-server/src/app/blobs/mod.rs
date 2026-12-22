@@ -4,6 +4,7 @@ pub mod disk;
 pub mod folder;
 mod hash;
 pub mod link;
+mod opening;
 pub mod range;
 pub mod references;
 pub mod removal;
@@ -13,6 +14,7 @@ mod rows;
 pub mod s3;
 pub mod storage_class;
 pub mod store;
+pub mod threads;
 pub mod upkeep;
 
 use std::fs::File;
@@ -48,6 +50,7 @@ use disk::{Claim, Disk, Place, Staged};
 pub use disk::{MARKER, Scratch, Taken, lock_blobs, take_blob_folder};
 pub use folder::Folder;
 pub use hash::Hash;
+use opening::Folders;
 pub use restore::stored_size;
 pub use room::{Room, bytes_in_words, copy_shortfall, folder_shortfall, room, shortfall};
 use rows::Held;
@@ -240,9 +243,7 @@ pub struct Blobs {
     /// The stores record may not name the store in use. Changed only under `following`.
     record_doubted: AtomicBool,
     settings_doubted: AtomicU64,
-    instance: String,
-    kept: Vec<(&'static str, PathBuf)>,
-    lent: Arc<disk::Lent>,
+    folders: Folders,
     gate: Arc<Gate>,
     faults: Arc<Faults>,
     signer: link::Signer,
@@ -368,6 +369,8 @@ async fn object_store(
 }
 
 const FOLDER_DEADLINE: Duration = Duration::from_secs(30);
+const FOLDER_START_WAIT: Duration = Duration::from_secs(3);
+const LET_GO_WAIT: Duration = Duration::from_millis(300);
 
 fn does_not_read(keys: &[&str]) -> Failure {
     Failure::start(format!(
@@ -394,26 +397,14 @@ fn client_failed() -> Failure {
 
 /// Takes the store `wanted` names. One that cannot be used, for any reason, is attached as
 /// trouble and never refused, so no store setting can keep the server from starting.
-async fn attach(
-    db: &Db,
-    wanted: Wanted,
-    instance: &str,
-    kept: &[(&'static str, PathBuf)],
-    lent: &Arc<disk::Lent>,
-) -> Attached {
-    match caught(taking(db, wanted.clone(), instance, kept, lent)).await {
+async fn attach(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duration) -> Attached {
+    match caught(taking(db, wanted.clone(), folders, folder_wait)).await {
         Ok(attached) => attached,
         Err(_) => Attached::troubled(wanted, client_failed()),
     }
 }
 
-async fn taking(
-    db: &Db,
-    wanted: Wanted,
-    instance: &str,
-    kept: &[(&'static str, PathBuf)],
-    lent: &Arc<disk::Lent>,
-) -> Attached {
+async fn taking(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duration) -> Attached {
     match &wanted {
         Wanted::Disk => Attached {
             wanted,
@@ -440,38 +431,23 @@ async fn taking(
             },
             Err(failure) => Attached::troubled(wanted, failure),
         },
-        Wanted::Folder(root) => {
-            let (checked, kept) = (root.clone(), kept.to_vec());
-            let taken = async {
-                tokio::task::spawn_blocking(move || {
-                    let kept: Vec<(&str, &Path)> = kept
-                        .iter()
-                        .map(|(what, path)| (*what, path.as_path()))
-                        .collect();
-                    folder::outside(&checked, &kept)
-                })
-                .await
-                .map_err(started)??;
-                Folder::open(db, root, instance, lent).await
-            };
-            match tokio::time::timeout(FOLDER_DEADLINE, taken).await {
-                Ok(Ok(opened)) => Attached {
-                    folder: Some(Arc::new(opened)),
-                    wanted,
-                    s3: None,
-                    trouble: None,
-                    asks: 0,
-                },
-                Ok(Err(failure)) => Attached::troubled(wanted, failure),
-                Err(_) => Attached::troubled(
-                    wanted.clone(),
-                    Failure::start(format!(
-                        "The backup folder {} did not answer in time",
-                        root.display()
-                    )),
-                ),
+        Wanted::Folder(root) => match folders.open(db, root, folder_wait).await {
+            Some(Ok(opened)) => Attached {
+                folder: Some(Arc::new(opened)),
+                wanted,
+                s3: None,
+                trouble: None,
+                asks: 0,
+            },
+            Some(Err(failure)) => Attached::troubled(wanted, failure),
+            None => {
+                let late = Failure::start(format!(
+                    "The backup folder {} did not answer in time",
+                    root.display()
+                ));
+                Attached::troubled(wanted, late)
             }
-        }
+        },
     }
 }
 
@@ -560,14 +536,14 @@ impl Blobs {
                 .await
                 .map_err(started)?
         };
-        let lent = Arc::new(disk::Lent::default());
+        let folders = Folders::new(instance, kept);
         let (attached, away) = match recorded {
             Some(id) => {
                 let attached = refilling(db, wanted, root).await?;
                 let away = attached.trouble.is_some().then_some(id);
                 (attached, away)
             }
-            None => (attach(db, wanted, instance, &kept, &lent).await, None),
+            None => (attach(db, wanted, &folders, FOLDER_START_WAIT).await, None),
         };
         if let Some(trouble) = &attached.trouble {
             tracing::error!("{trouble}");
@@ -595,9 +571,7 @@ impl Blobs {
             asks: AtomicU64::new(0),
             record_doubted: AtomicBool::new(false),
             settings_doubted: AtomicU64::new(0),
-            instance: instance.to_string(),
-            kept,
-            lent,
+            folders,
             gate: Arc::new(Gate::default()),
             faults,
             signer,
@@ -693,11 +667,31 @@ impl Blobs {
         self.attached.load().kept()
     }
 
-    pub fn let_go(&self) {
-        self.disk.let_go();
-        if let Some(folder) = &self.folder() {
-            folder.let_go();
+    pub async fn let_go(&self) {
+        if let Some(folder) = self.folder() {
+            let letting = tokio::task::spawn_blocking(move || folder.let_go());
+            if tokio::time::timeout(LET_GO_WAIT, letting).await.is_err() {
+                tracing::warn!(
+                    "The backup folder did not answer, so the stop does not wait for it"
+                );
+            }
         }
+        let disk = self.disk.clone();
+        let _ = tokio::task::spawn_blocking(move || disk.let_go()).await;
+    }
+
+    async fn let_go_of(&self, old: Arc<Attached>) {
+        let lent = self.folders.lent.clone();
+        let letting = tokio::task::spawn_blocking(move || lent.keep(old.let_go()));
+        let _ = tokio::time::timeout(self.check(), letting).await;
+    }
+
+    pub(crate) async fn judge_folder(
+        &self,
+        root: PathBuf,
+        wait: Duration,
+    ) -> Option<std::result::Result<(), Failure>> {
+        self.folders.judge(root, wait).await
     }
 
     pub fn replace_folder_store(
@@ -803,10 +797,8 @@ impl Blobs {
                         Some(Lie::Unreadable) => return Err(store::unreadable()),
                         Some(Lie::Damaged) | None => {}
                     }
-                    let (disk, hash) = (disk.clone(), hash.clone());
-                    let size = tokio::task::spawn_blocking(move || disk.size_of(&hash))
-                        .await
-                        .map_err(io::Error::other)??;
+                    let hash = hash.clone();
+                    let size = disk.run(move |disk| disk.size_of(&hash)).await?;
                     Ok(size.map_or(Answer::Missing, Answer::Holds))
                 }
                 Store::S3(s3) => s3.answer_for(object).await,
@@ -839,11 +831,9 @@ impl Blobs {
                         Some(Lie::Unreadable) => return Err(store::unreadable()),
                         Some(Lie::Damaged) | None => {}
                     }
-                    let (disk, hash) = (disk.clone(), hash.clone());
-                    let file = tokio::task::spawn_blocking(move || disk.open_blob(&hash))
-                        .await
-                        .map_err(io::Error::other)??;
-                    let bytes = store::file_stream(file, first, length);
+                    let hash = hash.clone();
+                    let file = disk.run(move |disk| disk.open_blob(&hash)).await?;
+                    let bytes = store::file_stream(file, first, length, disk.threads());
                     if lie == Some(Lie::Damaged) && first == 0 {
                         return Ok(store::first_byte_changed(bytes));
                     }
@@ -869,10 +859,8 @@ impl Blobs {
                 Some(Lie::Unreadable) => return Err(store::unreadable()),
                 Some(Lie::Damaged) | None => {}
             }
-            let (disk, hash) = (disk.clone(), hash.clone());
-            tokio::task::spawn_blocking(move || disk.open_blob(&hash))
-                .await
-                .map_err(io::Error::other)?
+            let hash = hash.clone();
+            disk.run(move |disk| disk.open_blob(&hash)).await
         };
         match tokio::time::timeout(self.check(), opened).await {
             Ok(answer) => answer.map_err(Failed::Io),
@@ -940,10 +928,8 @@ impl Blobs {
                         Some(Lie::Unreadable) => return Err(store::unreadable()),
                         Some(Lie::Damaged) | None => {}
                     }
-                    let (disk, hash) = (disk.clone(), hash.clone());
-                    tokio::task::spawn_blocking(move || disk.size_of(&hash))
-                        .await
-                        .map_err(io::Error::other)??
+                    let hash = hash.clone();
+                    disk.run(move |disk| disk.size_of(&hash)).await?
                 }
                 Store::S3(s3) => s3.size_of(object).await?,
             };
@@ -960,12 +946,12 @@ impl Blobs {
         let asked = async {
             match store {
                 Store::Disk(disk) | Store::Folder(disk) => {
-                    let (disk, hash) = (disk.clone(), hash.clone());
-                    let read = tokio::task::spawn_blocking(move || {
+                    let hash = hash.clone();
+                    disk.run(move |disk| {
                         disk.rehash(&hash, false)
                             .map(|found| found.map(|(_, found)| found == hash))
-                    });
-                    read.await.map_err(io::Error::other)?
+                    })
+                    .await
                 }
                 Store::S3(s3) => {
                     let objects = s3.objects_of(hash).await?;
@@ -1001,10 +987,8 @@ impl Blobs {
         let s3 = match store {
             Store::Disk(_) => return true,
             Store::Folder(disk) => {
-                let disk = disk.clone();
-                return tokio::task::spawn_blocking(move || disk.reachable())
-                    .await
-                    .unwrap_or(false);
+                let looked = disk.run(|disk| Ok(disk.reachable()));
+                return store::within(self.check(), looked).await.unwrap_or(false);
             }
             Store::S3(s3) => s3,
         };
@@ -1058,15 +1042,11 @@ impl Blobs {
                 match store {
                     Store::Disk(disk) => {
                         let gone = blob.clone();
-                        tokio::task::spawn_blocking(move || disk.delete(&gone))
-                            .await
-                            .map_err(io::Error::other)??;
+                        disk.run(move |disk| disk.delete(&gone)).await?;
                         faults.heal(blob.as_str(), false);
                         Ok(())
                     }
-                    Store::Folder(disk) => tokio::task::spawn_blocking(move || disk.delete(&blob))
-                        .await
-                        .map_err(io::Error::other)?,
+                    Store::Folder(disk) => disk.run(move |disk| disk.delete(&blob)).await,
                     Store::S3(s3) => {
                         store::within(store::stall_limit(deadline), s3.delete(&object)).await
                     }
@@ -1283,6 +1263,23 @@ impl App {
         }
     }
 
+    pub(super) fn take_late_folders(self: &Arc<App>) {
+        let (app, late) = (Arc::downgrade(self), self.blobs.folders.late.clone());
+        tokio::spawn(async move {
+            loop {
+                late.answered().await;
+                let Some(app) = app.upgrade() else { return };
+                if *app.stop.borrow() {
+                    return;
+                }
+                if let Err(refused) = app.follow_stores(Retry::Trouble).await {
+                    tracing::error!(%refused, "A backup folder that answered late was not taken");
+                }
+                late.drop_answered();
+            }
+        });
+    }
+
     pub async fn settle_stores(self: &Arc<App>, retry: Retry) -> Result<()> {
         let doubted = self.blobs.settings_doubted.load(Ordering::SeqCst);
         if doubted > 0 && stored::reload(self).await {
@@ -1442,8 +1439,7 @@ impl App {
                 }
                 None => {
                     tried = Some(wanted.clone());
-                    let attached =
-                        attach(&self.db, wanted, &blobs.instance, &blobs.kept, &blobs.lent).await;
+                    let attached = attach(&self.db, wanted, &blobs.folders, FOLDER_DEADLINE).await;
                     Arc::new(Attached { asks, ..attached })
                 }
             };
@@ -1475,7 +1471,7 @@ impl App {
                 Some(trouble) => tracing::error!("{trouble}"),
                 None => tracing::info!("The store beside the disk follows the settings"),
             }
-            blobs.lent.keep(old.let_go());
+            blobs.let_go_of(old).await;
         }
     }
 
@@ -2014,19 +2010,42 @@ mod tests {
             .unwrap()
     }
 
-    async fn held_by_a_backup(
-        db: &Db,
-        lent: &Arc<disk::Lent>,
-        root: &Path,
-    ) -> (Attached, folder::Lock) {
-        let first = attach(
-            db,
-            Wanted::Folder(root.to_path_buf()),
-            "instance",
-            &[],
-            lent,
-        )
-        .await;
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_that_does_not_answer_is_opened_once_however_often_it_is_asked() {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let (dir, db) = (tempfile::TempDir::new().unwrap(), database());
+        let area = folder::area_in(dir.path(), "instance");
+        fs::create_dir_all(&area).unwrap();
+        // Reading a FIFO waits until something writes to it.
+        let marker = area.join(MARKER);
+        let made = std::process::Command::new("mkfifo").arg(&marker).status();
+        assert!(made.unwrap().success());
+        let folders = Folders::new("instance", Vec::new());
+        let wanted = || Wanted::Folder(dir.path().to_path_buf());
+        for _ in 0..5 {
+            let attached = attach(&db, wanted(), &folders, Duration::from_millis(100)).await;
+            assert!(attached.trouble.is_some());
+        }
+        assert_eq!(folders.under_way(), 1);
+
+        let writer = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&marker);
+        fs::remove_file(&marker).unwrap();
+        writer.unwrap().write_all(b"").unwrap();
+        tokio::time::timeout(Duration::from_secs(10), folders.late.answered())
+            .await
+            .expect("nothing said that the folder answered");
+        let attached = attach(&db, wanted(), &folders, Duration::from_millis(100)).await;
+        assert!(attached.trouble.is_none(), "{:?}", attached.trouble);
+        assert_eq!(folders.under_way(), 0);
+    }
+
+    async fn held_by_a_backup(db: &Db, folders: &Folders, root: &Path) -> (Attached, folder::Lock) {
+        let wanted = Wanted::Folder(root.to_path_buf());
+        let first = attach(db, wanted, folders, FOLDER_DEADLINE).await;
         assert!(first.trouble.is_none(), "{:?}", first.trouble);
         let rows = first.recorded();
         db.write(Write::own(), move |tx| {
@@ -2044,8 +2063,8 @@ mod tests {
         let (db, parent) = (database(), tempfile::tempdir().unwrap());
         let root = parent.path().join("backups");
         fs::create_dir(&root).unwrap();
-        let lent = Arc::new(disk::Lent::default());
-        let (first, backup) = held_by_a_backup(&db, &lent, &root).await;
+        let folders = Folders::new("instance", Vec::new());
+        let (first, backup) = held_by_a_backup(&db, &folders, &root).await;
         let area = first.folder.as_ref().unwrap().area();
         let away = parent.path().join("away");
         fs::rename(&area, &away).unwrap();
@@ -2061,11 +2080,12 @@ mod tests {
             );
         });
         fs::rename(&away, &area).unwrap();
-        lent.keep(first.let_go());
+        folders.lent.keep(first.let_go());
 
         // The witness: the folder is back and only the backup's lock keeps a store out.
         assert!(disk::Disk::open(&area, disk::Place::BackupFiles, None).is_err());
-        let second = attach(&db, Wanted::Folder(root.clone()), "instance", &[], &lent).await;
+        let wanted = Wanted::Folder(root.clone());
+        let second = attach(&db, wanted, &folders, FOLDER_DEADLINE).await;
         assert!(second.trouble.is_none(), "{:?}", second.trouble);
         let files = second.folder.as_ref().unwrap().files();
         assert!(files.unwritable().is_some_and(|found| found.waits));
@@ -2080,14 +2100,15 @@ mod tests {
         let (db, parent) = (database(), tempfile::tempdir().unwrap());
         let root = parent.path().join("backups");
         fs::create_dir(&root).unwrap();
-        let lent = Arc::new(disk::Lent::default());
-        let (first, backup) = held_by_a_backup(&db, &lent, &root).await;
+        let folders = Folders::new("instance", Vec::new());
+        let (first, backup) = held_by_a_backup(&db, &folders, &root).await;
         let area = first.folder.as_ref().unwrap().area();
-        lent.keep(first.let_go());
+        folders.lent.keep(first.let_go());
         let away = parent.path().join("away");
         fs::rename(&area, &away).unwrap();
 
-        let second = attach(&db, Wanted::Folder(root.clone()), "instance", &[], &lent).await;
+        let wanted = Wanted::Folder(root.clone());
+        let second = attach(&db, wanted, &folders, FOLDER_DEADLINE).await;
         assert!(second.trouble.is_none(), "{:?}", second.trouble);
         fs::rename(&away, &area).unwrap();
         let folder = second.folder.as_ref().unwrap();
@@ -2137,7 +2158,8 @@ mod tests {
     async fn a_store_client_that_fails_while_attaching_is_reported_trouble() {
         let db = database();
         let wanted = Wanted::Bucket(signed_settings(refused_region()));
-        let attached = attach(&db, wanted.clone(), "instance", &[], &Arc::default()).await;
+        let folders = Folders::new("instance", Vec::new());
+        let attached = attach(&db, wanted.clone(), &folders, FOLDER_DEADLINE).await;
         assert!(attached.s3.is_none());
         assert_eq!(attached.wanted, wanted);
         let trouble = attached.trouble.unwrap();

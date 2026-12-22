@@ -212,11 +212,9 @@ impl App {
                         Some(Lie::Unreadable) => return Err(store::unreadable()),
                         Some(Lie::Damaged) | None => {}
                     }
-                    let (disk, hash) = (disk.clone(), blob.hash.clone());
+                    let hash = blob.hash.clone();
                     let changed = lie == Some(Lie::Damaged);
-                    let found = tokio::task::spawn_blocking(move || disk.rehash(&hash, changed))
-                        .await
-                        .map_err(io::Error::other)??;
+                    let found = disk.run(move |disk| disk.rehash(&hash, changed)).await?;
                     match found {
                         Some((size, hash)) if size == blob.size_bytes && hash == blob.hash => {
                             Ok(None)

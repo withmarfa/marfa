@@ -26,10 +26,11 @@ use crate::open_files;
 use crate::settings::Accepted;
 use crate::telemetry::FLUSH_WITHIN;
 
-/// Leaves room inside the ten seconds a container runtime gives a stop.
-const STOP_WAIT: Duration = Duration::from_secs(7);
-/// A stop that used all of the wait still has this long to send telemetry.
-const FLUSH_AFTER_WAIT: Duration = Duration::from_millis(500);
+// These and `LEAVE_WITHIN` in `main.rs` add up to less than the eight seconds of
+// `instance/stop-exits-in-time`.
+const STOP_WAIT: Duration = Duration::from_millis(6500);
+const CLOSE_AFTER_WAIT: Duration = Duration::from_millis(700);
+const FLUSH_AFTER_CLOSE: Duration = Duration::from_millis(400);
 
 async fn bind_public(app: &App) -> Result<TcpListener, Failure> {
     let start = &app.settings.start;
@@ -237,6 +238,7 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     };
     let stopping_at = Instant::now();
     tracing::info!("Stopping");
+    app.updates.stop();
     app.housekeeping.stop();
     app.webhooks.stop();
     app.jobs.stop();
@@ -245,24 +247,30 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     #[cfg(feature = "test-hooks")]
     app.faults.clear(None);
     app.begin_stop();
-    let (closed, (), (), (), (), ()) = tokio::join!(
+    let (answered, (), (), (), (), (), ()) = tokio::join!(
         tokio::time::timeout(STOP_WAIT, servers.join_all()),
         app.housekeeping.settle(STOP_WAIT),
         app.webhooks.settle(STOP_WAIT),
         app.jobs.settle(STOP_WAIT),
         app.transfers.settle(STOP_WAIT),
         app.cloud.settle(STOP_WAIT),
+        app.updates.settle(STOP_WAIT),
     );
-    if closed.is_err() {
+    if answered.is_err() {
         tracing::error!("A request was still open when the stop's wait ended");
     }
     app.transfers.detach();
-    app.close().await;
+    let close_by = STOP_WAIT + CLOSE_AFTER_WAIT;
+    let left = close_by.saturating_sub(stopping_at.elapsed());
+    let closed = tokio::time::timeout(left, app.close()).await;
+    if closed.is_err() {
+        tracing::error!("The database was still in use when the stop's wait ended");
+    }
     telemetry.stop(
-        FLUSH_WITHIN.min((STOP_WAIT + FLUSH_AFTER_WAIT).saturating_sub(stopping_at.elapsed())),
+        FLUSH_WITHIN.min((close_by + FLUSH_AFTER_CLOSE).saturating_sub(stopping_at.elapsed())),
     );
     claim.release();
-    Ok(match (closed.is_ok(), restarting) {
+    Ok(match (answered.is_ok() && closed.is_ok(), restarting) {
         (true, true) => updates::RESTART_STATUS,
         (true, false) => 0,
         (false, _) => 1,

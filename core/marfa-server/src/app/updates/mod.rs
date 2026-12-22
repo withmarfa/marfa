@@ -10,13 +10,13 @@ mod tests;
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rusqlite::Transaction;
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 pub use check::{JOB as CHECK_JOB, enabled as checking, job as check};
 
@@ -51,9 +51,45 @@ enum State {
     },
 }
 
+#[derive(Clone, Debug, Default)]
+struct Standing {
+    state: State,
+    // Set with the state's lock held, so a stop comes before a swap begins or after it.
+    stopping: bool,
+}
+
+impl Standing {
+    fn begin(&mut self, version: &str) -> bool {
+        if self.state != State::Idle {
+            return false;
+        }
+        self.state = State::Fetching {
+            version: version.to_string(),
+            stage: apply::FETCHING,
+        };
+        true
+    }
+
+    fn reach(&mut self, to: &'static str) -> bool {
+        if self.stopping {
+            return false;
+        }
+        if let State::Fetching { stage, .. } = &mut self.state {
+            *stage = to;
+        }
+        true
+    }
+
+    fn ends_unswapped(&self) -> bool {
+        self.stopping
+            && !matches!(self.state, State::Fetching { stage, .. } if stage == apply::SWAPPING)
+    }
+}
+
+#[derive(Clone)]
 pub struct Updates {
-    state: Mutex<State>,
-    restart: Notify,
+    standing: watch::Sender<Standing>,
+    restart: Arc<Notify>,
     install: Install,
     record: Option<Folder>,
 }
@@ -67,53 +103,88 @@ impl std::fmt::Debug for Updates {
 impl Updates {
     pub fn new(database: &DatabasePath) -> Updates {
         Updates {
-            state: Mutex::default(),
-            restart: Notify::new(),
+            standing: watch::Sender::default(),
+            restart: Arc::default(),
             install: install::detect(),
             record: pending::record_of(database),
         }
     }
 
     fn state(&self) -> State {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.standing.borrow().state.clone()
     }
 
     fn set(&self, state: State) {
-        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
+        self.standing.send_modify(|standing| standing.state = state);
     }
 
     fn begin(&self, version: &str) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if *state != State::Idle {
-            return false;
-        }
-        *state = State::Fetching {
-            version: version.to_string(),
-            stage: apply::FETCHING,
-        };
-        true
+        self.standing
+            .send_if_modified(|standing| standing.begin(version))
     }
 
     /// Undoes this call's `begin`. Starts run one at a time, so a state still `Fetching` is this
     /// call's; one that has moved on, such as to `Restarting`, is left as it is.
     fn undo_begin(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*state, State::Fetching { .. }) {
-            *state = State::Idle;
+        self.standing.send_modify(|standing| {
+            if matches!(standing.state, State::Fetching { .. }) {
+                standing.state = State::Idle;
+            }
+        });
+    }
+
+    fn reach(&self, stage: &'static str, version: &str) -> std::result::Result<(), String> {
+        self.standing
+            .send_if_modified(|standing| standing.reach(stage))
+            .then_some(())
+            .ok_or_else(|| stopped_before(version))
+    }
+
+    pub fn stop(&self) {
+        self.standing
+            .send_modify(|standing| standing.stopping = true);
+    }
+
+    pub async fn settle(&self, budget: Duration) {
+        let mut standing = self.standing.subscribe();
+        let ended = standing.wait_for(|standing| !matches!(standing.state, State::Fetching { .. }));
+        if tokio::time::timeout(budget, ended).await.is_err() {
+            tracing::warn!("An update was still swapping its programs when the stop's wait ended");
         }
     }
 
-    fn stage(&self, stage: &'static str) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let State::Fetching { version, .. } = &*state {
-            *state = State::Fetching {
-                version: version.clone(),
-                stage,
-            };
-        }
+    async fn apply(&self, feed: Feed, job: apply::Job, now: impl Fn() -> String) {
+        let job = Arc::new(job);
+        let (updates, work) = (self.clone(), job.clone());
+        let applying = tokio::task::spawn_blocking(move || {
+            apply::run(&feed, &work, &|stage| updates.reach(stage, &work.version))
+        });
+        let mut standing = self.standing.subscribe();
+        let done = tokio::select! {
+            biased;
+            done = applying => done
+                .unwrap_or_else(|_| Err("The update stopped without an answer.".to_string().into())),
+            _ = standing.wait_for(Standing::ends_unswapped) => {
+                Err(stopped_before(&job.version).into())
+            }
+        };
+        let version = job.version.clone();
+        let Err(stopped) = done else {
+            tracing::info!("Release {version} is in place, and the server ends to start it");
+            self.set(State::Restarting { version });
+            self.restart.notify_one();
+            return;
+        };
+        tracing::warn!(
+            "The update to release {version} did not go ahead: {}",
+            stopped.reason
+        );
+        let at = now();
+        let _ = tokio::task::spawn_blocking(move || {
+            stopped.keep(&job.record, &at, &job.version, &job.attempt);
+        })
+        .await;
+        self.set(State::Idle);
     }
 
     fn after_settle(&self, settled: Settled) {
@@ -545,32 +616,11 @@ fn decide(app: &App, latest: Latest) -> Result<apply::Job> {
 
 async fn run(app: Arc<App>, job: apply::Job) {
     let feed = Feed::new(app.faults.clone());
-    let version = job.version.clone();
-    let record = job.record.clone();
-    let attempt = job.attempt.clone();
-    let stages = app.clone();
-    let done = tokio::task::spawn_blocking(move || {
-        apply::run(&feed, &job, &|stage| stages.updates.stage(stage))
-    })
-    .await
-    .unwrap_or_else(|_| Err("The update stopped without an answer.".to_string().into()));
-    match done {
-        Ok(()) => {
-            tracing::info!("Release {version} is in place, and the server ends to start it");
-            app.updates.set(State::Restarting { version });
-            app.updates.restart.notify_one();
-        }
-        Err(stopped) => {
-            tracing::warn!(
-                "The update to release {version} did not go ahead: {}",
-                stopped.reason
-            );
-            let at = app.clock.stamp();
-            let _ = tokio::task::spawn_blocking(move || {
-                stopped.keep(&record, &at, &version, &attempt);
-            })
-            .await;
-            app.updates.set(State::Idle);
-        }
-    }
+    app.updates.apply(feed, job, || app.clock.stamp()).await;
+}
+
+fn stopped_before(version: &str) -> String {
+    format!(
+        "The server was stopped before release {version} was put in place, so nothing was changed. Start the update again."
+    )
 }

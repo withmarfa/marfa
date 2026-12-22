@@ -28,6 +28,7 @@ use super::archive::{self, Out, Parted};
 use super::blobs::folder::{self as backup_folder, Area, Folder};
 use super::blobs::restore::Readable;
 use super::blobs::store::{ByteStream, Store};
+use super::blobs::threads::Threads;
 use super::blobs::upkeep::{Replicated, replicate_one};
 use super::blobs::{Attached, Blob, Hash, Retry, Wanted, folder_shortfall, unsettled};
 use super::clock::Stamp;
@@ -38,7 +39,7 @@ use crate::db::Write;
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
 
 use super::blobs::s3::{names_one_object, refused_one_object};
-use destination::{Destination, blocking};
+use destination::{Destination, on_folder};
 pub use found::survey_folder;
 pub use health::{BackupHealth, StoreFault};
 pub use names::{Listing, doomed, instance_of, name_of, parse};
@@ -128,10 +129,8 @@ async fn settle_attempts(app: &Arc<App>, destination: &Destination) -> Result<()
     for name in &withdrawn {
         withdraw(app, destination, name).await;
     }
-    let listed = destination
-        .list_in(Area::Backups, &app.instance_id)
-        .await
-        .map_err(|error| destination.unreachable("checking the last backup", &error))?;
+    let listed = destination.list_in(Area::Backups, &app.instance_id).await;
+    let listed = destination.told("checking the last backup", listed).await?;
     let now = app.clock.instant();
     app.db
         .write(Write::own(), move |tx| {
@@ -339,10 +338,8 @@ impl App {
     pub async fn list_backups(self: &Arc<App>, caller: &Caller) -> Result<Vec<Value>> {
         caller.require(Permission::BackupsManage)?;
         let destination = self.destination().await?;
-        let found = destination
-            .list_all()
-            .await
-            .map_err(|error| destination.unreachable("listing the backups", &error))?;
+        let found = destination.list_all().await;
+        let found = destination.told("listing the backups", found).await?;
         let withdrawn = self.refused_in(&destination).await?;
         let mut backups: Vec<(Stamp, String, String, u64)> = found
             .into_iter()
@@ -600,12 +597,10 @@ async fn bring_replication_forward(app: &Arc<App>) {
 async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) -> Result<Put> {
     settle_attempts(app, destination).await?;
     if let Destination::Folder(folder) = destination {
-        let cleared = folder.clone();
-        blocking(move || cleared.clear_leftovers())
-            .await
-            .map_err(|error| {
-                destination.unreachable("clearing what an earlier backup left", &error)
-            })?;
+        let cleared = on_folder(folder, Folder::clear_leftovers).await;
+        destination
+            .told("clearing what an earlier backup left", cleared)
+            .await?;
     }
     let mut stock = Stock::load(app, destination).await?;
     let reuse = reusable(app, destination, &mut stock).await;
@@ -658,13 +653,13 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
     if let Destination::Folder(folder) = destination
         && let Some(why) = folder_shortfall(
             app,
-            folder.root(),
+            &folder.files(),
             &mut shared,
             incoming.saturating_add(written.len() as u64),
         )
         .await
     {
-        return Err(destination.failed_while("writing the backup", &why));
+        return Err(destination.failed_while("writing the backup", &why).await);
     }
     let last = storing.iter().max().copied();
     let mut sent = 0u64;
@@ -681,12 +676,12 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
             })?;
             let bytes = pause.watch(
                 parts::checked(
-                    super::blobs::store::file_stream(file, 0, sealed.size),
+                    super::blobs::store::file_stream(file, 0, sealed.size, &Threads::default()),
                     &part,
                 ),
                 last == Some(at),
             );
-            let (_, tag) = destination
+            let stored = destination
                 .put(
                     app,
                     Area::Parts,
@@ -694,16 +689,17 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
                     sealed.size,
                     bytes,
                 )
-                .await
-                .map_err(|error| {
-                    if parts::Changed::is(&error) {
-                        Refusal::internal(
-                            "a part of the backup changed on the server's disk before it was stored",
-                        )
-                    } else {
-                        destination.unreachable("storing a part of the backup", &error)
-                    }
-                })?;
+                .await;
+            if let Err(error) = &stored
+                && parts::Changed::is(error)
+            {
+                return Err(Refusal::internal(
+                    "a part of the backup changed on the server's disk before it was stored",
+                ));
+            }
+            let (_, tag) = destination
+                .told("storing a part of the backup", stored)
+                .await?;
             stock.stored(app, &part, tag).await?;
             sent += part.size_bytes;
         }
@@ -727,7 +723,9 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
             if absent.len() == 1 { "is" } else { "are" },
             absent.join(", ")
         );
-        return Err(destination.failed_while("checking the backup's parts", &why));
+        return Err(destination
+            .failed_while("checking the backup's parts", &why)
+            .await);
     }
     let length = written.len() as u64;
     let body = stream::once(async move { Ok(Bytes::from(written)) }).boxed();
@@ -739,7 +737,9 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
         if let Some(asker) = asker {
             refuse_if_gone(app, destination.id(), name, asker.clone()).await;
         }
-        return Err(destination.unreachable("writing the backup's manifest", &error));
+        return Err(destination
+            .unreachable("writing the backup's manifest", &error)
+            .await);
     }
     let size = manifest.size(length);
     tracing::info!(
@@ -1042,7 +1042,9 @@ async fn copy_files(
             .await?;
         if !held {
             let why = failed.unwrap_or_else(|| "another task holds it".to_string());
-            return Err(destination.failed_while(&format!("copying the file {hash}"), &why));
+            return Err(destination
+                .failed_while(&format!("copying the file {hash}"), &why)
+                .await);
         }
     }
     Ok(lost)
@@ -1508,7 +1510,7 @@ mod tests {
         })
         .await
         .expect("the backup never reached its hold");
-        app.blobs.let_go();
+        app.blobs.let_go().await;
         assert!(crate::app::blobs::lock_blobs(&area).is_err());
 
         taking.abort();
