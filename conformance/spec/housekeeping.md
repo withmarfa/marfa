@@ -795,6 +795,14 @@ When the `feed-expiry` job moves an item to the bin, the server MUST leave `tras
 
 **Tests:** `compliance/housekeeping-feed-expiry.test.ts › records no mover on an item it moved to the bin, where a key's delete records one`.
 
+### `housekeeping/feed-expiry-marked`
+
+When the `feed-expiry` job moves an item to the bin, the server MUST carry `trashed_by_server: true` on the `item.trashed` of that item and of each item a cascade or a `with-hosts` edge took with it.
+
+**Reason:** a client that follows the event stream sees a clean-up and a person's delete as the same event, and one that sends deletes on must not send this one (`items/server-mark`).
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks the item.trashed of an expired item, of its child and of its part, live, replayed and delivered to a webhook, and not of an item a key moved`.
+
 ### `housekeeping/feed-expiry-key-freed`
 
 When a create without `mode: create_only` names the natural key of an item in the bin that records no mover, such as one the `feed-expiry` job moved there (`housekeeping/feed-expiry-no-mover`), the server MUST create a new item and take the key off the item in the bin, as `items/natural-key-expired` states.

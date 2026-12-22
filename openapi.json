@@ -628,6 +628,10 @@
             "type": "string",
             "description": "The ID of the item whose trash took this one into the trash, beside `trashed_by_cascade`, whatever became of that item since. Present only if you can read that item's type."
           },
+          "trashed_by_server": {
+            "type": "boolean",
+            "description": "Always `true` where present: the item is in the trash and Marfa has no record of anyone moving it there, as when feed expiry moved it. Present while it stays in the trash. Absent on an item that a sign-in, a key or an app moved."
+          },
           "edges": {
             "type": "object",
             "additionalProperties": {
@@ -11940,7 +11944,7 @@
                 "$ref": "#/components/schemas/Item"
               },
               {
-                "description": "The item after the change. On `item.trashed` and `item.purged` of an item a cascade trashed, it carries `trashed_by_cascade`, and `trashed_with` if you can read that item's type."
+                "description": "The item after the change. On `item.trashed` and `item.purged`, an item a cascade trashed carries `trashed_by_cascade`, and `trashed_with` if you can read that item's type. One that no one is recorded as trashing carries `trashed_by_server`."
               }
             ]
           },

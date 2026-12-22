@@ -2300,6 +2300,34 @@ When an item a cascade moved into the bin leaves it, by a restore or a transitio
 
 **Tests:** `compliance/cascade-marks.test.ts › keeps the mark through a purge of the item named, and drops it when the item leaves the bin`.
 
+### `items/server-mark`
+
+While an item in the bin records no mover (`trashed_by` null), the server MUST answer it with `trashed_by_server: true`, to every credential that may read the item, on every operation that answers the item's `state` and on every item event, an archive apart (`archive/archive-no-server-mark`).
+
+**Reason:** a client that sends deletes back to the service an item came from must tell the server's own clean-up from a person's delete, or it deletes there what nobody chose to delete. The mark names no sign-in, so it needs no permission that `trashed_by` does. An item that an archive restored to the bin with no mover recorded carries it too (`items/restore-server-mark`): nothing shows that a person moved it, so the server reads it as the item the `feed-expiry` job moved, as `items/natural-key-expired` does.
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and none a key moved`, `› marks an expired item that a create repeated under its id answers, and the update that frees its key`.
+
+### `items/server-mark-none`
+
+The server MUST NOT mark with `trashed_by_server` an item outside the bin, or one in the bin that records the sign-in, key or app that moved it (`items/trash-identity`).
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and none a key moved`, `› drops the mark when the item leaves the bin, and keeps it off when a key moves the item there again`.
+
+### `items/server-mark-dropped`
+
+When an item that carries `trashed_by_server` leaves the bin, by a restore or a transition, the server MUST drop the mark, on the answer, on the item and on its `item.restored`.
+
+**Tests:** `compliance/trashed-by-server.test.ts › drops the mark when the item leaves the bin, and keeps it off when a key moves the item there again`.
+
+### `items/server-mark-purged`
+
+When the server purges an item that carries `trashed_by_server`, the server MUST carry the mark on its `item.purged`, whether the `trash-purge` job or a request purged it.
+
+**Reason:** a client that was away for both the move and the purge may read the purge alone, and the item is gone, so the frame is the one place left that says no one moved it.
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks the item.purged of an expired item that a key purged and of one the sweep purged, and not of an item a key moved`.
+
 ### `items/restore`
 
 When `POST /items/{id}/restore` names an item in the bin, the server MUST move it to `active`.
@@ -2387,6 +2415,14 @@ When an archive restore writes an item into the bin whose line records `trashed_
 **Reason:** an export names `trashed_with` only to a key that may read the type of the item named, so a line may record the cascade and not its host.
 
 **Tests:** `compliance/restore-cascade-marks.test.ts › holds an item as its own trash when its line records trashed_by_cascade without trashed_with`.
+
+### `items/restore-server-mark`
+
+When an archive restore writes an item into the bin, the server MUST answer it with `trashed_by_server: true` where its line records no `trashed_by`, and without the mark where the line records one.
+
+**Reason:** an archive line carries the mover and not the mark (`archive/archive-no-server-mark`), so the restored item answers what the item that was exported did.
+
+**Tests:** `compliance/trashed-by-server.test.ts › keeps the mark through an archive, from the mover each line records and never from a mark a line names`.
 
 ### `items/restore-archive-marks-hosts`
 

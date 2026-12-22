@@ -3698,6 +3698,8 @@ export interface components {
             trashed_by_cascade?: boolean;
             /** @description The ID of the item whose trash took this one into the trash, beside `trashed_by_cascade`, whatever became of that item since. Present only if you can read that item's type. */
             trashed_with?: string;
+            /** @description Always `true` where present: the item is in the trash and Marfa has no record of anyone moving it there, as when feed expiry moved it. Present while it stays in the trash. Absent on an item that a sign-in, a key or an app moved. */
+            trashed_by_server?: boolean;
             /** @description The item's outbound edges you can read, by edge type, each the first page that `GET /items/{id}/edges` continues. Empty if `source_filter` leaves the item out. Absent where an operation doesn't return edges, such as a listing without `include=edges`. */
             edges?: {
                 [key: string]: components["schemas"]["EdgePage"];
