@@ -108,6 +108,7 @@ it.each([
     const refusedOnBoth = async (
       server: Awaited<ReturnType<typeof client.rawRequest>>,
       local: { ok: boolean; refusal?: { raw: string } },
+      path: string,
       field: string,
     ) => {
       expect(server.ok).toBe(false);
@@ -120,7 +121,7 @@ it.each([
             error: { details?: { errors?: unknown } };
           }
         ).error.details?.errors,
-      ).toEqual([{ path: field, message: message(digits) }]);
+      ).toEqual([{ path, message: message(digits) }]);
       expect(local.ok).toBe(false);
       expect(local.refusal?.raw).toContain(`${field}: ${message(digits)}`);
     };
@@ -137,6 +138,7 @@ it.each([
         type: "about",
         propertiesText: nested,
       }),
+      "/properties/weight",
       "weight",
     );
     await refusedOnBoth(
@@ -150,6 +152,7 @@ it.each([
         propertiesText: nested,
         version,
       }),
+      "/properties/weight",
       "weight",
     );
     await refusedOnBoth(
@@ -159,6 +162,7 @@ it.each([
         body: nested,
       }),
       await device.writeExtensionText(from, "fixture.digits", nested),
+      "/weight",
       "weight",
     );
     expect(await device.queue()).toEqual(before);

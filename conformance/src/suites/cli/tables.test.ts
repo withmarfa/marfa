@@ -349,7 +349,7 @@ describe("tables and rows from the terminal", () => {
       );
       expect(refused.envelope.error.server?.details, args[1]).toEqual({
         errors: [
-          { path: "values.amount", message: expect.any(String) as unknown },
+          { path: "/values/amount", message: expect.any(String) as unknown },
         ],
       });
     }

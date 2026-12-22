@@ -306,6 +306,7 @@ describe("the scripted answers match the server's", () => {
         same: [
           "error.code",
           "error.details.field",
+          "error.details.errors",
           "error.details.requested_id",
           "error.details.existing_id",
           "error.details.source",
@@ -538,6 +539,7 @@ describe("the scripted answers match the server's", () => {
         same: [
           "error.code",
           "error.details.field",
+          "error.details.errors",
           "error.details.requested_id",
           "error.details.source",
           "error.details.source_id",
@@ -2134,7 +2136,14 @@ describe("the scripted answers match the server's", () => {
       "an update changing nothing",
       { status: nothing.status, body: nothing.error },
       answers.edgeChangesNothing(),
-      { same: ["error.code", "error.message", "error.details.field"] },
+      {
+        same: [
+          "error.code",
+          "error.message",
+          "error.details.field",
+          "error.details.errors",
+        ],
+      },
     );
 
     const missing = uuidv7();

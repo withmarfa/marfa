@@ -350,7 +350,7 @@ describe("plugins from the terminal", () => {
       ]);
       expect(refused.envelope.error.server?.code).toBe("validation_error");
       expect(JSON.stringify(refused.envelope)).toContain(
-        "kinds.bookmark.tags.field",
+        "/kinds/bookmark/tags/field",
       );
     } finally {
       await owner.run(["plugins", "remove", name]);

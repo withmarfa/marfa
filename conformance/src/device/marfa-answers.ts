@@ -1055,6 +1055,13 @@ export const answers = {
       "Request `id` does not match the item resolved by (source, source_id)",
       {
         field: "id",
+        errors: [
+          {
+            path: "/id",
+            message:
+              "Names another item than the one source and source_id resolve to.",
+          },
+        ],
         requested_id: requestedId,
         existing_id: existingId,
         source,
@@ -1146,7 +1153,12 @@ export const answers = {
       400,
       "missing_required_field",
       "properties is required where no end moves",
-      { field: "properties" },
+      {
+        field: "properties",
+        errors: [
+          { path: "/properties", message: "Required where no end moves." },
+        ],
+      },
     ),
   itemNotFound: (): Answer => refusal(404, "item_not_found", "Item not found"),
   itemInTheBin: (): Answer =>
@@ -1160,7 +1172,7 @@ export const answers = {
     refusal(404, "item_not_found", `Edge ${end} item not found: ${id}`),
   edgeMoveRefused: (field: "from_id" | "to_id", message: string): Answer =>
     refusal(400, "validation_error", message, {
-      errors: [{ path: field, message }],
+      errors: [{ path: `/${field}`, message }],
     }),
   currentKey: (
     id: string,
