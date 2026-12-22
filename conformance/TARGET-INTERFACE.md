@@ -843,7 +843,9 @@ A debug build of `marfa`, which the `device` and `cli` projects drive, reads
 gives that start's database upgrade, the 30 seconds it waits for the last server
 of the install and the 15 seconds it gives a server to end after a stop. It
 reads `MARFA_TEST_SERVER_END_MS` in place of the 15 seconds `marfa server stop`
-waits for a server its service left running. A
+waits for a server its service left running, and `MARFA_TEST_LAUNCHER_GRACE_MS`,
+in whole seconds, in place of the 20 seconds the copy of `marfa` that launchd
+starts gives its program to end after a stop. A
 release build reads none of them. A fixture that sets one tests the bound, not
 the figure it replaces.
 

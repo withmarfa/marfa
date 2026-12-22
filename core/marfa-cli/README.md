@@ -60,8 +60,18 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 | A folder whose server answers as another Marfa instance                | Not watched; tried again once its key, its server or its `.marfa/folder.yaml` changes, or once an hourly read of the server's root finds the folder's own instance |
 | A watch's passes that keep failing                                     | Spaced by a wait that starts at 1 second and doubles up to 5 minutes; a change on disk, a server change or the server answering again ends the wait                |
 | The watch's log                                                        | Checked for size every 10 seconds                                                                                                                                  |
-| A server that `marfa server run` stops                                 | Killed after 15 seconds if it has not ended, and the run's log says so; launchd gives the run 25 seconds                                                           |
+| A server that `marfa server run` stops                                 | Killed after 15 seconds if it has not ended, and the run's log says so                                                                                             |
+| A program that the launcher stops, on a Mac                            | Killed after 20 seconds if it has not ended; launchd gives the two of them 25 seconds                                                                              |
 | `marfa server stop`, on a Mac                                          | Waits up to 15 seconds after the service has stopped for a server it left running, then names its process ID (exit 3)                                              |
+
+## The launcher, on a Mac
+
+launchd starts every agent of the account by one copy of `marfa`, at `~/Library/Application Support/Marfa/marfa`, as `cli.md` states under "The program launchd starts". That is the `marfa` macOS names when it asks about a disk or a folder, and in System Settings, whichever release runs.
+
+- **A copy, never a link:** macOS names a running program by the newest of its hard links, so a second link to the file would change what it asks about.
+- **When it is made again:** each command that starts an agent asks the launcher to run a program and end with that program's status. A launcher that gives another answer, or cannot run, is replaced. One that only takes long to answer is kept.
+- **A launcher that is killed:** the program it started stays in its process group, and launchd sends `SIGTERM` to what is left of that group.
+- **An agent from an earlier build** starts by the launcher from the next command that writes it: `marfa server install`, `start` or `upgrade`, or `marfa folders autostart on`.
 
 ## Syncing folders from login
 

@@ -28,6 +28,14 @@ pub fn server_of(dir: &Path) -> Option<Server> {
         .find_map(Server::with_id)
 }
 
+/// The process a launcher started.
+pub fn child_of(parent: u32) -> Option<u32> {
+    system::processes()
+        .into_iter()
+        .find(|id| system::is_child_of(*id, parent))
+        .and_then(|id| u32::try_from(id).ok())
+}
+
 #[cfg(target_os = "macos")]
 mod system {
     use std::ffi::OsStr;
@@ -54,6 +62,14 @@ mod system {
     }
 
     pub fn began(id: libc::pid_t) -> Option<(u64, u64)> {
+        about(id).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
+    }
+
+    pub fn is_child_of(id: libc::pid_t, parent: u32) -> bool {
+        about(id).is_some_and(|info| info.pbi_ppid == parent)
+    }
+
+    fn about(id: libc::pid_t) -> Option<libc::proc_bsdinfo> {
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: every field is an integer or an array of them, for which zero is valid.
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -61,7 +77,7 @@ mod system {
         let read = unsafe {
             libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
         };
-        (read == size).then_some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+        (read == size).then_some(info)
     }
 
     /// The program's path, its arguments and its environment, as the kernel lays them out: a count of the arguments, then each string with a zero byte after it. Another account's process, and one of the system's own programs, answer nothing or no environment.
@@ -117,6 +133,10 @@ mod system {
 
     pub fn began(_id: libc::pid_t) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn is_child_of(_id: libc::pid_t, _parent: u32) -> bool {
+        false
     }
 
     pub fn is_server_of(_id: libc::pid_t, _dir: &Path) -> bool {
