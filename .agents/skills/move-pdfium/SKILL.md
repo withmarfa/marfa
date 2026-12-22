@@ -12,7 +12,7 @@ File reading pins PDFium, which reads untrusted files, in `core/marfa-enrichment
 
 It opens no pull request, because GitHub Actions may not open one in this repository and one opened with the workflow's token would start no CI. A session opens it, and the `Core native (x86_64 Linux)` job decides whether the move holds.
 
-A build installs a PDFium library only when its hash is the one `core/marfa-enrichment/native/pdfium-libraries.txt` names for its target, so that a library from a cache is never trusted on its own word. A move changes the library of all three targets, so the pull request must replace the file's lines too. The branch the script pushes cannot carry them: nothing but a build makes the hash.
+A build installs a PDFium library only when its hash is the one `core/marfa-enrichment/native/pdfium-libraries.txt` names for its target. A move changes the library of all three targets, so the pull request must replace the file's lines too. The branch the script pushes cannot carry them: nothing but a build makes the hash.
 
 ## Steps
 
@@ -46,7 +46,7 @@ A build installs a PDFium library only when its hash is the one `core/marfa-enri
 
    The hash is of what the library holds, not of its archive, so every build from the same pins makes the same one. Compare the line the dry run prints for `x86_64-unknown-linux-musl` with the one `Core native (x86_64 Linux)` prints: a mismatch means the build is not reproducible, and no line is to be committed until the cause is known. Never commit a line from a library nobody built from the pins.
 
-4. Wait for the run. A change under `core/marfa-enrichment/native/` runs `Core native (x86_64 Linux)`, `Server image` and `Rust server (release build)`. The native job builds PDFium, Leptonica and Tesseract from the pins with `native/release.sh x86_64-unknown-linux-musl --full`, checks the new library against its line, runs the file matrix and checks the sandbox. The fixed-seed fuzz of the reader runs only in the nightly (`Core native fuzz`), so a new pin is fuzzed after the merge. Its cache is keyed by the pins, so the first build of a new pin starts cold.
+4. Wait for the run. `Core native (x86_64 Linux)` builds the readers from the pins, checks the new library against its line, runs the file matrix and checks the sandbox. Its cache is keyed by the pins, so the first build of a new pin starts cold. The fuzz of the reader runs only in the nightly (`Core native fuzz`), so a new pin is fuzzed after the merge.
 5. If the native job fails, read why before changing anything:
    - **`pdfium-libraries.txt` names a different hash:** the library built here is not the one committed. Do not edit the line to match until you know why: a build that is not reproducible, or a cache that holds another library, is the finding.
    - **`pdfium-render` has no API for this PDFium:** the static link fails. `pdfium-render` in `core/marfa-enrichment/Cargo.toml` names the newest PDFium API its bindings carry as a feature, `pdfium_<API>`, and the comment above the `pdfium-binaries` line in the manifest says which. Move `pdfium-render` to a release that carries a feature for this PDFium, or the newest one at or below it, change the feature, update the lockfile from `core/` (`cargo update -p pdfium-render`), and correct the manifest comment.
