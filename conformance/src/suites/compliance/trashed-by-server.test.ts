@@ -91,7 +91,6 @@ async function link(from_id: string, to_id: string, edge_type: string) {
   expect(made.status, JSON.stringify(made.error)).toBe(201);
 }
 
-/** A host with a child and a part, all of which age out together. */
 async function family(type: string) {
   const host = await add(type, "host");
   const child = await add(type, "child");
@@ -118,7 +117,6 @@ type Framed = { item?: MarfaItem };
 const frameOf = (events: SseEvent[], name: string, id: string) =>
   events.find((e) => e.event === name && (e.data as Framed).item?.id === id);
 
-/** What `act` announces, as a stream open across it and a replay both carry it. */
 async function framesOf(
   act: () => Promise<void>,
   signal: AbortSignal,
