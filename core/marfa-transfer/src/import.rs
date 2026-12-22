@@ -746,7 +746,13 @@ impl Import {
 
     fn judge_whole(&self, values: &Map<String, Value>, complete: bool, reasons: &mut Vec<Reason>) {
         let mut found = Vec::new();
-        if let Err(error) = integers::refuse_in_value(values) {
+        let items = matches!(self.target, Target::Items { .. });
+        if let Err(mut error) = integers::refuse_in_value(values) {
+            if items {
+                for field in &mut error.fields {
+                    field.path.insert_str(0, "/properties");
+                }
+            }
             found.push(error);
         }
         let complete_values: Map<String, Value> = values
@@ -778,7 +784,6 @@ impl Import {
                     message: error.message.into(),
                 });
             }
-            let items = matches!(self.target, Target::Items { .. });
             let noun = if items { "field" } else { "column" };
             for field in error.fields {
                 let column = marfa_rules::pointer::steps(&field.path)
