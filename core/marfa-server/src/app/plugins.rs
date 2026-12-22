@@ -387,6 +387,17 @@ pub async fn install(
                     Refusal::internal(&format!("the installed version of {name} does not read"))
                 })?;
                 if version == installed {
+                    if held.fingerprint != fingerprint {
+                        return Err(Refusal::new(
+                            Code::PluginVersionInstalled,
+                            format!(
+                                "{name} {installed} is installed with other contents."
+                            ),
+                        )
+                        .with_detail("installed", installed.to_string())
+                        .with_detail("fingerprint", held.fingerprint.clone())
+                        .with_detail("sent", fingerprint.clone()));
+                    }
                     return Ok((Outcome::Unchanged, presented(unit.tx(), held, &catalog)?));
                 }
                 if version < installed {

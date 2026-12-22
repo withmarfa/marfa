@@ -132,6 +132,7 @@ codes! {
     PluginChildConflict = "plugin_child_conflict", 409;
     PluginNarrows = "plugin_narrows", 409;
     PluginNeedsNewerServer = "plugin_needs_newer_server", 409;
+    PluginVersionInstalled = "plugin_version_installed", 409;
     PluginVersionOlder = "plugin_version_older", 409;
     ReachChanged = "reach_changed", 409;
     RowChanged = "row_changed", 409;

@@ -15387,7 +15387,7 @@
               "updated",
               "unchanged"
             ],
-            "description": "`installed` for a new plugin, `updated` for a newer version, or `unchanged` when this version is already installed."
+            "description": "`installed` for a new plugin, `updated` for a newer version, or `unchanged` when this version is already installed with the same bytes."
           }
         },
         "required": [
@@ -15661,6 +15661,7 @@
                   "plugin_narrows",
                   "connector_source_held",
                   "plugin_needs_newer_server",
+                  "plugin_version_installed",
                   "plugin_version_older",
                   "instance_changed"
                 ],
@@ -43153,7 +43154,7 @@
             }
           },
           "409": {
-            "description": "- `plugin_needs_newer_server`: it needs a later Marfa.\n- `plugin_version_older`: a later version is installed.\n- `type_exists`: it holds a type it did not install.\n- `plugin_narrows`: a type or its connector narrows. See `details.changes`.\n- `connector_source_held`: its connector's source is held.\n- `plugin_child_conflict`: a type below clashes.\n- `conflict`: an edge type is held in another shape.",
+            "description": "- `plugin_needs_newer_server`: needs a later Marfa.\n- `plugin_version_installed`: other contents at this version.\n- `plugin_version_older`: a later version is installed.\n- `type_exists`: holds a type it did not install.\n- `plugin_narrows`: a type or connector narrows.\n- `connector_source_held`: its source is held.\n- `plugin_child_conflict`: a type below clashes.\n- `conflict`: an edge type differs.",
             "content": {
               "application/json": {
                 "schema": {

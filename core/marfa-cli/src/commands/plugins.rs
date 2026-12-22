@@ -1000,6 +1000,7 @@ fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
         Ok(held) if held.is_dir() => {
             let version = args.version.as_deref().unwrap_or(plugin::DEVELOPMENT);
             let text = plugin::bundle_text(&built(path, version)?);
+            crate::hint::folder_built();
             crate::errln!(
                 "built {} at {version}, SHA-256 {}",
                 path.display(),
