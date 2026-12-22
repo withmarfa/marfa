@@ -2770,9 +2770,17 @@ If a keep of a held file with `--write-back` fails or stops before its pull writ
 
 ### `folder-files/missing-file-held-write-back-retried`
 
-When a pull runs after a keep of a held file with `--write-back` failed or stopped before its pull wrote the file again, a device MUST write that file.
+When a pull runs after a keep of a held file with `--write-back` failed or stopped before its pull wrote the file again, the folder's query holds its item and no other item's file stands at the held path, a device MUST write the item's file again at the held path.
 
 **Tests:** `device/folders.test.ts › keeps a held file kept to be written back out of the bin when the write-back's pull %s, and writes it at the next pull`.
+
+### `folder-files/missing-file-held-write-back-released`
+
+If a keep of a held file with `--write-back` fails or stops before its pull writes the file again, and the item is then in the bin, purged or in a state outside the folder's query, then a device MUST release the held path's binding at its next pull.
+
+**Reason:** no pull writes the file of an item the folder no longer holds, and the scan never reads the missing file as deleted, so nothing else ends its binding.
+
+**Tests:** `device/folders.test.ts › lets go of a held file a stopped keep did not write back once its item goes to the bin`.
 
 ### `folder-files/missing-file-held-settled`
 

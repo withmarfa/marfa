@@ -5881,6 +5881,76 @@ describe("large removals, status and size", () => {
   );
 
   it.each([
+    ["stopped", "put-back-pull-crash"],
+    ["failed", "put-back-pull"],
+  ])(
+    "counts each file a restore run again after one that %s writes back",
+    async (_, fault) => {
+      harness = await sixLessThree(`folder-removal-rerun-${fault}`, tight);
+      const first = await harness.folder.push();
+      expect(first.ok && first.value.scan.paused).toBe(3);
+      const restoring = withFault(fault, () => harness!.folder.restore());
+      if (fault === "put-back-pull-crash") {
+        await expect(restoring).rejects.toThrow(/could not be run/);
+      } else {
+        expect((await restoring).ok).toBe(false);
+      }
+
+      const again = await harness.folder.restore();
+      expect(again.ok, JSON.stringify(again)).toBe(true);
+      for (let n = 0; n < 3; n += 1) {
+        expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(
+          true,
+        );
+      }
+      expect(
+        again.ok && [again.value.put_back, again.value.not_written_back],
+        "a file the second restore wrote back was not counted",
+      ).toEqual([3, []]);
+    },
+  );
+
+  it("lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull", async () => {
+    harness = await sixLessThree("folder-removal-restore-released", tight);
+    const first = await harness.folder.push();
+    expect(first.ok && first.value.scan.paused).toBe(3);
+    await expect(
+      withFault("put-back-pull-crash", () => harness!.folder.restore()),
+    ).rejects.toThrow(/could not be run/);
+
+    const waiting = await harness.folder.status();
+    expect(waiting.ok, JSON.stringify(waiting)).toBe(true);
+    if (!waiting.ok) return;
+    const marked = waiting.value.files.filter((file) =>
+      /^note-[012]\.md$/.test(file.path),
+    );
+    expect(
+      marked.map((file) => [file.path, file.status, file.waits, file.flag]),
+      "a file to be written back was said to wait for its delete",
+    ).toEqual(
+      [0, 1, 2].map((n) => [
+        `note-${String(n)}.md`,
+        "waiting",
+        ["pull"],
+        "put_back",
+      ]),
+    );
+
+    const gone = marked[0]?.item_id ?? "";
+    expect((await harness.folder.device().deleteItem(gone)).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const released = await harness.folder.status();
+    expect(
+      released.ok && released.value.files.map((file) => file.path),
+      "the binding of a file whose item went to the bin was kept",
+    ).not.toContain("note-0.md");
+    expect(existsSync(join(harness.dir, "note-0.md"))).toBe(false);
+    for (const n of [1, 2]) {
+      expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(true);
+    }
+  });
+
+  it.each([
     ["stops", "put-back-pull-crash"],
     ["fails", "put-back-pull"],
   ])(
@@ -5928,6 +5998,43 @@ describe("large removals, status and size", () => {
       expect(read(harness, "Gone.md")).toContain(id);
     },
   );
+
+  it("lets go of a held file a stopped keep did not write back once its item goes to the bin", async () => {
+    const id = "01a00000-0000-7000-8000-0000000005f1";
+    harness = await folderHarness("folder-held-write-back-released", {
+      items: {
+        "core.note": [
+          { item: { id, properties: { title: "Gone", body: "g\n" } } },
+        ],
+      },
+    });
+    scriptFolderWrites(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const registry = readFileSync(harness.registry);
+    writeFileSync(harness.registry, "");
+    rmSync(join(harness.dir, "Gone.md"));
+    expect((await harness.folder.push()).ok).toBe(true);
+    await pastTheGrace();
+    const held = await harness.folder.push();
+    expect(held.ok && held.value.scan.unsure.map((f) => f.path)).toEqual([
+      "Gone.md",
+    ]);
+    await expect(
+      withFault("put-back-pull-crash", () =>
+        harness!.folder.keepHeld(["Gone.md"], { writeBack: true }),
+      ),
+    ).rejects.toThrow(/could not be run/);
+    writeFileSync(harness.registry, registry);
+
+    expect((await harness.folder.device().deleteItem(id)).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const released = await harness.folder.status();
+    expect(
+      released.ok && released.value.files.map((file) => file.path),
+      "the binding of a file whose item went to the bin was kept",
+    ).not.toContain("Gone.md");
+    expect(existsSync(join(harness.dir, "Gone.md"))).toBe(false);
+  });
 
   it("counts as put back only the files a restore wrote, and keeps the item of one it could not", async () => {
     const files = [0, 1, 2, 3, 4, 5].map((n) =>

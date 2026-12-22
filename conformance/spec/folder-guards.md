@@ -462,9 +462,17 @@ If a restore of a paused disk removal fails or stops before its pull writes a mi
 
 ### `folder-guards/restore-interrupted-retried`
 
-When a restore runs after one that failed or stopped before its pull wrote a missing file back, a device MUST write that file.
+When a restore runs after one that failed or stopped before its pull wrote a missing file back, the folder's query holds that file's item and the pull can fetch its bytes, a device MUST write that file.
 
-**Tests:** `device/folders.test.ts › keeps a restore's missing files out of the bin when its pull %s, and writes them when run again`.
+**Tests:** `device/folders.test.ts › keeps a restore's missing files out of the bin when its pull %s, and writes them when run again`, `device/folders.test.ts › counts each file a restore run again after one that %s writes back`.
+
+### `folder-guards/restore-interrupted-released`
+
+If a restore of a paused disk removal fails or stops before its pull writes a missing file back, and that file's item is then in the bin, purged or in a state outside the folder's query, then a device MUST release that file's binding at its next pull.
+
+**Reason:** no pull writes the file of an item the folder no longer holds, and the scan never reads the missing file as deleted, so nothing else ends its binding.
+
+**Tests:** `device/folders.test.ts › lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull`.
 
 ### `folder-guards/restore-departed-binding`
 
