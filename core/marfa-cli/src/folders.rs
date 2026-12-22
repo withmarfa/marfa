@@ -117,7 +117,7 @@ pub enum FoldersCommand {
     /// standing sign-ins still hold. Withdraw only a copy that is gone: a copy that a
     /// watch follows reports again at its next full pass, but a paused copy
     /// reports again only once it is resumed, a copy whose first sync waits
-    /// only at its next `folders sync`, and a copy stopped because its server
+    /// only at its next `folders push`, and a copy stopped because its server
     /// was restored never does.
     Withdraw {
         /// The folder's `system.folder` id.

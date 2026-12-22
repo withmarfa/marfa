@@ -38,4 +38,4 @@ Attaching a directory requires writing its `in-folder` placements. An already bo
 
 When the directory's state is already gone, `folders remove` only takes the directory off the folder registry. It cannot ask the server, so its output names the folder and the copy the registry listed, and the `marfa folders withdraw` command for them.
 
-Withdraw only a copy that is gone. A withdrawn copy that a watch follows reports again at its next full pass. A paused copy reports again only once it is resumed, a copy whose first sync waits only at its next `folders sync`, and a copy stopped because its server was restored never does.
+Withdraw only a copy that is gone. A withdrawn copy that a watch follows reports again at its next full pass. A paused copy reports again only once it is resumed, a copy whose first sync waits only at its next `folders push`, and a copy stopped because its server was restored never does.
