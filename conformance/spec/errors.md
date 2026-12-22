@@ -20,11 +20,27 @@ When the server carries `details` in the `error` object of a refusal, the server
 
 ### `errors/entry-path`
 
-When the server carries `details.errors` in the `error` object of a refusal, whatever its code, the server MUST give each entry as an object whose `path` names where the fault is and whose `message` says what it is, both strings.
+When the server carries `details.errors` in the `error` object of a refusal, whatever its code, the server MUST give each entry as an object whose `path` names where the fault is and whose `message` says what it is, both strings. A `path` is an RFC 6901 JSON pointer from the root of the JSON the server judged: the request body for a write, the line for a line of an archive or a transfer, and the definition for a type. So a property is `/properties/title`, the second tag is `/tags/1`, an entry of a list property is `/properties/roles/1` and a member of the body is `/occurred_at`. A fault in a query parameter, a header or a path parameter is named by its bare name, with no leading `/`, such as `limit`.
 
-**Reason:** a client or a device reads every fault of every code from the same two members, so none keeps a table of which code names its fault under which key.
+**Reason:** a client or a device reads every fault of every code from the same two members, and follows one pointer to what it sent, so none keeps a table of which code names its fault in which form.
 
 **Tests:** `compliance/refusal-entries.test.ts › names a refused property in path, with its message, on an invalid_properties refusal`, `› names a refused type in path, with its message, on a validation_error refusal`, `› names a refused schema member in path, with its message, on an invalid_schema refusal`.
+
+### `errors/field-beside-entries`
+
+When a refusal carries both `details.field` and `details.errors`, the server MUST name in `details.field` a field that the `path` of one entry steps through.
+
+**Reason:** `details.field` names the field a refusal is about, and each entry locates a fault and is what a client maps to a field, so a client that shows either shows the same field.
+
+**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`, `compliance/restore-archive.test.ts › leaves no item, type, edge type, blob, event or audit record behind when a later item is refused`.
+
+### `errors/write-field-entry`
+
+When the server refuses a write to an item or an edge with `details.field`, the server MUST carry `details.errors` with an entry whose `path` steps through that field.
+
+**Reason:** a device reads a refused field from `details.errors` alone, so a refusal that names its field only in `details.field` reaches an app with no field.
+
+**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`.
 
 ### `errors/entry-no-field`
 

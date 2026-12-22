@@ -98,6 +98,7 @@ function expectTaken(
     existing_id: holder,
     field: "vendor_id",
     value,
+    errors: [{ path: "/properties/vendor_id", message: expect.any(String) }],
   });
 }
 

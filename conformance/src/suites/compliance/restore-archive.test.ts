@@ -1951,6 +1951,14 @@ describe("a restore refused after it began", () => {
     );
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
+    const details = refused.error?.error.details as {
+      field?: string;
+      errors?: { path: string }[];
+    };
+    expect(details.field).toBe("properties.recurrence");
+    expect(details.errors?.map((entry) => entry.path)).toContain(
+      "/properties/recurrence",
+    );
     for (const id of [...notes, event]) {
       expect((await client.getItem(id)).status, id).toBe(404);
     }
