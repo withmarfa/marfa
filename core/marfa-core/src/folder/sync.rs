@@ -265,9 +265,13 @@ impl Folder {
         }
     }
 
-    /// The failure that holds every write back, where any waits to be sent.
+    /// The failure that holds every write back, where the run may send any, the drain's own and the change naming the item beneath included.
     fn sends_checked(&self, gate: &mut Gate) -> Result<Option<CoreError>> {
-        if gate.0.is_none() && self.unsent()? == 0 {
+        if gate.0.is_none()
+            && self.unsent()? == 0
+            && !self.may_queue()?
+            && self.beneath_waiting().is_none()
+        {
             return Ok(None);
         }
         self.restore_checked(gate)

@@ -1174,7 +1174,7 @@ When a device stops a folder under `folder-setup/restored-stops`, a device MUST 
 
 **Reason:** each of those would act on what the restored server says, which the folder can no longer prove. The folder's report of its own health (`folder-sync/report-copy`) carries no content and still goes.
 
-**Tests:** `device/folders-rolled-back-live.test.ts › stops when the server's event log ends behind the cursor this folder holds, and sends, writes and deletes nothing`, `› stops when the server's log holds another event where this folder's last one was, and writes the restored text over no file`, `› stops when the server no longer holds a write it took from this folder, though its log reaches past the folder's cursor`.
+**Tests:** `device/folders-rolled-back-live.test.ts › stops when the server's event log ends behind the cursor this folder holds, and sends, writes and deletes nothing`, `› stops when the server's log holds another event where this folder's last one was, and writes the restored text over no file`, `› stops when the server no longer holds a write it took from this folder, though its log reaches past the folder's cursor`, `› sends no change naming the item its query narrows beneath to a server put back, and stops`, `› sends no move of a conflicted copy's link that a stopped push left due to a server put back, and stops`.
 
 ### `folder-setup/restored-checked-before-send`
 
@@ -1182,7 +1182,7 @@ While a connection to a folder's server has not passed its restore checks, the c
 
 **Reason:** a push that sent before it caught up, or a watch whose first pass sent before its stream reached the head, would send to a rolled-back server before the folder could find the rollback. A push checks with a catch-up before it sends, and a watch's pass reads the directory but sends and writes nothing until its stream passes the checks.
 
-**Tests:** `device/folders-rolled-back-live.test.ts › sends no edit a push --send-only finds waiting after the rollback`, `› sends no edit a watch started after the rollback finds waiting, ends the watch and records why`.
+**Tests:** `device/folders-rolled-back-live.test.ts › sends no edit a push --send-only finds waiting after the rollback`, `› sends no edit a watch started after the rollback finds waiting, ends the watch and records why`, `› sends no change naming the item its query narrows beneath to a server put back, and stops`, `› sends no move of a conflicted copy's link that a stopped push left due to a server put back, and stops`.
 
 ### `folder-setup/restored-lasting`
 

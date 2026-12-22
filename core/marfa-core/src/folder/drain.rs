@@ -266,6 +266,28 @@ impl Folder {
         self.drain_keeping(watched).map_err(|cut| cut.error)
     }
 
+    // Each step of `drain_keeping` that queues a write of its own and sends it before any catch-up: a new one belongs here too.
+    pub(super) fn may_queue(&self) -> Result<bool> {
+        let copies = {
+            let conn = self.core.conn()?;
+            if !state::bound_judging(&conn)?.is_empty()
+                || !state::bound_giving_beside(&conn)?.is_empty()
+                || !state::bound_placement_due(&conn)?.is_empty()
+            {
+                return Ok(true);
+            }
+            state::bound_to_copies(&conn)?
+        };
+        for copy in copies {
+            if copy.held.is_none()
+                && (copy.bases.edges_due || self.placement(&copy.item_id)?.is_none())
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn drain_keeping(
         &self,
         watched: bool,
