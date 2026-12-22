@@ -31,6 +31,14 @@ mod injected {
         milliseconds("MARFA_TEST_UPGRADE_LIMIT_MS", otherwise)
     }
 
+    pub fn stop_grace(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_STOP_GRACE_MS", otherwise)
+    }
+
+    pub fn server_end_wait(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_SERVER_END_MS", otherwise)
+    }
+
     pub fn transfer_retry_budget(otherwise: Duration) -> Duration {
         milliseconds("MARFA_TEST_TRANSFER_RETRY_MS", otherwise)
     }
@@ -85,6 +93,14 @@ mod absent {
     }
 
     pub fn upgrade_limit(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn stop_grace(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn server_end_wait(otherwise: Duration) -> Duration {
         otherwise
     }
 

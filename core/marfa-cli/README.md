@@ -60,6 +60,8 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 | A folder whose server answers as another Marfa instance                | Not watched; tried again once its key, its server or its `.marfa/folder.yaml` changes, or once an hourly read of the server's root finds the folder's own instance |
 | A watch's passes that keep failing                                     | Spaced by a wait that starts at 1 second and doubles up to 5 minutes; a change on disk, a server change or the server answering again ends the wait                |
 | The watch's log                                                        | Checked for size every 10 seconds                                                                                                                                  |
+| A server that `marfa server run` stops                                 | Killed after 15 seconds if it has not ended, and the run's log says so; launchd gives the run 25 seconds                                                           |
+| `marfa server stop`, on a Mac                                          | Waits up to 15 seconds after the service has stopped for a server it left running, then names its process ID (exit 3)                                              |
 
 ## Syncing folders from login
 

@@ -301,7 +301,7 @@ impl Service<'_> {
 
     pub fn stop(&self) -> Result<bool, CliError> {
         match self.manager {
-            Manager::Launchd => launchd::stop(self.name, self.trace),
+            Manager::Launchd => launchd::stop(self.name, self.dir, self.trace),
             m => systemd::stop(m.scope(), self.name, self.trace),
         }
     }

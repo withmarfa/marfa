@@ -5933,6 +5933,8 @@ marfa server start [OPTIONS]
 
 Stop the server, keeping the service, its data and its settings.
 
+It returns once the server has ended. A server that goes on running after that wait is an error that names its process ID.
+
 ```text
 marfa server stop [OPTIONS]
 ```

@@ -379,6 +379,11 @@ if [ -n "$FAKE_SERVER_UPGRADE" ]; then
 fi
 if [ -n "$FAKE_SERVER_SETTLES" ]; then rm -f "$MARFA_INSTALL_DIR/data/update/pending.json"; fi
 if [ -n "$FAKE_SERVER_SAYS" ]; then echo "$FAKE_SERVER_SAYS"; fi
+if [ -n "$FAKE_SERVER_DEAF" ]; then
+  trap '' TERM INT
+  touch "$FAKE_DOCKER_STATE/ready"
+  while :; do sleep 0.1; done
+fi
 if [ -n "$FAKE_SERVER_HANG" ]; then
   touch "$FAKE_DOCKER_STATE/ready"
   while :; do sleep 0.1; done
@@ -4648,6 +4653,22 @@ fn a_stop_reaches_the_server_and_run_ends_with_what_it_ended_with() {
     assert_eq!(status.code(), Some(9));
 }
 
+#[test]
+fn a_server_that_outlives_the_grace_of_a_stop_is_killed_and_run_ends() {
+    let rig = Rig::new("r-deaf");
+    rig.native_installed(&["--access", "local"]);
+    let mut child = rig.run_server(&[
+        ("FAKE_SERVER_DEAF", "1"),
+        ("MARFA_TEST_STOP_GRACE_MS", "1000"),
+    ]);
+    wait_for(&rig.state.join("ready"));
+    signal(&child, "TERM");
+    let status = ended(&mut child, 20).expect("run waited for a server that ignores the stop");
+    assert!(gone(&rig.server_pid()), "the server outlived run");
+    assert_eq!(status.code(), Some(137));
+    assert!(rig.run_said().contains("was killed"), "{}", rig.run_said());
+}
+
 fn alive(pid: &str) -> bool {
     let output = Command::new("ps")
         .args(["-o", "stat=", "-p", pid])
@@ -6055,4 +6076,120 @@ fn only_the_run_that_holds_the_lock_tells_the_server_it_may_update_itself() {
     assert!(!marked(&env), "{env}");
     signal(&first, "TERM");
     ended(&mut first, 20).expect("run did not end");
+}
+
+/// A server that a stop of its service left running. The system shows the environment of no program of its own, such as the shell a stand-in script runs in, so this runs a copy of the test program.
+#[cfg(target_os = "macos")]
+struct LeftRunning(std::process::Child);
+
+#[cfg(target_os = "macos")]
+impl LeftRunning {
+    fn of(rig: &Rig, install: &Path) -> LeftRunning {
+        let folder = rig.root.join("left");
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("marfa-server");
+        if !program.exists() {
+            fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        }
+        let mut command = Command::new(program);
+        command
+            .args([
+                "--exact",
+                "stands_in_for_a_server_left_running",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("MARFA_INSTALL_DIR", install)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null());
+        let _held = SOCKETS.lock().unwrap();
+        LeftRunning(command.spawn().unwrap())
+    }
+
+    fn id(&self) -> String {
+        self.0.id().to_string()
+    }
+
+    fn end(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for LeftRunning {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "run in a process of its own by the tests that need a server left running"]
+fn stands_in_for_a_server_left_running() {
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
+}
+
+#[cfg(target_os = "macos")]
+const SERVER_WAIT: (&str, &str) = ("MARFA_TEST_SERVER_END_MS", "500");
+
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_returns_only_once_the_server_its_service_left_running_has_ended() {
+    let rig = Rig::new("l-ends");
+    rig.native_installed(&["--access", "local"]);
+    let mut left = LeftRunning::of(&rig, &rig.real_dir());
+    let id = left.id();
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        left.end();
+    });
+    let (code, stdout, stderr) = rig.marfa(&["stop"]);
+    assert!(!alive(&id), "stop returned before the server ended");
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    ending.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_names_a_server_that_goes_on_running_each_time_and_no_other_installs_server() {
+    let rig = Rig::new("l-stays");
+    rig.native_installed(&["--access", "local"]);
+    let mut left = LeftRunning::of(&rig, &rig.real_dir());
+    let other = LeftRunning::of(&rig, &rig.root.join("another"));
+    let wait = [(SERVER_WAIT.0, Path::new(SERVER_WAIT.1))];
+    for round in ["first", "second"] {
+        let (code, stdout, stderr) = rig.marfa_with(&["stop"], &wait);
+        assert_eq!(code, 3, "the {round} stop: {stdout}\n{stderr}");
+        assert!(
+            stderr.contains(&format!("still running as process {}", left.id())),
+            "the {round} stop: {stderr}"
+        );
+    }
+    left.end();
+    let (code, stdout, stderr) = rig.marfa_with(&["stop"], &wait);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains("was not running"), "{stdout}");
+    assert!(
+        alive(&other.id()),
+        "the witness: the other server still ran"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn uninstall_deletes_nothing_under_a_server_that_goes_on_running() {
+    let rig = Rig::new("l-uninstall");
+    rig.native_installed(&["--access", "local"]);
+    let mut left = LeftRunning::of(&rig, &rig.real_dir());
+    let wait = [(SERVER_WAIT.0, Path::new(SERVER_WAIT.1))];
+    let uninstall = ["uninstall", "--delete-data", "--yes"];
+    let (code, stdout, stderr) = rig.marfa_with(&uninstall, &wait);
+    assert_eq!(code, 3, "{stdout}\n{stderr}");
+    assert!(stderr.contains(&left.id()), "{stderr}");
+    assert!(rig.dir.join("data").exists() && rig.dir.join(".env").exists());
+    left.end();
+    let (code, stdout, stderr) = rig.marfa_with(&uninstall, &wait);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(!rig.dir.join("data").exists());
 }
