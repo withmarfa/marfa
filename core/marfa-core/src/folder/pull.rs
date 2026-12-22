@@ -1334,13 +1334,16 @@ impl Folder {
         let bound = if moved.is_some() { &moved } else { bound };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
         let occupied = !in_place && !ours && self.exists(&path);
+        let bound_to_another = || -> Result<bool> {
+            Ok(state::bound_paths(&*self.core.conn()?)?
+                .iter()
+                .any(|(held, id)| *id != item.id && marfa_rules::names::same(held, &want)))
+        };
         // folder-files/placement-collision-same-bytes
         let rebound = occupied
             && bound.is_none()
             && self.read(&path).is_ok_and(|found| found == bytes)
-            && !state::bound_paths(&*self.core.conn()?)?
-                .iter()
-                .any(|(held, _)| marfa_rules::names::same(held, &want));
+            && !bound_to_another()?;
         if occupied && !rebound {
             if leaving.is_some_and(|leaving| leaving.contains(&marfa_rules::names::folded(&want))) {
                 return Ok(PlacementWrite::Waiting);
@@ -1352,10 +1355,7 @@ impl Folder {
                         && (held.held.is_some() || held.holds_refusal())
                 }) {
                 "a held file is at the path, so the note waits until that file is no longer held, as its own status says"
-            } else if state::bound_paths(&*self.core.conn()?)?
-                .iter()
-                .any(|(held, id)| *id != item.id && marfa_rules::names::same(held, &want))
-            {
+            } else if bound_to_another()? {
                 BOUND_THERE
             } else {
                 "a file the folder did not write is at the path"
