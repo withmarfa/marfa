@@ -2070,7 +2070,7 @@ mod tests {
         let read = Refusal::read(
             "invalid_properties",
             Some(&envelope(serde_json::json!({
-                "errors": [{ "path": "title", "message": "Too long" }, { "message": "no field" }],
+                "errors": [{ "path": "/properties/title", "message": "Too long" }, { "message": "no field" }],
                 "grant": { "kind": "edge_type", "name": "references", "level": "write" },
                 "trashed": true,
             }))),
@@ -2080,7 +2080,7 @@ mod tests {
         assert_eq!(
             read.fields,
             vec![FieldRefusal {
-                field: "title".into(),
+                field: "/properties/title".into(),
                 message: "Too long".into()
             }]
         );
@@ -2128,10 +2128,15 @@ mod tests {
             message: "bad".into(),
         };
         for code in ["validation_error", "invalid_properties", "invalid_schema"] {
-            let answer = body(code, r#"{"path":"occurred_at","message":"bad"}"#);
+            let answer = body(code, r#"{"path":"/occurred_at","message":"bad"}"#);
             let read = Refusal::read(code, Some(&answer));
-            assert_eq!(read.fields, vec![field("occurred_at")], "{code}");
+            assert_eq!(read.fields, vec![field("/occurred_at")], "{code}");
         }
+        let taken = r#"{"error":{"code":"link_taken","message":"no","details":{"existing_id":"i","field":"vendor_id","value":"v","errors":[{"path":"/properties/vendor_id","message":"bad"}]}}}"#;
+        assert_eq!(
+            Refusal::read("link_taken", Some(taken)).fields,
+            vec![field("/properties/vendor_id")]
+        );
         let answer = body(
             "validation_error",
             r#"{"field":"occurred_at","message":"bad"}"#,

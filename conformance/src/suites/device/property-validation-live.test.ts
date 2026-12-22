@@ -182,7 +182,7 @@ it("matches a real server's field decisions and keeps queued writes across a cat
     expect(refusal.value.verdicts[0]?.verdict).toBe("refused");
     expect(
       refusal.value.verdicts[0]?.refusal?.fields.some(
-        (field) => field.field === "added",
+        (field) => field.field === "/properties/added",
       ),
     ).toBe(true);
   }

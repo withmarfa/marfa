@@ -522,7 +522,7 @@ If the server refuses a batch the device had not sent before, or answers a batch
 
 ### `queue-and-verdicts/rows-refused-numbering`
 
-When a device refuses a write under `queue-and-verdicts/rows-refused-operation`, a device MUST number the refused operation by its place in that write in every `operations.<n>` the server's refusal carries for it: in each `details.errors` path and in the message the server built from that path.
+When a device refuses a write under `queue-and-verdicts/rows-refused-operation`, a device MUST number the refused operation by its place in that write wherever the server's refusal carries it for that operation: as `/operations/<n>` in each `details.errors` path and as `operations.<n>` in the message the server built from that path.
 
 **Reason:** the write holds the operations the person made, not the batch the device joined it to. An app shows the refusal, and a path or a message that names an operation the write does not have points the person at the wrong one. A path or a message that does not name the refused operation is not the device's to change.
 

@@ -5,9 +5,14 @@ import { createTestContext, cleanup } from "../../utils/setup.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
+let apiUrl: string;
+let apiKey: string;
 
 beforeAll(async () => {
-  ({ ctx, client } = await createTestContext("compliance", "refusal-entries"));
+  ({ ctx, client, apiUrl, apiKey } = await createTestContext(
+    "compliance",
+    "refusal-entries",
+  ));
 });
 
 afterAll(async () => {
@@ -39,7 +44,7 @@ describe("every entry of details.errors names its fault in path", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expectNamedByPath(entriesOf(refused.error), "name");
+    expectNamedByPath(entriesOf(refused.error), "/properties/name");
   });
 
   it("names a refused type in path, with its message, on a validation_error refusal", async () => {
@@ -50,7 +55,7 @@ describe("every entry of details.errors names its fault in path", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
-    expectNamedByPath(entriesOf(refused.error), "type");
+    expectNamedByPath(entriesOf(refused.error), "/type");
   });
 
   it("names a refused schema member in path, with its message, on an invalid_schema refusal", async () => {
@@ -59,6 +64,48 @@ describe("every entry of details.errors names its fault in path", () => {
     } as unknown as TypeSchema);
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
-    expectNamedByPath(entriesOf(refused.error), "id");
+    expectNamedByPath(entriesOf(refused.error), "/id");
+  });
+
+  it("names each fault by a JSON pointer into the body, whatever the code, and a query parameter by its name", async () => {
+    // Text bodies, so the lone surrogate and the -0 reach the server as written.
+    for (const [body, path] of [
+      [
+        `{"type":"core.note","source":"${ctx.source}","properties":{"body":"x"},"tags":["ok",""]}`,
+        "/tags/1",
+      ],
+      [
+        `{"type":"core.note","source":"${ctx.source}","properties":{"body":"x","title":"\\ud800"}}`,
+        "/properties/title",
+      ],
+      [
+        `{"type":"core.note","source":"${ctx.source}","properties":{"body":"x"},"occurred_at":"soon"}`,
+        "/occurred_at",
+      ],
+      [
+        `{"type":"core.note","source":"${ctx.source}","properties":{"body":"x","held":-0}}`,
+        "/properties/held",
+      ],
+    ] as const) {
+      const res = await fetch(`${apiUrl}/items`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body,
+      });
+      const answer = (await res.json()) as {
+        error?: { details?: { errors?: Entry[] } };
+      };
+      expect(res.status, body).toBe(400);
+      expect(
+        answer.error?.details?.errors?.map((entry) => entry["path"]),
+        body,
+      ).toEqual([path]);
+    }
+    const listed = await client.rawRequest("/items?limit=many");
+    expect(listed.status).toBe(400);
+    expectNamedByPath(entriesOf(listed.error), "limit");
   });
 });

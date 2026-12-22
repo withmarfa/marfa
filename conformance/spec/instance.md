@@ -2922,7 +2922,7 @@ When a key holding `config.manage` sends `PUT /config` with a body that is other
 
 ### `instance/config-wrong-identity`
 
-If a key holding `config.manage` sends `PUT /config` with a body that is otherwise valid and names an `instance_id` other than the instance's own, then the server MUST answer `400 validation_error` with `details.errors[0].path` `instance_id`.
+If a key holding `config.manage` sends `PUT /config` with a body that is otherwise valid and names an `instance_id` other than the instance's own, then the server MUST answer `400 validation_error` with `details.errors[0].path` `/instance_id`.
 
 **Reason:** a backup script pointed at the wrong host must not be answered `200`.
 
@@ -2936,7 +2936,7 @@ When the server refuses a `PUT /config` for an `instance_id` other than the inst
 
 ### `instance/config-empty-identity`
 
-If a key holding `config.manage` sends `PUT /config` with an `instance_id` that is the empty string, then the server MUST answer `400 validation_error` with `details.errors[0].path` `instance_id`, without the instance's own identity in the answer.
+If a key holding `config.manage` sends `PUT /config` with an `instance_id` that is the empty string, then the server MUST answer `400 validation_error` with `details.errors[0].path` `/instance_id`, without the instance's own identity in the answer.
 
 **Reason:** the refusal for an identity that names another instance says which instance this is, so an answer without it shows the body was refused for its shape.
 

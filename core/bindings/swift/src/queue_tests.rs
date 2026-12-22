@@ -45,7 +45,7 @@ fn every_outcome_crosses_with_what_it_carries() {
     let refusal = marfa_core::Refusal::read(
         "type_not_permitted",
         Some(
-            r#"{"error":{"code":"type_not_permitted","message":"no","details":{"trashed":true,"errors":[{"path":"title","message":"long"}],"grant":{"kind":"extension","name":"acme","level":"read"}}}}"#,
+            r#"{"error":{"code":"type_not_permitted","message":"no","details":{"trashed":true,"errors":[{"path":"/properties/title","message":"long"}],"grant":{"kind":"extension","name":"acme","level":"read"}}}}"#,
         ),
     );
     assert_eq!(
@@ -57,7 +57,7 @@ fn every_outcome_crosses_with_what_it_carries() {
                     code: Some("type_not_permitted".into()),
                     message: Some("no".into()),
                     fields: vec![FieldRefusal {
-                        field: "title".into(),
+                        field: "/properties/title".into(),
                         message: "long".into()
                     }],
                     trashed: true,

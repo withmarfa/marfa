@@ -633,7 +633,9 @@ describe("a working copy checks the fields its catalog holds", () => {
     scriptWrites(server, {
       create: [
         refusal(400, "invalid_properties", "Properties do not match the type", {
-          errors: [{ path: "added", message: "Required field is missing" }],
+          errors: [
+            { path: "/properties/added", message: "Required field is missing" },
+          ],
         }),
       ],
       read: [refusal(404, "item_not_found", "Item not found")],
@@ -642,7 +644,7 @@ describe("a working copy checks the fields its catalog holds", () => {
     expect(drained.ok).toBe(true);
     if (drained.ok)
       expect(drained.value.verdicts[0]?.refusal?.fields).toEqual([
-        { field: "added", message: "Required field is missing" },
+        { field: "/properties/added", message: "Required field is missing" },
       ]);
     const retained = await device.queue();
     expect(retained.ok).toBe(true);

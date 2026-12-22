@@ -770,7 +770,7 @@ If a write leaves out a property its type requires, or names one the type declar
 
 ### `items/property-number-exact`
 
-If a write to `POST /items`, `PATCH /items/{id}`, the `patch` of `POST /items/bulk-actions`, the `defaults.properties` of `POST /folders` or `PATCH /folders/{id}`, the `properties` of `POST /edges` or `PATCH /edges/{id}`, or the data of `PUT /items/{id}/extensions/{namespace}` names a value, at any depth, that is a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 invalid_properties` with `details.errors` naming the first such value in `path`, as `list.1`, and no other, with the message `Must be a whole number that Marfa serves back with the same digits, not <digits>, which it serves as <served>. An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string.`, leaving out `, which it serves as <served>` where the float is infinite.
+If a write to `POST /items`, `PATCH /items/{id}`, the `patch` of `POST /items/bulk-actions`, the `defaults.properties` of `POST /folders` or `PATCH /folders/{id}`, the `properties` of `POST /edges` or `PATCH /edges/{id}`, or the data of `PUT /items/{id}/extensions/{namespace}` names a value, at any depth, that is a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 invalid_properties` with `details.errors` naming the first such value in `path`, as `/properties/list/1`, and no other, with the message `Must be a whole number that Marfa serves back with the same digits, not <digits>, which it serves as <served>. An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string.`, leaving out `, which it serves as <served>` where the float is infinite.
 
 **Reason:** the server holds a number as an IEEE 754 double, the number a JSON client in Swift or JavaScript holds, and serves it in those shortest digits, so `1500000000000000001` would be stored and served back as `1500000000000000000`, and `1152921504606846976` (2^60) as `1152921504606847000`, with nothing said. The same holds for `-0`, which the float keeps as negative zero and the server serves as `0`. An app that compares 64-bit integers reads either as a different number. A caller who needs the digits sends a string to a property that takes text; an integer field holds only whole numbers up to 2^53 - 1 and refuses a string, and a number field holds a float. A device refuses the same numbers with the same message (`device/number-exact`).
 
@@ -3516,7 +3516,7 @@ If a `first_placement` directory holds a `..` name, wherever it climbs back, or 
 
 ### `items/folder-setting-default-type`
 
-If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.type` that the types in `query.types` do not hold, then the server MUST answer `400 validation_error`, naming `defaults.type` in `details.errors[0].path`, before it writes anything.
+If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.type` that the types in `query.types` do not hold, then the server MUST answer `400 validation_error`, naming `/defaults/type` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a file made at that type would fall outside the query of its own folder, and a device refuses to follow such a folder. A query naming no type, or `*`, holds every type but the hidden ones, and a change is judged on the complete settings it leaves, not on the settings it names.
 
@@ -3524,7 +3524,7 @@ If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `d
 
 ### `items/folder-setting-default-tier`
 
-If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.tier` that `query.tier` does not hold, then the server MUST answer `400 validation_error`, naming `defaults.tier` in `details.errors[0].path`, before it writes anything.
+If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.tier` that `query.tier` does not hold, then the server MUST answer `400 validation_error`, naming `/defaults/tier` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a file made at that tier would fall outside the query of its own folder, and a device refuses to follow such a folder (`device/folder-write-defaults`). A query naming no tier holds `library`, and one naming `all` holds both.
 
@@ -3532,7 +3532,7 @@ If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `d
 
 ### `items/folder-setting-pattern`
 
-If an `include` or `ignore` line is not a gitignore pattern a device reads, such as one that opens a `{` alternation it never closes or holds a character range written backwards, then the server MUST answer `400 validation_error`, naming `include` or `ignore` in `details.errors[0].path`, before it writes anything.
+If an `include` or `ignore` line is not a gitignore pattern a device reads, such as one that opens a `{` alternation it never closes or holds a character range written backwards, then the server MUST answer `400 validation_error`, naming `/include` or `/ignore` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a device refuses to follow a folder whose list it cannot read, so a folder made with such a line would be stuck on every device.
 
@@ -3540,7 +3540,7 @@ If an `include` or `ignore` line is not a gitignore pattern a device reads, such
 
 ### `items/folder-setting-pattern-text`
 
-If the `include` and `ignore` lines of the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold more than 6144 characters together, then the server MUST answer `400 validation_error`, naming `include` or `ignore` in `details.errors[0].path`, before it writes anything.
+If the `include` and `ignore` lines of the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold more than 6144 characters together, then the server MUST answer `400 validation_error`, naming `/include` or `/ignore` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a device compiles both lists each time it starts, and a bound on their text keeps that work small on the smallest machine that follows a folder. A change is judged on the complete lists it leaves, not on the list it names.
 
@@ -3548,7 +3548,7 @@ If the `include` and `ignore` lines of the settings a `POST /folders` or `PATCH 
 
 ### `items/folder-setting-pattern-size`
 
-If an `include` or an `ignore` list compiles to more than 1 MiB for a device to match with, then the server MUST answer `400 validation_error`, naming `include` or `ignore` in `details.errors[0].path`, before it writes anything.
+If an `include` or an `ignore` list compiles to more than 1 MiB for a device to match with, then the server MUST answer `400 validation_error`, naming `/include` or `/ignore` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a few hundred lines of wildcards can need far more memory and time to compile than their text suggests, and a folder whose list a device cannot afford to compile would be stuck on every device. The server judges the lists before it queues the write, so a slow or refused list holds up no other write.
 

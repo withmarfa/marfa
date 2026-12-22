@@ -262,7 +262,7 @@ async function refusing(refusal) {
 const tooLong = {
   code: "invalid_properties",
   message: "Invalid properties",
-  details: { errors: [{ path: "title", message: "Too long" }] },
+  details: { errors: [{ path: "/properties/title", message: "Too long" }] },
 };
 
 test("reads a refusal into its parts, and keeps the refused body until it is discarded", async (t) => {
@@ -282,7 +282,7 @@ test("reads a refusal into its parts, and keeps the refused body until it is dis
   if (verdict?.verdict !== "refused") return;
   assert.equal(verdict.refusal.code, "invalid_properties");
   assert.deepEqual(verdict.refusal.fields, [
-    { field: "title", message: "Too long" },
+    { field: "/properties/title", message: "Too long" },
   ]);
   assert.equal(verdict.refusal.trashed, false);
 

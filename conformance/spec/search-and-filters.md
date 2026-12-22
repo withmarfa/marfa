@@ -532,7 +532,7 @@ If a `filter` holds a field with no operator, an operator that takes a value wit
 
 ### `search-and-filters/filter-blank-query`
 
-If a view's or a folder's `query.filter` holds no value or only blanks, then the server MUST answer `400 validation_error`, naming `query.filter` in `details.errors[0].path`.
+If a view's or a folder's `query.filter` holds no value or only blanks, then the server MUST answer `400 validation_error`, naming `/query/filter` in `details.errors[0].path`.
 
 **Reason:** `search-and-filters/empty-narrowing` and `search-and-filters/empty-narrowing-bulk` say the same of the other doors.
 

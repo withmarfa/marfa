@@ -3468,8 +3468,8 @@ mod tests {
 
     #[test]
     fn a_refusal_keeps_the_details_the_server_sent_whatever_its_status() {
-        let details = serde_json::json!({ "errors": [{ "path": "title" }] });
-        let body = r#"{"error":{"code":"validation_error","message":"no","details":{"errors":[{"path":"title"}]}}}"#;
+        let details = serde_json::json!({ "errors": [{ "path": "/properties/title" }] });
+        let body = r#"{"error":{"code":"validation_error","message":"no","details":{"errors":[{"path":"/properties/title"}]}}}"#;
         for status in [400u16, 401, 403, 404, 409, 422, 429, 500] {
             let answer = refusal(status, body, None, None)
                 .answer()
