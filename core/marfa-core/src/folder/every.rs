@@ -9,7 +9,7 @@ use super::away::{self, Away, Seen};
 use super::registry::Registry;
 use super::watch::{AddAgain, WatchEnd, WatchError, WatchEvent};
 use super::watch_record::{Observed, WatchRecord};
-use super::{Folder, STATE_DIR, StorageCause, first, handover};
+use super::{Folder, STATE_DIR, StorageCause, access, first, handover};
 use crate::directory::Directory;
 use crate::error::CoreError;
 use crate::priority::{inheriting, lowered};
@@ -39,7 +39,8 @@ pub const MISSING: &str = "missing";
 pub struct Unwatched {
     /// The error code, such as `first_sync_waiting`, `reading_handle`,
     /// `unauthorized`, `signed_out` or `instance_changed`, `watch` where the
-    /// watch itself failed,
+    /// watch itself failed, [`MACOS_ASKING`] or [`MACOS_REFUSED`] where macOS
+    /// keeps the directory from this program,
     /// or [`MISSING`] where its directory cannot be found.
     pub code: String,
     pub message: String,
@@ -438,6 +439,7 @@ trait Supervised: Sync {
     type Folder: Watched;
     type Error: Send;
     fn missing(&self, dir: &Path) -> bool;
+    fn withheld(&self, dir: &Path) -> Option<Unwatched>;
     fn back(&self, dir: &Path, away: &Away) -> Option<Seen>;
     fn open(&self, dir: &Path) -> Result<Self::Folder, Unwatched>;
     fn tell(&self, event: Every<'_, Self::Folder>) -> Result<(), Self::Error>;
@@ -453,6 +455,10 @@ impl<W: EveryFolder> Supervised for Machine<'_, W> {
     fn missing(&self, dir: &Path) -> bool {
         std::fs::symlink_metadata(dir)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    fn withheld(&self, dir: &Path) -> Option<Unwatched> {
+        access::unwatched(dir)
     }
 
     fn back(&self, dir: &Path, away: &Away) -> Option<Seen> {
@@ -950,6 +956,9 @@ fn run<S: Supervised>(
     if every.missing(dir) {
         return Outcome::Missing;
     }
+    if let Some(reason) = every.withheld(dir) {
+        return Outcome::Unopened(reason);
+    }
     let opened = match away {
         Some(away) => match every
             .back(dir, away)
@@ -1003,7 +1012,10 @@ fn run<S: Supervised>(
         Ok(WatchEnd::HandedOver) => Outcome::HandedOver,
         Ok(WatchEnd::Gone) => Outcome::Gone(folder.away()),
         Err(error) => match Unwatched::ended(error, dir, folder.id()) {
-            Ok(reason) => Outcome::Ended(reason),
+            Ok(reason) => match every.withheld(dir) {
+                Some(withheld) => Outcome::Unopened(withheld),
+                None => Outcome::Ended(reason),
+            },
             Err(told) => Outcome::Told(told),
         },
     }
@@ -1141,6 +1153,7 @@ mod tests {
         hung: Mutex<Vec<PathBuf>>,
         hanging: AtomicBool,
         missing: Mutex<Vec<PathBuf>>,
+        withheld: Mutex<HashMap<PathBuf, &'static str>>,
         replaced: Mutex<Vec<PathBuf>>,
         swapped: Mutex<Vec<PathBuf>>,
         looked: Mutex<Vec<PathBuf>>,
@@ -1184,6 +1197,10 @@ mod tests {
             lock(&self.looked).push(dir.to_path_buf());
             lock(&self.looked_at).push(Instant::now());
             lock(&self.missing).iter().any(|missing| missing == dir)
+        }
+
+        fn withheld(&self, dir: &Path) -> Option<Unwatched> {
+            lock(&self.withheld).get(dir).map(|code| reason(code))
         }
 
         fn back(&self, dir: &Path, _: &Away) -> Option<Seen> {
@@ -1672,6 +1689,72 @@ mod tests {
         assert_eq!(count(&machine, "watching /a"), 1);
         // The witness that it was tried at every turn, though told once.
         assert_eq!(machine.opened("/held"), 5);
+    }
+
+    #[test]
+    fn a_folder_macos_holds_or_refuses_is_told_with_its_own_reason_and_watched_once_allowed() {
+        let machine = Machine::default();
+        machine.opens("/held", vec![Ok(Goes::Lasts)]);
+        machine.opens("/a", vec![Ok(Goes::Lasts)]);
+        lock(&machine.withheld).insert("/held".into(), access::MACOS_ASKING);
+        let listing = listed(&["/a", "/held"]);
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("record.json");
+        let record = WatchRecord::at(path.clone(), 1, Duration::from_millis(20));
+        let written = |reason: &str| {
+            path.exists()
+                && folder_of(&kept(&path), "/held").is_some_and(|held| held["reason"] == reason)
+        };
+        supervised_with(&machine, &listing, &record, |machine| {
+            if count(machine, "watching /a") == 1 && written(access::MACOS_ASKING) {
+                assert_eq!(
+                    machine.opened("/held"),
+                    0,
+                    "a folder macOS holds was opened"
+                );
+                lock(&machine.withheld).insert("/held".into(), access::MACOS_REFUSED);
+            }
+            if written(access::MACOS_REFUSED) {
+                lock(&machine.withheld).clear();
+            }
+            count(machine, "watching /held") == 1
+        })
+        .unwrap();
+        let held: Vec<String> = machine
+            .told()
+            .into_iter()
+            .filter(|told| told.contains("/held"))
+            .collect();
+        assert_eq!(
+            held,
+            vec![
+                "unwatched /held macos_asking",
+                "unwatched /held macos_refused",
+                "watching /held",
+            ]
+        );
+        assert_eq!(count(&machine, "watching /a"), 1);
+    }
+
+    #[test]
+    fn a_watch_that_ends_because_macos_refuses_its_folder_says_so() {
+        let machine = Machine::default();
+        machine.opens(
+            "/a",
+            vec![Ok(Goes::EndsSlowly(reason("watch"))), Ok(Goes::Lasts)],
+        );
+        let listing = listed(&["/a"]);
+        supervised(&machine, &listing, |machine| {
+            if count(machine, "watching /a") == 1 {
+                lock(&machine.withheld).insert("/a".into(), access::MACOS_REFUSED);
+            }
+            if count(machine, "unwatched /a macos_refused") == 1 {
+                lock(&machine.withheld).clear();
+            }
+            count(machine, "watching /a") == 2
+        })
+        .unwrap();
+        assert_eq!(count(&machine, "unwatched /a watch"), 0);
     }
 
     #[test]
