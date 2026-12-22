@@ -102,7 +102,7 @@ fn forward_stops() {
     on(libc::SIGINT, forward);
 }
 
-/// macOS has no parent-death signal; there the service manager's clean-up of the process group stops the child.
+/// macOS has no parent-death signal; there launchd sends the process group a SIGTERM once this process ends, which a stuck server outlives (macOS 27.2).
 #[cfg(target_os = "linux")]
 fn die_with_the_parent(command: &mut Command) {
     let parent = std::process::id() as libc::pid_t;

@@ -20,7 +20,7 @@ const EXIT_TIME_OUT: u64 = 25;
 
 const UNLOAD_WAIT: Duration = Duration::from_secs(30);
 
-// At `ExitTimeOut` launchd kills only `marfa server run`, and leaves its server running.
+// At `ExitTimeOut` launchd kills only `marfa server run`; its server gets a SIGTERM and no SIGKILL (macOS 27.2).
 const _: () = assert!(crate::server::run::STOP_GRACE.as_secs() < EXIT_TIME_OUT);
 const _: () = assert!(EXIT_TIME_OUT < UNLOAD_WAIT.as_secs());
 
