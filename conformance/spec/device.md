@@ -2868,7 +2868,7 @@ A device MUST NOT answer an item in the bin to a local search, whatever state th
 
 **Reason:** the server keeps a trashed item out of its search index (`search-and-filters/search-bin`).
 
-**Tests:** `device/working-copy.test.ts › keeps an item in the bin out of the index, whatever state a search names`, `› stops finding an item once an event puts it in the bin`, `device/search-file-text-live.test.ts › leaves a file in the bin unmatched, as the server does`, `device/restore-search.test.ts › finds a restored item by its title, body and tags`, `› finds an item moved from the bin to the archive`.
+**Tests:** `device/working-copy.test.ts › keeps an item in the bin out of the index, whatever state a search names`, `› stops finding an item once an event puts it in the bin`, `device/search-file-text-live.test.ts › leaves a file in the bin unmatched, as the server does`, `device/restore-search.test.ts › finds a restored item by its title, body and tags`.
 
 ### `device/list-bounds-exclusive`
 

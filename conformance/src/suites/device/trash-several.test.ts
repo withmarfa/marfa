@@ -286,7 +286,6 @@ const WRITES = [
 /** Every way a caller writes to an item in the bin; the restore last, since
  *  it takes the item out. */
 const BIN_WRITES = [
-  ["a tag", (d: BindingDevice, id: string) => d.addTag(id, "t")],
   ["a create under its natural key", keyed],
   ["a change to it as a view", changeView],
   ["a change to it as a folder", changeFolder],
@@ -296,6 +295,7 @@ const BIN_WRITES = [
 /** Writes the copy refuses an item in the bin, whatever holds it. */
 const NEVER_BIN_WRITES = [
   ["an edit", edit],
+  ["a tag", (d: BindingDevice, id: string) => d.addTag(id, "t")],
   [
     "an edge made from it",
     (d: BindingDevice, id: string) =>

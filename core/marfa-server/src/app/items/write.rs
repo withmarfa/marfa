@@ -2865,12 +2865,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let row = self.lifecycle_row(id, base)?;
         let to_bin = state == "trashed";
         let from_bin = row.state == "trashed";
-        if !matches!(
-            (row.state.as_str(), state),
-            ("active", "archived" | "trashed")
-                | ("archived", "active" | "trashed")
-                | ("trashed", "active")
-        ) {
+        if !marfa_rules::lifecycle::moves(&row.state, state) {
             return Err(invalid_transition(&row.state, state));
         }
         let mut taken = if to_bin {
