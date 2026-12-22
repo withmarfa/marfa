@@ -25520,7 +25520,7 @@ export interface operations {
             };
             /**
              * @description - `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.
-             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's `code` or `sign_in`, and your owner signed in over fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
+             *     - `insufficient_user_authentication`: you are an app changing a type's guidance or a connector's `code` or `sign_in`, and your owner signed in more than fifteen minutes ago. Send them through `GET /oauth/authorize` with `max_age`.
              */
             401: {
                 headers: {
@@ -25535,7 +25535,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: a scope missing (`details.required_scope`), a type in a reserved namespace (`details.namespace`), or guidance from an app-made key.
+             * @description - `forbidden`: a missing scope (`details.required_scope`), a type in a reserved namespace (`details.namespace`), or guidance from an app-made key.
              *     - `type_not_permitted`: no write on a bundle type, or a parent outside it that isn't shipped or under `common`.
              *     - `edge_type_not_permitted`: no write on a bundle edge type.
              *     - `app_sign_in_required`: a key changing a connector's `code` or `sign_in`.
