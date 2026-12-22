@@ -470,6 +470,28 @@ If `folders status` reports a folder as `folder-sync/status-watch-instance-chang
 
 **Tests:** `device/folders.test.ts › ends a watch of one folder whose server answers as another instance with exit 4 and the code instance_changed, as its status does`, `device/folders-watch-every.test.ts › stops only the folder whose server answers as another instance, says and records why, and sends that server nothing more`.
 
+### `folder-sync/status-watch-access`
+
+When `folders status` runs while a current entry in the record of folder watches lists the directory with `reason` `macos_asking` or `macos_refused`, the CLI MUST report `watch_access` with the `dir`, that `reason`, a `title` and a `description` that says what the person does to allow the access.
+
+**Reason:** macOS gives access to each program, so the watch can be kept from a directory that the terminal's own commands read.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`.
+
+### `folder-sync/status-watch-access-none`
+
+When `folders status` runs and no current entry in the record of folder watches lists the directory with `reason` `macos_asking` or `macos_refused`, the CLI MUST report `watch_access` as `null`.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`.
+
+### `folder-sync/directory-macos-withheld`
+
+If macOS refuses a folder command access to its directory, or is still asking about it after 30 seconds, then a device MUST refuse the command with the code `io` and a message that names macOS and the directory and says how to allow the access.
+
+**Reason:** "Operation not permitted" says neither who refused nor what to do, and a command that waits on a question with no word looks hung.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`.
+
 ## Pausing a directory's sync
 
 A person pauses one directory, not the folder it follows, with `folders pause` and lets it go on with `folders resume`. The pause lives in the directory's own state on that computer, so another computer that follows the same folder is not paused.

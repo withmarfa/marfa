@@ -10,6 +10,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { answers } from "../../device/marfa-answers.js";
+import { macOSAnswers } from "../../utils/macos-answers.js";
+import { withFault } from "../../utils/device-faults.js";
 import { pastSilentTurns } from "../../utils/core-waits.js";
 import { KEY, folderHarness, scriptFolderItem } from "./harness.js";
 import type { HeldCommand } from "../../device/cli-adapter.js";
@@ -380,6 +382,79 @@ describe("the record of folder watches", () => {
       expect(entryOf(a, alone.pid(), b.dir)?.watching).toBe(true);
     }, WAIT);
     expect(entryOf(a, every.pid(), b.dir)?.watching).toBe(false);
+  });
+
+  it("lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed", async () => {
+    const { a, b } = await twoFolders("record-macos");
+    const answers = join(dirname(recordPath(a)), "answers");
+    macOSAnswers(answers, `asking ${a.dir}`);
+    put(a, "Kept.md", "---\ntitle: Kept\n---\nmade while macOS asks\n");
+    const fault = `macos-access=${answers}`;
+    const watch = hold(a.folder.watchEvery({ MARFA_TEST_FAULT: fault }));
+    const access = async () => {
+      const status = await a.folder.status();
+      if (!status.ok) throw new Error(JSON.stringify(status));
+      return status.value.watch_access;
+    };
+    for (const [state, reason, words] of [
+      ["asking", "macos_asking", /macOS is asking whether Marfa .*Allow/],
+      ["refused", "macos_refused", /macOS does not let Marfa .*Settings/],
+    ] as const) {
+      macOSAnswers(answers, `${state} ${a.dir}`);
+      await vi.waitFor(() => {
+        const entry = entryOf(a, watch.pid(), a.dir);
+        expect(entry?.watching, watch.stdout).toBe(false);
+        expect(entry?.reason).toBe(reason);
+        expect(entryOf(a, watch.pid(), b.dir)?.watching).toBe(true);
+        expect(`${watch.stdout}${watch.stderr}`).toContain(reason);
+      }, WAIT);
+      expect(await access()).toEqual({
+        dir: a.dir,
+        reason,
+        title: expect.stringContaining("macOS"),
+        description: expect.stringMatching(words),
+      });
+      expect(await a.folder.statusText()).toMatchObject({
+        value: expect.stringMatching(words),
+      });
+      // The status above ran in a program macOS lets in; a push in one it does not is told the same.
+      const push = await withFault(`${fault},macos-access-wait=300`, () =>
+        a.folder.push(),
+      );
+      expect(push).toMatchObject({
+        ok: false,
+        refusal: { code: "io", raw: expect.stringContaining("macOS") },
+      });
+    }
+    // The other folder syncs all the while, on the same server.
+    put(b, "Beside.md", "---\ntitle: Beside\n---\nmade while macOS refuses\n");
+    await vi.waitFor(() => expect(sentTitles(a)).toEqual(["Beside"]), WAIT);
+
+    macOSAnswers(answers);
+    await vi.waitFor(() => {
+      expect(entryOf(a, watch.pid(), a.dir)?.watching, watch.stdout).toBe(true);
+      expect(sentTitles(a)).toEqual(["Beside", "Kept"]);
+    }, WAIT);
+    expect(await access()).toBeNull();
+  });
+
+  it("ends at once on a stop while macOS asks about a folder", async () => {
+    const { a, b } = await twoFolders("record-macos-stop");
+    const answers = join(dirname(recordPath(a)), "answers");
+    macOSAnswers(answers, `asking ${a.dir}`);
+    const watch = hold(
+      a.folder.watchEvery({ MARFA_TEST_FAULT: `macos-access=${answers}` }),
+    );
+    await vi.waitFor(() => {
+      expect(entryOf(a, watch.pid(), a.dir)?.reason).toBe("macos_asking");
+      expect(entryOf(a, watch.pid(), b.dir)?.watching).toBe(true);
+    }, WAIT);
+    const asked = Date.now();
+    watch.interrupt();
+    await watch.exited();
+    // A look at a folder ends within its own limits, which are far under the wait of a question nobody answers.
+    expect(Date.now() - asked).toBeLessThan(10_000);
+    expect(processOf(a, watch.pid())?.ended_at).not.toBeNull();
   });
 
   it("lists the folder whose credential the server refused as not watched, with the problem the report carries", async () => {

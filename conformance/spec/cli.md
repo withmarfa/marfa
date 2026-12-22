@@ -550,6 +550,62 @@ If the server refuses `status` the item counts for any other reason, then the CL
 
 **Tests:** `device/contract.test.ts › hands on any other refusal of the counts`.
 
+### `cli/macos-access-backup-path`
+
+If the server answers `GET /health` after `config set backup_path` saved a folder with `backups.folder_access` as `asking` or `refused`, then the CLI MUST print the answer's `backups.store_error` on standard error.
+
+**Reason:** the server runs in the background and may be on another machine, so the person who names the folder learns at once what to allow, and on which Mac.
+
+**Tests:** `cli/macos-access.test.ts › says so at once, saves the setting and ends with 0 where there is no terminal`.
+
+### `cli/macos-access-server-commands`
+
+If the server of a native install answers `GET /health` after `server install`, `start` or `upgrade` started it with `backups.folder_access` as `asking` or `refused`, then the CLI MUST print the answer's `backups.store_error` on standard error.
+
+**Tests:** `cli/macos-access.test.ts › is said by server install, start and upgrade, which end with 0`.
+
+### `cli/macos-access-exit`
+
+When a command prints what macOS keeps from the server or the folder watch after its own work is done, the CLI MUST exit 0.
+
+**Reason:** the setting is saved and the program runs; only macOS still waits for the person.
+
+**Tests:** `cli/macos-access.test.ts › says so at once, saves the setting and ends with 0 where there is no terminal`, `› waits at a terminal and says how macOS's question ended, or that it stands when the wait or a person ends it`, `› is said by server install, start and upgrade, which end with 0`.
+
+### `cli/macos-access-wait`
+
+Where standard input and standard error are a terminal and `--json` is not given, while macOS is asking about a folder that a command has just set up, the CLI MUST look again until macOS is no longer asking, two minutes pass or the person presses Control-C.
+
+**Tests:** `cli/macos-access.test.ts › waits at a terminal and says how macOS's question ended, or that it stands when the wait or a person ends it`.
+
+### `cli/macos-access-wait-ended`
+
+When the CLI ends its wait for macOS's answer about a folder, the CLI MUST say on standard error whether Marfa now uses the folder, macOS refuses it or macOS is still asking.
+
+**Tests:** `cli/macos-access.test.ts › waits at a terminal and says how macOS's question ended, or that it stands when the wait or a person ends it`.
+
+### `cli/macos-access-no-terminal`
+
+Where standard input or standard error is not a terminal, while macOS is asking about a folder that a command has just set up, the CLI MUST exit without waiting for the answer.
+
+**Reason:** a script would wait for a question nobody at the terminal can answer.
+
+**Tests:** `cli/macos-access.test.ts › says so at once, saves the setting and ends with 0 where there is no terminal`, `› is said by server install, start and upgrade, which end with 0`.
+
+### `cli/attention-this-machine`
+
+When `attention` runs, the CLI MUST report in `this_machine` each folder that a current entry in the machine's record of folder watches lists with the `reason` `macos_asking` or `macos_refused`, with its `dir`, `reason`, `title` and `description`.
+
+**Reason:** the server does not know that macOS keeps a folder on one machine from the watch there.
+
+**Tests:** `cli/macos-access.test.ts › names the folders macOS keeps from the watch that runs here, apart from what the server answered`.
+
+### `cli/attention-this-machine-apart`
+
+The CLI MUST print the entries the server answered `attention` with in `data` unchanged, and its own only in `this_machine`.
+
+**Tests:** `cli/macos-access.test.ts › names the folders macOS keeps from the watch that runs here, apart from what the server answered`, `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
+
 ### `cli/operations-offline`
 
 The CLI MUST print its table of operations without sending a request.

@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { macOSAnswers } from "../../utils/macos-answers.js";
 import { keychainEnv, ownKeychain } from "../../utils/keychain.js";
 import { folderHarness, requireBinary } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
@@ -83,7 +84,7 @@ const failOnce = (verb) => {
 const start = (argv, env, output) => {
   const out = output ? [openSync(output.stdout, "a"), openSync(output.stderr, "a")] : ["ignore", "ignore"];
   const session = { HOME: root, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? "/tmp" };
-  if (process.env.MARFA_KEYCHAIN) session.MARFA_KEYCHAIN = process.env.MARFA_KEYCHAIN;
+  for (const name of ["MARFA_KEYCHAIN", "MARFA_TEST_FAULT"]) if (process.env[name]) session[name] = process.env[name];
   const child = spawn(argv[0], argv.slice(1), {
     detached: true,
     stdio: ["ignore", ...out],
@@ -998,6 +999,48 @@ describe("folder syncing from login", () => {
     expect(
       readFileSync(join(dirname(registry), "folder-watch.log"), "utf8"),
     ).toContain(harness.dir);
+  });
+
+  it("says when it is turned on, and in its status, what macOS keeps from the watch", async () => {
+    const harness = await folderHarness("autostart-macos");
+    made.push(harness);
+    const root = standIn("macos");
+    const registry = harness.registry;
+    const answers = join(root, "answers");
+    const env = {
+      MARFA_KEYCHAIN: join(root, "none.keychain-db"),
+      MARFA_TEST_FAULT: `macos-access=${answers}`,
+    };
+    // The witness: with nothing asked, the same command says nothing of macOS.
+    macOSAnswers(answers);
+    const quiet = autostart(root, "on", { registry, env });
+    expect(parsed<Switched>(quiet).running).toBe(true);
+    expect(quiet.stderr).not.toContain("macOS");
+    parsed<Switched>(autostart(root, "off", { registry, env }));
+
+    for (const [state, reason, words] of [
+      ["asking", "macos_asking", /macOS is asking whether Marfa .*Allow/],
+      ["refused", "macos_refused", /macOS does not let Marfa .*Settings/],
+    ] as const) {
+      macOSAnswers(answers, `${state} ${harness.dir}`);
+      const on = autostart(root, "on", { registry, env });
+      expect(parsed<Switched>(on).running).toBe(true);
+      expect(on.stderr).toMatch(words);
+      expect(on.stderr).toContain(harness.dir);
+      const status = parsed<Status>(
+        autostart(root, "status", { registry, env }),
+      );
+      expect(
+        status.record?.folders.find((folder) => folder.dir === harness.dir),
+      ).toMatchObject({ watching: false, reason });
+      const text = autostart(root, "status", { registry, json: false, env });
+      const line = text.stdout
+        .split("\n")
+        .find((line) => line.includes(`${harness.dir}: not watched`));
+      expect(line, text.stdout).toContain(`(${reason}): `);
+      expect(line).toMatch(words);
+      parsed<Switched>(autostart(root, "off", { registry, env }));
+    }
   });
 
   function keyFile(root: string, url: string, key: string, mode = 0o600) {
