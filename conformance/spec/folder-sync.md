@@ -1166,7 +1166,7 @@ When a device reports a folder's sync health, a device MUST send only `folder_st
 
 ### `folder-sync/report-pending-uploads`
 
-While a folder inventory is complete, a device MUST report as `pending_uploads` the number of files `folders status` lists as `waiting`.
+While a folder inventory is complete, a device MUST report as `pending_uploads` the number of files `folders status` lists as `waiting`, other than a file flagged `put_back`, which waits for a pull to write it back, not to be sent.
 
 **Tests:** `device/folder-health.test.ts › counts the files its status shows waiting as pending uploads`, `› counts no problem for a file whose item is already in the bin`.
 
@@ -1198,7 +1198,7 @@ When `folders status` flags a file `encoding` or `unreadable` and the file does 
 
 ### `folder-sync/report-held-files`
 
-When `folders status` flags a file with a flag other than `removal`, `query`, `gone`, `refused`, `default_edge_refused`, `credential_refused`, `encoding` or `unreadable`, a device MUST count that file in its report under `held_file`.
+When `folders status` flags a file with a flag other than `removal`, `query`, `gone`, `put_back`, `refused`, `default_edge_refused`, `credential_refused`, `encoding` or `unreadable`, a device MUST count that file in its report under `held_file`.
 
 **Reason:** a file held for any cause the other statements do not name is one the person still has to act on. The fixtures below witness `empty`, `addition`, `outside_query`, `edges`, `dead` and `unsure`; `name`, `lost` and `lists` have none.
 
@@ -1206,11 +1206,11 @@ When `folders status` flags a file with a flag other than `removal`, `query`, `g
 
 ### `folder-sync/report-unproblematic-files`
 
-When `folders status` flags a file `removal`, `query` or `gone`, a device MUST NOT count that file in its report under any problem code.
+When `folders status` flags a file `removal`, `query`, `gone` or `put_back`, a device MUST NOT count that file in its report under any problem code.
 
-**Reason:** a removal held back is counted by `folder-sync/report-paused-removals`, a file the query leaves alone is not a fault, and a file whose item is already in the bin only waits for a scan to let it go.
+**Reason:** a removal held back is counted by `folder-sync/report-paused-removals`, a file the query leaves alone is not a fault, a file whose item is already in the bin only waits for a scan to let it go, and a file a stopped restore marked to be written back only waits for a pull.
 
-**Tests:** `device/folder-health.test.ts › counts the removals a large removal holds on disk or from a pull as paused removals and no problem`, `› counts an empty file as a held file, and a file the query leaves alone as no problem`, `› counts no problem for a file whose item is already in the bin`.
+**Tests:** `device/folder-health.test.ts › counts the removals a large removal holds on disk or from a pull as paused removals and no problem`, `› counts an empty file as a held file, and a file the query leaves alone as no problem`, `› counts no problem for a file whose item is already in the bin`, `device/folders.test.ts › lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull`.
 
 ### `folder-sync/report-unreadable-once`
 

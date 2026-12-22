@@ -123,6 +123,21 @@ impl Caller {
         self.require_type_map("system.folder", Level::Write)
     }
 
+    pub fn withdraws_every_folder_report(&self) -> bool {
+        self.may_write_type("system.folder")
+    }
+
+    pub fn require_folder_report_withdrawal(&self, reported_it: bool) -> Result<()> {
+        if reported_it || self.withdraws_every_folder_report() {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            Code::Forbidden,
+            "Only the sign-in that reported this copy, or a credential that writes \
+             system.folder, withdraws its report.",
+        ))
+    }
+
     pub fn may_read_extension(&self, namespace: &str) -> bool {
         self.level_on(Axis::Extension, namespace) >= Level::Read
     }

@@ -538,6 +538,11 @@ export function scriptHydration(
       }),
     ]),
   );
+  server.answer("DELETE", /^\/folders\/[^/]+\/status\/[^/]+$/, () => ({
+    kind: "json",
+    status: 200,
+    body: { ok: true, remaining: 0 },
+  }));
   const copyInstance = (answer: Answer): Answer => {
     if (options.instance === undefined || answer.kind !== "sse") return answer;
     return {

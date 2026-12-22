@@ -14,6 +14,7 @@ use crate::app::oauth::grants;
 use crate::app::refusal::{Code, Refusal, Result};
 
 const ACTION: &str = "folder.status";
+const WITHDRAW: &str = "folder.status.withdraw";
 
 pub const MOST_COPIES: i64 = 16;
 
@@ -152,6 +153,64 @@ pub async fn report(
             "received_at": received_at,
         })
         .to_string())
+    })
+    .await
+}
+
+pub async fn withdraw(app: &App, caller: &Caller, folder_id: String, copy: String) -> Result<i64> {
+    app.write(caller, WITHDRAW, move |unit| {
+        let tx = unit.tx();
+        unit.caller.require_reach()?;
+        readable_of(tx, &unit.caller, &folder_id, FOLDER_TYPE)?;
+        let held = tx
+            .prepare_cached(
+                "SELECT sign_in_kind, sign_in_id FROM folder_status \
+                 WHERE folder_id = ?1 AND folder_store_id = ?2",
+            )?
+            .query_map(params![folder_id, copy], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if held.is_empty() {
+            return Err(Refusal::new(
+                Code::FolderCopyNotFound,
+                "The folder holds no report of this copy.",
+            ));
+        }
+        let own = unit.caller.writer().filter(|by| {
+            held.iter()
+                .any(|(kind, id)| *kind == by.kind && *id == by.id)
+        });
+        unit.caller
+            .require_folder_report_withdrawal(own.is_some())?;
+        if unit.caller.withdraws_every_folder_report() {
+            tx.execute(
+                "DELETE FROM folder_status WHERE folder_id = ?1 AND folder_store_id = ?2",
+                params![folder_id, copy],
+            )?;
+        } else if let Some(by) = own {
+            tx.execute(
+                "DELETE FROM folder_status WHERE folder_id = ?1 AND folder_store_id = ?2 \
+                 AND sign_in_kind = ?3 AND sign_in_id = ?4",
+                params![folder_id, copy, by.kind, by.id],
+            )?;
+        }
+        let left = tx
+            .prepare_cached(
+                "SELECT sign_in_kind, sign_in_id FROM folder_status \
+                 WHERE folder_id = ?1 AND folder_store_id = ?2",
+            )?
+            .query_map(params![folder_id, copy], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut remaining = 0;
+        for (kind, id) in left {
+            if stands(tx, &kind, &id, &unit.at)? {
+                remaining += 1;
+            }
+        }
+        Ok(remaining)
     })
     .await
 }

@@ -268,17 +268,21 @@ impl Folder {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let settings = self.settings()?;
-        let (disk, pull) = {
+        let (missing, pull) = {
             let conn = self.core.conn()?;
-            (
-                state::paused(&conn, state::Removal::Disk)?,
-                state::paused(&conn, state::Removal::Pull)?,
-            )
+            let mut missing = state::paused(&conn, state::Removal::Disk)?;
+            // A restore or keep that failed or stopped before its pull wrote them left these marked.
+            for bound in state::every_bound(&conn)? {
+                if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
+                    missing.push(bound.path);
+                }
+            }
+            (missing, state::paused(&conn, state::Removal::Pull)?)
         };
         let members = self.members(&settings)?;
-        let attachments = self.written_with_documents(&settings, &members, &disk)?;
+        let attachments = self.written_with_documents(&settings, &members, &missing)?;
         let mut marked = Vec::new();
-        for path in &disk {
+        for path in &missing {
             let (bound, held) = {
                 let conn = self.core.conn()?;
                 let Some(bound) = state::bound_at(&conn, path)? else {
@@ -355,22 +359,11 @@ impl Folder {
             state::set_paused(&conn, state::Removal::Disk, &[])?;
             state::set_paused(&conn, state::Removal::Pull, &[])?;
         }
-        let pull = self.pull()?;
+        let pull = self.pull_putting_back()?;
         let mut not_written_back = Vec::new();
         for (path, item_id) in &marked {
-            // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
-            let conn = self.core.conn()?;
-            if state::every_bound_to_item(&conn, item_id)?
-                .iter()
-                .any(|bound| bound.content_hash != PUT_BACK)
-            {
+            if self.settle_put_back(path, item_id)? {
                 continue;
-            }
-            // Bound, the missing file would be read as deleted by the next scan and its item sent to the bin.
-            if state::bound_at(&conn, path)?
-                .is_some_and(|bound| &bound.item_id == item_id && bound.content_hash == PUT_BACK)
-            {
-                state::unbind(&conn, path)?;
             }
             not_written_back.push(
                 flagged_for(&pull.flagged, item_id, path).unwrap_or_else(|| Flagged {
@@ -388,6 +381,39 @@ impl Folder {
             restored,
             pull,
         })
+    }
+
+    // A failed or stopped pull leaves the files marked: the scan holds them, and the next pull writes them.
+    pub(super) fn pull_putting_back(&self) -> Result<PullReport> {
+        #[cfg(debug_assertions)]
+        {
+            if crate::fault::named("put-back-pull-crash").is_some() {
+                eprintln!("crashing before the put-back pull as MARFA_TEST_FAULT asks");
+                std::process::abort();
+            }
+            if crate::fault::named("put-back-pull").is_some() {
+                return Err(crate::CoreError::Store("put-back-pull".into()));
+            }
+        }
+        self.pull()
+    }
+
+    // Whether a pull wrote the marked file; if not, its row is unbound, and a later pull writes it as any unbound item.
+    pub(super) fn settle_put_back(&self, path: &str, item_id: &str) -> Result<bool> {
+        let conn = self.core.conn()?;
+        // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
+        if state::every_bound_to_item(&conn, item_id)?
+            .iter()
+            .any(|bound| bound.content_hash != PUT_BACK)
+        {
+            return Ok(true);
+        }
+        if state::bound_at(&conn, path)?
+            .is_some_and(|bound| bound.item_id == item_id && bound.content_hash == PUT_BACK)
+        {
+            state::unbind(&conn, path)?;
+        }
+        Ok(false)
     }
 }
 

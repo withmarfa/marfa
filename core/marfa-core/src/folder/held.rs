@@ -217,20 +217,11 @@ impl Folder {
         if marked.is_empty() {
             return Ok(());
         }
-        let pull = self.pull()?;
+        let pull = self.pull_putting_back()?;
         for (path, item_id) in marked {
-            let conn = self.core.conn()?;
-            if state::every_bound_to_item(&conn, item_id)?
-                .iter()
-                .any(|bound| bound.content_hash != super::removal::PUT_BACK)
-            {
+            if self.settle_put_back(path, item_id)? {
                 settled.written_back.push(path.clone());
                 continue;
-            }
-            if state::bound_at(&conn, path)?.is_some_and(|bound| {
-                &bound.item_id == item_id && bound.content_hash == super::removal::PUT_BACK
-            }) {
-                state::unbind(&conn, path)?;
             }
             settled.not_written_back.push(
                 super::removal::flagged_for(&pull.flagged, item_id, path).unwrap_or_else(|| {

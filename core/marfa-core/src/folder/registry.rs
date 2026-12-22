@@ -1548,7 +1548,7 @@ pub(crate) mod tests {
         assert!(Folder::status_of(&first).is_err());
         assert!(matches!(
             Folder::remove_at(&first).unwrap(),
-            crate::folder::Removal::Unlisted { dir, reason }
+            crate::folder::Removal::Unlisted { dir, reason, .. }
                 if dir == first && reason == format!("{} is now a symbolic link", base.join("a").display())
         ));
         assert!(
@@ -1954,7 +1954,7 @@ pub(crate) mod tests {
 
         assert!(matches!(
             Folder::remove_at(&first).unwrap(),
-            crate::folder::Removal::Unlisted { dir, reason }
+            crate::folder::Removal::Unlisted { dir, reason, .. }
                 if dir == first && reason.contains("not the one the registry lists")
                     && reason.ends_with(&format!("it is the state of the folder listed at {}", second.display()))
         ));
@@ -1993,6 +1993,8 @@ pub(crate) mod tests {
             crate::folder::Removal::Unlisted {
                 dir: sixth.clone(),
                 reason: "no store id can be read from the folder state there, so it cannot be shown to be its own".into(),
+                folder: "01a00000-0000-7000-8000-000000000006".into(),
+                copy: Some("s6".into()),
             }
         );
         assert!(sixth.join(STATE_DIR).join("core.sqlite").exists());

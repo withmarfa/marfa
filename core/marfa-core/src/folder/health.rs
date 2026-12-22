@@ -28,6 +28,37 @@ pub(super) enum Code {
     Paused,
 }
 
+const FOLDER_COPY_NOT_FOUND: &str = "folder_copy_not_found";
+
+/// What became of this copy's status report on the folder's server when the folder's state was removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyReport {
+    /// The server no longer holds the report of `copy`.
+    Withdrawn { copy: String },
+    /// The server held no report of this copy.
+    NoneHeld,
+    /// The server may still hold the report of `copy`, for `reason`; `marfa folders withdraw` drops it.
+    Kept { copy: String, reason: String },
+}
+
+impl CopyReport {
+    /// The copy's `folder_store_id`, where the server held or may hold its report.
+    pub fn copy(&self) -> Option<&str> {
+        match self {
+            CopyReport::Withdrawn { copy } | CopyReport::Kept { copy, .. } => Some(copy),
+            CopyReport::NoneHeld => None,
+        }
+    }
+
+    /// Why the server may still hold the report.
+    pub fn kept_because(&self) -> Option<&str> {
+        match self {
+            CopyReport::Kept { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Problem {
     pub(super) code: Code,
@@ -72,6 +103,11 @@ struct State {
     download_problems: Vec<Problem>,
     failures: u32,
     retry_at: u64,
+}
+
+#[derive(Deserialize)]
+struct Withdrawal {
+    remaining: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -188,7 +224,7 @@ fn count(value: usize) -> u64 {
 
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
-        "removal" | "query" | "gone" => None,
+        "removal" | "query" | "gone" | "put_back" => None,
         "refused" | "default_edge_refused" => Some(Code::Refused),
         "credential_refused" => Some(Code::CredentialRefused),
         "encoding" | "unreadable" => Some(Code::Unreadable),
@@ -227,7 +263,7 @@ fn local_snapshot(status: &StatusReport) -> Snapshot {
             status
                 .files
                 .iter()
-                .filter(|file| file.status == "waiting")
+                .filter(|file| file.status == "waiting" && file.flag != Some("put_back"))
                 .count(),
         ),
         paused_removals: count(status.paused.disk.saturating_add(status.paused.pull)),
@@ -938,6 +974,64 @@ impl Folder {
         result
     }
 
+    /// Asks the folder's server to drop this copy's status report, unless
+    /// `another_instance` answers there, which holds no report of it.
+    pub(super) fn withdraw_report(&self, another_instance: bool) -> CopyReport {
+        let Some(copy) = elsewhere::listed_store(&self.core) else {
+            return CopyReport::NoneHeld;
+        };
+        if another_instance {
+            return CopyReport::Kept {
+                copy,
+                reason: "another Marfa instance answers at the folder's server".into(),
+            };
+        }
+        let asked = (|| {
+            let reply =
+                crate::catch_up::write_naming_instance(&self.core, self.core.http()?, |http| {
+                    let reply = http.call(Call {
+                        method: Method::Delete,
+                        segments: &["folders", &self.folder, "status", &copy],
+                        params: &[],
+                        headers: &[],
+                        body: CallBody::None,
+                        credential: true,
+                        stream: false,
+                    })?;
+                    if (200..300).contains(&reply.status) {
+                        return Ok(reply);
+                    }
+                    Err(http.refused(
+                        reply.status,
+                        reply.contract.is_some(),
+                        &reply.body,
+                        reply.retry_after_seconds,
+                        reply.request_id,
+                    ))
+                })?;
+            Ok::<_, CoreError>(serde_json::from_str::<Withdrawal>(&reply.body)?.remaining)
+        })();
+        match asked {
+            Ok(0) => CopyReport::Withdrawn { copy },
+            Ok(remaining) => CopyReport::Kept {
+                copy,
+                reason: match remaining {
+                    1 => "another sign-in's report of it remains".to_string(),
+                    _ => format!("{remaining} other sign-ins' reports of it remain"),
+                } + ", which only a credential that writes `system.folder` withdraws",
+            },
+            Err(CoreError::NotFound {
+                code,
+                server: Some(_),
+                ..
+            }) if code == FOLDER_COPY_NOT_FOUND => CopyReport::NoneHeld,
+            Err(error) => CopyReport::Kept {
+                copy,
+                reason: error.to_string(),
+            },
+        }
+    }
+
     pub(super) fn health_follow(&self, ended: &AtomicBool) {
         while !ended.load(Ordering::SeqCst) {
             self.health_send();
@@ -1446,6 +1540,7 @@ pub(in crate::folder) mod tests {
         let status = StatusReport {
             files: vec![
                 file("secret.md", None, "waiting"),
+                file("restored.md", Some("put_back"), "waiting"),
                 file("paused.md", Some("removal"), "held"),
                 file("bad.md", Some("unreadable"), "held"),
             ],
@@ -2353,5 +2448,102 @@ pub(in crate::folder) mod tests {
         );
         assert_eq!(state.sequence, MAX_SAFE);
         assert!(state.pending.is_some());
+    }
+
+    #[test]
+    fn a_removed_copy_asks_its_own_server_to_drop_its_report_and_says_what_it_holds() {
+        use crate::scripted::{Scripted, json, refusal};
+        for (answer, another_instance, expected) in [
+            (
+                Some(json(200, r#"{"ok":true,"remaining":0}"#)),
+                false,
+                "withdrawn",
+            ),
+            (
+                Some(json(200, r#"{"ok":true,"remaining":1}"#)),
+                false,
+                "kept",
+            ),
+            (Some(refusal(404, FOLDER_COPY_NOT_FOUND)), false, "none"),
+            (Some(refusal(404, "item_not_found")), false, "kept"),
+            (Some(refusal(503, "write_contention")), false, "kept"),
+            (None, true, "kept"),
+        ] {
+            let server = Scripted::start();
+            let (_dir, folder) = fixture(Some(crate::Server {
+                url: server.url(),
+                key: "k".into(),
+            }));
+            // The witness: a copy that never took a store id has nothing to withdraw, and asks nothing.
+            assert_eq!(folder.withdraw_report(false), CopyReport::NoneHeld);
+            assert!(server.paths().iter().all(|path| !path.contains("/status")));
+            let copy = elsewhere::store_id(&folder.core).unwrap();
+            let path = format!("/folders/folder/status/{copy}");
+            if let Some(answer) = answer {
+                server.on(&path, vec![answer]);
+            }
+            let report = folder.withdraw_report(another_instance);
+            let asked = server.seen(&path);
+            match expected {
+                "withdrawn" => assert_eq!(report, CopyReport::Withdrawn { copy: copy.clone() }),
+                "none" => assert_eq!(report, CopyReport::NoneHeld),
+                _ => {
+                    assert_eq!(report.copy(), Some(copy.as_str()), "{expected}");
+                    assert!(
+                        report
+                            .kept_because()
+                            .is_some_and(|reason| !reason.is_empty())
+                    );
+                }
+            }
+            if another_instance {
+                assert!(
+                    asked.is_empty(),
+                    "another instance was asked about this copy"
+                );
+                continue;
+            }
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].method, "DELETE");
+            assert_eq!(
+                asked[0].instance.as_deref(),
+                Some(crate::scripted::INSTANCE)
+            );
+        }
+    }
+
+    #[test]
+    fn a_removed_copy_renews_a_refused_token_to_drop_its_report() {
+        use crate::scripted::{Scripted, json, refusal};
+        let server = Scripted::start();
+        let (_dir, folder) = fixture(Some(crate::Server {
+            url: server.url(),
+            key: "stale".into(),
+        }));
+        folder
+            .core
+            .renew_credential_with(Box::new(|_| Ok("fresh".into())));
+        let copy = elsewhere::store_id(&folder.core).unwrap();
+        let path = format!("/folders/folder/status/{copy}");
+        server.on(
+            &path,
+            vec![
+                refusal(401, "unauthorized"),
+                json(200, r#"{"ok":true,"remaining":0}"#),
+            ],
+        );
+        assert_eq!(
+            folder.withdraw_report(false),
+            CopyReport::Withdrawn { copy: copy.clone() }
+        );
+        let sent: Vec<_> = server
+            .seen(&path)
+            .into_iter()
+            .map(|seen| seen.authorization)
+            .collect();
+        assert_eq!(
+            sent,
+            [Some("Bearer stale".into()), Some("Bearer fresh".into())]
+        );
     }
 }

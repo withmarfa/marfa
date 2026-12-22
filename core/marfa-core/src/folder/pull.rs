@@ -102,6 +102,8 @@ pub(super) enum Departing {
     Kept,
     Unread(String),
     Yes,
+    /// Marked to be put back, never written, and its item has left.
+    Unwritten,
 }
 
 enum PlacementWrite {
@@ -1858,6 +1860,14 @@ impl Folder {
                     format!("the file could not be read to tell whether it changed: {reason}"),
                 ),
                 Departing::Yes => going.push(row),
+                // folder-guards/restore-interrupted-released, folder-files/missing-file-held-write-back-released: nothing to take away, so the threshold does not count it.
+                Departing::Unwritten => {
+                    report.ended += self.end_placement(&row.item_id, &row.path)?;
+                    let conn = self.core.conn()?;
+                    context.check(&conn)?;
+                    state::journal_clear(&conn, &row.path, &row.item_id)?;
+                    context.change_pins(&conn, || state::unbind(&conn, &row.path))?;
+                }
             }
         }
         let paths: Vec<String> = going.iter().map(|row| row.path.clone()).collect();
@@ -1924,7 +1934,7 @@ impl Folder {
                 .any(|write| write.to_id.as_deref() != Some(self.folder.as_str())))
         };
         match departing()? {
-            Departing::No => return Ok(()),
+            Departing::No | Departing::Unwritten => return Ok(()),
             Departing::Kept => {
                 report.kept += 1;
                 return Ok(());
@@ -2052,7 +2062,13 @@ impl Folder {
                 Departing::Kept
             }
             Ok(_) => Departing::Yes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Departing::No,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if row.content_hash == super::removal::PUT_BACK {
+                    Departing::Unwritten
+                } else {
+                    Departing::No
+                }
+            }
             Err(error) => Departing::Unread(error.to_string()),
         })
     }

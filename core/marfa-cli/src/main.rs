@@ -571,6 +571,7 @@ fn socket_refusal(command: &Command) -> Option<CliError> {
         Command::Folders {
             command: folders::FoldersCommand::Inventory { .. }
                 | folders::FoldersCommand::Directories { .. }
+                | folders::FoldersCommand::Withdraw { .. }
         }
     ) {
         return None;

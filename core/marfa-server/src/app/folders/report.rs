@@ -66,25 +66,27 @@ fn count(body: &Map<String, Value>, field: &str, least: i64) -> Result<i64> {
         })
 }
 
+pub fn copy_id(id: Option<&str>) -> Result<String> {
+    id.filter(|id| {
+        (1..=MOST_STORE_ID).contains(&id.len())
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
+    .map(str::to_string)
+    .ok_or_else(|| {
+        invalid(
+            "folder_store_id",
+            "folder_store_id is 1 to 128 letters, digits, hyphens and underscores.",
+        )
+    })
+}
+
 fn store_id(body: &Map<String, Value>) -> Result<String> {
     let value = body
         .get("folder_store_id")
         .ok_or_else(|| missing_field("folder_store_id"))?;
-    value
-        .as_str()
-        .filter(|id| {
-            (1..=MOST_STORE_ID).contains(&id.len())
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        })
-        .map(str::to_string)
-        .ok_or_else(|| {
-            invalid(
-                "folder_store_id",
-                "folder_store_id is 1 to 128 letters, digits, hyphens and underscores.",
-            )
-        })
+    copy_id(value.as_str())
 }
 
 fn success_time(body: &Map<String, Value>) -> Result<Option<String>> {
