@@ -1426,7 +1426,7 @@ fn validate_descendant_members(
         let mut named: Vec<(String, String)> = Vec::new();
         for key in ["title_field", "body_field"] {
             if let Some(value) = as_obj(child.get("display_hints")).and_then(|h| text(h, key)) {
-                named.push((value.to_string(), format!("/display_hints/{}", token(key))));
+                named.push((value.to_string(), format!("display_hints.{key}")));
             }
         }
         for field in as_obj(child.get("merge_policy"))

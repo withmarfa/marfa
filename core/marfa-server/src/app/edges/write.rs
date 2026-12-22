@@ -1198,7 +1198,8 @@ fn by_direction<'i, 'k>(
     (forward, reverse)
 }
 
-// An inline edge carries no properties of its own, so its faults stand at its list in `edges`.
+// An inline edge carries no properties of its own, so its faults stand at its list in `edges`,
+// each message naming the property it lacks.
 fn inline_at(name: &str) -> impl Fn(Refusal) -> Refusal {
     let path = Value::from(format!("/edges/{}", token(name)));
     move |mut refusal| {
@@ -1207,6 +1208,11 @@ fn inline_at(name: &str) -> impl Fn(Refusal) -> Refusal {
             .as_mut()
             .and_then(|details| details.get_mut("errors"));
         for entry in errors.and_then(Value::as_array_mut).into_iter().flatten() {
+            let property = entry["path"].as_str().map(property_named);
+            let message = entry["message"].as_str().unwrap_or_default();
+            if let Some(property) = property {
+                entry["message"] = Value::from(format!("{property}: {message}"));
+            }
             entry["path"] = path.clone();
         }
         refusal

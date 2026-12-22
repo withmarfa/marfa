@@ -309,7 +309,12 @@ pub fn interval_of(body: &Map<String, Value>) -> Result<i64> {
     let mut problems: Vec<Problem> = body
         .keys()
         .filter(|key| key.as_str() != "every_minutes")
-        .map(|key| problem(key, "The body takes only every_minutes."))
+        .map(|key| {
+            problem(
+                &format!("/{}", token(key)),
+                "The body takes only every_minutes.",
+            )
+        })
         .collect();
     let minutes = body
         .get("every_minutes")
@@ -317,7 +322,7 @@ pub fn interval_of(body: &Map<String, Value>) -> Result<i64> {
         .filter(|minutes| plugin_connector::is_run_interval(*minutes));
     if minutes.is_none() {
         problems.push(problem(
-            "every_minutes",
+            "/every_minutes",
             "every_minutes must be a whole number from 5 to 1440. To go back to the plugin's own interval, delete the choice.",
         ));
     }
