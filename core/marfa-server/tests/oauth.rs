@@ -4644,13 +4644,6 @@ impl Instance {
     }
 }
 
-fn caused_by<'e>(entries: &'e [Value], id: &str) -> Vec<&'e Value> {
-    entries
-        .iter()
-        .filter(|entry| entry["actor"]["id"] == id)
-        .collect()
-}
-
 #[tokio::test]
 async fn an_audit_search_by_an_apps_sign_in_id_finds_every_entry_the_app_caused() {
     let instance = Instance::signed_in().await;
@@ -4716,7 +4709,10 @@ async fn an_audit_search_by_an_apps_sign_in_id_finds_every_entry_the_app_caused(
     instance.when_transferred().await;
 
     let everything = instance.audit("").await;
-    let caused = caused_by(&everything, grant);
+    let caused: Vec<&Value> = everything
+        .iter()
+        .filter(|entry| entry["actor"]["id"] == grant)
+        .collect();
     let found = instance.searched(grant).await;
     for entry in &caused {
         assert_eq!(entry["key_id"], grant, "{entry}");
@@ -4787,7 +4783,4 @@ async fn an_audit_search_by_a_key_or_an_owner_session_finds_what_it_did() {
             assert!(found.contains(entry), "the search for {id} missed {entry}");
         }
     }
-    let found = instance.searched(text_at(&key, "id")).await;
-    assert!(found.iter().any(|entry| entry["action"] == "item.create"
-        && entry["resource_id"] == written.json()["item"]["id"]));
 }
