@@ -270,7 +270,7 @@ impl Settings {
             } else {
                 format!(
                     "the folder's {} is refused: {}. Change it with `marfa folders update`",
-                    violation.path,
+                    marfa_rules::pointer::dotted(&violation.path),
                     violation.message.trim_end_matches('.')
                 )
             };

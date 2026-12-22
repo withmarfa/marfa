@@ -778,18 +778,13 @@ impl Import {
                     message: error.message.into(),
                 });
             }
-            let noun = if matches!(self.target, Target::Items { .. }) {
-                "field"
-            } else {
-                "column"
-            };
+            let items = matches!(self.target, Target::Items { .. });
+            let noun = if items { "field" } else { "column" };
             for field in error.fields {
-                let column = field
-                    .path
-                    .split('.')
-                    .next()
-                    .unwrap_or(&field.path)
-                    .to_string();
+                let column = marfa_rules::pointer::steps(&field.path)
+                    .into_iter()
+                    .nth(usize::from(items))
+                    .unwrap_or_else(|| field.path.clone());
                 let header = self
                     .slots
                     .iter()

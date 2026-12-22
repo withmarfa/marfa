@@ -14,6 +14,7 @@ use crate::http::{Answer, REQUEST_LIMIT};
 use crate::model::{QueuedWrite, RowConflict, Verdict, WriteKind};
 use crate::row_writes::{self, Op, Taken};
 use crate::{Core, Result, store, telemetry};
+use marfa_rules::pointer;
 use marfa_rules::rows::MAX_OPERATIONS;
 
 pub(super) struct Standing<'a> {
@@ -631,9 +632,9 @@ fn operation_of(refused: &Answer, writes: &[&QueuedWrite]) -> Option<usize> {
 }
 
 fn renumbered_path(path: &str, at: usize, local: usize) -> Option<String> {
-    let rest = path.strip_prefix("operations.")?;
+    let rest = path.strip_prefix("/operations/")?;
     let rest = rest.strip_prefix(&at.to_string())?;
-    (rest.is_empty() || rest.starts_with('.')).then(|| format!("operations.{local}{rest}"))
+    (rest.is_empty() || rest.starts_with('/')).then(|| format!("/operations/{local}{rest}"))
 }
 
 /// `count` is the operations of the write the refusal is kept on, the one at `at` being its `local`th.
@@ -688,6 +689,7 @@ fn renumber(envelope: &mut Value, at: usize, local: usize, count: usize) {
     let Some((was, now, Some(Value::String(problem)))) = first else {
         return;
     };
+    let (was, now) = (pointer::dotted(&was), pointer::dotted(&now));
     if error.get("message").and_then(Value::as_str) == Some(format!("{was}: {problem}").as_str()) {
         error["message"] = json!(format!("{now}: {problem}"));
     }
@@ -861,17 +863,17 @@ mod tests {
     #[test]
     fn a_path_is_renumbered_only_where_it_names_the_refused_operation() {
         assert_eq!(
-            renumbered_path("operations.5", 5, 0).as_deref(),
-            Some("operations.0")
+            renumbered_path("/operations/5", 5, 0).as_deref(),
+            Some("/operations/0")
         );
         assert_eq!(
-            renumbered_path("operations.5.values.qty", 5, 1).as_deref(),
-            Some("operations.1.values.qty")
+            renumbered_path("/operations/5/values/qty", 5, 1).as_deref(),
+            Some("/operations/1/values/qty")
         );
-        assert_eq!(renumbered_path("operations.50.values", 5, 0), None);
-        assert_eq!(renumbered_path("operations.4.values", 5, 0), None);
-        assert_eq!(renumbered_path("operations", 5, 0), None);
-        assert_eq!(renumbered_path("values.operations.5", 5, 0), None);
+        assert_eq!(renumbered_path("/operations/50/values", 5, 0), None);
+        assert_eq!(renumbered_path("/operations/4/values", 5, 0), None);
+        assert_eq!(renumbered_path("/operations", 5, 0), None);
+        assert_eq!(renumbered_path("/values/operations/5", 5, 0), None);
     }
 
     #[test]
@@ -880,8 +882,8 @@ mod tests {
             "code": "validation_error",
             "message": "operations.5.values.qty: The table declares no such column",
             "details": {"operation": 5, "errors": [
-                {"path": "operations.5.values.qty", "message": "The table declares no such column"},
-                {"path": "operations.7.values.qty", "message": "Another operation's"},
+                {"path": "/operations/5/values/qty", "message": "The table declares no such column"},
+                {"path": "/operations/7/values/qty", "message": "Another operation's"},
             ]},
         }});
         renumber(&mut envelope, 5, 0, 3);
@@ -891,8 +893,8 @@ mod tests {
                 "code": "validation_error",
                 "message": "operations.0.values.qty: The table declares no such column",
                 "details": {"operation": 0, "errors": [
-                    {"path": "operations.0.values.qty", "message": "The table declares no such column"},
-                    {"path": "operations.7.values.qty", "message": "Another operation's"},
+                    {"path": "/operations/0/values/qty", "message": "The table declares no such column"},
+                    {"path": "/operations/7/values/qty", "message": "Another operation's"},
                 ]},
             }})
         );

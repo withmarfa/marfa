@@ -744,7 +744,7 @@ fn a_declared_table_key_nothing_reads_is_refused() {
             "tables": {"lines": {"mystery": true, "columns": {"a": {"type": "string"}}}}})])
         .unwrap_err();
     assert!(
-        matches!(&refused, CoreError::Invalid(message) if message.contains("tables.lines.mystery")),
+        matches!(&refused, CoreError::Invalid(message) if message.contains("/tables/lines/mystery")),
         "{refused:?}"
     );
 }
