@@ -711,7 +711,8 @@ impl Caller {
         match self {
             Caller::Local(_) => Some("local:process".to_string()),
             Caller::Server => None,
-            Caller::Key(key) | Caller::App { key, .. } => Some(key.id.clone()),
+            Caller::Key(key) => Some(key.id.clone()),
+            Caller::App { grant, .. } => Some(grant.grant_id.clone()),
             Caller::Owner(session) => Some(format!("owner:{}", session.id)),
         }
     }

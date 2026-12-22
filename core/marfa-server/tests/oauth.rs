@@ -4594,3 +4594,200 @@ async fn a_key_without_sign_ins_manage_cannot_end_or_rename_a_sign_in_inside_the
     let witness = instance.end_sign_in(text_at(&grant, "id")).await;
     assert_eq!(witness.status, StatusCode::OK, "{}", witness.text);
 }
+
+fn bearing(method: Method, path: &str, token: &str, body: &Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+impl Instance {
+    async fn audit(&self, query: &str) -> Vec<Value> {
+        let path = format!("/audit?limit=200{query}");
+        let listed = self.local(from_local(Method::GET, &path, None)).await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+        let answer = listed.json();
+        assert!(answer["next_cursor"].is_null(), "{answer}");
+        answer["data"].as_array().unwrap().clone()
+    }
+
+    async fn searched(&self, id: &str) -> Vec<Value> {
+        self.audit(&format!("&{}", encoded(&[("q", id)]))).await
+    }
+
+    async fn when_job_completed(&self, job: &str) {
+        let path = format!("/items/bulk-actions/jobs/{job}");
+        for _ in 0..500 {
+            let read = self.local(from_local(Method::GET, &path, None)).await;
+            assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+            if read.json()["status"] == "completed" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the job never completed");
+    }
+
+    async fn when_transferred(&self) {
+        let done = "SELECT count(*) FROM transfers WHERE phase = 'completed'";
+        for _ in 0..500 {
+            if self.count(done).await == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the transfer never completed");
+    }
+}
+
+fn caused_by<'e>(entries: &'e [Value], id: &str) -> Vec<&'e Value> {
+    entries
+        .iter()
+        .filter(|entry| entry["actor"]["id"] == id)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_audit_search_by_an_apps_sign_in_id_finds_every_entry_the_app_caused() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    instance
+        .app
+        .transfers
+        .attach(marfa_server::http::transfer_door(instance.app.clone()));
+    let scope = "core.note:write offline_access keys.mint";
+    let client = instance.register(scope).await;
+    let issued = instance.tokens(&client, scope).await;
+    let grant = instance.grant_of(&client).await;
+    let grant = text_at(&grant, "id");
+
+    let first = instance.write_note(text_at(&issued, "access_token")).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.text);
+    let refreshed = instance
+        .refresh(&client, text_at(&issued, "refresh_token"))
+        .await;
+    assert_eq!(refreshed.status, StatusCode::OK, "{}", refreshed.text);
+    let token = refreshed.json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let second = instance.write_note(&token).await;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.text);
+    let written = [first.json(), second.json()].map(|item| item["item"]["id"].clone());
+
+    let key = json!({
+        "label": "made by an app",
+        "source": "made-by-an-app",
+        "type_permissions": { "core.note": "read" },
+    });
+    let minted = instance
+        .send(bearing(Method::POST, "/keys", &token, &key))
+        .await;
+    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.text);
+    let bulk =
+        json!({ "action": "update_tags", "add": ["bulk"], "filter": { "type": "core.note" } });
+    let queued = instance
+        .send(bearing(Method::POST, "/items/bulk-actions", &token, &bulk))
+        .await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.text);
+    let job = queued.json()["id"].as_str().unwrap().to_string();
+    let import = json!({ "import": {
+        "content": "body\nimported\n",
+        "match_key": "body",
+        "format": "csv",
+        "type": "core.note",
+        "name": "an-apps-import",
+        "confirm": true,
+    }});
+    let started = instance
+        .send(bearing(Method::POST, "/transfers", &token, &import))
+        .await;
+    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text);
+
+    // The job's chunks and the transfer's writes run after every access token has expired.
+    instance.app.clock.advance(2 * 3_600_000).unwrap();
+    marfa_server::app::jobs::start(&instance.app);
+    marfa_server::app::transfers::start(&instance.app);
+    instance.when_job_completed(&job).await;
+    instance.when_transferred().await;
+
+    let everything = instance.audit("").await;
+    let caused = caused_by(&everything, grant);
+    let found = instance.searched(grant).await;
+    for entry in &caused {
+        assert_eq!(entry["key_id"], grant, "{entry}");
+        assert!(found.contains(entry), "the search missed {entry}");
+    }
+    let actions: Vec<&str> = caused
+        .iter()
+        .map(|entry| entry["action"].as_str().unwrap())
+        .collect();
+    for action in [
+        "key.create",
+        "items.bulk_action",
+        "items.bulk_action.chunk",
+        "items.bulk",
+    ] {
+        assert!(actions.contains(&action), "no {action} in {actions:?}");
+    }
+    for id in &written {
+        assert!(
+            caused
+                .iter()
+                .any(|entry| entry["action"] == "item.create" && entry["resource_id"] == *id),
+            "no item.create for {id} in {actions:?}"
+        );
+    }
+    let made = caused
+        .iter()
+        .find(|entry| entry["action"] == "key.create")
+        .unwrap();
+    assert_eq!(made["details"]["actor"], grant, "{made}");
+}
+
+#[tokio::test]
+async fn an_audit_search_by_a_key_or_an_owner_session_finds_what_it_did() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    let client = instance.register(OFFLINE_NOTES).await;
+    instance.tokens(&client, OFFLINE_NOTES).await;
+    let body = json!({
+        "label": "a writer",
+        "source": "a-writer",
+        "type_permissions": { "core.note": "write" },
+    });
+    let minted = send(control(instance.app.clone()), post_json("/keys", &body)).await;
+    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.text);
+    let key = minted.json();
+    let written = instance.write_note(text_at(&key, "key")).await;
+    assert_eq!(written.status, StatusCode::CREATED, "{}", written.text);
+
+    let everything = instance.audit("").await;
+    let owner = everything
+        .iter()
+        .find_map(|entry| {
+            entry["key_id"]
+                .as_str()
+                .filter(|id| id.starts_with("owner:"))
+        })
+        .unwrap()
+        .to_string();
+    for id in [text_at(&key, "id"), owner.as_str()] {
+        let found = instance.searched(id).await;
+        let named: Vec<&Value> = everything
+            .iter()
+            .filter(|entry| entry["key_id"] == id)
+            .collect();
+        assert!(!named.is_empty(), "{id}");
+        for entry in named {
+            assert!(found.contains(entry), "the search for {id} missed {entry}");
+        }
+    }
+    let found = instance.searched(text_at(&key, "id")).await;
+    assert!(found.iter().any(|entry| entry["action"] == "item.create"
+        && entry["resource_id"] == written.json()["item"]["id"]));
+}
