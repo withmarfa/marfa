@@ -3887,6 +3887,7 @@ describe("catch-up keeps the copy to its slice", () => {
       "/events",
       copyHeadRead("10"),
       copyReplay("10", []),
+      copyReplay("10", []),
       copyReplay("12", [
         edgeEvent(
           "11",
