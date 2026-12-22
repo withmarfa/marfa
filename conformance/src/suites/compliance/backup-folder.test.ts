@@ -36,6 +36,7 @@ import {
   sha256Of,
   storedSize,
 } from "../../utils/backups.js";
+import { macOSAnswers } from "../../utils/macos-answers.js";
 import { same } from "../../utils/drill.js";
 import {
   bootFreshServer,
@@ -947,7 +948,7 @@ describe("a backup folder that lacks a file or its disk", () => {
   // A file of what macOS answers, which every system's server reads in macOS's place.
   function answersFile(): string {
     const answers = join(tempFolder("marfa-macos-answers-"), "answers");
-    writeFileSync(answers, "");
+    macOSAnswers(answers);
     return answers;
   }
 
@@ -994,7 +995,7 @@ describe("a backup folder that lacks a file or its disk", () => {
         ],
       ] as const;
       for (const [access, title, words] of states) {
-        writeFileSync(answers, `${access} ${root}\n`);
+        macOSAnswers(answers, `${access} ${root}`);
         await server.restart();
         const detail = await said(access);
         expect(detail.status).toBe("degraded");
@@ -1010,7 +1011,7 @@ describe("a backup folder that lacks a file or its disk", () => {
         expect(run.error?.error.message).toMatch(words);
       }
 
-      writeFileSync(answers, "");
+      macOSAnswers(answers);
       await pollUntil(
         "the folder to be taken",
         async () =>
@@ -1068,9 +1069,9 @@ describe("a backup folder that lacks a file or its disk", () => {
       expect(await accessOnceHeld()).toBeNull();
       expect(await messageOfAFailedRun()).toMatch(/No space left on device/);
 
-      writeFileSync(answers, `asking ${root}\n`);
+      macOSAnswers(answers, `asking ${root}`);
       expect(await accessOnceHeld()).toBe("asking");
-      writeFileSync(answers, `refused ${root}\n`);
+      macOSAnswers(answers, `refused ${root}`);
       expect(await messageOfAFailedRun()).toMatch(
         /^macOS does not let Marfa use the backup folder /,
       );
@@ -1093,7 +1094,7 @@ describe("a backup folder that lacks a file or its disk", () => {
       expect((await healthDetail(server)).backups).not.toHaveProperty(
         "folder_access",
       );
-      writeFileSync(answers, `asking ${root}\n`);
+      macOSAnswers(answers, `asking ${root}`);
       const set = await clientsFor(server).local.patchConfig({
         backup_path: root,
       });
@@ -1108,7 +1109,7 @@ describe("a backup folder that lacks a file or its disk", () => {
           signal,
         );
       await access("asking");
-      writeFileSync(answers, "");
+      macOSAnswers(answers);
       await access(null);
       expect((await healthDetail(server)).backups.store_error).toBeNull();
     } finally {

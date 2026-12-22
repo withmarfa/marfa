@@ -168,6 +168,14 @@ impl App {
             Some(Ok(attached)) => Destination::of(attached),
             _ => None,
         };
+        // The open of a folder just named may still be waiting for an answer from macOS.
+        let awaited = match &named {
+            Some(wanted @ Wanted::Folder(root)) if self.blobs.stores_in_use(wanted).is_err() => {
+                backup_folder::withheld(root).await
+            }
+            _ => None,
+        }
+        .and_then(|held| Some((StoreFault::of(held.folder_access?), held.message)));
         let look = async {
             match &destination {
                 Some(Destination::Folder(folder)) => Some(self.folder_there(folder).await),
@@ -247,6 +255,7 @@ impl App {
         let refused = refusal.is_some();
         let trouble = refusal
             .map(|error| (StoreFault::Unusable, error))
+            .or(awaited)
             .or(unusable)
             .or(trouble);
         let fault = trouble.as_ref().map(|(fault, _)| *fault);
