@@ -152,13 +152,17 @@ impl Folder {
 
     fn send_only_observed(&self) -> Result<SendReport> {
         let hydrated = self.resume()?;
-        let mut gate = Gate::new(hydrated.is_some());
-        let settings = self.settings_checked(&mut gate)?;
+        let _held = self.core.hold_sends(hydrated.is_some());
+        let (settings, refused) = self.settings_checked()?;
         let scan = self.scan_keeping_files()?;
         let mut rebuilt = None;
-        let drain = match self.sends_checked(&mut gate)? {
-            None => self.drain_rebuilding(&mut rebuilt)?,
-            Some(error) => self.unchecked(&error)?,
+        let drained = match refused {
+            Some(error) => Err(error),
+            None => self.held_back(self.drain_rebuilding(&mut rebuilt))?,
+        };
+        let drain = match drained {
+            Ok(drained) => drained,
+            Err(error) => self.unchecked(&error)?,
         };
         Ok(SendReport {
             hydrated,
@@ -181,44 +185,45 @@ impl Folder {
 
     fn sync_confirmed(&self) -> Result<SyncReport> {
         let hydrated = self.resume()?;
-        let mut gate = Gate::new(hydrated.is_some());
+        let _held = self.core.hold_sends(hydrated.is_some());
         // First, so the rest of the sync works on the new settings.
-        let settings = self.settings_checked(&mut gate)?;
+        let (settings, refused) = self.settings_checked()?;
         // After the edit, so a person can mend a bad path in the settings file.
         self.check_beneath_file()?;
         let mut scan = self.scan()?;
-        if let Some(error) = self.sends_checked(&mut gate)? {
-            // The copy as earlier checked streams left it is still written out.
-            let pull = match self.pull() {
-                Ok(pulled) => Some(pulled),
-                Err(CoreError::HydrationIncomplete) => None,
-                Err(error) if super::pull::unchecked_copy(&error) => None,
-                Err(error) => return Err(error),
-            };
-            return Ok(SyncReport {
-                hydrated,
-                settings,
-                scan,
-                drain: self.unchecked(&error)?,
-                beneath: None,
-                rebuilt: None,
-                catch_up: Err(error),
-                pull,
-            });
-        }
         let mut rebuilt = None;
-        let mut drain = self.drain_rebuilding(&mut rebuilt)?;
-        let beneath = self.resolve_beneath()?;
-        if scan.held_outside > 0 && beneath.as_ref().is_some_and(|said| said.resolved.is_some()) {
-            scan.absorb_rescan(self.scan()?);
-            drain.absorb(match self.sends_checked(&mut gate)? {
-                None => self.drain_rebuilding(&mut rebuilt)?,
-                Some(error) => self.unchecked(&error)?,
-            });
-        }
+        let sent = match refused {
+            Some(error) => Err(error),
+            None => self.held_back(self.send_naming_beneath(&mut scan, &mut rebuilt))?,
+        };
+        let (mut drain, beneath) = match sent {
+            Ok(sent) => sent,
+            Err(error) => {
+                // The copy as earlier checked streams left it is still written out.
+                let pull = match self.pull() {
+                    Ok(pulled) => Some(pulled),
+                    Err(CoreError::HydrationIncomplete) => None,
+                    Err(error) if super::pull::unchecked_copy(&error) => None,
+                    Err(error) => return Err(error),
+                };
+                return Ok(SyncReport {
+                    hydrated,
+                    settings,
+                    scan,
+                    drain: self.unchecked(&error)?,
+                    beneath: None,
+                    rebuilt,
+                    catch_up: Err(error),
+                    pull,
+                });
+            }
+        };
         // After the file is sent, and before the catch-up reads the copy under the id.
         let catch_up = match self.catch_up() {
-            Ok(caught) => Ok(caught),
+            Ok(caught) => {
+                self.core.sends_passed();
+                Ok(caught)
+            }
             Err(error) if error.is_environmental() => Err(error),
             Err(error) => return Err(error),
         };
@@ -256,48 +261,43 @@ impl Folder {
         })
     }
 
-    fn settings_checked(&self, gate: &mut Gate) -> Result<SettingsFileReport> {
-        if !self.settings_edit_waits()? {
-            return self.send_settings_edit();
+    fn send_naming_beneath(
+        &self,
+        scan: &mut ScanReport,
+        rebuilt: &mut Option<HydrateReport>,
+    ) -> Result<(Drained, Option<BeneathReport>)> {
+        let mut drain = self.drain_rebuilding(rebuilt)?;
+        let beneath = self.resolve_beneath()?;
+        if scan.held_outside > 0 && beneath.as_ref().is_some_and(|said| said.resolved.is_some()) {
+            scan.absorb_rescan(self.scan()?);
+            drain.absorb(self.drain_rebuilding(rebuilt)?);
         }
-        match self.restore_checked(gate)? {
-            None => self.send_settings_edit(),
-            Some(error) => self.settings_edit_unchecked(&error),
-        }
+        Ok((drain, beneath))
     }
 
-    /// The failure that holds every write back, where any waits to be sent.
-    fn sends_checked(&self, gate: &mut Gate) -> Result<Option<CoreError>> {
-        if gate.0.is_none() && self.unsent()? == 0 {
-            return Ok(None);
+    // The error is the failed restore check that holds back every write in the run.
+    fn settings_checked(&self) -> Result<(SettingsFileReport, Option<CoreError>)> {
+        if self.settings_edit_waits()? {
+            self.refuse_if_restored()?;
+            if let Err(error) = self.held_back(self.core.cleared_to_send(&crate::NEVER_STOPPED))? {
+                return Ok((self.settings_edit_unchecked(&error)?, Some(error)));
+            }
         }
-        self.restore_checked(gate)
+        Ok((self.send_settings_edit()?, None))
     }
 
-    /// `folder-setup/restored-checked-before-send`: the restore checks a catch-up makes, passed once by a run before it sends. Only a stop is returned; any other failure is answered, and the run sends nothing.
-    fn restore_checked(&self, gate: &mut Gate) -> Result<Option<CoreError>> {
-        if let Some(verdict) = &gate.0 {
-            return Ok(verdict.clone());
-        }
-        self.refuse_if_restored()?;
-        let verdict = match self
-            .core
-            .restore_checked(&crate::NEVER_STOPPED)
-            .map_err(|error| self.stopped_if_rolled_back(error))
-        {
-            Ok(()) => None,
-            Err(error) if super::needs_adding_again(&error) => return Err(error),
-            Err(error) => Some(error),
+    // Once the restore checks failed, any error is that failure as `Ok(Err(..))`, unless it needs the folder added again.
+    fn held_back<T>(&self, result: Result<T>) -> Result<std::result::Result<T, CoreError>> {
+        let Err(error) = result else {
+            return result.map(Ok);
         };
-        gate.0 = Some(verdict.clone());
-        Ok(verdict)
-    }
-
-    fn unsent(&self) -> Result<usize> {
-        Ok(crate::store::queued_writes(&*self.core.conn()?)?
-            .iter()
-            .filter(|write| state::unsent(write))
-            .count())
+        let Some(refused) = self.core.sends_refused() else {
+            return Err(error);
+        };
+        match self.stopped_if_rolled_back(refused) {
+            error if super::needs_adding_again(&error) => Err(error),
+            error => Ok(Err(error)),
+        }
     }
 
     /// What a run that could not pass the restore checks reports in place of a drain: each write it would have sent first was not delivered.
@@ -336,7 +336,10 @@ impl Folder {
             Err(Cut {
                 error: CoreError::CopyExpired { reason, .. },
                 settled,
-            }) if reason == "reach_changed" && rebuilt.is_none() => {
+            }) if reason == "reach_changed"
+                && rebuilt.is_none()
+                && self.core.sends_refused().is_none() =>
+            {
                 *rebuilt = Some(self.hydrate()?);
                 let mut drained = *settled;
                 drained.absorb(self.drain()?);
@@ -509,15 +512,6 @@ fn held(root: &Path) -> bool {
         .and_then(|root| root.child(Path::new(STATE_DIR), false))
         .and_then(|state| state.entry_identity(Path::new("core.sqlite")))
         .is_ok()
-}
-
-/// A run's restore checks: not yet asked, passed, or failed with the error that holds its sends back. A hydration the run made has passed them.
-struct Gate(Option<Option<CoreError>>);
-
-impl Gate {
-    fn new(hydrated: bool) -> Self {
-        Self(hydrated.then_some(None))
-    }
 }
 
 fn stopped_by(drain: &crate::DrainReport) -> Option<CoreError> {

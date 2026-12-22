@@ -14,6 +14,7 @@ import { basename, join } from "node:path";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { withFault } from "../../utils/device-faults.js";
 import { pollUntil } from "../../utils/wait.js";
 import { requireBinary } from "./harness.js";
 import { TIMEOUT, ageLogPast, value, world } from "./server-restored.shared.js";
@@ -100,7 +101,7 @@ function stopped(answer: Outcome<unknown>): string {
   return raw;
 }
 
-/** What the folder sent to the server from `since` on: every request but a read, a read by `POST /items/bulk-get` among them, and but the folder's report of its own health (`folder-sync/report-copy`), which carries no content. */
+/** What the folder sent to the server from `since` on: every request but a read, a read by `POST /items/bulk-get` or `POST /items/titles` among them, and but the folder's report of its own health (`folder-sync/report-copy`), which carries no content. */
 function sentSince(w: World, since: number): string[] {
   return w.writes
     .slice(since)
@@ -108,7 +109,8 @@ function sentSince(w: World, since: number): string[] {
     .filter(
       (line) =>
         !/^PUT \/folders\/[^/]+\/status$/.test(line) &&
-        line !== "POST /items/bulk-get",
+        line !== "POST /items/bulk-get" &&
+        line !== "POST /items/titles",
     );
 }
 
@@ -718,6 +720,263 @@ describe("two Macs over a server rolled back", () => {
         inB.some((text) => text.includes("from B after the rollback")),
       ).toBe(true);
       rmSync(aside, { recursive: true, force: true });
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a folder with nothing waiting to send whose run would still send, over a server put back", () => {
+  it(
+    "sends no change naming the item its query narrows beneath to a server put back, and stops",
+    async () => {
+      const w = await world("rolled-back-beneath");
+      const made = await w.client().createFolder({
+        title: "rolled-back-beneath",
+        query: { types: ["core.note"], beneath: "Project.md" },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const folder = made.data.item.id;
+      const a = mac(w, "rolled-back-beneath").at("A");
+      writeFileSync(join(a.dir, "Project.md"), note("Project", "the project"));
+      value(await a.add(folder));
+      const door = `PATCH /folders/${folder}`;
+      w.answerInstead((method, path) =>
+        `${method} ${path}` === door
+          ? {
+              status: 503,
+              body: {
+                error: { code: "unavailable", message: "The server is busy" },
+              },
+            }
+          : undefined,
+      );
+      let since = w.writes.length;
+      const first = await a.push();
+      w.answerInstead(() => undefined);
+      expect(JSON.stringify(first)).toContain("not sent yet");
+      // The witness: a push with the path waiting sends the change.
+      expect(sentSince(w, since)).toContain(door);
+      const image = await w.original.image();
+      const other = await w.client().createItem({
+        type: "core.note",
+        properties: { title: "Other", body: "elsewhere\n" },
+      });
+      expect(other.ok, JSON.stringify(other.error)).toBe(true);
+      value(await a.pullCatchingUp());
+      await w.restore(image);
+      const on = files(a.dir);
+      since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since), "the push sent after the restore").toEqual(
+        [],
+      );
+      expect(files(a.dir)).toEqual(on);
+      const held = await w.client().getItem(folder);
+      expect(held.data?.item.properties.query).toMatchObject({
+        beneath: "Project.md",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no move of a conflicted copy's placement that a stopped push left due to a server put back, and stops",
+    async () => {
+      const w = await world("rolled-back-copy-placement");
+      const { a, folder } = await followed(w, "rolled-back-copy-placement");
+      const id = idOf(a);
+      // The original placed away from the person's file, so its copy is placed away too and must be moved.
+      const placed = await w.client().listItemEdges(id, {
+        edge_type: "in-folder",
+      });
+      expect(placed.ok, JSON.stringify(placed.error)).toBe(true);
+      const edge = placed.data.data[0]!;
+      const moved = await w.client().updateEdge(edge.id, {
+        properties: { path: "Elsewhere.md" },
+        version: edge.version,
+      });
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      const image = await w.original.image();
+      // Directories added again holding text the item never held, each left by a stopped push with its copy's move due.
+      const due = async (label: string): Promise<CliFolder> => {
+        const dir = mac(w, label).at("B");
+        writeFileSync(
+          join(dir.dir, "Note.md"),
+          `---\nmarfa_id: ${id}\nmarfa_version: 1\ntitle: Note\n---\nmine from ${label}\n`,
+        );
+        value(await dir.add(folder));
+        const cut = await withFault("copy-placement-move-fails", () =>
+          dir.push(),
+        );
+        expect(JSON.stringify(cut)).toContain(
+          "injected failure to move a copy's placement",
+        );
+        return dir;
+      };
+      const witness = await due("rolled-back-copy-placement-witness");
+      const b = await due("rolled-back-copy-placement-b");
+      // The witness: on the server as it is, the next push sends the move.
+      let since = w.writes.length;
+      value(await witness.push());
+      expect(sentSince(w, since)).toContainEqual(
+        expect.stringMatching(/^PATCH \/edges\//),
+      );
+      await w.restore(image);
+      const on = files(b.dir);
+      since = w.writes.length;
+      stopped(await b.push());
+      expect(sentSince(w, since), "the push sent after the restore").toEqual(
+        [],
+      );
+      expect(files(b.dir)).toEqual(on);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no link whose name an earlier push left waiting on its lookup to a server put back, and stops",
+    async () => {
+      const w = await world("rolled-back-link-name");
+      // Outside the folder's slice, so only the server's title lookup names it.
+      const elsewhere = await w.client().createItem({
+        type: "core.bookmark",
+        tier: "feed",
+        properties: {
+          title: "Elsewhere",
+          url: "https://example.com/elsewhere",
+        },
+      });
+      expect(elsewhere.ok, JSON.stringify(elsewhere.error)).toBe(true);
+      const made = await w.client().createFolder({
+        title: "rolled-back-link-name",
+        query: { types: ["core.note"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const folder = made.data.item.id;
+      const witness = mac(w, "rolled-back-link-name-witness").at("B");
+      const b = mac(w, "rolled-back-link-name-b").at("B");
+      value(await witness.add(folder));
+      value(await b.add(folder));
+      // Held busy until the restore, so each name stays waiting and no catch-up settles it.
+      const busy = (): void =>
+        w.answerInstead((method, path) =>
+          `${method} ${path}` === "POST /items/titles"
+            ? {
+                status: 503,
+                body: {
+                  error: { code: "unavailable", message: "The server is busy" },
+                },
+              }
+            : undefined,
+        );
+      busy();
+      for (const [dir, name] of [
+        [witness, "Witness"],
+        [b, "Linked"],
+      ] as const) {
+        writeFileSync(
+          join(dir.dir, `${name}.md`),
+          note(name, "See [[Elsewhere]]."),
+        );
+        await dir.push();
+      }
+      const image = await w.original.image();
+      // Outside the slice, so the catch-up takes an event and queues no placement.
+      const other = await w.client().createItem({
+        type: "core.bookmark",
+        tier: "feed",
+        properties: { title: "Other", url: "https://example.com/other" },
+      });
+      expect(other.ok, JSON.stringify(other.error)).toBe(true);
+      value(await b.pullCatchingUp());
+      w.answerInstead(() => undefined);
+      // The witness: on the server as it is, the next push sends the link.
+      let since = w.writes.length;
+      value(await witness.push());
+      expect(sentSince(w, since)).toContain("POST /edges");
+      await w.restore(image);
+      const on = files(b.dir);
+      since = w.writes.length;
+      stopped(await b.push());
+      expect(sentSince(w, since), "the push sent after the restore").toEqual(
+        [],
+      );
+      expect(files(b.dir)).toEqual(on);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no link a stopped push left to make again after its move found the edge gone, to a server put back, and stops",
+    async () => {
+      const w = await world("rolled-back-gone-move");
+      const made = await w.client().createFolder({
+        title: "rolled-back-gone-move",
+        query: { types: ["core.note"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const folder = made.data.item.id;
+      const a = mac(w, "rolled-back-gone-move").at("A");
+      value(await a.add(folder));
+      writeFileSync(join(a.dir, "First.md"), note("First", "one"));
+      writeFileSync(join(a.dir, "Second.md"), note("Second", "two"));
+      writeFileSync(
+        join(a.dir, "Note.md"),
+        `---\ntitle: Note\nin-thread: "[[First]]"\n---\nthe note\n`,
+      );
+      value(await a.push());
+      value(await a.push());
+      const id = idOf(a);
+      const threads = await w.client().listItemEdges(id, {
+        edge_type: "in-thread",
+      });
+      expect(threads.ok, JSON.stringify(threads.error)).toBe(true);
+      expect(threads.data.data).toHaveLength(1);
+      const witness = mac(w, "rolled-back-gone-move-witness").at("B");
+      const b = mac(w, "rolled-back-gone-move-b").at("B");
+      value(await witness.add(folder));
+      value(await witness.push());
+      value(await b.add(folder));
+      value(await b.push());
+      const image = await w.original.image();
+      // Outside the slice, so the catch-up takes an event past the image and queues no placement.
+      const other = await w.client().createItem({
+        type: "core.bookmark",
+        tier: "feed",
+        properties: { title: "Other", url: "https://example.com/other" },
+      });
+      expect(other.ok, JSON.stringify(other.error)).toBe(true);
+      value(await b.pullCatchingUp());
+      // After the catch-up, which would take the line out of the file.
+      const gone = await w.client().deleteEdge(threads.data.data[0]!.id);
+      expect(gone.ok, JSON.stringify(gone.error)).toBe(true);
+      // Each directory moves the link, which the server refuses as gone, and is cut before it makes the link again.
+      for (const dir of [witness, b]) {
+        const path = join(dir.dir, "Note.md");
+        const text = readFileSync(path, "utf8");
+        expect(text).toContain("[[First]]");
+        writeFileSync(path, text.replace("[[First]]", "[[Second]]"));
+        const since = w.writes.length;
+        const cut = await withFault("gone-edge-remake-fails", () => dir.push());
+        expect(JSON.stringify(cut)).toContain(
+          "injected failure to remake a link whose edge was gone",
+        );
+        expect(sentSince(w, since)).toContainEqual(
+          expect.stringMatching(/^PATCH \/edges\//),
+        );
+      }
+      // The witness: on the server as it is, the next push makes the link again.
+      let since = w.writes.length;
+      value(await witness.push());
+      expect(sentSince(w, since)).toContain("POST /edges");
+      await w.restore(image);
+      const on = files(b.dir);
+      since = w.writes.length;
+      stopped(await b.push());
+      expect(sentSince(w, since), "the push sent after the restore").toEqual(
+        [],
+      );
+      expect(files(b.dir)).toEqual(on);
     },
     TIMEOUT,
   );

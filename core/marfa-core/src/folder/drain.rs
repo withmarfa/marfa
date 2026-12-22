@@ -584,6 +584,11 @@ impl Folder {
                     at += 1;
                     continue;
                 };
+                if crate::fault::named("gone-edge-remake-fails").is_some() {
+                    return Err(crate::error::CoreError::Store(
+                        "injected failure to remake a link whose edge was gone".into(),
+                    ));
+                }
                 let body: Value =
                     serde_json::from_str(&crate::store::payload_of(&*self.core.conn()?, &row.id)?)?;
                 let (from_id, to_id) = match moved.to.end {

@@ -262,7 +262,7 @@ When a sign-in that can read a `system.folder` sends `DELETE /folders/{id}/statu
 
 When a credential that writes `system.folder`, or a private local command, sends `DELETE /folders/{id}/status/{copy}`, the server MUST delete every sign-in's report of that copy.
 
-**Reason:** the owner removes the report of a copy that is gone, whichever sign-in reported it. A copy that is not gone and is withdrawn by mistake leaves the folder's health until it reports again: a copy a watch follows at the watch's next full pass, a paused copy only once it is resumed, a copy whose first sync waits only at its next `folders sync`, and a copy stopped because its server was restored never.
+**Reason:** the owner removes the report of a copy that is gone, whichever sign-in reported it. A copy that is not gone and is withdrawn by mistake leaves the folder's health until it reports again: a copy a watch follows at the watch's next full pass, a paused copy only once it is resumed, a copy whose first sync waits only at its next `folders push`, and a copy stopped because its server was restored never.
 
 **Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`, `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
 
