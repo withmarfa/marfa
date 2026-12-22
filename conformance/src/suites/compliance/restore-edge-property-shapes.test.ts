@@ -109,7 +109,7 @@ describe("an edge type whose properties break the shape rules", () => {
       (changed.error?.error.details?.errors as { path: string }[]).map(
         (error) => error.path,
       ),
-    ).toEqual(["property_schema.list.items_type"]);
+    ).toEqual(["/property_schema/list/items_type"]);
     const mended = await evolve({
       ...STORED,
       list: { type: "array", items_type: "string" },
@@ -142,7 +142,7 @@ describe("an edge type whose properties break the shape rules", () => {
       (refused.error?.error.details?.errors as { path: string }[]).map(
         (error) => error.path,
       ),
-    ).toEqual(["property_schema.odd.type"]);
+    ).toEqual(["/property_schema/odd/type"]);
     const listed = await client.listEdgeTypes();
     expect(listed.data.data.map((t) => t.id)).not.toContain(id);
 

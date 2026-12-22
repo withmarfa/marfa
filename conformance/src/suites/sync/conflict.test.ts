@@ -1059,7 +1059,7 @@ describe("the server resolves a conflict", () => {
     expect(refused.error?.error.code).toBe("invalid_properties");
     const errors = refused.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("title");
+    expect(errors?.map((e) => e.path)).toContain("/properties/title");
     expect(await holding(loserNotes)).toEqual([]);
     const unmoved = await client.getItem(id);
     expect(unmoved.data.item.version).toBe(2);

@@ -524,14 +524,14 @@ describe("type registry", () => {
     });
     expect(unrelated.status).toBe(400);
     expect(unrelated.error?.error.code).toBe("invalid_properties");
-    expect(fieldsOf(unrelated)).toEqual(["rank"]);
+    expect(fieldsOf(unrelated)).toEqual(["/properties/rank"]);
 
     const changed = await client.updateItem(before.id, {
       properties: { name: "renamed", count: "still not a number", rank: 1 },
       version: before.version,
     });
     expect(changed.status).toBe(400);
-    expect(fieldsOf(changed)).toEqual(["count"]);
+    expect(fieldsOf(changed)).toEqual(["/properties/count"]);
 
     const kept = await client.updateItem(before.id, {
       properties: { name: "renamed", rank: 1 },
@@ -1074,7 +1074,7 @@ describe("type registry", () => {
     expect(item.error?.error.code).toBe("invalid_properties");
     const errors = item.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("title");
+    expect(errors?.map((e) => e.path)).toContain("/properties/title");
   });
 
   it("rejects item with an unregistered type", async () => {

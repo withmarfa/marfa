@@ -521,7 +521,7 @@ describe("custom edge-type registration", () => {
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
     expect(errors?.map((e) => e.path)).toContain(
-      "property_schema.ripeness.type",
+      "/property_schema/ripeness/type",
     );
 
     // The witness: the same edge type with a known property type registers.
@@ -553,10 +553,10 @@ describe("custom edge-type registration", () => {
     const errors = refused.error?.error.details?.errors as
       { path: string }[] | undefined;
     expect(errors?.map((e) => e.path)).toEqual([
-      "cascade",
-      "property_schema.rank.minimum",
-      "property_schema.rank.maximum",
-      "property_schema.note.max_length",
+      "/cascade",
+      "/property_schema/rank/minimum",
+      "/property_schema/rank/maximum",
+      "/property_schema/note/max_length",
     ]);
     const listed = await client.listEdgeTypes();
     expect(listed.data.data.map((t) => t.id)).not.toContain(id);
@@ -617,7 +617,7 @@ describe("custom edge-type registration", () => {
       expect(error?.code, label).toBe("invalid_properties");
       const details = error?.details as
         { errors?: { path: string }[] } | undefined;
-      expect(details?.errors?.[0]?.path, label).toBe("properties.form");
+      expect(details?.errors?.[0]?.path, label).toBe("/properties/form");
     };
 
     const source = await note();
@@ -791,17 +791,17 @@ describe("custom edge-type registration", () => {
     const source = await note();
 
     for (const [properties, path] of [
-      [undefined, "properties.path"],
-      [{ path: "" }, "properties.path"],
-      [{ path: "a".repeat(1025) }, "properties.path"],
-      [{ path: "Notes/a\0.md" }, "properties.path"],
-      [{ path: "/Notes/a.md" }, "properties.path"],
-      [{ path: "C:/Notes/a.md" }, "properties.path"],
-      [{ path: "Notes\\a.md" }, "properties.path"],
-      [{ path: "Notes/../../a.md" }, "properties.path"],
-      [{ path: "Notes/.." }, "properties.path"],
-      [{ path: "Notes/../Tickets/a.md" }, "properties.path"],
-      [{ path: "a.md", weight: 1 }, "properties.weight"],
+      [undefined, "/properties/path"],
+      [{ path: "" }, "/properties/path"],
+      [{ path: "a".repeat(1025) }, "/properties/path"],
+      [{ path: "Notes/a\0.md" }, "/properties/path"],
+      [{ path: "/Notes/a.md" }, "/properties/path"],
+      [{ path: "C:/Notes/a.md" }, "/properties/path"],
+      [{ path: "Notes\\a.md" }, "/properties/path"],
+      [{ path: "Notes/../../a.md" }, "/properties/path"],
+      [{ path: "Notes/.." }, "/properties/path"],
+      [{ path: "Notes/../Tickets/a.md" }, "/properties/path"],
+      [{ path: "a.md", weight: 1 }, "/properties/weight"],
     ] as const) {
       const r = await client.createEdge({
         from_id: source,
@@ -919,9 +919,9 @@ describe("custom edge-type registration", () => {
 
     // A move is judged on the merged properties: another property keeps the stored path, the path replaces it.
     for (const [properties, path] of [
-      [{ weight: 1 }, "properties.weight"],
-      [{ path: "../a.md" }, "properties.path"],
-      [{ path: "" }, "properties.path"],
+      [{ weight: 1 }, "/properties/weight"],
+      [{ path: "../a.md" }, "/properties/path"],
+      [{ path: "" }, "/properties/path"],
     ] as const) {
       const r = await client.updateEdge(id, { version, properties });
       expect(r.status, JSON.stringify(properties)).toBe(400);
@@ -950,10 +950,14 @@ describe("custom edge-type registration", () => {
     expect(best.status).toBe(200);
     expect(best.data.counts).toMatchObject({ created: 0, errored: 4 });
     const [merged, replaced, created, missing] = best.data.results;
-    refusedAt(merged?.error, "properties.weight", "bulk merge adds a property");
-    refusedAt(replaced?.error, "properties.path", "bulk merge replaces path");
-    refusedAt(created?.error, "properties.path", "bulk create climbs out");
-    refusedAt(missing?.error, "properties.path", "bulk create names no path");
+    refusedAt(
+      merged?.error,
+      "/properties/weight",
+      "bulk merge adds a property",
+    );
+    refusedAt(replaced?.error, "/properties/path", "bulk merge replaces path");
+    refusedAt(created?.error, "/properties/path", "bulk create climbs out");
+    refusedAt(missing?.error, "/properties/path", "bulk create names no path");
 
     const rolled = await client.bulkEdges({
       atomic: true,
@@ -967,7 +971,7 @@ describe("custom edge-type registration", () => {
     });
     refusedAt(
       rolled.error?.error.details as { code?: string; details?: unknown },
-      "properties.weight",
+      "/properties/weight",
       "atomic bulk",
     );
     const after = await client.listItemEdges(fresh, { edge_type: "in-folder" });
@@ -990,7 +994,11 @@ describe("custom edge-type registration", () => {
     ];
     for (const [i, r] of inline.entries()) {
       expect(r.status, `inline ${String(i)}`).toBe(400);
-      refusedAt(r.error?.error, "properties.path", `inline ${String(i)}`);
+      refusedAt(r.error?.error, "/edges/in-folder", `inline ${String(i)}`);
+      const entries = (
+        r.error?.error.details as { errors?: { message: string }[] }
+      ).errors;
+      expect(entries?.[0]?.message, `inline ${String(i)}`).toMatch(/^path: /);
     }
 
     // The witness: a path that stays inside the folder moves the edge on.

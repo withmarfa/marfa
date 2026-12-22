@@ -443,7 +443,7 @@ describe("a restore of an item whose table has an order", () => {
         expect(refused.status, JSON.stringify(refused.data)).toBe(400);
         expect(refused.error?.error.code).toBe("invalid_properties");
         expect(refused.error?.error.details).toMatchObject({
-          errors: [{ path: "order" }],
+          errors: [{ path: "/properties/order" }],
         });
       }
       const renamed = await change({ properties: { title: "Renamed" } });

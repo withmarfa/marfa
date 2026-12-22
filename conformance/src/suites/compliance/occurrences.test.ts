@@ -133,7 +133,7 @@ describe("occurrences", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
     expect(r.error?.error.details?.errors).toEqual([
-      expect.objectContaining({ path: "timezone" }),
+      expect.objectContaining({ path: "/properties/timezone" }),
     ]);
   });
 

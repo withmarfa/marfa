@@ -190,7 +190,7 @@ describe("type inheritance rule", () => {
       (loosened.error?.error.details?.errors as { path: string }[]).map(
         (e) => e.path,
       ),
-    ).toContain("fields.url.required");
+    ).toContain("/fields/url/required");
     expect((await client.getType(`${strictParent}.loosened`)).status).toBe(404);
   });
 
@@ -225,7 +225,7 @@ describe("type inheritance rule", () => {
       (refused.error?.error.details?.errors as { path: string }[]).map(
         (e) => e.path,
       ),
-    ).toContain("fields.url.type");
+    ).toContain("/fields/url/type");
     expect(Object.keys((await client.getType(childId)).data.fields)).toEqual([
       "url",
       "extra",
@@ -345,7 +345,7 @@ describe("type inheritance rule", () => {
     const errors = changed.error?.error.details?.errors as
       Array<{ path: string; code?: string }> | undefined;
     expect(errors?.map((error) => [error.path, error.code])).toContainEqual([
-      "fields.count.type",
+      "/fields/count/type",
       "inheritance_violation",
     ]);
     // The witness: the parent gaining the field as its child declares it is
@@ -407,7 +407,7 @@ describe("type inheritance rule", () => {
     expect(refusedShape.error?.error.code).toBe("inheritance_violation");
     const shape = refusedShape.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(shape?.map((error) => error.path)).toEqual(["parent"]);
+    expect(shape?.map((error) => error.path)).toEqual(["/parent"]);
 
     const loose = await chainBelowAParent({
       count: { type: "integer" },

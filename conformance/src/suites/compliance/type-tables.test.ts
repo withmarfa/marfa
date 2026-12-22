@@ -178,7 +178,7 @@ describe("a table the server refuses", () => {
           columns: { amount: { type: "number", addsUp: "sum" } },
         },
       },
-      ["tables.lines.Label", "tables.lines.columns.amount.addsUp"],
+      ["/tables/lines/Label", "/tables/lines/columns/amount/addsUp"],
     );
     const hints = (
       res.error?.error.details as { errors: { hint: string }[] }
@@ -189,17 +189,17 @@ describe("a table the server refuses", () => {
 
   it("refuses a table or a column whose name is not a lowercase letter then lowercase letters, digits and underscores", async () => {
     await refused({ Lines: { columns: { a: { type: "string" } } } }, [
-      "tables.Lines",
+      "/tables/Lines",
     ]);
     await refused({ lines: { columns: { "Due At": { type: "string" } } } }, [
-      "tables.lines.columns.Due At",
+      "/tables/lines/columns/Due At",
     ]);
     await refused(
       {
         lines: { columns: { a_1: { type: "string" } } },
         "9x": { columns: { a: { type: "string" } } },
       },
-      ["tables.9x"],
+      ["/tables/9x"],
     );
   });
 
@@ -218,14 +218,14 @@ describe("a table the server refuses", () => {
         },
       },
       ["a", "b", "c", "d", "e", "f"].map(
-        (c) => `tables.lines.columns.${c}.type`,
+        (c) => `/tables/lines/columns/${c}/type`,
       ),
     );
   });
 
   it("refuses a table with no columns", async () => {
-    await refused({ lines: { columns: {} } }, ["tables.lines.columns"]);
-    await refused({ lines: { label: "Lines" } }, ["tables.lines.columns"]);
+    await refused({ lines: { columns: {} } }, ["/tables/lines/columns"]);
+    await refused({ lines: { label: "Lines" } }, ["/tables/lines/columns"]);
   });
 
   it("refuses a column that breaks a rule a field of its kind keeps", async () => {
@@ -242,11 +242,11 @@ describe("a table the server refuses", () => {
         },
       },
       [
-        "tables.lines.columns.kind.enum_values",
-        "tables.lines.columns.count.minimum",
-        "tables.lines.columns.name.max_length",
-        "tables.lines.columns.need.required",
-        "tables.lines.columns.listed.enum_values",
+        "/tables/lines/columns/kind/enum_values",
+        "/tables/lines/columns/count/minimum",
+        "/tables/lines/columns/name/max_length",
+        "/tables/lines/columns/need/required",
+        "/tables/lines/columns/listed/enum_values",
       ],
     );
   });
@@ -266,7 +266,7 @@ describe("a table the server refuses", () => {
         },
       },
       ["a", "b", "c", "d", "e", "f"].map(
-        (c) => `tables.lines.columns.${c}.adds_up`,
+        (c) => `/tables/lines/columns/${c}/adds_up`,
       ),
     );
   });
@@ -305,7 +305,7 @@ describe("a table the server refuses", () => {
           },
         },
       },
-      ["n", "r", "w"].map((c) => `tables.lines.columns.${c}.searchable`),
+      ["n", "r", "w"].map((c) => `/tables/lines/columns/${c}/searchable`),
     );
     const id = typeId("searchable");
     const made = await client.registerType(
@@ -352,7 +352,7 @@ describe("a table the server refuses", () => {
       k: { type: "enum", enum_values: ["a"] },
     };
     for (const order of ["d", "b", "e", "r", "k", "gone", 3, ["d"]]) {
-      await refused({ lines: { order, columns } }, ["tables.lines.order"]);
+      await refused({ lines: { order, columns } }, ["/tables/lines/order"]);
     }
   });
 
@@ -369,7 +369,7 @@ describe("a table the server refuses", () => {
         },
       },
       ["a", "b", "c", "d"].map(
-        (c) => `tables.lines.columns.${c}.type_constraints`,
+        (c) => `/tables/lines/columns/${c}/type_constraints`,
       ),
     );
     const id = typeId("own");
@@ -406,10 +406,10 @@ describe("a table the server refuses", () => {
         },
       },
       [
-        "tables.lines.columns.a.type_constraints",
-        "tables.lines.columns.b.max_length",
-        "tables.lines.columns.c.enum_values",
-        "tables.lines.columns.d.format",
+        "/tables/lines/columns/a/type_constraints",
+        "/tables/lines/columns/b/max_length",
+        "/tables/lines/columns/c/enum_values",
+        "/tables/lines/columns/d/format",
       ],
     );
   });
@@ -430,8 +430,8 @@ describe("a table the server refuses", () => {
         ),
       },
     });
-    await refused(at(33), ["tables"]);
-    await refused(wide(65), ["tables.lines.columns"]);
+    await refused(at(33), ["/tables"]);
+    await refused(wide(65), ["/tables/lines/columns"]);
     const id = typeId("bounds");
     const made = await client.registerType(declared(id, at(32)));
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
@@ -476,7 +476,7 @@ describe("tables down a chain of types", () => {
     );
     expect(res.status).toBe(400);
     expect(res.error?.error.code).toBe("inheritance_violation");
-    expect(errorFields(res)).toEqual(["tables.lines"]);
+    expect(errorFields(res)).toEqual(["/tables/lines"]);
     expect((await client.getType(child)).status).toBe(404);
   });
 
@@ -522,7 +522,7 @@ describe("tables down a chain of types", () => {
       );
       expect(res.status, JSON.stringify(gained)).toBe(400);
       expect(res.error?.error.code).toBe("inheritance_violation");
-      expect(errorFields(res)).toEqual(["tables.extra"]);
+      expect(errorFields(res)).toEqual(["/tables/extra"]);
     }
     expect((await client.getType(parent)).data).not.toHaveProperty("tables");
   });
@@ -564,14 +564,14 @@ describe("tables down a chain of types", () => {
     );
     expect(res.status).toBe(400);
     expect(res.error?.error.code).toBe("inheritance_violation");
-    expect(errorFields(res)).toEqual(["parent"]);
+    expect(errorFields(res)).toEqual(["/parent"]);
 
     const asRead = (await client.getType(differently.top)).data.tables;
     const alike = await chainOfThree(asRead as Tables);
     const same = await client.replaceType(alike.middle, alike.attached);
     expect(same.status, JSON.stringify(same.data)).toBe(400);
     expect(same.error?.error.code).toBe("inheritance_violation");
-    expect(errorFields(same)).toEqual(["parent"]);
+    expect(errorFields(same)).toEqual(["/parent"]);
 
     const agreeing = await client.replaceType(
       differently.leaf,
@@ -961,7 +961,7 @@ describe("tables reach the other doors", () => {
         expect(refused.status, JSON.stringify(refused.data)).toBe(400);
         expect(refused.error?.error.code).toBe("invalid_schema");
         expect(errorFields(refused)).toEqual([
-          "tables.lines.columns.link.type_constraints",
+          "/tables/lines/columns/link/type_constraints",
         ]);
 
         const restored = await owner(destination).restoreArchive(exported.data);

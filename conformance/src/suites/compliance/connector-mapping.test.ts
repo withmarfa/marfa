@@ -216,8 +216,8 @@ describe("a plugin's default mapping", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
-      "connector.kinds.0.default_mapping.colour",
-      "connector.kinds.1.default_mapping.target_type",
+      "/connector/kinds/0/default_mapping/colour",
+      "/connector/kinds/1/default_mapping/target_type",
     ]);
     expect((await owner.getPlugin(plugin.name)).status).toBe(404);
 
@@ -242,7 +242,7 @@ describe("a plugin's default mapping", () => {
     expect(misfit.status).toBe(400);
     expect(misfit.error?.error.code).toBe("validation_error");
     expect(paths(misfit.error)).toEqual([
-      "connector.kinds.0.default_mapping.fields.opened_by.from",
+      "/connector/kinds/0/default_mapping/fields/opened_by/from",
     ]);
     expect((await owner.getPlugin(plugin.name)).status).toBe(404);
 
@@ -398,7 +398,7 @@ describe("saving a mapping", () => {
     );
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
-    expect(paths(refused.error)).toEqual(["kinds.issue.fields.reporter"]);
+    expect(paths(refused.error)).toEqual(["/kinds/issue/fields/reporter"]);
     expect((await owner.getConnectorMapping(plugin.name)).data.version).toBe(0);
     // The witness: the same mapping with the field filled is saved.
     await saved(plugin, onTickets(plugin, 0));
@@ -421,10 +421,10 @@ describe("saving a mapping", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
-      "kinds.issue.fields.opened.template",
-      "kinds.issue.fields.severity.fixed",
-      "kinds.issue.fields.shelf",
-      "kinds.issue.fields.title.from",
+      "/kinds/issue/fields/opened/template",
+      "/kinds/issue/fields/severity/fixed",
+      "/kinds/issue/fields/shelf",
+      "/kinds/issue/fields/title/from",
     ]);
     // The witness: each field filled in a way the types take is saved.
     await saved(
@@ -460,8 +460,8 @@ describe("saving a mapping", () => {
     });
     expect(refused.status).toBe(400);
     expect(paths(refused.error).sort()).toEqual([
-      "kinds.issue.status_overrides.in_progress",
-      "kinds.issue.status_overrides.shelved",
+      "/kinds/issue/status_overrides/in_progress",
+      "/kinds/issue/status_overrides/shelved",
     ]);
     const taken = await overridden({ in_progress: "completed" });
     expect(taken.status, JSON.stringify(taken.error)).toBe(200);
@@ -493,20 +493,20 @@ describe("saving a mapping", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
-      "extra",
-      "kinds.ghost",
-      "kinds.issue.colour",
-      "kinds.issue.enabled",
-      "kinds.issue.fields.body",
-      "kinds.issue.fields.reporter",
-      "kinds.issue.fields.title",
-      "kinds.issue.status_overrides.open",
-      "kinds.issue.tier",
+      "/extra",
+      "/kinds/ghost",
+      "/kinds/issue/colour",
+      "/kinds/issue/enabled",
+      "/kinds/issue/fields/body",
+      "/kinds/issue/fields/reporter",
+      "/kinds/issue/fields/title",
+      "/kinds/issue/status_overrides/open",
+      "/kinds/issue/tier",
     ]);
     const unversioned = await owner.saveConnectorMapping(plugin.name, {
       kinds: {},
     });
-    expect(paths(unversioned.error)).toEqual(["version"]);
+    expect(paths(unversioned.error)).toEqual(["/version"]);
     expect((await owner.getConnectorMapping(plugin.name)).data.version).toBe(0);
   });
 
@@ -518,7 +518,7 @@ describe("saving a mapping", () => {
         kinds: { issue: { target_type: target, fields: {} } },
       });
       expect(refused.status, target).toBe(400);
-      expect(paths(refused.error), target).toEqual(["kinds.issue.target_type"]);
+      expect(paths(refused.error), target).toEqual(["/kinds/issue/target_type"]);
     }
     const narrow = await another(["connectors.manage"], {
       [`${plugin.source}.*`]: "write",
@@ -529,7 +529,7 @@ describe("saving a mapping", () => {
       onTickets(plugin, 0),
     );
     expect(unwritable.status).toBe(400);
-    expect(paths(unwritable.error)).toEqual(["kinds.issue.target_type"]);
+    expect(paths(unwritable.error)).toEqual(["/kinds/issue/target_type"]);
     // The witness: a key that writes the ticket type saves the same mapping.
     const writer = await another(["connectors.manage"], {
       [`${plugin.source}.*`]: "write",
@@ -550,7 +550,7 @@ describe("saving a mapping", () => {
       kinds: { issue: { target_type: gone } },
     });
     expect(enabled.status).toBe(400);
-    expect(paths(enabled.error)).toEqual(["kinds.issue.target_type"]);
+    expect(paths(enabled.error)).toEqual(["/kinds/issue/target_type"]);
     const off = await saved(plugin, {
       version: 0,
       kinds: { issue: { enabled: false, target_type: gone } },
@@ -569,7 +569,7 @@ describe("saving a mapping", () => {
       version: read.data.version,
       kinds: { issue: { target_type: later, fields: {} } },
     });
-    expect(paths(early.error)).toEqual(["kinds.issue.target_type"]);
+    expect(paths(early.error)).toEqual(["/kinds/issue/target_type"]);
     const made = await owner.registerType({
       id: later,
       fields: { title: { type: "string" } },
@@ -597,7 +597,7 @@ describe("saving a mapping", () => {
         },
       },
     });
-    expect(paths(refused.error)).toEqual(["kinds.issue.target_type"]);
+    expect(paths(refused.error)).toEqual(["/kinds/issue/target_type"]);
   });
 
   it("refuses 409 connector_mapping_stale a save naming a version that is no longer current", async () => {
@@ -739,7 +739,7 @@ describe("rewriting existing items", () => {
       dry_run: "no",
     });
     expect(unknown.status).toBe(400);
-    expect(paths(unknown.error).sort()).toEqual(["dry_run", "kinds.1"]);
+    expect(paths(unknown.error).sort()).toEqual(["/dry_run", "/kinds/1"]);
     const stranger = await another(["schema.write"]);
     const forbidden = await stranger.rewriteConnectorItems(plugin.name, {});
     expect(forbidden.status).toBe(403);
@@ -784,7 +784,7 @@ describe("rewriting existing items", () => {
       version: 1,
     });
     expect(unnamed.status).toBe(400);
-    expect(paths(unnamed.error).sort()).toEqual(["number", "version"]);
+    expect(paths(unnamed.error).sort()).toEqual(["/number", "/version"]);
     expect(
       (await owner.getConnectorMapping(plugin.name)).data.rewrites,
     ).toHaveLength(2);
@@ -1218,7 +1218,7 @@ describe("a mapping in an archive", () => {
           name: plugin.name,
         });
         expect(paths(judged.error)).toEqual([
-          "connector.kinds.0.default_mapping.fields.opened_by.from",
+          "/connector/kinds/0/default_mapping/fields/opened_by/from",
         ]);
         expect((await local(target).getPlugin(plugin.name)).status).toBe(404);
 
@@ -1271,7 +1271,7 @@ describe("a mapping in an archive", () => {
           plugin: plugin.name,
         });
         expect(paths(refused.error).sort()).toEqual([
-          "kinds.issue.fields.reporter",
+          "/kinds/issue/fields/reporter",
         ]);
         expect((await local(target).getPlugin(plugin.name)).status).toBe(404);
         // The witness: the archive as written restores whole.

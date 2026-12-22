@@ -124,7 +124,7 @@ describe("core.note without a body", () => {
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(fieldsNamed(r.error)).toContain("body");
+    expect(fieldsNamed(r.error)).toContain("/properties/body");
   });
 });
 
@@ -149,7 +149,7 @@ describe("core.media.article without a body", () => {
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(fieldsNamed(r.error)).toEqual(["title"]);
+    expect(fieldsNamed(r.error)).toEqual(["/properties/title"]);
   });
 });
 
@@ -175,6 +175,6 @@ describe("core.message without a body", () => {
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(fieldsNamed(r.error)).toEqual(["from"]);
+    expect(fieldsNamed(r.error)).toEqual(["/properties/from"]);
   });
 });

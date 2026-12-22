@@ -73,9 +73,9 @@ describe("a whole number a 64-bit float would change", () => {
     "refuses %s in a property of a create, nested at any depth, and stores nothing",
     async (digits) => {
       for (const [properties, field] of [
-        [`{"body":"b","weight":${digits}}`, "weight"],
-        [`{"body":"b","list":[1,${digits}]}`, "list.1"],
-        [`{"body":"b","a":{"b":[{"c":${digits}}]}}`, "a.b.0.c"],
+        [`{"body":"b","weight":${digits}}`, "/properties/weight"],
+        [`{"body":"b","list":[1,${digits}]}`, "/properties/list/1"],
+        [`{"body":"b","a":{"b":[{"c":${digits}}]}}`, "/properties/a/b/0/c"],
       ] as const) {
         const res = await send(
           "POST",
@@ -104,7 +104,7 @@ describe("a whole number a 64-bit float would change", () => {
         `/items/${made.data.item.id}`,
         `{"version":${made.data.item.version},"properties":{"weight":${digits}}}`,
       );
-      await refusedAt(update, "weight", digits);
+      await refusedAt(update, "/properties/weight", digits);
       const kept = await client.getItem(made.data.item.id);
       expect(kept.data.item.version).toBe(made.data.item.version);
 
@@ -113,7 +113,7 @@ describe("a whole number a 64-bit float would change", () => {
         "/items/bulk",
         `{"items":[{"type":"core.note","source":"${ctx.source}","properties":{"body":"fine"}},{"type":"core.note","source":"${ctx.source}","properties":{"body":"b","weight":${digits}}}]}`,
       );
-      await refusedAt(bulk, "weight", digits);
+      await refusedAt(bulk, "/items/1/properties/weight", digits);
       expect(bulk.error?.error.details?.index).toBe(1);
 
       const action = await send(
@@ -121,14 +121,14 @@ describe("a whole number a 64-bit float would change", () => {
         "/items/bulk-actions",
         `{"action":"update_properties","patch":{"weight":${digits}},"filter":{"tags":["${ctx.source}"]}}`,
       );
-      await refusedAt(action, "weight", digits);
+      await refusedAt(action, "/patch/weight", digits);
 
       const folder = await send(
         "POST",
         "/folders",
         `{"title":"F","defaults":{"properties":{"weight":${digits}}}}`,
       );
-      await refusedAt(folder, "weight", digits);
+      await refusedAt(folder, "/defaults/properties/weight", digits);
       const own = await client.createFolder({ title: "G" });
       expect(own.ok).toBe(true);
       trackFolder(ctx, own.data.item.id);
@@ -137,7 +137,7 @@ describe("a whole number a 64-bit float would change", () => {
         `/folders/${own.data.item.id}`,
         `{"version":${own.data.item.version},"defaults":{"properties":{"weight":${digits}}}}`,
       );
-      await refusedAt(changed, "weight", digits);
+      await refusedAt(changed, "/defaults/properties/weight", digits);
     },
   );
 
@@ -168,7 +168,7 @@ describe("a whole number a 64-bit float would change", () => {
         "/edges",
         `{"edge_type":"about","from_id":"${from}","to_id":"${to}","properties":{"list":[${digits}]}}`,
       );
-      await refusedAt(created, "list.0", digits);
+      await refusedAt(created, "/properties/list/0", digits);
       expect(await edgesFrom()).toBe(0);
 
       const bulk = await send(
@@ -176,7 +176,7 @@ describe("a whole number a 64-bit float would change", () => {
         "/edges/bulk",
         `{"edges":[{"edge_type":"about","from_id":"${from}","to_id":"${to}"},{"edge_type":"about","from_id":"${from}","to_id":"${other}","properties":{"weight":${digits}}}]}`,
       );
-      await refusedAt(bulk, "weight", digits);
+      await refusedAt(bulk, "/edges/1/properties/weight", digits);
       expect(bulk.error?.error.details?.index).toBe(1);
       expect(await edgesFrom()).toBe(0);
 
@@ -195,7 +195,7 @@ describe("a whole number a 64-bit float would change", () => {
         `/edges/${edge.id}`,
         `{"version":${edge.version},"properties":{"weight":${digits}}}`,
       );
-      await refusedAt(changed, "weight", digits);
+      await refusedAt(changed, "/properties/weight", digits);
       const kept = await client.rawRequest<{
         edge: { version: number; properties: Record<string, unknown> };
       }>(`/edges/${edge.id}`, { method: "GET" });
@@ -209,7 +209,7 @@ describe("a whole number a 64-bit float would change", () => {
         `/items/${from}/extensions/mine`,
         `{"nested":{"list":[1,${digits}]}}`,
       );
-      await refusedAt(extension, "nested.list.1", digits);
+      await refusedAt(extension, "/nested/list/1", digits);
       const read = await client.rawRequest<Record<string, unknown>>(
         `/items/${from}/extensions`,
         { method: "GET" },

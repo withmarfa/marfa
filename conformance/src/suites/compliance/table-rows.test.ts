@@ -396,7 +396,7 @@ describe("writing rows", () => {
     expect(refusedAt(res)).toEqual({
       code: "validation_error",
       operation: 317,
-      paths: ["operations.317.values.amount"],
+      paths: ["/operations/317/values/amount"],
     });
     expect(await rowsOf(item)).toEqual([]);
     const tables = await client.listTables(item);
@@ -427,7 +427,7 @@ describe("writing rows", () => {
     expect(refusedAt(notUuid)).toMatchObject({
       code: "validation_error",
       operation: 0,
-      paths: ["operations.0.id"],
+      paths: ["/operations/0/id"],
     });
     const unknownOp = await client.writeRows(item, "lines", {
       operations: [
@@ -438,7 +438,7 @@ describe("writing rows", () => {
     expect(refusedAt(unknownOp)).toMatchObject({
       code: "validation_error",
       operation: 1,
-      paths: ["operations.1.op"],
+      paths: ["/operations/1/op"],
     });
     const noId = await client.writeRows(item, "lines", {
       operations: [{ op: "delete" }],
@@ -446,7 +446,7 @@ describe("writing rows", () => {
     expect(refusedAt(noId)).toMatchObject({
       code: "validation_error",
       operation: 0,
-      paths: ["operations.0.id"],
+      paths: ["/operations/0/id"],
     });
     expect(await rowsOf(item)).toEqual([]);
   });
@@ -464,7 +464,7 @@ describe("writing rows", () => {
     expect(refusedAt(stray)).toMatchObject({
       code: "validation_error",
       operation: 1,
-      paths: ["operations.1.revision"],
+      paths: ["/operations/1/revision"],
     });
     const deleteValues = await client.writeRows(item, "lines", {
       operations: [
@@ -476,7 +476,7 @@ describe("writing rows", () => {
     expect(refusedAt(deleteValues)).toMatchObject({
       code: "validation_error",
       operation: 1,
-      paths: ["operations.1.values"],
+      paths: ["/operations/1/values"],
     });
     expect(await rowsOf(item)).toEqual([]);
 
@@ -510,7 +510,7 @@ describe("writing rows", () => {
       expect(refusedAt(res), JSON.stringify(sent)).toMatchObject({
         code: "validation_error",
         operation: 1,
-        paths: ["operations.1.values"],
+        paths: ["/operations/1/values"],
       });
     }
     expect((await client.getRow(item, "lines", id)).data.values).toEqual({
@@ -525,27 +525,27 @@ describe("writing rows", () => {
       operations: [{ op: "put", id, values: { amount: 1 } }],
     });
     const cases: [RowOperation, string][] = [
-      [{ op: "put", values: { amount: "1" } }, "operations.0.values.amount"],
-      [{ op: "put", values: { memo: "x" } }, "operations.0.values.amount"],
+      [{ op: "put", values: { amount: "1" } }, "/operations/0/values/amount"],
+      [{ op: "put", values: { memo: "x" } }, "/operations/0/values/amount"],
       [
         { op: "patch", id, values: { amount: null } },
-        "operations.0.values.amount",
+        "/operations/0/values/amount",
       ],
       [
         { op: "put", values: { amount: 1, colour: "red" } },
-        "operations.0.values.colour",
+        "/operations/0/values/colour",
       ],
       [
         { op: "put", values: { amount: 1, kind: "rent" } },
-        "operations.0.values.kind",
+        "/operations/0/values/kind",
       ],
       [
         { op: "put", values: { amount: 1, memo: "x".repeat(21) } },
-        "operations.0.values.memo",
+        "/operations/0/values/memo",
       ],
       [
         { op: "put", values: { amount: 1, on: "tomorrow" } },
-        "operations.0.values.on",
+        "/operations/0/values/on",
       ],
     ];
     for (const [operation, path] of cases) {
@@ -585,7 +585,7 @@ describe("writing rows", () => {
     expect(refusedAt(missing)).toEqual({
       code: "validation_error",
       operation: 0,
-      paths: ["operations.0.values.about"],
+      paths: ["/operations/0/values/about"],
     });
     const unreadable = await narrow.writeRows(item, "lines", {
       operations: [{ op: "put", values: { amount: 1, about: hidden } }],
@@ -593,7 +593,7 @@ describe("writing rows", () => {
     expect(refusedAt(unreadable)).toEqual({
       code: "validation_error",
       operation: 0,
-      paths: ["operations.0.values.about"],
+      paths: ["/operations/0/values/about"],
     });
     const readable = await client.writeRows(item, "lines", {
       operations: [{ op: "put", values: { amount: 1, about: hidden } }],
@@ -664,7 +664,7 @@ describe("writing rows", () => {
       expect(refusedAt(refused), JSON.stringify(op)).toEqual({
         code: "validation_error",
         operation: 0,
-        paths: ["operations.0.values.about"],
+        paths: ["/operations/0/values/about"],
       });
     }
     expect((await client.restoreItem(other)).status).toBe(200);
@@ -702,7 +702,7 @@ describe("writing rows", () => {
     expect(refusedAt(refused)).toEqual({
       code: "validation_error",
       operation: 0,
-      paths: ["operations.0.values.receipt"],
+      paths: ["/operations/0/values/receipt"],
     });
     const taken = await client.writeRows(item, "lines", {
       operations: [{ op: "put", values: { amount: 1, receipt } }],
@@ -736,7 +736,7 @@ describe("writing rows", () => {
     expect(refusedAt(over)).toEqual({
       code: "validation_error",
       operation: 1,
-      paths: ["operations.1.values"],
+      paths: ["/operations/1/values"],
     });
     expect(over.error?.error.message).toContain(
       "Keep a long text in a file item and name that item in an item column of the row.",
@@ -802,7 +802,7 @@ describe("writing rows", () => {
     expect(refusedAt(over)).toEqual({
       code: "validation_error",
       operation: 1,
-      paths: ["operations.1.values"],
+      paths: ["/operations/1/values"],
     });
     expect(over.error?.error.message).toContain("file item");
     expect((await client.getRow(item, "notes", id)).data.values).toEqual({
@@ -1096,7 +1096,7 @@ describe("who may read and write rows", () => {
       operations: [{ op: "put", id: row, values: { amount: 7 } }],
     });
     expect(owner.status).toBe(400);
-    expect(refusedAt(owner).paths).toEqual(["operations.0.values.about"]);
+    expect(refusedAt(owner).paths).toEqual(["/operations/0/values/about"]);
   });
 
   it("deletes a row holding a value the key may not read", async () => {
@@ -1150,15 +1150,15 @@ describe("a whole number in a row that a 64-bit float would change", () => {
       for (const [operation, path] of [
         [
           `{"op":"put","values":{"amount":${digits}}}`,
-          "operations.1.values.amount",
+          "/operations/1/values/amount",
         ],
         [
           `{"op":"patch","id":"${kept}","values":{"amount":${digits}}}`,
-          "operations.1.values.amount",
+          "/operations/1/values/amount",
         ],
         [
           `{"op":"put","values":{"amount":1,"memo":{"a":[1,${digits}]}}}`,
-          "operations.1.values.memo.a.1",
+          "/operations/1/values/memo/a/1",
         ],
       ] as const) {
         const res = await sendRows(
@@ -1195,7 +1195,7 @@ describe("a whole number in a row that a 64-bit float would change", () => {
     expect(refusedAt(res)).toEqual({
       code: "validation_error",
       operation: 0,
-      paths: ["operations.0.values.amount"],
+      paths: ["/operations/0/values/amount"],
     });
     expect(await rowsOf(item)).toEqual([]);
   });

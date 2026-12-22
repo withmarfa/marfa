@@ -254,7 +254,9 @@ describe("a ? inside a type", () => {
       expect(
         r.error?.error.details?.errors?.map((e) => e.path),
         name,
-      ).toEqual([name === "POST /items/bulk-actions" ? "filter.type" : "type"]);
+      ).toEqual([
+        name === "POST /items/bulk-actions" ? "/filter/type" : "type",
+      ]);
     }
   });
 });

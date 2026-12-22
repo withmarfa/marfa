@@ -54,7 +54,7 @@ describe("validation edge cases", () => {
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("name");
+    expect(errors?.map((e) => e.path)).toContain("/properties/name");
   });
 
   it("accepts item with empty tags array", async () => {
@@ -142,7 +142,7 @@ describe("validation edge cases", () => {
     expect(over.error?.error.code).toBe("invalid_properties");
     const errors = over.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("title");
+    expect(errors?.map((e) => e.path)).toContain("/properties/title");
 
     // The witness: one unit fewer is accepted.
     const edge = await client.createItem(
@@ -166,7 +166,7 @@ describe("validation edge cases", () => {
     expect(refused.error?.error.code).toBe("invalid_properties");
     const errors = refused.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("body");
+    expect(errors?.map((e) => e.path)).toContain("/properties/body");
 
     // The witness: the same text without the NUL is accepted.
     const accepted = await client.createItem(
@@ -561,7 +561,7 @@ describe("type identifier validation", () => {
     // pass if the grammar gate went and the body were refused elsewhere.
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   it("accepts type identifier with exactly 2 segments", async () => {
@@ -583,7 +583,7 @@ describe("type identifier validation", () => {
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   it("accepts type identifier at exactly 128 characters (grammar boundary)", async () => {
@@ -748,7 +748,7 @@ describe("type identifier validation", () => {
     expect(refused.error?.error.code).toBe("invalid_properties");
     const errors = refused.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("from");
+    expect(errors?.map((e) => e.path)).toContain("/properties/from");
 
     const read = await client.getItem(id);
     expect(read.data.item.version).toBe(created.data.item.version);

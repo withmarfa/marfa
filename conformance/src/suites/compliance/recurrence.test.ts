@@ -400,7 +400,7 @@ describe("a whole-day series", () => {
       expect(refused.status, rule).toBe(400);
       expect(refused.error?.error.code, rule).toBe("invalid_properties");
       expect(fields(refused.error?.error.details), rule).toEqual([
-        "recurrence",
+        "/properties/recurrence",
       ]);
     }
     const daily = await create({ all_day: true }, "RRULE:FREQ=DAILY;COUNT=3");
@@ -1212,7 +1212,7 @@ describe("what a write may store", () => {
     });
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(fields(r.error?.error.details)).toEqual([field]);
+    expect(fields(r.error?.error.details)).toEqual([`/properties/${field}`]);
   });
 
   it("refuses the same rule added by an update or a bulk write, and stores none of it", async () => {
@@ -1226,7 +1226,9 @@ describe("what a write may store", () => {
     });
     expect(patch.status).toBe(400);
     expect(patch.error?.error.code).toBe("invalid_properties");
-    expect(fields(patch.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(patch.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     const bulk = await client.bulkItems({
       atomic: false,
@@ -1306,7 +1308,9 @@ describe("what a write may store", () => {
     );
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(refused.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
     // The witness: the same archive with an ordinary rule restores.
     const taken = await owner.restoreArchive(
       archived(["RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28"]),
@@ -1356,7 +1360,9 @@ describe("what a write may store", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(refused.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
   });
 
   it("takes an ordinary series, a fixed-offset zone and a leap day", async () => {
@@ -1445,7 +1451,9 @@ describe("a task's recurrence", () => {
       const r = await createTask(bad);
       expect(r.status).toBe(400);
       expect(r.error?.error.code).toBe("invalid_properties");
-      expect(fields(r.error?.error.details)).toEqual(["recurrence"]);
+      expect(fields(r.error?.error.details)).toEqual([
+        "/properties/recurrence",
+      ]);
     },
   );
 
@@ -1507,7 +1515,9 @@ describe("a task's recurrence", () => {
     const owner = getOwnerClient();
     const refused = await owner.restoreArchive(archived(bad));
     expect(refused.status).toBe(400);
-    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(refused.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
     // The witness: the same archive with an ordinary rule restores.
     const taken = await owner.restoreArchive(archived(WEEKLY));
     expect(taken.status, JSON.stringify(taken.error)).toBe(200);
@@ -1525,7 +1535,9 @@ describe("a task's recurrence", () => {
 
     const refused = await createTask({ recurrence: WEEKLY }, declared);
     expect(refused.status).toBe(400);
-    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(refused.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     const made = await createTask(
       { due_at: "2041-03-04T09:00:00.000Z" },
@@ -1541,7 +1553,9 @@ describe("a task's recurrence", () => {
     });
     expect(patch.status).toBe(400);
     expect(patch.error?.error.code).toBe("invalid_properties");
-    expect(fields(patch.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(patch.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
   });
 
   it("takes a task's time zone and reads it back, on a date, an instant and a type under core.task", async () => {
@@ -1576,7 +1590,9 @@ describe("a task's recurrence", () => {
       const refused = await createTask({ ...DUE, timezone: zone });
       expect(refused.status).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
-      expect(fields(refused.error?.error.details)).toEqual(["timezone"]);
+      expect(fields(refused.error?.error.details)).toEqual([
+        "/properties/timezone",
+      ]);
 
       const made = await createTask(DUE);
       expect(made.status, JSON.stringify(made.error)).toBe(201);
@@ -1586,7 +1602,9 @@ describe("a task's recurrence", () => {
         properties: { timezone: zone },
       });
       expect(patch.status).toBe(400);
-      expect(fields(patch.error?.error.details)).toEqual(["timezone"]);
+      expect(fields(patch.error?.error.details)).toEqual([
+        "/properties/timezone",
+      ]);
 
       // The witness: the same update naming a zone the database spells is taken.
       const taken = await client.updateItem(made.data.item.id, {
@@ -1602,7 +1620,9 @@ describe("a task's recurrence", () => {
     const rule = ["RRULE:FREQ=HOURLY;INTERVAL=24;BYHOUR=5"];
     const refused = await createTask({ ...DUE, recurrence: rule });
     expect(refused.status).toBe(400);
-    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(refused.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     const elsewhere = await createTask({
       ...DUE,
@@ -1610,7 +1630,9 @@ describe("a task's recurrence", () => {
       recurrence: rule,
     });
     expect(elsewhere.status).toBe(400);
-    expect(fields(elsewhere.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(elsewhere.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     const taken = await createTask({
       ...DUE,
@@ -1636,7 +1658,9 @@ describe("a task's recurrence", () => {
     ] as const) {
       const refused = await createTask({ ...dates, timezone, recurrence });
       expect(refused.status, JSON.stringify(dates)).toBe(400);
-      expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+      expect(fields(refused.error?.error.details)).toEqual([
+        "/properties/recurrence",
+      ]);
     }
     // The witness: a rule by days on the same dates is taken, in the same zone.
     for (const dates of [
@@ -1688,14 +1712,18 @@ describe("a task's recurrence", () => {
       properties: { recurrence: ["RRULE:FREQ=HOURLY"] },
     });
     expect(hourly.status).toBe(400);
-    expect(fields(hourly.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(hourly.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     const moved = await client.updateItem(stored, {
       version: done.data.item.version,
       properties: { due_at: "2041-03-05" },
     });
     expect(moved.status).toBe(400);
-    expect(fields(moved.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(moved.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     // The witness: the same change to a rule by days is taken.
     const daily = await client.updateItem(stored, {
@@ -1740,7 +1768,9 @@ describe("a task's recurrence", () => {
       properties: { timezone: "the garage" },
     });
     expect(changed.status).toBe(400);
-    expect(fields(changed.error?.error.details)).toEqual(["timezone"]);
+    expect(fields(changed.error?.error.details)).toEqual([
+      "/properties/timezone",
+    ]);
   });
 
   it("refuses a task's rule removed from its dates by a replacing write, naming recurrence", async () => {
@@ -1755,7 +1785,9 @@ describe("a task's recurrence", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fields(refused.error?.error.details)).toEqual(["recurrence"]);
+    expect(fields(refused.error?.error.details)).toEqual([
+      "/properties/recurrence",
+    ]);
 
     // The witness: the same replacing write that keeps the date is taken.
     const taken = await client.updateItem(made.data.item.id, {
@@ -1824,7 +1856,9 @@ describe("a task's recurrence", () => {
         `${parent}: ${JSON.stringify(refused.r.data)}`,
       ).toBe(400);
       expect(refused.r.error?.error.code).toBe("invalid_properties");
-      expect(fields(refused.r.error?.error.details)).toEqual(["recurrence"]);
+      expect(fields(refused.r.error?.error.details)).toEqual([
+        "/properties/recurrence",
+      ]);
       expect(await listed(), "a copy was written").toEqual(refused.before);
       const kept = await client.getItem(refused.id);
       expect(kept.data.item.version).toBe(refused.moved.data.item.version);

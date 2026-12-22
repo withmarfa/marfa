@@ -230,7 +230,7 @@ describe("replacing the password with a credential", () => {
       [
         { current_password: TEST_OWNER.password, new_password: "short" },
         "validation_error",
-        "new_password",
+        "/new_password",
       ],
       [
         {
@@ -238,7 +238,7 @@ describe("replacing the password with a credential", () => {
           new_password: "x".repeat(129),
         },
         "validation_error",
-        "new_password",
+        "/new_password",
       ],
       [
         { current_password: "", new_password: NEW_PASSWORD },

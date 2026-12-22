@@ -230,7 +230,7 @@ describe("a replacement of a type above one that holds what its chain would refu
     expect(refused.error?.error.code).toBe("invalid_schema");
     const named = refused.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(named?.map((error) => error.path)).toEqual(["parent"]);
+    expect(named?.map((error) => error.path)).toEqual(["/parent"]);
     // The witness: a parent that gives the thumbnail the type below already holds is taken.
     const taken = await client.replaceType(middle, {
       parent: second,

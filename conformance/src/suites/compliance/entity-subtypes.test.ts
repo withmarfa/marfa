@@ -132,7 +132,7 @@ describe("entity subtypes", () => {
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("name");
+    expect(errors?.map((e) => e.path)).toContain("/properties/name");
   });
 
   it("requires an entity's name on a person and a place too", async () => {
@@ -158,7 +158,7 @@ describe("entity subtypes", () => {
       expect(
         errors?.map((e) => e.path),
         type,
-      ).toContain("name");
+      ).toContain("/properties/name");
     }
   });
 });

@@ -184,7 +184,7 @@ describe("core.highlight property-level", () => {
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("text");
+    expect(errors?.map((e) => e.path)).toContain("/properties/text");
   });
 
   it("accepts each locator_type variant", async () => {

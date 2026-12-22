@@ -406,7 +406,7 @@ describe("outbound webhooks", () => {
     // list of ten has to be told which one went.
     const errors = wildcard.error?.error.details?.errors as
       { path: string; message: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("events.0");
+    expect(errors?.[0]?.path).toBe("/events/0");
 
     const named = await client.createWebhook({
       url: receiver.hookUrl("wildcard-control"),
@@ -852,7 +852,7 @@ describe("outbound webhooks", () => {
           created.error?.error.details?.errors as { path: string }[] | undefined
         )?.map((e) => e.path),
         type_filter,
-      ).toEqual(["type_filter"]);
+      ).toEqual(["/type_filter"]);
 
       const updated = await client.updateWebhook(existing.data.id, {
         type_filter,
@@ -864,7 +864,7 @@ describe("outbound webhooks", () => {
           updated.error?.error.details?.errors as { path: string }[] | undefined
         )?.map((e) => e.path),
         type_filter,
-      ).toEqual(["type_filter"]);
+      ).toEqual(["/type_filter"]);
     }
 
     // The witnesses: the patterns the refusals sit beside are accepted on

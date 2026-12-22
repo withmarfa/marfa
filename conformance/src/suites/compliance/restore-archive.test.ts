@@ -327,7 +327,7 @@ describe("restore", () => {
       expect(refused.error?.error.message).toContain(path);
       const errors = refused.error?.error.details?.errors as
         { path: string }[] | undefined;
-      expect(errors?.map((e) => e.path)).toContain(path);
+      expect(errors?.map((e) => e.path)).toContain(`/${path}`);
       expect((await client.getItem(id)).status).toBe(404);
       expect((await owner.downloadBlob(hash)).status).toBe(404);
     }
@@ -1774,8 +1774,8 @@ describe("a restore of a registration carrying a key the schema does not define"
       `restoreunread.${ctx.runId}`,
     ];
     for (const [what, path] of [
-      ["type", "fields.serves.exclusiveMinimum"],
-      ["edge type", "property_schema.rank.exclusiveMinimum"],
+      ["type", "/fields/serves/exclusiveMinimum"],
+      ["edge type", "/property_schema/rank/exclusiveMinimum"],
     ] as const) {
       const refused = await owner.restoreArchive(
         withLines(
@@ -1855,7 +1855,7 @@ describe("a restore of an edge type's property formats", () => {
       (refused.error?.error.details?.errors as { path: string }[]).map(
         (error) => error.path,
       ),
-    ).toEqual(["property_schema.contact.format"]);
+    ).toEqual(["/property_schema/contact/format"]);
     const listed = await client.listEdgeTypes();
     expect(listed.data.data.map((t) => t.id)).not.toContain(id);
 

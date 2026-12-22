@@ -380,7 +380,7 @@ describe("starting a sign-in", () => {
       const refused = await owner.startConnectorSignIn(name, { return_to });
       expect(refused.status, String(return_to).slice(0, 40)).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
-      expect(errorPaths(refused)).toEqual(["return_to"]);
+      expect(errorPaths(refused)).toEqual(["/return_to"]);
     }
     for (const body of [[], "text", 3]) {
       const refused = await owner.rawRequest<Record<string, any>>(
@@ -480,7 +480,7 @@ describe("starting a sign-in", () => {
       });
       expect(refused.status, back).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
-      expect(errorPaths(refused)).toEqual(["return_to"]);
+      expect(errorPaths(refused)).toEqual(["/return_to"]);
     }
     expect(
       (await app.startConnectorSignIn(name, { return_to: "/done" })).status,

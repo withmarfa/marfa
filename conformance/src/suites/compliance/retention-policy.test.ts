@@ -57,7 +57,7 @@ describe("a type's retention policy", () => {
       expect(r.status, JSON.stringify(value)).toBe(400);
       expect(r.error?.error.code).toBe("invalid_schema");
       expect(JSON.stringify(r.error?.error.details)).toContain(
-        "retention_policy.feed_days",
+        "/retention_policy/feed_days",
       );
     }
     for (const policy of [30, "30", null, [], true] as unknown[]) {
@@ -107,7 +107,7 @@ describe("a type's retention policy", () => {
     });
     expect(refused.status).toBe(400);
     expect(JSON.stringify(refused.error?.error.details)).toContain(
-      "retention_policy.feed_days",
+      "/retention_policy/feed_days",
     );
     expect((await client.getType(child.id)).data.retention_policy).toEqual({
       feed_days: null,

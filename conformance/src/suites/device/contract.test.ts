@@ -2958,7 +2958,7 @@ describe("every command holds the server to the contract", () => {
               error: {
                 code: "validation_error",
                 message: "refused by its own rules",
-                details: { errors: [{ path: "defaults.type" }] },
+                details: { errors: [{ path: "/defaults/type" }] },
               },
             },
           ],

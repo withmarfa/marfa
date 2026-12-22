@@ -173,7 +173,7 @@ describe("connector interfaces", () => {
     expect(await removedKey.json()).toMatchObject({
       error: {
         code: "invalid_schema",
-        details: { errors: [{ path: "compatible_with" }] },
+        details: { errors: [{ path: "/compatible_with" }] },
       },
     });
     expect(await audit()).toEqual(witnessed);

@@ -109,18 +109,18 @@ describe("the length a text field allows", () => {
       "accepted",
     );
     expect(await verdict(PARENT, "description", "x".repeat(BODY + 1))).toEqual([
-      "description",
+      "/properties/description",
     ]);
     expect(await verdict(PARENT, "body", "x".repeat(OTHER))).toBe("accepted");
     expect(await verdict(PARENT, "body", "x".repeat(OTHER + 1))).toEqual([
-      "body",
+      "/properties/body",
     ]);
 
     expect(await verdict(INHERITS, "description", "x".repeat(BODY))).toBe(
       "accepted",
     );
     expect(await verdict(INHERITS, "body", "x".repeat(OTHER + 1))).toEqual([
-      "body",
+      "/properties/body",
     ]);
 
     expect(await verdict(RENAMES, "body", "x".repeat(BODY))).toBe("accepted");
@@ -129,7 +129,7 @@ describe("the length a text field allows", () => {
     );
     expect(
       await verdict(RENAMES, "description", "x".repeat(OTHER + 1)),
-    ).toEqual(["description"]);
+    ).toEqual(["/properties/description"]);
   });
 
   it("gives core.event's description the body's length, and a child that renames its body puts it back", async () => {
@@ -141,7 +141,7 @@ describe("the length a text field allows", () => {
     trackItem(ctx, own.data.item.id);
     const child = await write(EVENT_RENAMES, "x".repeat(OTHER + 1));
     expect(child.status).toBe(400);
-    expect(refusedFields(child.error)).toEqual(["description"]);
+    expect(refusedFields(child.error)).toEqual(["/properties/description"]);
     const fits = await write(EVENT_RENAMES, "x".repeat(OTHER));
     expect(fits.status, JSON.stringify(fits.error)).toBe(201);
     trackItem(ctx, fits.data.item.id);
@@ -151,22 +151,26 @@ describe("the length a text field allows", () => {
     const ending = (characters: number) => "x".repeat(characters - 1) + ASTRAL;
     expect(await verdict(PARENT, "description", ending(BODY))).toBe("accepted");
     expect(await verdict(PARENT, "description", ending(BODY + 1))).toEqual([
-      "description",
+      "/properties/description",
     ]);
     expect(await verdict(PARENT, "body", ending(OTHER))).toBe("accepted");
-    expect(await verdict(PARENT, "body", ending(OTHER + 1))).toEqual(["body"]);
+    expect(await verdict(PARENT, "body", ending(OTHER + 1))).toEqual([
+      "/properties/body",
+    ]);
   });
 
   it("holds a field called body to 100,000 where the type names no body", async () => {
     expect(await verdict(UNNAMED, "body", "x".repeat(OTHER))).toBe("accepted");
     expect(await verdict(UNNAMED, "body", "x".repeat(OTHER + 1))).toEqual([
-      "body",
+      "/properties/body",
     ]);
   });
 
   it("lets a body field's own max_length win, lower or higher", async () => {
     expect(await verdict(LOWER, "body", "x".repeat(50))).toBe("accepted");
-    expect(await verdict(LOWER, "body", "x".repeat(51))).toEqual(["body"]);
+    expect(await verdict(LOWER, "body", "x".repeat(51))).toEqual([
+      "/properties/body",
+    ]);
     const higher = await client.bulkItems({
       atomic: false,
       items: [
@@ -203,13 +207,13 @@ describe("the length a text field allows", () => {
     });
     expect(over.status).toBe(400);
     expect(over.error?.error.code).toBe("invalid_properties");
-    expect(refusedFields(over.error)).toEqual(["description"]);
+    expect(refusedFields(over.error)).toEqual(["/properties/description"]);
     const otherOver = await client.updateItem(id, {
       version: updated.data.item.version,
       properties: { body: "x".repeat(OTHER + 1) },
     });
     expect(otherOver.status).toBe(400);
-    expect(refusedFields(otherOver.error)).toEqual(["body"]);
+    expect(refusedFields(otherOver.error)).toEqual(["/properties/body"]);
     const read = await client.getItem(id);
     expect(read.data.item.properties.description).toHaveLength(BODY);
 
@@ -246,7 +250,7 @@ describe("the length a text field allows", () => {
     });
     expect(moved.status).toBe(400);
     expect(moved.error?.error.code).toBe("invalid_properties");
-    expect(refusedFields(moved.error)).toEqual(["description"]);
+    expect(refusedFields(moved.error)).toEqual(["/properties/description"]);
 
     const read = await client.getItem(id);
     expect(read.data.item.type).toBe(PARENT);
@@ -322,7 +326,7 @@ describe("the length a text field allows", () => {
     });
     expect(changed.status).toBe(400);
     expect(changed.error?.error.code).toBe("invalid_properties");
-    expect(refusedFields(changed.error)).toEqual(["description"]);
+    expect(refusedFields(changed.error)).toEqual(["/properties/description"]);
 
     const shortened = await client.updateItem(id, {
       version: sentBack.data.item.version,

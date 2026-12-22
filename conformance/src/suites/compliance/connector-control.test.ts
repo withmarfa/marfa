@@ -653,13 +653,13 @@ describe("how often a connector runs", () => {
         "validation_error",
       );
       expect(errorPaths(refused), JSON.stringify(odd)).toEqual([
-        "every_minutes",
+        "/every_minutes",
       ]);
     }
     const empty = await owner.setConnectorInterval(plugin.name, {});
     expect(empty.status).toBe(400);
     expect(empty.error?.error.code).toBe("validation_error");
-    expect(errorPaths(empty)).toEqual(["every_minutes"]);
+    expect(errorPaths(empty)).toEqual(["/every_minutes"]);
 
     const extra = await owner.setConnectorInterval(plugin.name, {
       every_minutes: 20,
@@ -667,7 +667,7 @@ describe("how often a connector runs", () => {
     });
     expect(extra.status).toBe(400);
     expect(extra.error?.error.code).toBe("validation_error");
-    expect(errorPaths(extra)).toEqual(["note"]);
+    expect(errorPaths(extra)).toEqual(["/note"]);
 
     const none = await owner.setConnectorInterval(plugin.name);
     expect(none.status).toBe(400);
@@ -754,7 +754,7 @@ describe("how often a connector runs", () => {
 
     const refused = await newerVersion(unchosen, 4, "1.2.0");
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
-    expect(errorPaths(refused)).toContain("connector.runs.every_minutes");
+    expect(errorPaths(refused)).toContain("/connector/runs/every_minutes");
     expect((await control(unchosen.name)).run_every_minutes).toBe(120);
 
     const dropped = await newerVersion(unchosen, undefined, "1.2.0");
@@ -967,10 +967,10 @@ describe("mapping previews", () => {
       kind: "nope",
     });
     expect(unknown.status).toBe(400);
-    expect(paths(unknown.error)).toEqual(["kind"]);
+    expect(paths(unknown.error)).toEqual(["/kind"]);
     expect(
       paths((await owner.requestMappingPreview(plugin.name, {})).error),
-    ).toEqual(["kind"]);
+    ).toEqual(["/kind"]);
     const shape = await owner.requestMappingPreview(plugin.name, {
       kind: "issue",
       item_id: 5,
@@ -979,7 +979,11 @@ describe("mapping previews", () => {
     });
     expect(shape.status).toBe(400);
     expect(shape.error?.error.code).toBe("validation_error");
-    expect(paths(shape.error).sort()).toEqual(["extra", "item_id", "mapping"]);
+    expect(paths(shape.error).sort()).toEqual([
+      "/extra",
+      "/item_id",
+      "/mapping",
+    ]);
 
     const owned = await owner.createItem({
       type: "core.note",
@@ -993,7 +997,7 @@ describe("mapping previews", () => {
       });
       expect(outside.status).toBe(400);
       expect(outside.error?.error.code).toBe("validation_error");
-      expect(paths(outside.error)).toEqual(["item_id"]);
+      expect(paths(outside.error)).toEqual(["/item_id"]);
     }
 
     const unfilled = await owner.requestMappingPreview(plugin.name, {
@@ -1004,13 +1008,13 @@ describe("mapping previews", () => {
       },
     });
     expect(unfilled.status).toBe(400);
-    expect(paths(unfilled.error)).toEqual(["mapping.fields.reporter"]);
+    expect(paths(unfilled.error)).toEqual(["/mapping/fields/reporter"]);
     const tier = await owner.requestMappingPreview(plugin.name, {
       kind: "issue",
       mapping: { tier: "archive" },
     });
     expect(tier.status).toBe(400);
-    expect(paths(tier.error)).toEqual(["mapping.tier"]);
+    expect(paths(tier.error)).toEqual(["/mapping/tier"]);
     expect((await control(plugin.name)).previews).toBe(0);
 
     // The witness: an item the connector brought, and a draft a save takes, are taken.
@@ -1105,11 +1109,11 @@ describe("mapping previews", () => {
     for (const [body, named] of [
       [{}, null],
       [{ result: {}, error: "both" }, null],
-      [{ result: [1] }, ["result"]],
-      [{ error: "" }, ["error"]],
-      [{ error: "x".repeat(501) }, ["error"]],
-      [{ result: rendered({}), extra: 1 }, ["extra"]],
-      [{ result: rendered({ text: "a".repeat(70_000) }) }, ["result"]],
+      [{ result: [1] }, ["/result"]],
+      [{ error: "" }, ["/error"]],
+      [{ error: "x".repeat(501) }, ["/error"]],
+      [{ result: rendered({}), extra: 1 }, ["/extra"]],
+      [{ result: rendered({ text: "a".repeat(70_000) }) }, ["/result"]],
     ] as const) {
       const refused = await own.answerMappingPreview(
         plugin.name,
@@ -1159,22 +1163,22 @@ describe("mapping previews", () => {
     const fields = { title: "Rendered" };
 
     for (const [result, named] of [
-      [{ properties: fields }, ["result.type"]],
-      [{ type: plugin.ticket, properties: fields }, ["result.type"]],
-      [{ type: plugin.issue }, ["result.properties"]],
-      [{ type: plugin.issue, properties: [1] }, ["result.properties"]],
-      [{ type: plugin.issue, properties: fields, title: 3 }, ["result.title"]],
+      [{ properties: fields }, ["/result/type"]],
+      [{ type: plugin.ticket, properties: fields }, ["/result/type"]],
+      [{ type: plugin.issue }, ["/result/properties"]],
+      [{ type: plugin.issue, properties: [1] }, ["/result/properties"]],
+      [{ type: plugin.issue, properties: fields, title: 3 }, ["/result/title"]],
       [
         { type: plugin.issue, properties: fields, source_item: 7 },
-        ["result.source_item"],
+        ["/result/source_item"],
       ],
-      [{ type: plugin.issue, properties: fields, fields }, ["result.fields"]],
+      [{ type: plugin.issue, properties: fields, fields }, ["/result/fields"]],
       [
         { type: plugin.issue, properties: fields, tags: "later" },
-        ["result.tags"],
+        ["/result/tags"],
       ],
-      [{ type: plugin.issue, properties: fields, tags: [1] }, ["result.tags"]],
-      [{ title: "Rendered" }, ["result.type", "result.properties"]],
+      [{ type: plugin.issue, properties: fields, tags: [1] }, ["/result/tags"]],
+      [{ title: "Rendered" }, ["/result/type", "/result/properties"]],
     ] as const) {
       const refused = await own.answerMappingPreview(plugin.name, preview.id, {
         result,
@@ -1189,7 +1193,7 @@ describe("mapping previews", () => {
       { result: { type: plugin.issue, properties: fields } },
     );
     expect(wrongForDraft.status).toBe(400);
-    expect(paths(wrongForDraft.error)).toEqual(["result.type"]);
+    expect(paths(wrongForDraft.error)).toEqual(["/result/type"]);
     expect(
       (await owner.getMappingPreview(plugin.name, preview.id)).data.status,
     ).toBe("pending");

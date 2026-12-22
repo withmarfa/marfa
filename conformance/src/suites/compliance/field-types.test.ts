@@ -27,7 +27,7 @@ function names(
   member: string,
 ): boolean {
   return (
-    errors?.some((e) => e.path === member || e.path.startsWith(`${member}.`)) ??
+    errors?.some((e) => e.path === member || e.path.startsWith(`${member}/`)) ??
     false
   );
 }
@@ -42,43 +42,43 @@ describe("a field's definition", () => {
     {
       what: "an unknown field type",
       bad: { fields: { x: { type: "bogus" } } },
-      named: "fields.x.type",
+      named: "/fields/x/type",
       mended: { fields: { x: { type: "string" } } },
     },
     {
       what: "an unknown format",
       bad: { fields: { x: { type: "string", format: "bogus" } } },
-      named: "fields.x.format",
+      named: "/fields/x/format",
       mended: { fields: { x: { type: "string", format: "bcp47" } } },
     },
     {
       what: "an enum with no enum_values",
       bad: { fields: { x: { type: "enum" } } },
-      named: "fields.x.enum_values",
+      named: "/fields/x/enum_values",
       mended: { fields: { x: { type: "enum", enum_values: ["a"] } } },
     },
     {
       what: "an enum with an empty list",
       bad: { fields: { x: { type: "enum", enum_values: [] } } },
-      named: "fields.x.enum_values",
+      named: "/fields/x/enum_values",
       mended: { fields: { x: { type: "enum", enum_values: ["a"] } } },
     },
     {
       what: "an enum with a value that is not a string",
       bad: { fields: { x: { type: "enum", enum_values: ["a", 1] } } },
-      named: "fields.x.enum_values",
+      named: "/fields/x/enum_values",
       mended: { fields: { x: { type: "enum", enum_values: ["a", "1"] } } },
     },
     {
       what: "enum_values on a string",
       bad: { fields: { x: { type: "string", enum_values: ["a"] } } },
-      named: "fields.x.enum_values",
+      named: "/fields/x/enum_values",
       mended: { fields: { x: { type: "enum", enum_values: ["a"] } } },
     },
     {
       what: "enum_values on a number",
       bad: { fields: { x: { type: "number", enum_values: ["a"] } } },
-      named: "fields.x.enum_values",
+      named: "/fields/x/enum_values",
       mended: { fields: { x: { type: "number" } } },
     },
     {
@@ -88,7 +88,7 @@ describe("a field's definition", () => {
           x: { type: "array", items_type: "string", enum_values: ["a"] },
         },
       },
-      named: "fields.x.enum_values",
+      named: "/fields/x/enum_values",
       mended: {
         fields: {
           x: { type: "array", items_type: "enum", enum_values: ["a"] },
@@ -106,7 +106,7 @@ describe("a field's definition", () => {
           },
         },
       },
-      named: "fields.x.items_fields.m.enum_values",
+      named: "/fields/x/items_fields/m/enum_values",
       mended: {
         fields: {
           x: {
@@ -120,25 +120,25 @@ describe("a field's definition", () => {
     {
       what: "an array with no items_type",
       bad: { fields: { x: { type: "array" } } },
-      named: "fields.x.items_type",
+      named: "/fields/x/items_type",
       mended: { fields: { x: { type: "array", items_type: "string" } } },
     },
     {
       what: "an array whose items_type names no field type",
       bad: { fields: { x: { type: "array", items_type: "somethingelse" } } },
-      named: "fields.x.items_type",
+      named: "/fields/x/items_type",
       mended: { fields: { x: { type: "array", items_type: "string" } } },
     },
     {
       what: "a max_length of 0",
       bad: { fields: { x: { type: "string", max_length: 0 } } },
-      named: "fields.x.max_length",
+      named: "/fields/x/max_length",
       mended: { fields: { x: { type: "string", max_length: 1 } } },
     },
     {
       what: "a max_length on a number",
       bad: { fields: { x: { type: "number", max_length: 5 } } },
-      named: "fields.x.max_length",
+      named: "/fields/x/max_length",
       mended: { fields: { x: { type: "string", max_length: 5 } } },
     },
     {
@@ -146,7 +146,7 @@ describe("a field's definition", () => {
       bad: {
         fields: { x: { type: "array", items_type: "string", max_items: 0 } },
       },
-      named: "fields.x.max_items",
+      named: "/fields/x/max_items",
       mended: {
         fields: { x: { type: "array", items_type: "string", max_items: 1 } },
       },
@@ -154,7 +154,7 @@ describe("a field's definition", () => {
     {
       what: "a max_items on a string",
       bad: { fields: { x: { type: "string", max_items: 5 } } },
-      named: "fields.x.max_items",
+      named: "/fields/x/max_items",
       mended: {
         fields: { x: { type: "array", items_type: "string", max_items: 5 } },
       },
@@ -162,31 +162,31 @@ describe("a field's definition", () => {
     {
       what: "a required list naming a field the type does not declare",
       bad: { fields: { x: { type: "string" } }, required: ["ghost"] },
-      named: "required",
+      named: "/required",
       mended: { fields: { x: { type: "string" } }, required: ["x"] },
     },
     {
       what: "states",
       bad: { fields: { x: { type: "string" } }, states: ["open", "closed"] },
-      named: "states",
+      named: "/states",
       mended: { fields: { x: { type: "string" } } },
     },
     {
       what: "a default_state",
       bad: { fields: { x: { type: "string" } }, default_state: "open" },
-      named: "default_state",
+      named: "/default_state",
       mended: { fields: { x: { type: "string" } } },
     },
     {
       what: "transitions",
       bad: { fields: { x: { type: "string" } }, transitions: {} },
-      named: "transitions",
+      named: "/transitions",
       mended: { fields: { x: { type: "string" } } },
     },
     {
       what: "a role outside the closed set",
       bad: { fields: { x: { type: "string" } }, roles: ["bogus"] },
-      named: "roles",
+      named: "/roles",
       mended: { fields: { x: { type: "string" } }, roles: ["container"] },
     },
     {
@@ -195,7 +195,7 @@ describe("a field's definition", () => {
         fields: { x: { type: "string" } },
         display_hints: { title_field: "ghost" },
       },
-      named: "display_hints.title_field",
+      named: "/display_hints/title_field",
       mended: {
         fields: { x: { type: "string" } },
         display_hints: { title_field: "x" },
@@ -207,7 +207,7 @@ describe("a field's definition", () => {
         fields: { x: { type: "string" } },
         display_hints: { body_field: "ghost" },
       },
-      named: "display_hints.body_field",
+      named: "/display_hints/body_field",
       mended: {
         fields: { x: { type: "string" } },
         display_hints: { body_field: "x" },
@@ -253,7 +253,7 @@ describe("a field's definition", () => {
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(names(errors, "fields.x.enum_values"), JSON.stringify(errors)).toBe(
+    expect(names(errors, "/fields/x/enum_values"), JSON.stringify(errors)).toBe(
       true,
     );
     expect((await client.getType(id)).data.fields.x).not.toHaveProperty(
@@ -349,7 +349,7 @@ describe("a datetime or a date field", () => {
       const refused = await create({ moment });
       expect(refused.status, moment).toBe(400);
       expect(refused.error?.error.code, moment).toBe("invalid_properties");
-      expect(refusedField(refused), moment).toContain("moment");
+      expect(refusedField(refused), moment).toContain("/properties/moment");
     }
 
     const day = await create({ day: "2026-01-01" });
@@ -359,7 +359,7 @@ describe("a datetime or a date field", () => {
       const refused = await create({ day: value });
       expect(refused.status, value).toBe(400);
       expect(refused.error?.error.code, value).toBe("invalid_properties");
-      expect(refusedField(refused), value).toContain("day");
+      expect(refusedField(refused), value).toContain("/properties/day");
     }
   });
 });
@@ -465,48 +465,68 @@ describe("an array field", () => {
   }
 
   const REFUSED: [string, Record<string, unknown>, string][] = [
-    ["a string array with a number", { names: ["a", 42] }, "names.1"],
-    ["a string array with an object", { names: [{ x: 1 }] }, "names.0"],
-    ["a string array with a null", { names: [null] }, "names.0"],
+    [
+      "a string array with a number",
+      { names: ["a", 42] },
+      "/properties/names/1",
+    ],
+    [
+      "a string array with an object",
+      { names: [{ x: 1 }] },
+      "/properties/names/0",
+    ],
+    ["a string array with a null", { names: [null] }, "/properties/names/0"],
     [
       "a url array with a non-URL",
       { sites: ["https://example.test", "no"] },
-      "sites.1",
+      "/properties/sites/1",
     ],
     [
       "a url array with a punycode label beside a host that is not ASCII",
       { sites: ["http://xn--a.münchen.de/"] },
-      "sites.0",
+      "/properties/sites/0",
     ],
     [
       "a url array with a punycode label whose host ends in a number",
       { sites: ["http://xn--a.1/"] },
-      "sites.0",
+      "/properties/sites/0",
     ],
     [
       "a url array with a punycode label and a forbidden code point",
       { sites: ["http://xn--%2f/"] },
-      "sites.0",
+      "/properties/sites/0",
     ],
     [
       "a url array with an internationalized label beside a punycode one",
       { sites: ["http://bücher.xn--"] },
-      "sites.0",
+      "/properties/sites/0",
     ],
     [
       "a url array with a host holding code points the IDNA tables leave unassigned",
       { sites: ["http://Ⴍ\u{5F8CD}ꡨ֮.Ⴞ/", "https://\u{5E8AC}.ܩ.쯙5/"] },
-      "sites.0",
+      "/properties/sites/0",
     ],
-    ["an object array with a string", { things: [{}, "text"] }, "things.1"],
-    ["an object array with an array", { things: [[]] }, "things.0"],
-    ["a universal links array with a number", { links: [1] }, "links.0"],
+    [
+      "an object array with a string",
+      { things: [{}, "text"] },
+      "/properties/things/1",
+    ],
+    ["an object array with an array", { things: [[]] }, "/properties/things/0"],
+    [
+      "a universal links array with a number",
+      { links: [1] },
+      "/properties/links/0",
+    ],
     [
       "a universal attachments array with a string",
       { attachments: ["x"] },
-      "attachments.0",
+      "/properties/attachments/0",
     ],
-    ["an array over max_items", { capped: ["a", "b", "c"] }, "capped"],
+    [
+      "an array over max_items",
+      { capped: ["a", "b", "c"] },
+      "/properties/capped",
+    ],
   ];
 
   it.each(REFUSED)(
@@ -548,7 +568,7 @@ describe("an array field", () => {
     const refused = await create({ sites: [`\ufeff${url}`] });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fields(refused)).toContain("sites.0");
+    expect(fields(refused)).toContain("/properties/sites/0");
   });
 
   it("takes the values of the declared types, an empty array and a null", async () => {
@@ -575,7 +595,7 @@ describe("an array field", () => {
   it("checks a subtype's inherited array field", async () => {
     const refused = await create({ names: [1] }, childId);
     expect(refused.status).toBe(400);
-    expect(fields(refused)).toContain("names.0");
+    expect(fields(refused)).toContain("/properties/names/0");
     const ok = await create({ names: ["a"], more: "m" }, childId);
     expect(ok.status, JSON.stringify(ok.error)).toBe(201);
   });
@@ -588,7 +608,9 @@ describe("an array field", () => {
     });
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fields(refused)).toEqual(expect.arrayContaining(["to.0", "to.1"]));
+    expect(fields(refused)).toEqual(
+      expect.arrayContaining(["/properties/to/0", "/properties/to/1"]),
+    );
     const ok = await client.createItem({
       type: "core.message",
       source: ctx.source,
@@ -614,7 +636,7 @@ describe("an array field", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fields(refused)).toContain("names.1");
+    expect(fields(refused)).toContain("/properties/names/1");
     const kept = await client.getItem(id);
     expect(kept.data.item.version).toBe(version);
     expect(kept.data.item.properties.names).toEqual(["a"]);
@@ -642,12 +664,12 @@ describe("an array field", () => {
     const overCap = await create({ capped: ["a", "b", "c"] });
     expect(overCap.status).toBe(400);
     expect(overCap.error?.error.code).toBe("invalid_properties");
-    expect(fields(overCap)).toContain("capped");
+    expect(fields(overCap)).toContain("/properties/capped");
 
     const overDefault = await create({ names: elements(DEFAULT_CAP + 1) });
     expect(overDefault.status).toBe(400);
     expect(overDefault.error?.error.code).toBe("invalid_properties");
-    expect(fields(overDefault)).toContain("names");
+    expect(fields(overDefault)).toContain("/properties/names");
 
     const version = atCap.data.item.version;
     const grown = await client.updateItem(atCap.data.item.id, {
@@ -656,7 +678,7 @@ describe("an array field", () => {
     });
     expect(grown.status).toBe(400);
     expect(grown.error?.error.code).toBe("invalid_properties");
-    expect(fields(grown)).toContain("capped");
+    expect(fields(grown)).toContain("/properties/capped");
     const kept = await client.getItem(atCap.data.item.id);
     expect(kept.data.item.version).toBe(version);
     expect(kept.data.item.properties.capped).toEqual(["a", "b"]);

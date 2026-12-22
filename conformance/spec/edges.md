@@ -1336,7 +1336,7 @@ If an entry of `POST /edges/bulk` would leave an `in-folder` edge, created or me
 
 ### `edges/folder-inline`
 
-If `POST /items` or `PATCH /items/{id}` names an inline `in-folder` edge to a to item the item has no `in-folder` edge to, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` `/properties/path`.
+If `POST /items` or `PATCH /items/{id}` names an inline `in-folder` edge to a to item the item has no `in-folder` edge to, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` `/edges/in-folder` and its `message` starting `path: `.
 
 **Reason:** an inline edge carries no properties, so the `path` an `in-folder` edge requires is what it lacks.
 
@@ -2344,7 +2344,7 @@ If an entry of `POST /edges/bulk` under `atomic: true` would leave an edge, crea
 
 ### `edges/properties-inline`
 
-If `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names an inline edge of a type whose `property_schema` declares a property `required`, to a to item the item has no edge of that type to, then the server MUST refuse the write `invalid_properties` with `details.errors` naming the property in `path`.
+If `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names an inline edge of a type whose `property_schema` declares a property `required`, to a to item the item has no edge of that type to, then the server MUST refuse the write `invalid_properties` with a `details.errors` entry whose `path` points at that edge type's list in `edges`, such as `/edges/attached-to`, and whose `message` starts with the property's name and a colon.
 
 **Reason:** an inline edge carries no properties, so a required property is what it lacks.
 

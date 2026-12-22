@@ -384,7 +384,7 @@ describe("every door that takes a filter", () => {
     expect(folder.error?.error.code).toBe("validation_error");
     const details = folder.error?.error.details as
       { errors?: { path: string }[] } | undefined;
-    expect(details?.errors?.[0]?.path).toBe("query.filter");
+    expect(details?.errors?.[0]?.path).toBe("/query/filter");
 
     const grouped = `(${term} OR tags in ["x"]) AND type eq "core.note"`;
     const groupedView = await client.createView({
@@ -409,7 +409,7 @@ describe("every door that takes a filter", () => {
         expect(r.error?.error.code, door.name).toBe("validation_error");
         const details = r.error?.error.details;
         if (door.name === "POST /views" || door.name === "POST /folders") {
-          expect(details?.errors?.[0]?.path, door.name).toBe("query.filter");
+          expect(details?.errors?.[0]?.path, door.name).toBe("/query/filter");
         } else if (door.name === "POST /items/bulk-actions") {
           expect(details?.empty_parameters, door.name).toEqual([
             "filter.filter",

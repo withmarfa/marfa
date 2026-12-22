@@ -50,7 +50,7 @@ describe("adversarial input — large properties", () => {
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.map((e) => e.path)).toContain("body");
+    expect(errors?.map((e) => e.path)).toContain("/properties/body");
   });
 
   it("refuses a request over the body cap with request_too_large", async () => {

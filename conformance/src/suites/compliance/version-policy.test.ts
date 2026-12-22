@@ -65,7 +65,7 @@ describe("a type's version policy", () => {
         expect(r.status, `${key}: ${String(value)}`).toBe(400);
         expect(r.error?.error.code).toBe("invalid_schema");
         expect(JSON.stringify(r.error?.error.details)).toContain(
-          `version_policy.${key}`,
+          `/version_policy/${key}`,
         );
       }
     },
@@ -86,7 +86,7 @@ describe("a type's version policy", () => {
       expect(r.status, JSON.stringify(policy)).toBe(400);
       expect(r.error?.error.code).toBe("invalid_schema");
       expect(JSON.stringify(r.error?.error.details)).toContain(
-        `version_policy.${field}`,
+        `/version_policy/${field}`,
       );
     }
   });
@@ -125,7 +125,7 @@ describe("a type's version policy", () => {
     const errors = refused.error?.error.details?.errors as
       { path: string }[] | undefined;
     expect(errors?.map((e) => e.path)).toContain(
-      "version_policy.daily_snapshot_days",
+      "/version_policy/daily_snapshot_days",
     );
     // The witness: the windows in order are taken on the same door.
     const mended = await client.replaceType(
@@ -144,7 +144,7 @@ describe("a type's version policy", () => {
       (none.error?.error.details?.errors as { path: string }[]).map(
         (e) => e.path,
       ),
-    ).toContain("version_policy.max_versions");
+    ).toContain("/version_policy/max_versions");
     expect((await client.getType(created)).status).toBe(404);
   });
 });
