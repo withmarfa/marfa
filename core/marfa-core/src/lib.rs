@@ -117,6 +117,7 @@ mod scaffold;
 #[cfg(test)]
 mod scripted;
 mod search;
+mod send_check;
 mod sending;
 #[cfg(test)]
 mod server_reads_tests;
@@ -343,6 +344,7 @@ pub struct Core {
     renewals: Arc<Mutex<Vec<(String, String)>>>,
     reclaim_held_until: Mutex<Option<std::time::Instant>>,
     tables_owed: AtomicBool,
+    send_check: send_check::SendCheck,
     damage_seen: u64,
 }
 

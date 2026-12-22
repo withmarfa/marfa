@@ -169,6 +169,7 @@ pub struct Http {
     working: Option<String>,
     renews: bool,
     announces: bool,
+    writes_held: Arc<AtomicBool>,
 }
 
 static ON_WRITE: OnceLock<fn(&str)> = OnceLock::new();
@@ -789,6 +790,7 @@ impl Http {
             working: None,
             renews: true,
             announces: true,
+            writes_held: Arc::default(),
         })
     }
 
@@ -1225,12 +1227,23 @@ impl Http {
         }
     }
 
-    fn announce_write(&self) {
-        if self.announces
-            && let Some(hook) = ON_WRITE.get()
-        {
+    pub(crate) fn hold_writes(&self, held: bool) {
+        self.writes_held.store(held, Ordering::SeqCst);
+    }
+
+    fn announce_write(&self) -> Result<(), CoreError> {
+        if !self.announces {
+            return Ok(());
+        }
+        if self.writes_held.load(Ordering::SeqCst) {
+            return Err(CoreError::Invalid(
+                "a write was due before the server was checked for a restore".into(),
+            ));
+        }
+        if let Some(hook) = ON_WRITE.get() {
             hook(&self.origin());
         }
+        Ok(())
     }
 
     /// Identifies a server without identifying a key.
@@ -1992,7 +2005,7 @@ impl Http {
     }
 
     fn write(&self, outgoing: &Outgoing<'_>, key: Option<&str>) -> Result<Answer, CoreError> {
-        self.announce_write();
+        self.announce_write()?;
         // One deadline for every attempt, a resend after a renewal included.
         let _ends = key.map(|_| EndsBy::hold(Some(Instant::now() + self.keyed_write_deadline)));
         let segments: Vec<&str> = outgoing.segments.iter().map(String::as_str).collect();
@@ -2238,7 +2251,7 @@ impl Http {
     pub fn call(&self, mut call: Call<'_>) -> Result<Reply<String>, CoreError> {
         call.stream = false;
         if call.credential && call.method != Method::Get {
-            self.announce_write();
+            self.announce_write()?;
         }
         let reply = self.fetch(call, true)?;
         let body = match reply.body {

@@ -288,6 +288,7 @@ impl Folder {
             let mut changes = Map::new();
             changes.insert("query".into(), Value::Object(query));
             let key = format!("{}-beneath-{item}-{}", self.folder, row.item.version);
+            self.core.cleared_to_send(&crate::NEVER_STOPPED)?;
             match self
                 .core
                 .change_folder(&self.folder, &changes, row.item.version, Some(&key))
