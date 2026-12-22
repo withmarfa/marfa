@@ -431,6 +431,9 @@ fn not_watched(reason: &Unwatched) -> String {
         return format!("not watched: {}", output::printable_lines(&reason.message));
     }
     let message = output::printable(&reason.message);
+    if marfa_core::folder::access_title(&reason.code).is_some() {
+        return format!("not watched: {message}");
+    }
     if CREDENTIAL_ENDED.contains(&reason.code.as_str()) {
         format!(
             "not watched: {message}; it is watched again once `marfa login` or `marfa keys keep` keeps a new credential"

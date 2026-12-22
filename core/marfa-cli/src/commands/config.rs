@@ -1,10 +1,12 @@
 use std::io::{IsTerminal, Read};
+use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
 use super::BodySource;
 use crate::error::CliError;
+use crate::macos_access;
 use crate::output::Printer;
 use crate::remote::Remote;
 use crate::remote::request::Request;
@@ -26,7 +28,9 @@ pub enum ConfigCommand {
     /// Change one setting by name. The value is sent as the setting's own
     /// kind: a number, `true` or `false`, a comma-separated list or text. A
     /// secret setting never takes its value as an argument: it is read from
-    /// standard input, or asked for with no echo at a terminal. Needs
+    /// standard input, or asked for with no echo at a terminal. After
+    /// `backup_path`, it says whether macOS keeps the folder from the server,
+    /// and at a terminal it waits up to two minutes for the answer. Needs
     /// `config.manage`.
     Set(SetArgs),
     /// Remove one setting's stored value, so it takes its default. Needs
@@ -246,7 +250,15 @@ pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(),
         ConfigCommand::Replace(_) | ConfigCommand::Update(_) => out.report(&answer, |answer| {
             with_writerless("updated the instance configuration".to_string(), answer)
         }),
-        ConfigCommand::Set(args) => out.report(&answer, |_| format!("set {}", args.name)),
+        ConfigCommand::Set(args) => {
+            out.report(&answer, |_| format!("set {}", args.name))?;
+            if args.name == "backup_path" {
+                macos_access::tell(out.json, Duration::ZERO, || {
+                    macos_access::backup_folder(remote)
+                });
+            }
+            Ok(())
+        }
         ConfigCommand::Unset { name, .. } => out.report(&answer, |_| format!("unset {name}")),
         _ => out.value(&answer),
     }

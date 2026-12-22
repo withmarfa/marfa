@@ -39,6 +39,10 @@ mod injected {
         milliseconds("MARFA_TEST_SERVER_END_MS", otherwise)
     }
 
+    pub fn macos_answer_wait(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_MACOS_ANSWER_MS", otherwise)
+    }
+
     pub fn transfer_retry_budget(otherwise: Duration) -> Duration {
         milliseconds("MARFA_TEST_TRANSFER_RETRY_MS", otherwise)
     }
@@ -101,6 +105,10 @@ mod absent {
     }
 
     pub fn server_end_wait(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn macos_answer_wait(otherwise: Duration) -> Duration {
         otherwise
     }
 

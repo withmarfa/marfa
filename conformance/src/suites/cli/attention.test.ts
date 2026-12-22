@@ -66,12 +66,15 @@ it(
   "shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential",
   { retry: 0 },
   async () => {
-    expect(await local.json(["attention"])).toEqual({ data: [] });
+    expect(await local.json(["attention"])).toEqual({
+      data: [],
+      this_machine: [],
+    });
 
     const soon = await mint("Ending", "6d");
     const later = await mint("Later", "9d");
     const open = await local.json<Inventory>(["attention"]);
-    await expectMatchesSchema("GET", "/attention", 200, open);
+    await expectMatchesSchema("GET", "/attention", 200, { data: open.data });
     expect(open.data).toEqual([
       expect.objectContaining({ kind: "key", reference: soon.id }),
     ]);
@@ -257,7 +260,9 @@ it(
       description: expect.stringContaining("Feed unavailable"),
     });
     expect(byReference.has(quiet.id)).toBe(false);
-    await expectMatchesSchema("GET", "/attention", 200, concerns);
+    await expectMatchesSchema("GET", "/attention", 200, {
+      data: concerns.data,
+    });
 
     await writer.json(["folders", "revoke", folder.item.id]);
     const withoutFolder = await local.json<Inventory>(["attention"]);

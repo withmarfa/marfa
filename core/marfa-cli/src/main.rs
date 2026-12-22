@@ -17,6 +17,7 @@ mod interrupt;
 mod keyfile;
 mod local;
 mod logfile;
+mod macos_access;
 mod new_build;
 mod output;
 mod profiles;
@@ -365,7 +366,7 @@ enum Command {
     /// non-zero exit when the stream closes on `cursor_ahead`,
     /// `catchup_too_old` or `stream_incomplete`.
     Events(events::EventsArgs),
-    /// What needs the owner's attention: a degraded component, a failed job, a connector or folder with a problem, a key about to expire, and any check that could not answer. Requires `instance.read`.
+    /// What needs the owner's attention: a degraded component, a failed job, a connector or folder with a problem, a key about to expire, and any check that could not answer. It also names this machine's folders that macOS keeps from the folder watch, which the server does not know, under `this_machine` in the JSON. Requires `instance.read`.
     Attention,
     /// The housekeeping jobs the server runs on itself. Explicit management permission required.
     Housekeeping {

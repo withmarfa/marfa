@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::Duration;
 
 use marfa_rules::server_log::{
     DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, last_upgrade, refused_upgrade,
@@ -19,7 +20,9 @@ use super::{
     own_release, parse_release, shell_word, tailscale,
 };
 use crate::error::CliError;
+use crate::macos_access;
 use crate::output::Printer;
+use crate::remote::Remote;
 use crate::style::{self, Stream};
 
 fn service_of<'a>(
@@ -186,7 +189,9 @@ fn upgrade_native(
             Some(words) => format!("{moved} {words}"),
             None => moved,
         }
-    })
+    })?;
+    tell_macos_access(folder, out);
+    Ok(())
 }
 
 fn serves(port: u16, release: &str, seconds: u64) -> bool {
@@ -623,8 +628,23 @@ impl Refusal {
 }
 
 pub fn start(args: StartArgs, out: &Printer) -> Result<(), CliError> {
+    let folder = Folder::new(&args.dir)?;
     let (json, text) = started(args, out)?;
-    out.report(&json, |_| text)
+    out.report(&json, |_| text)?;
+    tell_macos_access(&folder, out);
+    Ok(())
+}
+
+// The check is the server's own, because macOS keeps its answer for the program that asks.
+pub(super) fn tell_macos_access(folder: &Folder, out: &Printer) {
+    let is_native = folder
+        .require_state()
+        .is_ok_and(|(state, _)| state.runtime == Runtime::Native);
+    if is_native && let Ok(server) = Remote::local(&native::Layout::new(&folder.dir).socket()) {
+        macos_access::tell(out.json, Duration::ZERO, || {
+            macos_access::backup_folder(&server)
+        });
+    }
 }
 
 fn started(args: StartArgs, out: &Printer) -> Result<(Value, String), CliError> {
@@ -788,7 +808,9 @@ pub fn restart(args: StartArgs, out: &Printer) -> Result<(), CliError> {
         out.line(&said)?;
     }
     let (started, text) = started(args, out)?;
-    out.report(&json!({ "stopped": stopped, "started": started }), |_| text)
+    out.report(&json!({ "stopped": stopped, "started": started }), |_| text)?;
+    tell_macos_access(&folder, out);
+    Ok(())
 }
 
 fn autostart_word(state: &State, at_boot: Option<bool>, exists: bool) -> &'static str {
