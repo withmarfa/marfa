@@ -560,7 +560,7 @@ impl Explored {
     }
 }
 
-/// A registry of the thread's own, so a world on another thread is no folder on this computer that a pull leaves a note to.
+// A registry of the thread's own, so a world on another thread is no folder on this computer that a pull leaves a note to.
 fn alone() -> (Unsynced, OwnRegistry) {
     (unsynced_fixtures(), own_registry().1)
 }
@@ -730,7 +730,7 @@ fn every_sequence_of_three_steps_where_a_note_may_leave_keeps_each_notes_text_an
     );
 }
 
-/// The sequence that once failed, replayed while another thread's world holds a file of the second note bound to nothing: that world is not a folder on this one's computer.
+// The sequence that once failed, replayed while another thread's world holds a file of the second note bound to nothing: that world is not a folder on this one's computer.
 #[test]
 fn the_sequence_after_a_move_and_a_reuse_keeps_each_notes_file_beside_another_threads_world() {
     let trail = [
