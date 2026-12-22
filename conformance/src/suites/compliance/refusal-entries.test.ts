@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext, TypeSchema } from "../../client/types.js";
-import { createTestContext, cleanup } from "../../utils/setup.js";
+import { createTestContext, cleanup, trackItem } from "../../utils/setup.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -107,5 +107,34 @@ describe("every entry of details.errors names its fault in path", () => {
     const listed = await client.rawRequest("/items?limit=many");
     expect(listed.status).toBe(400);
     expectNamedByPath(entriesOf(listed.error), "limit");
+  });
+
+  it("names a missing member of an item or edge write in an entry beside details.field", async () => {
+    const note = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      properties: { body: "x" },
+    });
+    expect(note.ok, JSON.stringify(note.error)).toBe(true);
+    if (!note.ok) return;
+    trackItem(ctx, note.data.item.id);
+    for (const [path, body, field] of [
+      ["/items", { source: ctx.source, properties: { body: "x" } }, "type"],
+      [`/items/${note.data.item.id}`, { properties: { body: "y" } }, "version"],
+      [
+        "/edges",
+        { from_id: note.data.item.id, edge_type: "related-to" },
+        "to_id",
+      ],
+    ] as const) {
+      const method = path.startsWith("/items/") ? "PATCH" : "POST";
+      const refused = await client.rawRequest(path, { method, body });
+      expect(refused.status, path).toBe(400);
+      expect(refused.error?.error.code).toBe("missing_required_field");
+      expect(
+        (refused.error?.error.details as { field?: string } | undefined)?.field,
+      ).toBe(field);
+      expectNamedByPath(entriesOf(refused.error), `/${field}`);
+    }
   });
 });

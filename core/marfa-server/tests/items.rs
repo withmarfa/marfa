@@ -661,6 +661,7 @@ async fn each_fault_is_named_by_a_pointer_into_the_body_or_by_its_query_paramete
             r#"{"type":"core.note","properties":{"body":"x","held":-0}}"#,
             "/properties/held",
         ),
+        (r#"{"properties":{"body":"x"}}"#, "/type"),
     ] {
         let answer = instance.text(&token, Method::POST, "/items", sent).await;
         assert_eq!(

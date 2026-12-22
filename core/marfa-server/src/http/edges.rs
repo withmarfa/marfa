@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 use super::answer::{Answer, text_answer};
 use super::body::{Bag, JsonBody, ReadBody, only_declared};
 use super::items::{
-    Named, Sent, base_in, check_item_id, fingerprint_of, invalid_field, keyed, properties_of,
-    text_of, version_of,
+    Named, Sent, base_in, check_item_id, fingerprint_of, invalid_field, keyed, missing_member,
+    properties_of, text_of, version_of,
 };
 use super::query;
 use crate::app::App;
@@ -21,7 +21,6 @@ use crate::app::edges::{self, ItemListing, Listing, Reach};
 use crate::app::items::bulk::rollback;
 use crate::app::items::write::ruled;
 use crate::app::refusal::{Refusal, Result};
-use crate::app::types::missing_field;
 use crate::app::whole::{LARGEST, whole_range};
 
 const CREATE_FIELDS: [&str; 5] = ["id", "from_id", "to_id", "edge_type", "properties"];
@@ -54,7 +53,7 @@ const DEFAULT_LIMIT: i64 = 50;
 fn required(sent: &Map<String, Value>, field: &str) -> Result<String> {
     match text_of(sent, field)? {
         Some(text) if !text.is_empty() => Ok(text),
-        _ => Err(missing_field(field)),
+        _ => Err(missing_member(field)),
     }
 }
 
@@ -110,7 +109,7 @@ fn create_of(body: &ReadBody, uri: &Uri) -> Result<Op> {
     let sent = body.object(Bag::Properties)?;
     for field in ["from_id", "to_id", "edge_type"] {
         if !sent.contains_key(field) {
-            return Err(missing_field(field));
+            return Err(missing_member(field));
         }
     }
     let mut sent = only_declared(sent, &CREATE_FIELDS)?;
@@ -146,12 +145,12 @@ pub async fn create(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> 
 fn update_of(id: String, body: &ReadBody) -> Result<Op> {
     let sent = body.object(Bag::Properties)?;
     if !sent.contains_key("version") {
-        return Err(missing_field("version"));
+        return Err(missing_member("version"));
     }
     let mut sent = only_declared(sent, &UPDATE_FIELDS)?;
     body.refuse_inexact_numbers(Bag::Properties)?;
     let Some(version) = version_of(&sent)? else {
-        return Err(missing_field("version"));
+        return Err(missing_member("version"));
     };
     let version = Base {
         version,
@@ -351,7 +350,7 @@ fn asked_of(body: &ReadBody) -> Result<Asked> {
         }
     };
     let entries = match sent.remove("edges") {
-        None => return Err(missing_field("edges")),
+        None => return Err(missing_member("edges")),
         Some(Value::Array(entries)) => entries,
         Some(_) => return Err(invalid_field("/edges", "edges must be a list.")),
     };

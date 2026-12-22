@@ -40,7 +40,7 @@ When the server refuses a write to an item or an edge with `details.field`, the 
 
 **Reason:** a device reads a refused field from `details.errors` alone, so a refusal that names its field only in `details.field` reaches an app with no field.
 
-**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`.
+**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`, `compliance/refusal-entries.test.ts › names a missing member of an item or edge write in an entry beside details.field`.
 
 ### `errors/entry-no-field`
 

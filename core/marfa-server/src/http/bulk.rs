@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 use super::answer::Answer;
 use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
-    Sent, declared_type, fingerprint_of, inline_of, invalid_field, keyed, member, properties_of,
-    read_only_reason_of, strings_of, tags_of, text_of, time_of, version_of,
+    Sent, declared_type, fingerprint_of, inline_of, invalid_field, keyed, member, missing_member,
+    properties_of, read_only_reason_of, strings_of, tags_of, text_of, time_of, version_of,
 };
 use super::query;
 use crate::app::App;
@@ -17,7 +17,6 @@ use crate::app::access::Caller;
 use crate::app::items::bulk::{self, Asked, Entry, rollback};
 use crate::app::items::write::{Put, ruled};
 use crate::app::refusal::{Refusal, Result};
-use crate::app::types::missing_field;
 
 const PAGE_FIELDS: [&str; 5] = ["mode", "atomic", "retype", "enable_fanout", "items"];
 const ENTRY_FIELDS: [&str; 16] = [
@@ -76,7 +75,7 @@ fn judge_text(entry: &Map<String, Value>) -> Result<()> {
 
 fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
     let Some(type_id) = declared_type(&sent)? else {
-        return Err(missing_field("type"));
+        return Err(missing_member("type"));
     };
     let properties = properties_of(&mut sent)?;
     let id = text_of(&sent, "id")?;
@@ -141,7 +140,7 @@ pub(super) fn asked_from(
     let retype = flag_of(&sent, "retype")?.unwrap_or(false);
     let fanout = flag_of(&sent, "enable_fanout")?.unwrap_or(false);
     let items = match sent.remove("items") {
-        None => return Err(missing_field("items")),
+        None => return Err(missing_member("items")),
         Some(Value::Array(items)) => items,
         Some(_) => return Err(invalid_field("/items", "items must be a list.")),
     };

@@ -264,6 +264,10 @@ pub(super) fn member(field: &str) -> String {
     format!("/{}", token(field))
 }
 
+pub(super) fn missing_member(field: &str) -> Refusal {
+    missing_field(field).with_error(&member(field), "Required.")
+}
+
 pub(super) fn text_of(body: &Map<String, Value>, field: &str) -> Result<Option<String>> {
     match body.get(field) {
         None => Ok(None),
@@ -543,7 +547,7 @@ pub(super) fn put_from(
     exact: impl FnOnce() -> Result<()>,
 ) -> Result<Put> {
     let Some(type_id) = declared_type(&object)? else {
-        return Err(missing_field("type"));
+        return Err(missing_member("type"));
     };
     let mut sent = only_declared(object, &CREATE_FIELDS)?;
     exact()?;
@@ -590,7 +594,7 @@ pub async fn create(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> 
         })?);
         let change = match original {
             Some(original) => {
-                let id = put.id.clone().ok_or_else(|| missing_field("id"))?;
+                let id = put.id.clone().ok_or_else(|| missing_member("id"))?;
                 Change::Copy { original, id, put }
             }
             None => Change::Put(put),
@@ -640,7 +644,7 @@ pub(super) fn update_from(
     exact: impl FnOnce() -> Result<()>,
 ) -> Result<Update> {
     if !sent.contains_key("version") {
-        return Err(missing_field("version"));
+        return Err(missing_member("version"));
     }
     let version = version_of(&sent)?.unwrap_or_default();
     let fingerprint = fingerprint_of(&sent, "fingerprint", "version")?;
@@ -1228,7 +1232,7 @@ pub async fn add_tags(
         let sent = only_declared(body.object(Bag::Properties)?, &TAG_FIELDS)?;
         check_item_id(&id)?;
         let Some(tags) = sent.get("tags") else {
-            return Err(missing_field("tags"));
+            return Err(missing_member("tags"));
         };
         let tags = tags_of(tags)?;
         if tags.is_empty() {
