@@ -6,12 +6,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use marfa_core::CoreError;
+use marfa_rules::plugin;
 
 use crate::error::CliError;
 use crate::remote::{Named, Remote};
 use crate::server::PrivateCommand;
 
 static PROPS_AS_TEXT: AtomicBool = AtomicBool::new(false);
+static FOLDER_BUILT: AtomicBool = AtomicBool::new(false);
+
+pub fn folder_built() {
+    FOLDER_BUILT.store(true, Ordering::Relaxed);
+}
 
 pub fn props_sent_as_text() {
     PROPS_AS_TEXT.store(true, Ordering::Relaxed);
@@ -67,6 +73,17 @@ pub fn for_error(error: &CliError, aim: &Aim) -> Option<String> {
             )
         }
         CliError::Refused {
+            status: 409,
+            code,
+            details,
+            ..
+        } if matches!(code.as_str(), "plugin_version_installed" | "plugin_version_older")
+            && aim.command == "marfa plugins install"
+            && FOLDER_BUILT.load(Ordering::Relaxed) =>
+        {
+            later_version(aim, details.as_deref())
+        }
+        CliError::Refused {
             status: 400, code, ..
         } if code == "invalid_properties" && PROPS_AS_TEXT.load(Ordering::Relaxed) => Some(
             "--prop sends text where the type's fields cannot be read. For a number, a boolean, an object or a list, use --properties '{\"field\": value}'."
@@ -74,6 +91,26 @@ pub fn for_error(error: &CliError, aim: &Aim) -> Option<String> {
         ),
         _ => None,
     }
+}
+
+/// The folder's command again with the installed version's next patch, so an edit never needs the plugin removed.
+fn later_version(aim: &Aim, details: Option<&Value>) -> Option<String> {
+    let installed = plugin::Version::parse(details?.get("installed")?.as_str()?)?;
+    let next = plugin::Version(installed.0, installed.1, installed.2.checked_add(1)?);
+    let mut kept = Vec::new();
+    let mut words = aim.args.iter().skip(1);
+    while let Some(word) = words.next() {
+        let word = word.to_string_lossy();
+        if matches!(word.as_ref(), "--key" | "--version") {
+            words.next();
+        } else if !word.starts_with("--key=") && !word.starts_with("--version=") {
+            kept.push(shell_word(&word));
+        }
+    }
+    Some(format!(
+        "To install your changes, give a later version:\n  marfa {} --version {next}",
+        kept.join(" ")
+    ))
 }
 
 fn not_listening(origin: &str) -> String {
@@ -237,6 +274,58 @@ mod tests {
         assert_eq!(
             same_command(&line),
             "items bin list --query 'it'\\''s here'"
+        );
+    }
+
+    fn refusal(code: &str, installed: &str) -> CliError {
+        CliError::Refused {
+            status: 409,
+            code: code.into(),
+            message: "refused".into(),
+            retry_after_seconds: None,
+            details: Some(Box::new(serde_json::json!({ "installed": installed }))),
+            request_id: None,
+        }
+    }
+
+    fn folder_aim(line: &[&str]) -> Aim {
+        folder_built();
+        Aim::new("marfa plugins install", words(line), Named::default())
+    }
+
+    #[test]
+    fn an_edited_folder_is_told_the_next_patch_keeping_the_server_and_quoting() {
+        let aim = folder_aim(&[
+            "marfa",
+            "--url",
+            "http://h:1",
+            "--key",
+            "secret",
+            "plugins",
+            "install",
+            "./my plugin",
+            "--version",
+            "0.0.1",
+        ]);
+        for code in ["plugin_version_installed", "plugin_version_older"] {
+            let hint = for_error(&refusal(code, "0.0.1"), &aim).unwrap();
+            assert!(
+                hint.ends_with(
+                    "marfa --url http://h:1 plugins install './my plugin' --version 0.0.2"
+                ),
+                "{hint}"
+            );
+            assert!(!hint.contains("secret"), "{hint}");
+        }
+    }
+
+    #[test]
+    fn no_next_patch_is_suggested_past_the_largest_version() {
+        let aim = folder_aim(&["marfa", "plugins", "install", "./x"]);
+        let top = format!("0.0.{}", u64::MAX);
+        assert_eq!(
+            for_error(&refusal("plugin_version_installed", &top), &aim),
+            None
         );
     }
 
