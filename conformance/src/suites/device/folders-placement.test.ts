@@ -4477,11 +4477,13 @@ describe("where a file sits", () => {
       expect(titleOf(placed.held)).toBe("Roadmap");
       // The witness that a taken name is numbered is `numbers the name a new title makes where another file has it`.
       expect(
-        readdirSync(harness.dir).filter(
-          (name) =>
-            name.endsWith(".md") &&
-            statSync(join(harness!.dir, name)).isFile(),
-        ).sort(),
+        readdirSync(harness.dir)
+          .filter(
+            (name) =>
+              name.endsWith(".md") &&
+              statSync(join(harness!.dir, name)).isFile(),
+          )
+          .sort(),
       ).toEqual(["Plan.md", "Roadmap.md"]);
       expect(idIn(harness, "Plan.md")).toBe(NOTE);
       expect(read(harness, "Plan.md")).toContain("title: Roadmap\n");

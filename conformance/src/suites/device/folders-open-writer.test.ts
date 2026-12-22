@@ -720,9 +720,10 @@ describe("a file a program holds open for writing", () => {
       "what a program wrote to a file set aside was not kept",
     ).toContain("first half\nsecond half\n");
     expect(
-      [...(pushed.pull?.flagged ?? []), ...pushed.scan.flagged].map(
-        (file) => [file.path, file.flag],
-      ),
+      [...(pushed.pull?.flagged ?? []), ...pushed.scan.flagged].map((file) => [
+        file.path,
+        file.flag,
+      ]),
     ).toContainEqual([kept[0], "kept"]);
   });
 
