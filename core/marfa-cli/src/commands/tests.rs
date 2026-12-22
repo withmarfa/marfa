@@ -815,7 +815,7 @@ fn a_refusal_for_one_row_names_the_column_not_the_batch_place() {
         message, details, ..
     } = rows::for_one_row(refusal(
         "operations.0.values.amount: Expected a number",
-        "operations.0.values.amount",
+        "/operations/0/values/amount",
     ))
     else {
         panic!("still a refusal");
@@ -823,11 +823,11 @@ fn a_refusal_for_one_row_names_the_column_not_the_batch_place() {
     assert_eq!(message, "values.amount: Expected a number");
     assert_eq!(
         details.as_deref(),
-        Some(&json!({ "errors": [{ "path": "values.amount", "message": "Expected a number" }] }))
+        Some(&json!({ "errors": [{ "path": "/values/amount", "message": "Expected a number" }] }))
     );
     let CliError::Refused {
         message, details, ..
-    } = rows::for_one_row(refusal("operations.0: Not an object", "operations.0"))
+    } = rows::for_one_row(refusal("operations.0: Not an object", "/operations/0"))
     else {
         panic!("still a refusal");
     };
@@ -837,7 +837,7 @@ fn a_refusal_for_one_row_names_the_column_not_the_batch_place() {
         Some(&json!({ "errors": [{ "message": "Expected a number" }] }))
     );
     let CliError::Refused { message, .. } =
-        rows::for_one_row(refusal("operations.07: odd", "operations.07"))
+        rows::for_one_row(refusal("operations.07: odd", "/operations/07"))
     else {
         panic!("still a refusal");
     };
