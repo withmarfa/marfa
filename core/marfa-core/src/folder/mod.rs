@@ -1056,6 +1056,8 @@ impl Folder {
     }
 
     fn barred_on_disk(&self, path: &str) -> Option<&'static str> {
+        #[cfg(test)]
+        test_support::DISK_LOOKS.with(|looks| looks.set(looks.get() + 1));
         if !plainly_inside(&self.root_dir, path) {
             Some(LEADS_OUT)
         } else if in_package(&self.root_dir, path) {
@@ -1877,6 +1879,8 @@ mod moved_save_tests;
 mod narrow_pull_tests;
 #[cfg(test)]
 mod new_file_tests;
+#[cfg(test)]
+mod none_free_tests;
 #[cfg(test)]
 mod old_buffer_model_tests;
 #[cfg(test)]

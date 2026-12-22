@@ -215,8 +215,9 @@ impl PullReport {
     }
 }
 
-const NO_FREE_NAME: &str =
-    "another item has its path, and the folder has no free numbered name beside it";
+const NO_FREE_NAME: &str = "another item has its path, and there is no free numbered name beside it: other files take them or the folder's lists leave them out";
+
+const SETTLED_THERE: &str = "another item's file is at the path, and there is no free numbered name beside it: other files take them or the folder's lists leave them out";
 
 pub(super) const NOT_INSIDE: &str = "it is not inside the folder: a directory on its path is a symbolic link or no longer a directory";
 
@@ -788,46 +789,83 @@ impl Folder {
             .iter()
             .map(|entry| marfa_rules::names::folded(&entry.want))
             .collect();
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut taken: HashMap<String, usize> = HashMap::new();
         let mut beside_held: HashSet<&str> = HashSet::new();
         let mut claiming: Vec<usize> = (0..placing.len()).collect();
         claiming.sort_by(|&a, &b| placing[a].claim.cmp(&placing[b].claim));
         let mut nameless: HashSet<usize> = HashSet::new();
+        let mut numbered: HashSet<usize> = HashSet::new();
+        let numbered_beside = |entry: &Placing<'_>, taken: &HashMap<String, usize>| {
+            let own = entry.bound.as_ref().map(|bound| bound.path.as_str());
+            beside(&entry.want, |candidate| {
+                let name = marfa_rules::names::folded(candidate);
+                // The lists first: the disk check walks every parent directory.
+                !(lists.takes(candidate)
+                    && !taken.contains_key(&name)
+                    && !held_paths.contains_key(&name)
+                    && (own == Some(candidate) || !wanted.contains(&name))
+                    && self.writes_at(&lists, candidate)
+                    && (own == Some(candidate) || !self.exists(self.root.join(candidate))))
+            })
+        };
         for index in claiming {
-            let entry = &mut placing[index];
-            let asked = marfa_rules::names::folded(&entry.want);
+            let asked = marfa_rules::names::folded(&placing[index].want);
             // folder-documents/same-name-beside-held-file, folder-files/placement-collision-held
             let held_here = held_paths
                 .get(&asked)
-                .is_some_and(|held| *held < entry.claim);
-            if held_here || taken.contains(&asked) {
+                .is_some_and(|held| *held < placing[index].claim);
+            if held_here || taken.contains_key(&asked) {
                 if held_here {
-                    beside_held.insert(entry.item.id.as_str());
+                    beside_held.insert(placing[index].item.id.as_str());
                 }
-                let own = entry.bound.as_ref().map(|bound| bound.path.as_str());
-                let free = |candidate: &str| {
-                    let name = marfa_rules::names::folded(candidate);
-                    !taken.contains(&name)
-                        && !held_paths.contains_key(&name)
-                        && self.writes_at(&lists, candidate)
-                        && (own == Some(candidate)
-                            || !wanted.contains(&name) && !self.exists(self.root.join(candidate)))
-                };
-                // folder-files/placement-collision-none-free
-                let Some(numbered) = beside(&entry.want, |candidate| !free(candidate)) else {
-                    report.not_written(
-                        NotWritten::Unwritten,
-                        &entry.item.id,
-                        &entry.want,
-                        NO_FREE_NAME,
-                    );
-                    nameless.insert(index);
+                if let Some(name) = numbered_beside(&placing[index], &taken) {
+                    placing[index].want = name;
+                    numbered.insert(index);
+                    report.beside += 1;
+                } else {
+                    let entry = &placing[index];
+                    let settled = !held_here
+                        && entry
+                            .bound
+                            .as_ref()
+                            .is_some_and(|bound| bound.path == entry.want);
+                    let Some(claimant) = taken.get(&asked).copied().filter(|_| settled) else {
+                        // folder-files/placement-collision-none-free
+                        report.not_written(
+                            NotWritten::Unwritten,
+                            &entry.item.id,
+                            &entry.want,
+                            NO_FREE_NAME,
+                        );
+                        nameless.insert(index);
+                        continue;
+                    };
+                    // folder-files/placement-collision-none-free-settled
+                    taken.insert(asked, index);
+                    if numbered.remove(&claimant) {
+                        report.beside -= 1;
+                    }
+                    if let Some(name) = numbered_beside(&placing[claimant], &taken) {
+                        placing[claimant].want = name;
+                        numbered.insert(claimant);
+                        report.beside += 1;
+                        taken.insert(
+                            marfa_rules::names::folded(&placing[claimant].want),
+                            claimant,
+                        );
+                    } else {
+                        report.not_written(
+                            NotWritten::Unwritten,
+                            &placing[claimant].item.id,
+                            &placing[claimant].want,
+                            SETTLED_THERE,
+                        );
+                        nameless.insert(claimant);
+                    }
                     continue;
-                };
-                entry.want = numbered;
-                report.beside += 1;
+                }
             }
-            taken.insert(marfa_rules::names::folded(&entry.want));
+            taken.insert(marfa_rules::names::folded(&placing[index].want), index);
         }
         let mut placing: Vec<_> = placing
             .into_iter()
@@ -1293,8 +1331,11 @@ impl Folder {
         let bound = if moved.is_some() { &moved } else { bound };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
         let occupied = !in_place && !ours && self.exists(&path);
-        let rebound =
-            occupied && bound.is_none() && self.read(&path).is_ok_and(|found| found == bytes);
+        // folder-files/placement-collision-same-bytes
+        let rebound = occupied
+            && bound.is_none()
+            && self.read(&path).is_ok_and(|found| found == bytes)
+            && state::bound_at(&*self.core.conn()?, &want)?.is_none();
         if occupied && !rebound {
             if leaving.is_some_and(|leaving| leaving.contains(&marfa_rules::names::folded(&want))) {
                 return Ok(PlacementWrite::Waiting);

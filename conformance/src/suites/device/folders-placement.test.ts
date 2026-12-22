@@ -20,6 +20,7 @@ import {
   answers,
   copyItemEvent,
   copyLiveReplay,
+  edgeEvent,
   refusal,
   copyReplay,
   typeCatalog,
@@ -2483,6 +2484,125 @@ describe("where a file sits", () => {
     );
   });
 
+  it("keeps a written item at its path and leaves the item placed there first unwritten where no numbered name beside it is free", async () => {
+    const [claimant, settledId] = [
+      "01a00000-0000-7000-8000-0000000016r1",
+      "01a00000-0000-7000-8000-0000000016r2",
+    ];
+    // The claimant's placement is made first, so it ranks ahead once it names the settled item's path.
+    const placed = await placedHarness(
+      "placement-none-free-settled",
+      [
+        { id: claimant, title: "Claimant", path: "Claimant.md" },
+        { id: settledId, title: "Settled", path: "Shared.md" },
+      ],
+      { ignore: ["* (*).md"] },
+    );
+    harness = placed.harness;
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(idIn(harness, "Shared.md")).toBe(settledId);
+
+    placed.edges.relocate(claimant, harness.settings.id, "Shared.md");
+    const claimed = await harness.folder.push();
+    expect(claimed.ok, JSON.stringify(claimed)).toBe(true);
+    if (!claimed.ok) return;
+    expect(claimed.value.pull?.unwritten).toBe(1);
+    expect(claimed.value.pull?.flagged).toContainEqual({
+      path: "Shared.md",
+      flag: "unwritten",
+      reason: expect.stringContaining("another item's file is at the path"),
+      item: claimant,
+    });
+    expect(idIn(harness, "Shared.md")).toBe(settledId);
+    expect(placed.edges.placements(harness.settings.id).get(claimant)).toBe(
+      "Shared.md",
+    );
+
+    placed.edges.events.push(
+      copyItemEvent(
+        String(placed.edges.events.length + 2),
+        "item.updated",
+        wireItem({
+          id: settledId,
+          version: 2,
+          properties: { title: "Settled", body: "changed elsewhere\n" },
+        }),
+      ),
+    );
+    const changed = await harness.folder.push();
+    expect(changed.ok, JSON.stringify(changed)).toBe(true);
+    if (!changed.ok) return;
+    expect(
+      read(harness, "Shared.md"),
+      "the item that kept its path stopped taking changes made elsewhere",
+    ).toContain("changed elsewhere\n");
+    expect(idIn(harness, "Shared.md")).toBe(settledId);
+    expect(changed.value.pull?.unwritten).toBe(1);
+  });
+
+  it("moves a written file item beside its path and writes the item placed there first, where both hold the same bytes", async () => {
+    const bytes = Buffer.from("the same bytes in two items");
+    const [written, arriving] = [
+      "01a00000-0000-7000-8000-0000000016s1",
+      "01a00000-0000-7000-8000-0000000016s2",
+    ];
+    const file = (id: string) => ({
+      id,
+      type: "core.file",
+      properties: {
+        title: "Shared.bin",
+        blob_ref: hashOf(bytes),
+        mime_type: "application/octet-stream",
+      },
+    });
+    const placed = await placedHarness(
+      "placement-same-bytes",
+      [{ ...file(written), title: "Shared.bin", path: "Shared.bin" }],
+      { query: { types: ["core.file"] } },
+    );
+    harness = placed.harness;
+    scriptBlob(harness.server, bytes);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(readFileSync(join(harness.dir, "Shared.bin"))).toEqual(bytes);
+
+    const edges = placed.edges;
+    const next = () => String(edges.events.length + 2);
+    edges.events.push(
+      copyItemEvent(next(), "item.created", wireItem(file(arriving))),
+    );
+    // Made before the written item's placement, so it ranks first.
+    const edge: WireEdgeOptions = {
+      id: randomUUID(),
+      from_id: arriving,
+      to_id: harness.settings.id,
+      edge_type: "in-folder",
+      properties: { path: "Shared.bin" },
+      created_at: "2026-01-01T00:00:00.000Z",
+    };
+    edges.hold(edge);
+    edges.events.push(
+      edgeEvent(next(), "edge.created", wireEdge(edges.edges.get(edge.id)!)),
+    );
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    const status = await harness.folder.status();
+    expect(status.ok, JSON.stringify(status)).toBe(true);
+    if (!status.ok) return;
+    expect(
+      status.value.files
+        .filter((file) => file.path.endsWith(".bin"))
+        .map((file) => [file.path, file.item_id])
+        .sort(),
+      "a file was bound to another item because the two hold the same bytes",
+    ).toEqual([
+      ["Shared (2).bin", written],
+      ["Shared.bin", arriving],
+    ]);
+    expect(readFileSync(join(harness.dir, "Shared (2).bin"))).toEqual(bytes);
+    expect(readFileSync(join(harness.dir, "Shared.bin"))).toEqual(bytes);
+  });
+
   it("places a new item under the most specific first placement naming its type", async () => {
     const image = Buffer.from("an image the server holds");
     const plain = Buffer.from("a file the server holds");
@@ -4336,6 +4456,39 @@ describe("where a file sits", () => {
         "Roadmap.md",
       );
       await settled(harness);
+    });
+
+    it("keeps the name of a note whose new title makes a taken name where no numbered name beside it is free", async () => {
+      const other = "01a00000-0000-7000-8000-0000000019a3";
+      const placed = await placedHarness("title-rename-none-free", [
+        { id: NOTE, title: "Plan", path: "Plan.md" },
+        { id: other, title: "Roadmap", path: "Roadmap.md" },
+      ]);
+      harness = placed.harness;
+      expect((await harness.folder.pull()).ok).toBe(true);
+      // Directories take every number the new name could be given, and a pull reads none of them as a file.
+      for (let n = 2; n <= 10_001; n += 1) {
+        mkdirSync(join(harness.dir, `Roadmap (${String(n)}).md`));
+      }
+      await retitle(harness, "Roadmap");
+      const pushed = await harness.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      if (!pushed.ok) return;
+      expect(titleOf(placed.held)).toBe("Roadmap");
+      // The witness that a taken name is numbered is `numbers the name a new title makes where another file has it`.
+      expect(
+        readdirSync(harness.dir).filter(
+          (name) =>
+            name.endsWith(".md") &&
+            statSync(join(harness!.dir, name)).isFile(),
+        ).sort(),
+      ).toEqual(["Plan.md", "Roadmap.md"]);
+      expect(idIn(harness, "Plan.md")).toBe(NOTE);
+      expect(read(harness, "Plan.md")).toContain("title: Roadmap\n");
+      expect(idIn(harness, "Roadmap.md")).toBe(other);
+      expect(placed.edges.placements(harness.settings.id).get(NOTE)).toBe(
+        "Plan.md",
+      );
     });
 
     it("keeps the name of a note whose new title names a path the folder leaves out", async () => {

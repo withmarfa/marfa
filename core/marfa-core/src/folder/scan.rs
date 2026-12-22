@@ -3789,14 +3789,17 @@ impl Folder {
     fn place_beside_file_at(&self, item_id: &str, path: &str) -> Result<bool> {
         let placed = self.placed_here()?;
         let bound = state::bound_paths(&*self.core.conn()?)?;
+        let lists = self.settings()?.lists()?;
         let taken = |candidate: &str| {
-            self.exists(self.root.join(candidate))
+            !lists.takes(candidate)
                 || placed
                     .get(&marfa_rules::names::folded(candidate))
                     .is_some_and(|edges| edges.iter().any(|edge| edge.from_id != item_id))
                 || bound
                     .iter()
                     .any(|(held, _)| marfa_rules::names::same(held, candidate))
+                || !self.writes_at(&lists, candidate)
+                || self.exists(self.root.join(candidate))
         };
         // folder-files/replaced-file-none-free
         let Some(numbered) = placement::beside(path, taken) else {
