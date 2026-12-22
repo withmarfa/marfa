@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use rusqlite::Connection;
+
 use super::bases::{Bases, Generation, Mapped};
 use super::lines::{Unmade, Unsent};
 use super::{
@@ -9,10 +11,12 @@ use super::{
     fields, identity, local_admission_refusal, local_properties_refusal, local_refusal_reason,
     name_of, names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
 };
+use crate::model::QueuedWrite;
 
-fn named_item(queued: crate::model::QueuedWrite, key: &str) -> Result<String> {
+fn named_item<'a>(queued: &'a QueuedWrite, key: &str) -> Result<&'a str> {
     queued
         .item_id
+        .as_deref()
         .ok_or_else(|| CoreError::Invalid(format!("the create queued for {key} names no item")))
 }
 
@@ -500,29 +504,73 @@ impl Folder {
                     return Ok(false);
                 }
             };
-        let created = match self.core.write_create(&draft, crate::Body::Folder) {
-            Err(error) if local_admission_refusal(&error) => {
+        let bind = |conn: &Connection,
+                    created: &QueuedWrite,
+                    mut writes: state::Writes,
+                    flagged: &mut Vec<Flagged>| {
+            let item_id = named_item(created, &file.key)?;
+            // Before the links: a link naming a default's target must not add a second edge.
+            Self::queue_default_edges(
+                conn,
+                &file.key,
+                item_id,
+                settings,
+                Some((&document.front, edge_types)),
+                flagged,
+            )?
+            .add_to(&mut writes);
+            let form = Self::form_in(conn, item_id, &document, edge_types)?;
+            self.place_created(conn, item_id, &file.key, form, withheld, &mut writes)?;
+            let made_from = file.id.clone().filter(|named| named != item_id);
+            // folder-files/id-line-names-other-note: a later save carries the line of the item it named.
+            let line = file.line.filter(|_| made_from.is_some());
+            let kept = Kept {
+                writes,
+                bases: Some(Bases {
+                    made_from,
+                    ..recorded(
+                        None,
+                        Some((sending(&created.id, 0, line, &file.hash), None)),
+                    )
+                }),
+                ..Kept::default()
+            };
+            Self::bind_in(conn, file, item_id, Default::default(), Vec::new(), kept)
+        };
+        let mut writes = state::Writes {
+            save: 1,
+            ..state::Writes::default()
+        };
+        let archived = read.lines.state == Some(ItemState::Archived);
+        let mut taken = false;
+        let created = self
+            .core
+            .write_create(&draft, crate::Body::Folder, |tx, created| {
+                taken = true;
+                Self::record_made_outside(
+                    tx,
+                    named_item(created, &file.key)?,
+                    read.lines.state.unwrap_or(ItemState::Active),
+                    settings,
+                )?;
+                match archived {
+                    true => Ok(()),
+                    false => bind(tx, created, writes.clone(), flagged),
+                }
+            });
+        let created = match created {
+            Err(error) if !taken && local_admission_refusal(&error) => {
                 flagged.push(Flagged::of(&file.key, &Hold::refused_locally(&error)));
                 return Ok(false);
             }
             other => other?,
         };
-        let create = created.id.clone();
-        let item_id = named_item(created, &file.key)?;
-        let mut writes = state::Writes {
-            save: 1,
-            ..state::Writes::default()
-        };
-        self.record_made_outside(
-            &item_id,
-            read.lines.state.unwrap_or(ItemState::Active),
-            settings,
-        )?;
-        if read.lines.state == Some(ItemState::Archived) {
+        let item_id = named_item(&created, &file.key)?;
+        if archived {
             #[cfg(debug_assertions)]
             crate::fault::hold(|| format!("folder-initial-archive:{}", file.key));
             let archive = self.core.transition_item_from(
-                &item_id,
+                item_id,
                 ItemState::Archived,
                 Some(ItemState::Active),
             );
@@ -539,51 +587,24 @@ impl Folder {
                 }
                 Err(error) => return Err(error),
             }
+            self.core
+                .queueing(|tx| bind(tx, &created, writes, flagged))?;
         }
-        // Before the links: a link naming a default's target must not add a second edge.
-        self.queue_default_edges(
-            &file.key,
-            &item_id,
-            settings,
-            Some((&document.front, edge_types)),
-            flagged,
-        )?
-        .add_to(&mut writes);
-        let form = self.form_for(&item_id, &document, edge_types)?;
-        self.place_created(&item_id, &file.key, form, withheld, &mut writes)?;
-        self.bind_scanned(
-            file,
-            &item_id,
-            Default::default(),
-            Vec::new(),
-            Kept {
-                writes,
-                bases: Some({
-                    let made_from = file.id.clone().filter(|named| *named != item_id);
-                    // folder-files/id-line-names-other-note: a later save carries the line of the item it named.
-                    let line = file.line.filter(|_| made_from.is_some());
-                    Bases {
-                        made_from,
-                        ..recorded(None, Some((sending(&create, 0, line, &file.hash), None)))
-                    }
-                }),
-                ..Kept::default()
-            },
-        )?;
-        work.push(self.edge_work(file, &item_id, None)?);
+        work.push(self.edge_work(file, item_id, None)?);
         Ok(true)
     }
 
     /// Where a removal holds the new item, or it left the copy's live rows before its first writes, the placement is kept as still to make, so that its file is bound.
     pub(super) fn place_created(
         &self,
+        conn: &Connection,
         item_id: &str,
         path: &str,
         form: Option<Value>,
         withheld: &placement::Withheld,
         writes: &mut state::Writes,
     ) -> Result<()> {
-        match self.place_with(item_id, path, form, withheld) {
+        match self.place_in(conn, item_id, path, form, withheld) {
             Err(error)
                 if removal_holds(&error)
                     || (writes.refused_state().is_some() || writes.placement_refused())
@@ -679,7 +700,7 @@ impl Folder {
 
     /// folder-files/new-file-outside-state-kept
     fn record_made_outside(
-        &self,
+        conn: &Connection,
         item_id: &str,
         made: ItemState,
         settings: &Settings,
@@ -687,10 +708,9 @@ impl Folder {
         if settings.holds_state(made) {
             return Ok(());
         }
-        let conn = self.core.conn()?;
-        let mut outside = state::new_outside_state(&conn)?;
+        let mut outside = state::new_outside_state(conn)?;
         outside.push(item_id.to_string());
-        state::set_new_outside_state(&conn, &outside)
+        state::set_new_outside_state(conn, &outside)
     }
 
     fn queue_create_file(
@@ -710,24 +730,25 @@ impl Folder {
                 .ok_or_else(|| CoreError::Io("file not captured".into()))?,
             &draft,
         )?;
-        let create = created.id.clone();
-        let item_id = named_item(created, &file.key)?;
+        let item_id = named_item(&created, &file.key)?;
         let mut kept = Kept {
             bytes: true,
             blob: file.source.as_deref().map(crate::blob::name_of),
             bases: Some(recorded(
                 None,
-                Some((sending(&create, 0, None, &file.hash), None)),
+                Some((sending(&created.id, 0, None, &file.hash), None)),
             )),
             ..Kept::default()
         };
-        self.record_made_outside(&item_id, ItemState::Active, settings)?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-file-made:{}", file.key));
-        self.queue_default_edges(&file.key, &item_id, settings, None, flagged)?
-            .add_to(&mut kept.writes);
-        self.place_created(&item_id, &file.key, None, withheld, &mut kept.writes)?;
-        self.bind_scanned(file, &item_id, Default::default(), Vec::new(), kept)
+        self.core.queueing(|tx| {
+            Self::record_made_outside(tx, item_id, ItemState::Active, settings)?;
+            Self::queue_default_edges(tx, &file.key, item_id, settings, None, flagged)?
+                .add_to(&mut kept.writes);
+            self.place_created(tx, item_id, &file.key, None, withheld, &mut kept.writes)?;
+            Self::bind_in(tx, file, item_id, Default::default(), Vec::new(), kept)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1587,16 +1608,29 @@ impl Folder {
     ) -> Result<()> {
         let conn = self.core.conn()?;
         let tx = conn.unchecked_transaction()?;
+        Self::bind_in(&tx, file, item_id, (links, embeds), lines, kept)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn bind_in(
+        conn: &Connection,
+        file: &Scanned,
+        item_id: &str,
+        (links, embeds): (Vec<String>, Vec<String>),
+        lines: Vec<state::Line>,
+        kept: Kept,
+    ) -> Result<()> {
         if let Some(tags) = kept.tags {
-            let mut shown = super::shown::shown(&tx, item_id)?.unwrap_or_default();
+            let mut shown = super::shown::shown(conn, item_id)?.unwrap_or_default();
             match tags {
                 Tags::Own(tags) => shown.tags = Some(tags),
                 Tags::Original(tags) => shown.original_tags = Some(tags),
             }
-            super::shown::keep(&tx, item_id, &shown)?;
+            super::shown::keep(conn, item_id, &shown)?;
         }
         state::bind(
-            &tx,
+            conn,
             &state::Bound {
                 path: file.key.clone(),
                 item_id: item_id.to_string(),
@@ -1619,9 +1653,7 @@ impl Folder {
                 writes: kept.writes,
                 bases: kept.bases.unwrap_or_else(super::bases::Bases::fresh),
             },
-        )?;
-        tx.commit()?;
-        Ok(())
+        )
     }
 }
 

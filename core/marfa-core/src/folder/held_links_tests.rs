@@ -1,4 +1,4 @@
-use super::test_support::{ScannedDir, scanned_folder_with};
+use super::test_support::{ScannedDir, commits_during, scanned_folder_with};
 use super::*;
 use crate::scripted::{Scripted, refusal};
 
@@ -313,23 +313,6 @@ fn a_hold_from_a_store_that_never_recorded_when_to_judge_it_again_is_judged_agai
     assert!(report.flagged.is_empty(), "{report:?}");
     assert_eq!(held(&folder, "A.md"), None);
     assert_eq!(edges_of(&folder, &a, LINK_EDGE), [item_at(&folder, "B.md")]);
-}
-
-fn commits_during(folder: &Folder, work: impl FnOnce()) -> usize {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static COMMITS: AtomicUsize = AtomicUsize::new(0);
-    COMMITS.store(0, Ordering::SeqCst);
-    let _ = folder.core.conn().unwrap().commit_hook(Some(|| {
-        COMMITS.fetch_add(1, Ordering::SeqCst);
-        false
-    }));
-    work();
-    let _ = folder
-        .core
-        .conn()
-        .unwrap()
-        .commit_hook(None::<fn() -> bool>);
-    COMMITS.load(Ordering::SeqCst)
 }
 
 #[test]

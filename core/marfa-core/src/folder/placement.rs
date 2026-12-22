@@ -100,9 +100,12 @@ fn asked_path(payload: &str) -> Option<String> {
 
 impl Folder {
     pub(super) fn placement(&self, item_id: &str) -> Result<Option<Edge>> {
-        Ok(self
-            .core
-            .edges_from(item_id)?
+        self.placement_in(&*self.core.conn()?, item_id)
+    }
+
+    fn placement_in(&self, conn: &rusqlite::Connection, item_id: &str) -> Result<Option<Edge>> {
+        store::refuse_unless_usable(conn)?;
+        Ok(store::edges_from(conn, item_id)?
             .into_iter()
             .filter(|edge| edge.edge_type == PLACEMENT_EDGE && edge.to_id == self.folder)
             .min_by_key(rank_of))
@@ -128,11 +131,13 @@ impl Folder {
     }
 
     pub(super) fn place(&self, item_id: &str, path: &str, withheld: &Withheld) -> Result<bool> {
-        self.place_with(item_id, path, None, withheld)
+        self.core
+            .queueing(|tx| self.place_in(tx, item_id, path, None, withheld))
     }
 
-    pub(super) fn place_with(
+    pub(super) fn place_in(
         &self,
+        conn: &rusqlite::Connection,
         item_id: &str,
         path: &str,
         form: Option<Value>,
@@ -142,11 +147,12 @@ impl Folder {
             return Ok(false);
         }
         if crate::fault::named("purge-before-placement").as_deref() == Some(item_id) {
-            store::purge_item(&*self.core.conn()?, item_id)?;
+            store::purge_item(conn, item_id)?;
         }
-        let placed = self.queue_placement(item_id, path, form);
+        let placed =
+            store::catalog_scope(conn, |conn| self.queue_placement(conn, item_id, path, form));
         match placed {
-            Err(_) if !crate::store::item_held(&*self.core.conn()?, item_id)? => Ok(false),
+            Err(_) if !crate::store::item_held(conn, item_id)? => Ok(false),
             placed => placed,
         }
     }
@@ -176,20 +182,28 @@ impl Folder {
         Ok(ended)
     }
 
-    fn queue_placement(&self, item_id: &str, path: &str, form: Option<Value>) -> Result<bool> {
+    fn queue_placement(
+        &self,
+        conn: &rusqlite::Connection,
+        item_id: &str,
+        path: &str,
+        form: Option<Value>,
+    ) -> Result<bool> {
         let mut properties = Map::new();
         properties.insert(PATH_PROPERTY.into(), Value::String(path.into()));
         if let Some(form) = form {
             properties.insert(super::form::FORM_PROPERTY.into(), form);
         }
-        match self.placement(item_id)? {
+        match self.placement_in(conn, item_id)? {
             Some(edge)
                 if path_of(&edge).is_some_and(|held| marfa_rules::names::same(held, path)) =>
             {
                 return Ok(false);
             }
             Some(edge) => {
-                self.core.update_edge(
+                store::refuse_unless_whole(conn)?;
+                crate::edge_writes::update_edge_in(
+                    conn,
                     &edge.id,
                     &EdgeEdit {
                         properties,
@@ -199,13 +213,15 @@ impl Folder {
                 )?;
             }
             None => {
-                self.core.create_edge(&EdgeDraft {
+                store::refuse_unless_whole(conn)?;
+                let draft = EdgeDraft {
                     from_id: item_id.to_string(),
                     to_id: self.folder.clone(),
                     edge_type: PLACEMENT_EDGE.into(),
                     properties,
                     id: None,
-                })?;
+                };
+                crate::edge_writes::queue_edge(conn, &draft, &[])?;
             }
         }
         Ok(true)

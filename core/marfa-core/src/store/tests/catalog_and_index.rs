@@ -97,7 +97,7 @@ fn a_page_write_that_fails_leaves_nothing_held_for_the_next_write() {
 }
 
 #[test]
-fn the_log_may_grow_through_a_hydration_and_is_emptied_after_it() {
+fn the_log_may_grow_through_much_writing_and_is_emptied_after_it() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("core.sqlite");
     let conn = super::open(&path).unwrap();
@@ -106,7 +106,7 @@ fn the_log_may_grow_through_a_hydration_and_is_emptied_after_it() {
             .unwrap()
     };
     let kept = interval(&conn);
-    assert_eq!(super::lengthen_log_interval(&conn).unwrap(), kept);
+    super::lengthen_log_interval(&conn).unwrap();
     assert!(interval(&conn) > kept);
     for n in 0..3000 {
         conn.execute(
@@ -120,7 +120,7 @@ fn the_log_may_grow_through_a_hydration_and_is_emptied_after_it() {
         std::fs::metadata(&log).unwrap().len() > 4_000_000,
         "the log held what was written"
     );
-    super::restore_log_interval(&conn, kept).unwrap();
+    super::restore_log_interval(&conn);
     assert_eq!(interval(&conn), kept);
     assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
 }

@@ -1,4 +1,6 @@
-use super::test_support::{ScannedDir, landed, scanned_folder_with, set_item_state};
+use super::test_support::{
+    ScannedDir, commits_during, landed, scanned_folder_with, set_item_state,
+};
 use super::*;
 
 pub(super) fn new_file_in_active_folder(state_line: &str) -> (ScannedDir, Folder, String) {
@@ -235,4 +237,58 @@ fn removing_unmatched_keeps_a_new_file_the_person_edited_since_the_scan() {
         state::new_outside_state(&folder.core.conn().unwrap()).unwrap(),
         vec![id]
     );
+}
+
+fn new_files(dir: &ScannedDir, count: usize) {
+    for n in 0..count {
+        std::fs::write(dir.path().join(format!("{n:02}.md")), format!("{n}\n")).unwrap();
+    }
+}
+
+#[test]
+fn a_scan_commits_a_new_file_once_and_its_links_once() {
+    let [few, many] = [10, 90].map(|count| {
+        let (dir, folder) = scanned_folder_with(serde_json::json!({ "query": {} }), None);
+        new_files(&dir, count);
+        commits_during(&folder, || {
+            assert_eq!(folder.scan().unwrap().created, count);
+        })
+    });
+    assert_eq!(
+        many - few,
+        80 * 2,
+        "10 files took {few} commits and 90 {many}"
+    );
+}
+
+#[test]
+fn a_scan_that_breaks_off_in_a_new_file_leaves_none_of_it_and_no_long_log_and_the_next_scan_takes_it()
+ {
+    let (dir, folder) = scanned_folder_with(serde_json::json!({ "query": {} }), None);
+    new_files(&dir, 90);
+    let sql = |sql: &str| folder.core.conn().unwrap().execute_batch(sql).unwrap();
+    let count = |of: &str| -> i64 {
+        folder
+            .core
+            .conn()
+            .unwrap()
+            .query_row(&format!("SELECT count(*) FROM {of}"), [], |row| row.get(0))
+            .unwrap()
+    };
+    sql(
+        "CREATE TRIGGER breaks BEFORE INSERT ON folder_files WHEN NEW.path = '80.md'
+         BEGIN SELECT RAISE(ABORT, 'the disk went'); END",
+    );
+    let error = folder.scan().unwrap_err();
+    assert!(error.to_string().contains("the disk went"), "{error}");
+    let bound = count("folder_files");
+    assert!((1..90).contains(&bound), "{bound} files were taken first");
+    assert_eq!(count("queue WHERE kind = 'create_item'"), bound);
+    assert_eq!(count("queue WHERE kind = 'create_edge'"), bound);
+    let log = dir.path().join(STATE_DIR).join("core.sqlite-wal");
+    assert_eq!(std::fs::metadata(log).unwrap().len(), 0);
+
+    sql("DROP TRIGGER breaks");
+    assert_eq!(folder.scan().unwrap().created as i64, 90 - bound);
+    assert_eq!(count("queue WHERE kind = 'create_item'"), 90);
 }

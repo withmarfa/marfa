@@ -130,6 +130,8 @@ fn log_large(conn: &Connection) -> Result<bool, CoreError> {
 
 const WAL_FRAME_HEADER: i64 = 24;
 
+const WAL_HEADER: u64 = 32;
+
 const CONNECTION_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) fn without_waiting<T>(
@@ -157,6 +159,20 @@ pub(crate) fn checkpointed(conn: &Connection) -> Result<bool, CoreError> {
         Err(error) if busy(&error) => Ok(false),
         Err(error) => Err(error.into()),
     }
+}
+
+// Copies a log of more than `pages` into the store, then truncates it.
+pub(crate) fn empty_log_past(conn: &Connection, pages: i64) -> Result<(), CoreError> {
+    let size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+    let most = u64::try_from(pages * (size + WAL_FRAME_HEADER)).unwrap_or(0) + WAL_HEADER;
+    if log_length(conn).is_none_or(|length| length <= most) {
+        return Ok(());
+    }
+    without_waiting(conn, || {
+        // The truncating checkpoint shuts other writers out for as long as it runs, so the copying and its flushes go before it.
+        conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+        checkpointed(conn).map(drop)
+    })
 }
 
 fn busy(error: &rusqlite::Error) -> bool {

@@ -239,3 +239,45 @@ fn an_open_that_cannot_record_its_writer_origin_fails_and_queues_nothing() {
         .unwrap();
     assert_eq!(earlier_origin.as_deref(), Some(earlier));
 }
+
+#[test]
+fn a_log_grows_until_the_last_that_asked_for_it_ends_and_a_reader_delays_only_its_emptying() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("core.sqlite");
+    let core = Core::open(&path, None).unwrap();
+    let length = || {
+        std::fs::metadata(temp.path().join("core.sqlite-wal"))
+            .unwrap()
+            .len()
+    };
+    let write = || {
+        for n in 0..1500 {
+            core.conn()
+                .unwrap()
+                .execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                    [format!("filler/{n}"), "x".repeat(4000)],
+                )
+                .unwrap();
+        }
+    };
+    let outer = core.long_log().unwrap();
+    drop(core.long_log().unwrap());
+    write();
+    let grown = length();
+    assert!(grown > 6_000_000, "{grown}");
+
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM meta;")
+        .unwrap();
+    write();
+    drop(outer);
+    assert!(length() > grown, "the reader held the log");
+
+    reader.execute_batch("COMMIT").unwrap();
+    drop(core.long_log().unwrap());
+    assert_eq!(length(), 0);
+    write();
+    assert!(length() < grown, "the default interval is back");
+}

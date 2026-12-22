@@ -331,6 +331,7 @@ impl Folder {
 
     fn drain_rebuilding(&self, rebuilt: &mut Option<HydrateReport>) -> Result<Drained> {
         self.refuse_if_restored()?;
+        let _log = self.core.long_log()?;
         match self.drain_keeping(false) {
             Ok(drained) => Ok(drained),
             Err(Cut {
