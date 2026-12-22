@@ -73,7 +73,7 @@ describe("events/audit-records-write", () => {
       action: "item.create",
     });
     expect(found.ok, JSON.stringify(found.error)).toBe(true);
-    // The approval's own entries name the sign-in in their details too.
+    // The approval's own item.create has the sign-in ID as its resource_id.
     const entries = found.data.data.filter(
       (entry) => entry.actor?.kind === "app",
     );
