@@ -868,7 +868,7 @@ When a pull leaves an item unwritten because another item's bound file is at the
 
 ### `folder-files/placement-collision-same-bytes`
 
-When a pull writes an item at a path equal to the path of another item's bound file without regard to case or Unicode normalization, and that file holds the bytes the item would be written with, a device MUST keep that file bound to the other item.
+When a pull writes an item at a path equal to the path of another item's bound file without regard to case or Unicode normalization, the device has not journaled that file as deleted, and that file holds the bytes the item would be written with, a device MUST keep that file bound to the other item.
 
 **Reason:** two file items can hold the same bytes, and matching bytes do not make one item's file the other's.
 

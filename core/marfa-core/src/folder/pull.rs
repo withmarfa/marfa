@@ -1334,10 +1334,18 @@ impl Folder {
         let bound = if moved.is_some() { &moved } else { bound };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
         let occupied = !in_place && !ours && self.exists(&path);
+        // folder-files/adopted-file-previous-journal-kept
         let bound_to_another = || -> Result<bool> {
-            Ok(state::bound_paths(&*self.core.conn()?)?
-                .iter()
-                .any(|(held, id)| *id != item.id && marfa_rules::names::same(held, &want)))
+            let conn = self.core.conn()?;
+            for (held, id) in state::bound_paths(&conn)? {
+                if id != item.id
+                    && marfa_rules::names::same(&held, &want)
+                    && !journaled_for(&conn, &held, &id)?
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         };
         // folder-files/placement-collision-same-bytes
         let rebound = occupied
