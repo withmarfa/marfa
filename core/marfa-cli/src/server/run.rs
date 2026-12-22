@@ -46,7 +46,7 @@ const UPGRADE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// A server that outlived its `marfa server run` holds its files until it ends.
 const LET_GO_WAIT: Duration = Duration::from_secs(30);
 
-/// A server ends within eight seconds of a stop (`instance/stop-exits-in-time`), unless its disk holds it.
+/// A server ends within nine seconds of a stop (`instance/stop-exits-in-time`), unless its disk holds it.
 pub const STOP_GRACE: Duration = Duration::from_secs(15);
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);

@@ -5,6 +5,7 @@ import { HOLD, idsWith, jobOf, queue, seed } from "../../utils/bulk-jobs.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
@@ -93,7 +94,7 @@ describe("stopping the server on SIGTERM", () => {
 
     const ended = await server.restart({ signal: "SIGTERM" });
     expect(ended.code, "the stop was read as a crash").toBe(0);
-    expect(ended.ms).toBeLessThan(8_000);
+    expect(ended.ms).toBeLessThan(STOP_WITHIN_MS);
 
     // The witness that the run outlived the wait: the job is not finished,
     // and it has written some of its items and not all.

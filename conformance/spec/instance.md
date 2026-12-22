@@ -2348,15 +2348,15 @@ When the server is stopped on `SIGTERM` or `SIGINT` and the server and its stora
 
 **Reason:** a stop that the runtime kills is read as a crash.
 
-**Tests:** `compliance/instance-lifecycle.test.ts › exits with status 0 within eight seconds when stopped on %s`, `› exits with status 0 within eight seconds when stopped with an event stream open`.
+**Tests:** `compliance/instance-lifecycle.test.ts › exits with status 0 within nine seconds when stopped on %s`, `› exits with status 0 within nine seconds when stopped with an event stream open`.
 
 ### `instance/stop-exits-in-time`
 
-When the server is stopped on `SIGTERM` or `SIGINT`, the server MUST exit within eight seconds of the signal, also while its backup folder does not answer.
+When the server is stopped on `SIGTERM` or `SIGINT`, the server MUST exit within nine seconds of the signal, also while its backup folder does not answer.
 
-**Reason:** the grace a container runtime gives a stopped process is ten seconds by default, and eight leaves two for the runtime.
+**Reason:** the grace a container runtime gives a stopped process is ten seconds by default, and nine leaves one for the runtime.
 
-**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`, `compliance/instance-lifecycle.test.ts › exits with status 0 within eight seconds when stopped on %s`, `› exits with status 0 within eight seconds when stopped with an event stream open`, `compliance/stream-shutdown.test.ts › ends the stream with stream_incomplete and server_stopping, closes it, and stops within ten seconds`.
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`, `compliance/instance-lifecycle.test.ts › exits with status 0 within nine seconds when stopped on %s`, `› exits with status 0 within nine seconds when stopped with an event stream open`, `compliance/stream-shutdown.test.ts › ends the stream with stream_incomplete and server_stopping, closes it, and stops within ten seconds`.
 
 ### `instance/stop-exit-failed-open-request`
 

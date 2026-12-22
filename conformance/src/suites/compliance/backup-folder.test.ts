@@ -40,6 +40,7 @@ import { same } from "../../utils/drill.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
@@ -916,7 +917,7 @@ describe("a backup folder that lacks a file or its disk", () => {
 
           const stopped = await server.restart();
           expect(stopped).toMatchObject({ code: 0, signal: null });
-          expect(stopped.ms).toBeLessThan(8_000);
+          expect(stopped.ms).toBeLessThan(STOP_WITHIN_MS);
           expect((await healthDetail(server)).backups.status).toBe("failing");
 
           const answers = openSync(

@@ -377,7 +377,7 @@ async fn object_store(
 
 const FOLDER_DEADLINE: Duration = Duration::from_secs(30);
 const FOLDER_START_WAIT: Duration = Duration::from_secs(3);
-const LET_GO_WAIT: Duration = Duration::from_millis(300);
+pub const LET_GO_WAIT: Duration = Duration::from_millis(300);
 
 fn does_not_read(keys: &[&str]) -> Failure {
     Failure::start(format!(
@@ -676,16 +676,16 @@ impl Blobs {
     }
 
     pub async fn let_go(&self) {
-        if let Some(folder) = self.folder() {
-            let letting = tokio::task::spawn_blocking(move || folder.let_go());
-            if tokio::time::timeout(LET_GO_WAIT, letting).await.is_err() {
-                tracing::warn!(
-                    "The backup folder did not answer, so the stop does not wait for it"
-                );
+        let (disk, folder) = (self.disk.clone(), self.folder());
+        let letting = tokio::task::spawn_blocking(move || {
+            disk.let_go();
+            if let Some(folder) = folder {
+                folder.let_go();
             }
+        });
+        if tokio::time::timeout(LET_GO_WAIT, letting).await.is_err() {
+            tracing::warn!("A folder of files did not answer, so the stop does not wait for it");
         }
-        let disk = self.disk.clone();
-        let _ = tokio::task::spawn_blocking(move || disk.let_go()).await;
     }
 
     async fn let_go_of(&self, old: Arc<Attached>) {
