@@ -324,6 +324,7 @@ impl Core {
             renewals: Arc::default(),
             reclaim_held_until: Mutex::default(),
             tables_owed: AtomicBool::new(false),
+            send_check: Default::default(),
             damage_seen: damage::seen(),
         })
     }
@@ -445,6 +446,7 @@ impl Core {
             renewals,
             reclaim_held_until: Mutex::default(),
             tables_owed: AtomicBool::new(false),
+            send_check: Default::default(),
             damage_seen,
         })
     }

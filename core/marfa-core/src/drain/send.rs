@@ -150,6 +150,7 @@ pub(super) fn send_queue(pass: &mut Pass<'_>) -> Result<()> {
         // concurrent edit and apply its deferred work without admission.
         return read_limit_refused(core, pass.http, pass.stop);
     }
+    core.cleared_to_send(pass.stop)?;
     if !pass.admit_origin(waiting.len())? {
         return Ok(());
     }
