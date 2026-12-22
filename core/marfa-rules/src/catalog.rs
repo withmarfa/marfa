@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::display::ItemDisplay;
 use crate::error::{Code, FieldError, RuleError, field_code};
+use crate::pointer::pointer;
 use crate::schema::{OWN_COLUMNS, OWN_ORDER, OWN_TABLE_TYPE, judge_item_columns, judge_item_order};
 use crate::wire::{WireEdgeType, WireType, label_from_name};
 
@@ -275,7 +276,7 @@ pub fn app_declaration(id: &str) -> Result<(), RuleError> {
 pub fn refuse_declared_provenance(id: &str, row: &Map<String, Value>) -> Result<(), RuleError> {
     match crate::schema::unread_keys(row)
         .into_iter()
-        .find(|issue| issue.field == "provenance")
+        .find(|issue| issue.field == "/provenance")
     {
         Some(issue) => Err(RuleError::invalid(format!(
             "{id} declares a key a type does not take: {}: {}",
@@ -1078,7 +1079,7 @@ impl Catalog {
                 format!("{}: {message}", status.name),
             )
             .with_fields(vec![FieldError::new(
-                status.name.clone(),
+                pointer(["properties", &status.name]),
                 field_code::INVALID_VALUE,
                 message,
             )]));
@@ -1110,7 +1111,7 @@ impl Catalog {
             let message = issue.message();
             RuleError::new(Code::InvalidProperties, format!("{OWN_ORDER}: {message}")).with_fields(
                 vec![FieldError::new(
-                    OWN_ORDER,
+                    pointer(["properties", OWN_ORDER]),
                     field_code::INVALID_VALUE,
                     message,
                 )],
@@ -1151,7 +1152,7 @@ impl Catalog {
                     .iter()
                     .map(|issue| {
                         FieldError::new(
-                            issue.field.clone(),
+                            format!("/properties{}", issue.field),
                             field_code::INVALID_VALUE,
                             issue.message(),
                         )
@@ -1189,7 +1190,11 @@ impl Catalog {
                 issues
                     .into_iter()
                     .map(|issue| {
-                        FieldError::new(issue.field, field_code::INVALID_VALUE, issue.message)
+                        FieldError::new(
+                            pointer(["properties", issue.field]),
+                            field_code::INVALID_VALUE,
+                            issue.message,
+                        )
                     })
                     .collect(),
             ),
@@ -2231,7 +2236,10 @@ mod tests {
         assert!(judge("app.acme.ledger", &good).is_ok());
         let refused = judge("app.acme.ledger", &bad).unwrap_err();
         let paths: Vec<&str> = refused.fields.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["columns.a.type", "columns.B"]);
+        assert_eq!(
+            paths,
+            ["/properties/columns/a/type", "/properties/columns/B"]
+        );
         assert!(
             judge("core.note", &bad).is_ok(),
             "a note's columns are a property like any other"
@@ -2263,7 +2271,7 @@ mod tests {
             for refused in [json!("gone"), json!("done"), json!(3), json!("")] {
                 let error = judge(type_id, refused.clone()).unwrap_err();
                 let paths: Vec<&str> = error.fields.iter().map(|f| f.path.as_str()).collect();
-                assert_eq!(paths, ["order"], "{type_id} {refused}");
+                assert_eq!(paths, ["/properties/order"], "{type_id} {refused}");
             }
         }
         assert!(judge("core.note", json!("gone")).is_ok());
@@ -2311,11 +2319,11 @@ mod tests {
         };
         let none = json!({});
         let refused = judge(&item(&stray), &none, Naming::Registered).unwrap_err();
-        assert_eq!(refused.fields[0].path, "columns.a.enum_values");
+        assert_eq!(refused.fields[0].path, "/properties/columns/a/enum_values");
         assert!(judge(&item(&stray), &item(&stray), Naming::Registered).is_ok());
         let added = json!({"a": stray["a"], "b": {"type": "number", "enum_values": ["x"]}});
         let refused = judge(&item(&added), &item(&stray), Naming::Registered).unwrap_err();
-        assert_eq!(refused.fields[0].path, "columns.b.enum_values");
+        assert_eq!(refused.fields[0].path, "/properties/columns/b/enum_values");
         assert!(
             judge(&item(&stray), &none, Naming::Any).is_ok(),
             "a restore"
@@ -2369,7 +2377,7 @@ mod tests {
             };
             let held = item("the shed");
             let refused = judged(&item("the shed"), &Map::new()).unwrap_err();
-            assert_eq!(refused.fields[0].path, "timezone");
+            assert_eq!(refused.fields[0].path, "/properties/timezone");
             assert!(judged(&item("the shed"), &held).is_ok());
             assert!(judged(&item("the garage"), &held).is_err());
             assert!(judged(&item("Europe/Berlin"), &held).is_ok());
@@ -2399,7 +2407,7 @@ mod tests {
         assert!(judged(&held, json!({"status": "completed"})).is_ok());
         let hourly = task("2026-03-08", "RRULE:FREQ=HOURLY");
         let refused = judged(&hourly, json!({"recurrence": ["RRULE:FREQ=HOURLY"]})).unwrap_err();
-        assert_eq!(refused.fields[0].path, "recurrence");
+        assert_eq!(refused.fields[0].path, "/properties/recurrence");
         let moved = task("2026-03-09", "RRULE:FREQ=DAILY;BYHOUR=9");
         assert!(judged(&moved, json!({"due_at": "2026-03-09"})).is_err());
         let mut starting = held.clone();

@@ -1,5 +1,6 @@
 //! A field definition: what a registration holds it to, and the form the registry stores.
 
+use crate::pointer::token;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -38,12 +39,10 @@ impl Stray<'_> {
 }
 
 fn held_at<'a>(held: &'a Obj, path: &str) -> Option<&'a Obj> {
-    let mut parts = path.split('.');
-    let mut at = held.get(parts.next()?)?;
-    for part in parts {
-        at = at.get(part)?;
-    }
-    at.as_object()
+    let steps = path.strip_prefix('/')?;
+    let end = steps.find('/').unwrap_or(steps.len());
+    let first = steps[..end].replace("~1", "/").replace("~0", "~");
+    held.get(&first)?.pointer(&steps[end..])?.as_object()
 }
 
 fn keeps_values(definition: &Obj, held: &Obj) -> bool {
@@ -199,7 +198,7 @@ pub(super) fn validate_field_shape(
 ) {
     let path = shape
         .path
-        .map_or_else(|| format!("fields.{name}"), str::to_string);
+        .map_or_else(|| format!("/fields/{}", token(name)), str::to_string);
     let Some(fd) = definition.as_object() else {
         errors.push(Issue::new(
             path.clone(),
@@ -211,12 +210,12 @@ pub(super) fn validate_field_shape(
     };
     let vocabulary = vocabulary();
     let issue = |suffix: &str, expected: String, actual: String, hint: String| {
-        Issue::new(format!("{path}.{suffix}"), expected, actual, hint)
+        Issue::new(format!("{path}/{}", token(suffix)), expected, actual, hint)
     };
     let held_kind = fd.get("type");
     let held_kind_text = held_kind.and_then(Value::as_str);
     label_issue(
-        &format!("{path}.label"),
+        &format!("{path}/label"),
         fd.get("label"),
         errors,
         "A label is the name an app shows for it. Omit it to make one from the name.",
@@ -419,7 +418,7 @@ fn validate_range(path: &str, fd: &Obj, errors: &mut Vec<Issue>) {
     let mut bounds = Vec::new();
     for bound in ["minimum", "maximum"] {
         let Some(value) = fd.get(bound) else { continue };
-        let at = format!("{path}.{bound}");
+        let at = format!("{path}/{}", token(bound));
         if type_word != "number" && type_word != "integer" {
             errors.push(Issue::new(
                 at,
@@ -449,7 +448,7 @@ fn validate_range(path: &str, fd: &Obj, errors: &mut Vec<Issue>) {
         && low > high
     {
         errors.push(Issue::new(
-            format!("{path}.minimum"),
+            format!("{path}/minimum"),
             "a minimum no higher than the maximum",
             format!("minimum {low} above maximum {high}"),
             "No value fits between them. Swap the bounds, or drop one.",
@@ -461,7 +460,7 @@ fn validate_items_fields(path: &str, fd: &Obj, stray: Stray<'_>, errors: &mut Ve
     let Some(members) = fd.get("items_fields") else {
         return;
     };
-    let at = format!("{path}.items_fields");
+    let at = format!("{path}/items_fields");
     if kind(fd) != Some("array") || text(fd, "items_type") != Some("object") {
         errors.push(Issue::new(
             at,
@@ -488,7 +487,12 @@ fn validate_items_fields(path: &str, fd: &Obj, stray: Stray<'_>, errors: &mut Ve
         return;
     };
     for (member, definition) in members {
-        validate_member(&format!("{at}.{member}"), definition, stray, errors);
+        validate_member(
+            &format!("{at}/{}", token(member)),
+            definition,
+            stray,
+            errors,
+        );
     }
 }
 
@@ -508,7 +512,7 @@ pub(super) fn validate_member(
             && !vocabulary.member_types.iter().any(|t| t == folded_kind)
         {
             errors.push(Issue::new(
-                format!("{path}.type"),
+                format!("{path}/type"),
                 format!("one of: {}", vocabulary.member_types.join(", ")),
                 describe(folded.get("type")),
                 "A member of an entry is a plain value. A list, an object, a status or a thumbnail would need nesting an entry does not have.",
@@ -534,7 +538,7 @@ fn validate_status_values(
     field_path: &str,
     errors: &mut Vec<Issue>,
 ) {
-    let path = format!("{field_path}.status_values");
+    let path = format!("{field_path}/status_values");
     let list = fd.get("status_values");
     if list.is_none() && inherits_status {
         return;
@@ -559,7 +563,7 @@ fn validate_status_values(
     };
     let mut seen = HashSet::new();
     for (index, entry) in words.iter().enumerate() {
-        let at = format!("{path}.{index}");
+        let at = format!("{path}/{}", token(index));
         let record = entry.as_object();
         let mut keys: Vec<&str> = record
             .into_iter()
@@ -590,7 +594,7 @@ fn validate_status_values(
         };
         if record.get("description").is_some_and(|d| !d.is_string()) {
             errors.push(Issue::new(
-                format!("{at}.description"),
+                format!("{at}/description"),
                 "a string, or nothing",
                 describe(record.get("description")),
                 "A word's description says what the word means.",
@@ -600,7 +604,7 @@ fn validate_status_values(
             Some(word) if api_name(word) => {
                 if !seen.insert(word.to_string()) {
                     errors.push(Issue::new(
-                        format!("{at}.value"),
+                        format!("{at}/value"),
                         "each word once",
                         format!("\"{word}\" again"),
                         "A word belongs to one group. Remove the repeat.",
@@ -608,7 +612,7 @@ fn validate_status_values(
                 }
             }
             _ => errors.push(Issue::new(
-                format!("{at}.value"),
+                format!("{at}/value"),
                 "a word of a lowercase letter, then up to 63 lowercase letters, digits and underscores",
                 describe(record.get("value")),
                 "Write the word as an API name, such as in_review. Apps show their own labels.",
@@ -620,7 +624,7 @@ fn validate_status_values(
             .is_some_and(|g| STATUS_GROUPS.contains(&g))
         {
             errors.push(Issue::new(
-                format!("{at}.group"),
+                format!("{at}/group"),
                 format!("one of: {}", STATUS_GROUPS.join(", ")),
                 describe(record.get("group")),
                 "The four groups are fixed. Put the word in the one it belongs to.",

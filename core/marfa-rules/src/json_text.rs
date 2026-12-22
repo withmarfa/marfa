@@ -87,11 +87,6 @@ fn decoded(bytes: &[u8], mut at: usize) -> (String, bool, usize) {
     (String::from_utf8_lossy(&text).into_owned(), lone, at)
 }
 
-fn pointer<'a>(path: impl Iterator<Item = &'a String>) -> String {
-    path.map(|step| format!("/{}", step.replace('~', "~0").replace('/', "~1")))
-        .collect()
-}
-
 /// JSON pointer of the first string or key holding a lone surrogate.
 pub fn ill_formed_at(bytes: &[u8]) -> Option<String> {
     if !bytes
@@ -133,7 +128,7 @@ pub fn ill_formed_at(bytes: &[u8]) -> Option<String> {
                 if lone {
                     return serde_json::from_slice::<IgnoredAny>(bytes)
                         .is_ok()
-                        .then(|| pointer(frames.iter().map(|(_, name)| name)));
+                        .then(|| crate::pointer::pointer(frames.iter().map(|(_, name)| name)));
                 }
                 at = end;
             }

@@ -1087,7 +1087,7 @@ mod tests {
         });
         let refused = write(&copy.0).err().unwrap().join("\n");
         assert!(
-            refused.contains("note.json: core.note: fields.body"),
+            refused.contains("note.json: core.note: /fields/body"),
             "{refused}"
         );
     }
@@ -1103,7 +1103,7 @@ mod tests {
         });
         let refused = write(&copy.0).err().unwrap().join("\n");
         assert!(
-            refused.contains("note.json: core.note: fields.body"),
+            refused.contains("note.json: core.note: /fields/body"),
             "{refused}"
         );
         assert!(refused.contains("about.json: about:"), "{refused}");

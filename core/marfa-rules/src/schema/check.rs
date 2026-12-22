@@ -50,8 +50,8 @@ pub fn shipped_registry() -> Result<Registry, RuleError> {
     Ok(Registry::new(builtin::shipped_types()?.iter().cloned()))
 }
 
-const PARENT_PATH: &str = "parent";
-const GUIDANCE_PATH: &str = "guidance";
+const PARENT_PATH: &str = "/parent";
+const GUIDANCE: &str = "guidance";
 
 /// Why the Markdown file beside a definition cannot be read as its guidance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,7 +350,7 @@ fn check_files(
             };
             verdicts[at]
                 .problems
-                .push(problem("id", "file_name_mismatch", message));
+                .push(problem("/id", "file_name_mismatch", message));
         }
         let id = declared.unwrap_or_default().to_string();
         if !id.is_empty() {
@@ -459,7 +459,8 @@ pub fn joined_guidance(body: &mut Obj, name: &str, file: &TypeFile) -> Result<()
 
 /// Sets the definition's `guidance` from the Markdown file beside it, as `types register --file` does: an empty file sets none, and a definition that also names `guidance` is refused.
 fn with_guidance(body: &mut Obj, name: &str, file: &TypeFile) -> Result<(), Problem> {
-    let refused = |code: &'static str, message: String| problem(GUIDANCE_PATH, code, message);
+    let refused =
+        |code: &'static str, message: String| problem(&format!("/{GUIDANCE}"), code, message);
     let bytes = file.content.as_ref().map_err(|why| {
         refused(
             "guidance_file_unreadable",
@@ -468,14 +469,14 @@ fn with_guidance(body: &mut Obj, name: &str, file: &TypeFile) -> Result<(), Prob
     })?;
     let text = read_guidance_file(bytes)
         .map_err(|fault| refused("guidance_file_unreadable", fault.message(name)))?;
-    if body.contains_key(GUIDANCE_PATH) {
+    if body.contains_key(GUIDANCE) {
         return Err(refused(
             "guidance_named_twice",
             format!("The definition names guidance and {name} holds it too. Keep it in one place."),
         ));
     }
     if !text.is_empty() {
-        body.insert(GUIDANCE_PATH.into(), Value::String(text));
+        body.insert(GUIDANCE.into(), Value::String(text));
     }
     Ok(())
 }
@@ -529,7 +530,7 @@ fn judge(
         && let Some(root) = crate::plugin::reserved_root(&entry.id)
     {
         return Ok(Err(vec![problem(
-            "id",
+            "/id",
             "forbidden",
             crate::plugin::reserved_message(root),
         )]));
@@ -652,7 +653,7 @@ mod tests {
         let problem = refused_with_witness(
             json!({ "parent": "core.task", "fields": { "title": { "type": "string", "required": true } } }),
             json!({ "parent": "core.task", "fields": { "title": { "type": "integer", "required": true } } }),
-            "fields.title.type",
+            "/fields/title/type",
             "inherited from \"core.task\"",
         );
         assert_eq!(problem.code, "inheritance_violation");
@@ -668,7 +669,7 @@ mod tests {
         let problem = refused_with_witness(
             status("not_started"),
             status("underway"),
-            "fields.stage.status_values.0.group",
+            "/fields/stage/status_values/0/group",
             "underway",
         );
         assert_eq!(problem.code, "invalid_schema");
@@ -685,7 +686,7 @@ mod tests {
         let problem = refused_with_witness(
             thumbnails("string"),
             thumbnails("thumbnail"),
-            "fields.banner",
+            "/fields/banner",
             "thumbnail",
         );
         assert_eq!(problem.code, "invalid_schema");
@@ -711,7 +712,7 @@ mod tests {
             found
                 .iter()
                 .any(|problem| problem.code == "inheritance_violation"
-                    && problem.path == "fields.count.minimum"),
+                    && problem.path == "/fields/count/minimum"),
             "{found:?}"
         );
         assert!(problems_of(&loosened, "user.floor.json").is_empty());
@@ -720,7 +721,7 @@ mod tests {
     #[test]
     fn an_unknown_field_type_is_refused() {
         let kind = |kind: &str| json!({ "fields": { "x": { "type": kind } } });
-        let problem = refused_with_witness(kind("string"), kind("colour"), "fields.x.type", "");
+        let problem = refused_with_witness(kind("string"), kind("colour"), "/fields/x/type", "");
         assert_eq!(problem.code, "invalid_schema");
     }
 
@@ -736,7 +737,7 @@ mod tests {
         let problem = refused_with_witness(
             field(json!({ "enum_values": ["a", "b"] })),
             field(json!({})),
-            "fields.x.enum_values",
+            "/fields/x/enum_values",
             "",
         );
         assert_eq!(problem.code, "invalid_schema");
@@ -754,7 +755,7 @@ mod tests {
         let problem = refused_with_witness(
             body(Some(("description", json!("What it is")))),
             body(Some(("colour", json!("red")))),
-            "colour",
+            "/colour",
             "",
         );
         assert_eq!(problem.code, "invalid_schema");
@@ -777,7 +778,7 @@ mod tests {
         let found = problems_of(&reserved, "audit.x.json");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].code, "validation_error");
-        assert_eq!(found[0].path, "id");
+        assert_eq!(found[0].path, "/id");
         assert!(found[0].message.starts_with("Invalid type identifier"));
     }
 
@@ -788,7 +789,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].code, "missing_required_field");
         assert_eq!(found[0].message, "fields is required");
-        assert_eq!(found[0].path, "fields");
+        assert_eq!(found[0].path, "/fields");
     }
 
     fn child_of(id: &str, parent: &str) -> TypeFile {
@@ -825,7 +826,7 @@ mod tests {
         let found = problems_of(&verdict, "user.orphan.json");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].code, "validation_error");
-        assert_eq!(found[0].path, "parent");
+        assert_eq!(found[0].path, "/parent");
         assert_eq!(found[0].message, "Parent type \"user.gone\" not found");
         assert_eq!(
             context_of_file(&verdict, "user.orphan.json"),
@@ -843,7 +844,7 @@ mod tests {
         let found = problems_of(&verdict, "user.orphan.json");
         assert!(
             found.iter().any(|problem| problem.code == "invalid_schema"
-                && problem.path == "fields.x.enum_values"),
+                && problem.path == "/fields/x/enum_values"),
             "{found:?}"
         );
         assert!(found.iter().all(|problem| problem.code == "invalid_schema"));
@@ -870,7 +871,7 @@ mod tests {
             let found = problems_of(&verdict, name);
             assert_eq!(found.len(), 1, "{name}: {found:?}");
             assert_eq!(found[0].code, "validation_error");
-            assert_eq!(found[0].path, "parent");
+            assert_eq!(found[0].path, "/parent");
             assert_eq!(
                 found[0].message,
                 format!("Parent type \"{parent}\" not found")
@@ -923,7 +924,7 @@ mod tests {
         let found = problems_of(&verdict, "user.dangling.json");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].code, "invalid_schema");
-        assert_eq!(found[0].path, "tables.rows.columns.who.type_constraints");
+        assert_eq!(found[0].path, "/tables/rows/columns/who/type_constraints");
         assert!(found[0].message.contains("which is not registered"));
         assert_eq!(
             context_of_file(&verdict, "user.dangling.json"),
@@ -1000,7 +1001,7 @@ mod tests {
         let found = problems_of(&verdict, "user.child.json");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].code, "validation_error");
-        assert_eq!(found[0].path, "parent");
+        assert_eq!(found[0].path, "/parent");
         assert_eq!(found[0].message, "Parent type \"user.parent\" not found");
         assert_eq!(
             context_of_file(&verdict, "user.child.json"),
@@ -1009,7 +1010,7 @@ mod tests {
         let found = problems_of(&verdict, "user.child-enum.json");
         assert!(
             found.iter().all(|problem| problem.code == "invalid_schema"
-                && problem.path == "fields.y.enum_values"),
+                && problem.path == "/fields/y/enum_values"),
             "{found:?}"
         );
         assert!(!found.is_empty());
@@ -1078,7 +1079,7 @@ mod tests {
         let found = problems_of(&verdict, "Empty.json");
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(found[0].code, "file_name_mismatch");
-        assert_eq!(found[0].path, "id");
+        assert_eq!(found[0].path, "/id");
         assert_eq!(found[1].code, "validation_error");
         assert!(found[1].message.starts_with("Invalid type identifier"));
     }
@@ -1119,7 +1120,7 @@ mod tests {
             assert!(
                 found
                     .iter()
-                    .any(|problem| problem.code == "file_name_mismatch" && problem.path == "id"),
+                    .any(|problem| problem.code == "file_name_mismatch" && problem.path == "/id"),
                 "{name}: {found:?}"
             );
         }
@@ -1239,7 +1240,7 @@ mod tests {
             .iter()
             .map(|problem| problem.path.as_str())
             .collect();
-        for expected in ["colour", "fields.a.type", "fields.b.enum_values"] {
+        for expected in ["/colour", "/fields/a/type", "/fields/b/enum_values"] {
             assert!(
                 paths.contains(&expected),
                 "{expected} missing from {paths:?}"
@@ -1269,7 +1270,7 @@ mod tests {
         let passed = check(&[sample(), markdown("user.note", format!("{at_limit}\n\n"))]);
         assert_eq!(passed.problem_count(), 0, "{passed:?}");
         let over = check(&[sample(), markdown("user.note", format!("{at_limit}x"))]);
-        assert_eq!(problems_of(&over, "user.note.json")[0].path, "guidance");
+        assert_eq!(problems_of(&over, "user.note.json")[0].path, "/guidance");
         let app = definition(
             "app.acme.note",
             json!({ "fields": { "a": { "type": "string" } } }),
@@ -1277,7 +1278,7 @@ mod tests {
         let refused = check(&[app, markdown("app.acme.note", "Use it.")]);
         assert_eq!(
             problems_of(&refused, "app.acme.note.json")[0].path,
-            "guidance"
+            "/guidance"
         );
         let none = definition(
             "app.acme.quiet",
