@@ -355,22 +355,15 @@ impl Folder {
             state::set_paused(&conn, state::Removal::Disk, &[])?;
             state::set_paused(&conn, state::Removal::Pull, &[])?;
         }
-        let pull = self.pull()?;
+        let pull = self.pull_putting_back(
+            marked
+                .iter()
+                .map(|(path, item_id)| (path.as_str(), item_id.as_str())),
+        )?;
         let mut not_written_back = Vec::new();
         for (path, item_id) in &marked {
-            // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
-            let conn = self.core.conn()?;
-            if state::every_bound_to_item(&conn, item_id)?
-                .iter()
-                .any(|bound| bound.content_hash != PUT_BACK)
-            {
+            if self.put_back(path, item_id)? {
                 continue;
-            }
-            // Bound, the missing file would be read as deleted by the next scan and its item sent to the bin.
-            if state::bound_at(&conn, path)?
-                .is_some_and(|bound| &bound.item_id == item_id && bound.content_hash == PUT_BACK)
-            {
-                state::unbind(&conn, path)?;
             }
             not_written_back.push(
                 flagged_for(&pull.flagged, item_id, path).unwrap_or_else(|| Flagged {
@@ -388,6 +381,56 @@ impl Folder {
             restored,
             pull,
         })
+    }
+}
+
+impl Folder {
+    // A failed pull unbinds the marked files it did not write; a stop leaves them marked, and the scan holds them.
+    pub(super) fn pull_putting_back<'a>(
+        &self,
+        marked: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<PullReport> {
+        #[cfg(debug_assertions)]
+        if crate::fault::named("put-back-pull-crash").is_some() {
+            eprintln!("crashing before the put-back pull as MARFA_TEST_FAULT asks");
+            std::process::abort();
+        }
+        #[cfg(debug_assertions)]
+        let pulled = if crate::fault::fails(|| "put-back-pull")
+            || crate::fault::named("put-back-pull").is_some()
+        {
+            Err(crate::CoreError::Store("put-back-pull".into()))
+        } else {
+            self.pull()
+        };
+        #[cfg(not(debug_assertions))]
+        let pulled = self.pull();
+        if pulled.is_err() {
+            for (path, item_id) in marked {
+                if self.put_back(path, item_id).is_err() {
+                    break;
+                }
+            }
+        }
+        pulled
+    }
+
+    // Bound with the mark, a file no pull wrote waits for the next pull; unbound, nothing reads it as deleted.
+    pub(super) fn put_back(&self, path: &str, item_id: &str) -> Result<bool> {
+        let conn = self.core.conn()?;
+        // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
+        if state::every_bound_to_item(&conn, item_id)?
+            .iter()
+            .any(|bound| bound.content_hash != PUT_BACK)
+        {
+            return Ok(true);
+        }
+        if state::bound_at(&conn, path)?
+            .is_some_and(|bound| bound.item_id == item_id && bound.content_hash == PUT_BACK)
+        {
+            state::unbind(&conn, path)?;
+        }
+        Ok(false)
     }
 }
 
