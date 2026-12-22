@@ -31,3 +31,11 @@ The local store keeps the newest pending report and its sequence before sending 
 Reporting uses the already confirmed server origin and the credential content sync currently holds. It does not initiate credential renewal; a refused report waits for content sync to renew the credential. The remote `folders health` command uses the CLI's usual renewal behavior.
 
 Attaching a directory requires writing its `in-folder` placements. An already bound copy can report with read access to the folder, including when a content write is refused.
+
+## A removed directory
+
+`folders remove` asks the folder's own server, the one the directory was hydrated from, to drop the directory's report before it deletes the directory's state. It sends the request with the credential the command names for that server, or else the one kept for it, and never with a credential named for another server. If the server refuses an expired token, it renews the sign-in and sends the request again. It removes the directory whatever the server answers. The output says `withdrawn` when the server holds no report of the copy anymore, so the copy no longer counts in the folder's totals or in attention. It says `kept`, with the reason and the command that withdraws the report (`marfa folders withdraw FOLDER_ID COPY_ID`), when the server cannot be reached, when another Marfa instance answers at its address, or when a report of the copy from another sign-in that still stands remains. A sign-in can withdraw its own reports of a copy, and a credential that can write the folder's `system.folder` item can withdraw every sign-in's report of it; the answer's `remaining` counts the reports that stay.
+
+When the directory's state is already gone, `folders remove` only takes the directory off the folder registry. It cannot ask the server, so its output names the folder and the copy the registry listed, and the `marfa folders withdraw` command for them.
+
+Withdraw only a copy that is gone. A withdrawn copy that a watch follows reports again at its next full pass. A paused copy reports again only once it is resumed, a copy whose first sync waits only at its next `folders sync`, and a copy stopped because its server was restored never does.

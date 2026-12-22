@@ -502,6 +502,9 @@ describe("a folder round trip", () => {
       folder: settings.item.id,
       unsent: 0,
       files: [],
+      copy: expect.any(String),
+      report: "withdrawn",
+      report_kept: null,
     });
     expect(existsSync(join(resolved, ".marfa", "core.sqlite"))).toBe(false);
     expect(existsSync(join(resolved, "dropped.md"))).toBe(true);
@@ -561,6 +564,8 @@ describe("a folder round trip", () => {
       dir: first,
       removed: false,
       reason: `${join(realpathSync(dir), "a")} is now a symbolic link`,
+      folder: expect.any(String),
+      copy: expect.any(String),
     });
     expect(
       existsSync(join(second, ".marfa", "core.sqlite")),
@@ -936,6 +941,9 @@ describe("a folder round trip", () => {
       folder: expect.any(String),
       unsent: 0,
       files: [],
+      copy: null,
+      report: "none",
+      report_kept: null,
     });
     expect(existsSync(join(moved, ".marfa", "core.sqlite"))).toBe(false);
     expect(await listed(), "the old entry stayed listed").not.toContain(first);

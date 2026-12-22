@@ -1256,6 +1256,64 @@ When `folders remove` removes a folder's state, the CLI MUST report the ID of th
 
 **Tests:** `cli/folder.test.ts › adds a folder named through a linked directory where it resolves, and follows no link inside it`, `device/folders.test.ts › says, removing a folder whose server answers as another instance, how many writes were not sent, each file holding a change by kind, and the folders add command with the directory and folder ID`.
 
+### `folder-setup/remove-withdraws-report`
+
+When a removal deletes a folder's state and no other Marfa instance answers at the folder's server, a device MUST send `DELETE /folders/{id}/status/{copy}` for the copy's `folder_store_id` to that server.
+
+**Reason:** a removed copy reports nothing more, so the report it last sent would otherwise stay in the folder's health and in attention (`folder-status/withdraw`). A directory added again is a new copy with a new `folder_store_id`.
+
+**Tests:** `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`, `cli/folder-copy-report.test.ts › leaves only the new copy's report when a directory is removed and added again`, `device/credential-locks.test.ts › withdraws a removed copy's report from the folder's own server with the credential kept for it, renewing an expired token, whichever server the command names`.
+
+### `folder-setup/remove-report-own-server`
+
+When `folders remove` withdraws the report of a copy whose working copy records the server it was hydrated from, the CLI MUST send the withdrawal to that server, with the credential the command names for that server or else the one kept for it, and never with a credential named for another server.
+
+**Reason:** a removal reaches the folder's own server as a watch of every folder does (`folder-sync/watch-every-own-server`), so an owner who names no server, or another one, still withdraws the report.
+
+**Tests:** `device/credential-locks.test.ts › withdraws a removed copy's report from the folder's own server with the credential kept for it, renewing an expired token, whichever server the command names`.
+
+### `folder-setup/remove-report-renews`
+
+If the folder's server refuses the withdrawal's token with `401` and the sign-in can be renewed, then a device MUST renew the token and send the withdrawal again.
+
+**Tests:** `device/credential-locks.test.ts › withdraws a removed copy's report from the folder's own server with the credential kept for it, renewing an expired token, whichever server the command names`.
+
+### `folder-setup/remove-report-kept`
+
+If the folder's server does not delete the copy's report when a removal deletes a folder's state, then a device MUST still delete the state.
+
+**Reason:** the report is the server's record of the copy, and the owner withdraws it later with `marfa folders withdraw`; a server out of reach is no reason to keep a directory following a folder.
+
+**Tests:** `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+
+### `folder-setup/remove-report-said`
+
+When `folders remove` deletes a folder's state, the CLI MUST report the copy's `folder_store_id` as `copy`, and `report` as `withdrawn` where the server deleted its report and holds no other report of the copy, `none` where the server held none, or `kept` with the reason in `report_kept`.
+
+**Tests:** `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`, `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`, `device/credential-locks.test.ts › withdraws a removed copy's report from the folder's own server with the credential kept for it, renewing an expired token, whichever server the command names`.
+
+### `folder-setup/remove-report-remaining`
+
+If the server answers a removal's withdrawal with `remaining` above `0`, then the CLI MUST report `report` as `kept`.
+
+**Reason:** a report of the copy from another sign-in that still stands counts in the folder's health, and only a credential that writes `system.folder` withdraws it.
+
+**Tests:** `cli/folder-copy-report.test.ts › says a removed copy's report stays while another sign-in's report of it remains`.
+
+### `folder-setup/remove-report-kept-said`
+
+When `folders remove` reports `report` as `kept`, the CLI MUST name, in its text, the `marfa folders withdraw` command with the folder's ID and the copy's `folder_store_id`.
+
+**Tests:** `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`, `cli/folder-copy-report.test.ts › says a removed copy's report stays while another sign-in's report of it remains`.
+
+### `folder-setup/remove-unlisted-copy-said`
+
+When `folders remove` takes a directory only off the folder registry and the registry listed a store for it, the CLI MUST report the folder's ID as `folder` and that store as `copy`, and name, in its text, the `marfa folders withdraw` command with both.
+
+**Reason:** the copy of a deleted directory leaves a report that nothing on the machine sends again, and the registry entry is the last place that names it.
+
+**Tests:** `cli/folder-copy-report.test.ts › names the withdraw command for the copy of a deleted directory taken off the registry`.
+
 ### `folder-setup/registry-one-directory`
 
 When the same admitted directory is registered through an equivalent absolute spelling or for another `system.folder`, a device MUST retain only its current registry entry.

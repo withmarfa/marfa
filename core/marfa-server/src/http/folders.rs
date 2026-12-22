@@ -5,7 +5,7 @@ use axum::http::{StatusCode, Uri};
 use marfa_rules::integers;
 use serde_json::{Map, Value};
 
-use super::answer::{Answer, text_answer};
+use super::answer::{Answer, json_answer, text_answer};
 use super::body::{Bag, JsonBody, ReadBody};
 use super::items::{Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, version_of};
 use super::listing::{Params, whole_limit};
@@ -164,6 +164,23 @@ pub async fn status(
     check_item_id(&id)?;
     let answer = folders::read(&app, &caller, id).await?;
     Ok(text_answer(StatusCode::OK, answer))
+}
+
+pub async fn withdraw(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Named((id, copy)): Named<(String, String)>,
+    uri: Uri,
+) -> Answer {
+    caller.require_reach()?;
+    query::only(&uri, &[])?;
+    check_item_id(&id)?;
+    let copy = folders::copy_id(Some(&copy))?;
+    let remaining = folders::withdraw(&app, &caller, id, copy).await?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &serde_json::json!({ "ok": true, "remaining": remaining }),
+    ))
 }
 
 pub async fn directories(

@@ -5,7 +5,9 @@ use std::time::Duration;
 use clap::Subcommand;
 use marfa_core::Confirmed;
 use marfa_core::folder::{AddAgain, Registry};
-use marfa_core::{CoreError, FirstSync, Folder, Removal, SendReport, SyncReport, Synced};
+use marfa_core::{
+    CopyReport, CoreError, FirstSync, Folder, Removal, SendReport, SyncReport, Synced,
+};
 
 use crate::autostart::{self, AutostartCommand};
 use crate::commands::folders as folder_settings;
@@ -105,6 +107,23 @@ pub enum FoldersCommand {
     Health {
         /// The folder's `system.folder` id.
         id: String,
+    },
+    /// Withdraw one copy's status report from a folder, such as that of a
+    /// copy removed from a machine while its server could not be reached. The
+    /// folder's health and the instance's attention then leave it out. A key
+    /// or app withdraws its own report of the copy; one that writes
+    /// `system.folder`, or `--socket`, withdraws every sign-in's report of it.
+    /// The answer's `remaining` counts the reports of the copy that other
+    /// standing sign-ins still hold. Withdraw only a copy that is gone: a copy that a
+    /// watch follows reports again at its next full pass, but a paused copy
+    /// reports again only once it is resumed, a copy whose first sync waits
+    /// only at its next `folders sync`, and a copy stopped because its server
+    /// was restored never does.
+    Withdraw {
+        /// The folder's `system.folder` id.
+        id: String,
+        /// The copy's `folder_store_id`, as `folders health` shows it.
+        copy: String,
     },
     /// Pause a directory's sync until `folders resume`. A watch, of one
     /// directory or of every one, skips a paused directory, and `folders push`
@@ -552,31 +571,89 @@ fn run_command(
             })
         }
         FoldersCommand::Remove { dir } => {
-            match Folder::remove_at_asking(&dir).map_err(asked(&dir))? {
+            // The folder's own server, as a watch takes it; the directory goes even when no credential for it can be read.
+            let origin = marfa_core::folder::followed(&dir).and_then(|followed| followed.origin);
+            let (session, unreached) = match named.session_for(origin.as_deref()) {
+                Ok(session) => (Some(session), None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+            let (server, renew) = Session::split(session);
+            match Folder::remove_at_asking(&dir, server, renew).map_err(asked(&dir))? {
                 Removal::Deleted {
                     dir,
                     folder,
                     unsent,
+                    report,
+                } => {
+                    let report = match (report, unreached) {
+                        (CopyReport::Kept { copy, reason }, Some(unreached))
+                            if reason == CoreError::NoServer.to_string() =>
+                        {
+                            CopyReport::Kept {
+                                copy,
+                                reason: unreached,
+                            }
+                        }
+                        (report, _) => report,
+                    };
+                    output::report(
+                        &serde_json::json!({
+                            "dir": dir,
+                            "removed": true,
+                            "folder": folder,
+                            "unsent": unsent.writes,
+                            "files": unsent.files,
+                            "copy": report.copy(),
+                            "report": match report {
+                                CopyReport::Withdrawn { .. } => "withdrawn",
+                                CopyReport::NoneHeld => "none",
+                                CopyReport::Kept { .. } => "kept",
+                            },
+                            "report_kept": report.kept_because(),
+                        }),
+                        json,
+                        || {
+                            let mut said = removed_said(&dir, &folder, &unsent);
+                            if let CopyReport::Kept { copy, reason } = &report {
+                                said.push_str(&format!(
+                                    "\nThe server may still count this copy in the folder's health, because {}. To withdraw its report, run `marfa folders withdraw {} {}` with a credential for the folder's server.",
+                                    printable(reason),
+                                    printable(&folder),
+                                    printable(copy)
+                                ));
+                            }
+                            said
+                        },
+                    )
+                }
+                Removal::Unlisted {
+                    dir,
+                    reason,
+                    folder,
+                    copy,
                 } => output::report(
                     &serde_json::json!({
                         "dir": dir,
-                        "removed": true,
+                        "removed": false,
+                        "reason": reason,
                         "folder": folder,
-                        "unsent": unsent.writes,
-                        "files": unsent.files,
+                        "copy": copy,
                     }),
                     json,
-                    || removed_said(&dir, &folder, &unsent),
-                ),
-                Removal::Unlisted { dir, reason } => output::report(
-                    &serde_json::json!({ "dir": dir, "removed": false, "reason": reason }),
-                    json,
                     || {
-                        format!(
+                        let mut said = format!(
                             "{} was taken off the list; nothing was deleted because {}",
                             dir.display(),
                             printable(&reason)
-                        )
+                        );
+                        if let Some(copy) = &copy {
+                            said.push_str(&format!(
+                                "\nIf the copy it held is gone, its status report may still count in the folder's health. To withdraw it, run `marfa folders withdraw {} {}` with a credential for the folder's server.",
+                                printable(&folder),
+                                printable(copy)
+                            ));
+                        }
+                        said
                     },
                 ),
             }
@@ -619,6 +696,16 @@ fn run_command(
                 "folders", &id, "status",
             ]))?;
             output::report(&report, json, || describe_health(&report))
+        }
+        FoldersCommand::Withdraw { id, copy } => {
+            let remote = match socket {
+                Some(path) => Remote::local(path)?,
+                None => Remote::resolve(named)?,
+            };
+            let answer = remote.json(&crate::remote::request::Request::delete(&[
+                "folders", &id, "status", &copy,
+            ]))?;
+            Printer { json }.value(&answer)
         }
         FoldersCommand::Directories { id, under } => {
             let request = crate::remote::request::Request::get(&["folders", &id, "directories"])

@@ -44,27 +44,27 @@ When `PUT /folders/{id}/status` names a `folder_store_id` that the sign-in alrea
 
 ### `folder-status/hidden-folder`
 
-When an authenticated caller that reads some type cannot read the `system.folder` named by `GET /folders/{id}/status` or `PUT /folders/{id}/status`, the server MUST answer `404 item_not_found`.
+When an authenticated caller that reads some type cannot read the `system.folder` named by `GET /folders/{id}/status`, `PUT /folders/{id}/status` or `DELETE /folders/{id}/status/{copy}`, the server MUST answer `404 item_not_found`.
 
-**Tests:** `compliance/folder-status.test.ts › allows a read-only follower to report and hides a folder from a credential that cannot read it`.
+**Tests:** `compliance/folder-status.test.ts › allows a read-only follower to report and hides a folder from a credential that cannot read it`, `› answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns`.
 
 ### `folder-status/credential-required`
 
-When an unauthenticated caller asks for `GET /folders/{id}/status` or `PUT /folders/{id}/status`, the server MUST answer `401 unauthorized`.
+When an unauthenticated caller asks for `GET /folders/{id}/status`, `PUT /folders/{id}/status` or `DELETE /folders/{id}/status/{copy}`, the server MUST answer `401 unauthorized`.
 
-**Tests:** `compliance/folder-status.test.ts › answers distinct authentication, malformed-ID, missing-folder, and malformed-report refusals`.
+**Tests:** `compliance/folder-status.test.ts › answers distinct authentication, malformed-ID, missing-folder, and malformed-report refusals`, `› answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns`.
 
 ### `folder-status/invalid-id`
 
-When `GET /folders/{id}/status`, or `PUT /folders/{id}/status` with a valid report, names a malformed folder ID, the server MUST answer `400 invalid_id`.
+When `GET /folders/{id}/status`, `PUT /folders/{id}/status` with a valid report, or `DELETE /folders/{id}/status/{copy}` with a valid copy ID, names a malformed folder ID, the server MUST answer `400 invalid_id`.
 
-**Tests:** `compliance/folder-status.test.ts › answers distinct authentication, malformed-ID, missing-folder, and malformed-report refusals`.
+**Tests:** `compliance/folder-status.test.ts › answers distinct authentication, malformed-ID, missing-folder, and malformed-report refusals`, `› answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns`.
 
 ### `folder-status/missing-folder`
 
-When `GET /folders/{id}/status`, or `PUT /folders/{id}/status` with a valid report, names an ID that is not a `system.folder`, the server MUST answer `404 item_not_found` to a private local command and to a credential that reads some type.
+When `GET /folders/{id}/status`, `PUT /folders/{id}/status` with a valid report, or `DELETE /folders/{id}/status/{copy}` with a valid copy ID, names an ID that is not a `system.folder`, the server MUST answer `404 item_not_found` to a private local command and to a credential that reads some type.
 
-**Tests:** `compliance/folder-status.test.ts › answers distinct authentication, malformed-ID, missing-folder, and malformed-report refusals`, `› answers item_not_found to a local command for an ID that holds no folder`.
+**Tests:** `compliance/folder-status.test.ts › answers distinct authentication, malformed-ID, missing-folder, and malformed-report refusals`, `› answers item_not_found to a local command for an ID that holds no folder`, `› answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns`.
 
 ### `folder-status/revoked-folder`
 
@@ -170,9 +170,9 @@ When `GET /folders/{id}/status` returns totals, the server MUST sum only reports
 
 ### `folder-status/historical`
 
-While a revoked or expired API key's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`.
+While a revoked or expired API key's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`, except a report withdrawn under `folder-status/withdraw-every-sign-in`.
 
-**Tests:** `compliance/folder-status.test.ts › retains revoked and expired key reports immediately as history and excludes them from totals`.
+**Tests:** `compliance/folder-status.test.ts › retains revoked and expired key reports immediately as history and excludes them from totals`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`.
 
 ### `folder-status/browser-session`
 
@@ -190,9 +190,9 @@ While an app grant still stands, the server MUST keep its folder-copy reports cu
 
 ### `folder-status/app-historical`
 
-While a revoked app grant's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`.
+While a revoked app grant's own record is kept, the server MUST retain its latest folder-copy reports as `current: false`, except a report withdrawn under `folder-status/withdraw-every-sign-in`.
 
-**Tests:** `compliance/folder-status.test.ts › uses the app grant identity across token refresh and retains history after grant revocation`.
+**Tests:** `compliance/folder-status.test.ts › uses the app grant identity across token refresh and retains history after grant revocation`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`.
 
 ### `folder-status/key-reports-removed`
 
@@ -247,6 +247,68 @@ When any aggregate count in `GET /folders/{id}/status` exceeds 9007199254740991,
 When the instance restarts or is restored from a physical database backup, the server MUST retain the folder-copy reports and receipts held by that database image.
 
 **Tests:** `compliance/folder-status.test.ts › retains reports through restart and restoring a physical database backup`.
+
+## Withdrawing a copy's report
+
+### `folder-status/withdraw`
+
+When a sign-in that can read a `system.folder` sends `DELETE /folders/{id}/status/{copy}` for a copy it reported, the server MUST delete its report of that copy and answer `200` with `ok: true`.
+
+**Reason:** a copy removed from a machine reports nothing more, so its last report would otherwise stay in the folder's totals, and keep the folder in `GET /attention` (`instance/attention-concerns`), for as long as its sign-in stands.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`, `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`.
+
+### `folder-status/withdraw-every-sign-in`
+
+When a credential that writes `system.folder`, or a private local command, sends `DELETE /folders/{id}/status/{copy}`, the server MUST delete every sign-in's report of that copy.
+
+**Reason:** the owner removes the report of a copy that is gone, whichever sign-in reported it. A copy that is not gone and is withdrawn by mistake leaves the folder's health until it reports again: a copy a watch follows at the watch's next full pass, a paused copy only once it is resumed, a copy whose first sync waits only at its next `folders sync`, and a copy stopped because its server was restored never.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`, `› withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder`, `cli/folder-copy-report.test.ts › removes a directory while its server is down, says its report stays and how to withdraw it, and that command withdraws it`.
+
+### `folder-status/withdraw-remaining`
+
+When the server deletes reports under `folder-status/withdraw` or `folder-status/withdraw-every-sign-in`, the server MUST answer `remaining` with the number of reports of that copy from sign-ins that still stand that the folder still holds.
+
+**Reason:** a device that removed a copy says its report stays while another standing sign-in's report of it still counts.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`.
+
+### `folder-status/withdraw-only-that-copy`
+
+When the server deletes reports under `folder-status/withdraw` or `folder-status/withdraw-every-sign-in`, the server MUST keep every report of another copy or another folder.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`, `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`.
+
+### `folder-status/withdraw-own-only`
+
+When a credential that does not write `system.folder` withdraws a copy under `folder-status/withdraw`, the server MUST keep every other sign-in's report of that copy.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`.
+
+### `folder-status/withdraw-forbidden`
+
+If a credential that does not write `system.folder` sends `DELETE /folders/{id}/status/{copy}` for a copy that only other sign-ins reported, then the server MUST answer `403 forbidden` and delete nothing.
+
+**Tests:** `compliance/folder-status.test.ts › withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's`.
+
+### `folder-status/withdraw-copy-not-found`
+
+If `DELETE /folders/{id}/status/{copy}` names a copy that the folder holds no report of, then the server MUST answer `404 folder_copy_not_found`.
+
+**Tests:** `compliance/folder-status.test.ts › answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns`.
+
+### `folder-status/withdraw-copy-id`
+
+If `DELETE /folders/{id}/status/{copy}` names a copy ID other than 1 through 128 characters of `A-Z`, `a-z`, `0-9`, `_` and `-`, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/folder-status.test.ts › answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns`.
+
+### `folder-status/withdraw-totals`
+
+When the server deletes a copy's report, the server MUST leave that report out of the folder's `totals` and out of the folder concern in `GET /attention`.
+
+**Tests:** `compliance/folder-status.test.ts › leaves a withdrawn copy out of the folder's totals and out of attention, where another copy's report keeps nothing`, `cli/folder-copy-report.test.ts › takes a paused copy's report out of the folder's health and attention when its directory is removed, and leaves every other copy's report`.
 
 ## Operational persistence
 

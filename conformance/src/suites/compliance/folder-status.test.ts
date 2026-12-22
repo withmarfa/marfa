@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import {
   bootFreshServer,
@@ -133,6 +134,13 @@ async function put(
   const data = (await r.json()) as Ack;
   await expectMatchesSchema("PUT", "/folders/{id}/status", 200, data);
   return data;
+}
+function withdraw(
+  id: string,
+  copy: string,
+  bearer = server.workingKey,
+): Promise<Response> {
+  return call("DELETE", `/folders/${id}/status/${copy}`, undefined, bearer);
 }
 async function get(id: string): Promise<Status> {
   const r = await call("GET", `/folders/${id}/status`);
@@ -911,6 +919,7 @@ describe("folder sync reports", () => {
       ["POST", `/folders/${id}/revoke`, undefined],
       ["GET", `/folders/${id}/status`, undefined],
       ["PUT", `/folders/${id}/status`, report],
+      ["DELETE", `/folders/${id}/status/${report.folder_store_id}`, undefined],
     ] as const) {
       const r = await call(method, path, body, "", cookie);
       expect(r.status, `${method} ${path}`).toBe(401);
@@ -1038,6 +1047,188 @@ describe("folder sync reports", () => {
         (c) => c.pending_uploads === Number.MAX_SAFE_INTEGER,
       ),
     ).toBe(true);
+  });
+  it("withdraws a sign-in's own report of a copy, every sign-in's for a credential that writes system.folder, and no other copy's", async () => {
+    const id = await folder();
+    const other = await folder();
+    const reader = await key();
+    const bystander = await key();
+    const shared = `shared-${randomUUID()}`;
+    for (const [bearer, copy] of [
+      [reader.key, shared],
+      [reader.key, "reader-own"],
+      [bystander.key, shared],
+      [server.workingKey, shared],
+      [server.workingKey, "writer-own"],
+    ] as const) {
+      await put(id, { ...report, folder_store_id: copy }, bearer);
+    }
+    await put(other, { ...report, folder_store_id: shared }, reader.key);
+    const copiesOf = async (folderId: string) =>
+      Object.fromEntries(
+        (await get(folderId)).sign_ins.map((group) => [
+          group.sign_in.id,
+          group.copies.map((copy) => copy.folder_store_id).sort(),
+        ]),
+      );
+    const before = await copiesOf(id);
+    // The witness: the totals count all five reports before any is withdrawn.
+    expect(((await get(id)).totals.problems[0] ?? { count: 0 }).count).toBe(10);
+
+    const refused = await withdraw(id, "writer-own", reader.key);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "forbidden" },
+    });
+    expect(await copiesOf(id)).toEqual(before);
+
+    const own = await withdraw(id, shared, reader.key);
+    expect(own.status).toBe(200);
+    const ok = await own.json();
+    expect(ok).toEqual({ ok: true, remaining: 2 });
+    await expectMatchesSchema("DELETE", "/folders/{id}/status/{copy}", 200, ok);
+    const afterOwn = await copiesOf(id);
+    expect(afterOwn[reader.id]).toEqual(["reader-own"]);
+    expect(afterOwn[bystander.id]).toEqual([shared]);
+    expect((await get(id)).totals.problems).toEqual([
+      { code: "held_file", count: 8 },
+    ]);
+    expect((await copiesOf(other))[reader.id]).toEqual([shared]);
+
+    const every = await withdraw(id, shared);
+    expect(every.status).toBe(200);
+    expect(await every.json()).toEqual({ ok: true, remaining: 0 });
+    const afterEvery = await copiesOf(id);
+    expect(afterEvery[bystander.id]).toBeUndefined();
+    expect(afterEvery[reader.id]).toEqual(["reader-own"]);
+    expect(Object.values(afterEvery).flat().sort()).toEqual(
+      ["reader-own", "writer-own"].sort(),
+    );
+    expect((await get(id)).totals).toMatchObject({
+      pending_uploads: 4,
+      problems: [{ code: "held_file", count: 4 }],
+    });
+
+    const local = await controlRequest(
+      server.controlSocket,
+      `/folders/${id}/status/reader-own`,
+      { method: "DELETE" },
+    );
+    expect(local.status).toBe(200);
+    expect(Object.values(await copiesOf(id)).flat()).toEqual(["writer-own"]);
+  });
+  it("withdraws a revoked key's and a revoked app grant's kept report of a copy for a credential that writes system.folder", async () => {
+    const id = await folder();
+    const copy = `gone-${randomUUID()}`;
+    const revoked = await key();
+    await put(id, { ...report, folder_store_id: copy }, revoked.key);
+    await put(id, { ...report, folder_store_id: "kept" }, revoked.key);
+    const cookie = await signIn(server, origin);
+    const app = await registerApp(server, "system.folder:read");
+    const token = await connect(
+      server,
+      origin,
+      cookie,
+      app,
+      "system.folder:read",
+    );
+    await put(id, { ...report, folder_store_id: copy }, token.access_token!);
+    const grant = (await get(id)).sign_ins.find(
+      (group) => group.sign_in.kind === "app",
+    )!.sign_in.id;
+    expect((await call("DELETE", `/keys/${revoked.id}`)).status).toBe(200);
+    expect((await call("DELETE", `/grants/${grant}`)).status).toBe(200);
+    // The witness: both sign-ins' reports of the copy are kept as history.
+    const before = await get(id);
+    expect(before.sign_ins).toHaveLength(2);
+    expect(before.sign_ins.every((group) => !group.current)).toBe(true);
+
+    const withdrawn = await withdraw(id, copy);
+    expect(await withdrawn.json()).toEqual({ ok: true, remaining: 0 });
+    const after = await get(id);
+    expect(
+      after.sign_ins.map((group) => [
+        group.sign_in.id,
+        group.copies.map((c) => c.folder_store_id),
+      ]),
+    ).toEqual([[revoked.id, ["kept"]]]);
+  });
+  it("answers a copy's withdrawal with the refusal its credential, folder ID, folder or copy ID earns", async () => {
+    const id = await folder();
+    const note = await aNote();
+    const copy = `copy-${randomUUID()}`;
+    await put(id, { ...report, folder_store_id: copy });
+    const unauthorized = await fetch(
+      `${server.apiUrl}/folders/${id}/status/${copy}`,
+      { method: "DELETE" },
+    );
+    expect(unauthorized.status).toBe(401);
+    expect(await unauthorized.json()).toMatchObject({
+      error: { code: "unauthorized" },
+    });
+    const denied = await key({ "core.note": "read" });
+    const empty = await key({});
+    for (const [target, name, bearer, status, code] of [
+      ["not-an-id", copy, server.workingKey, 400, "invalid_id"],
+      [NO_SUCH_ID, copy, server.workingKey, 404, "item_not_found"],
+      [note, copy, server.workingKey, 404, "item_not_found"],
+      [id, copy, denied.key, 404, "item_not_found"],
+      [id, copy, empty.key, 403, "type_not_permitted"],
+      [id, "a".repeat(129), server.workingKey, 400, "validation_error"],
+      [id, "a.b", server.workingKey, 400, "validation_error"],
+      [id, "a%20b", server.workingKey, 400, "validation_error"],
+      [id, "caf%C3%A9", server.workingKey, 400, "validation_error"],
+      [id, "never-reported", server.workingKey, 404, "folder_copy_not_found"],
+    ] as const) {
+      const r = await withdraw(target, name, bearer);
+      expect(r.status, `${target} ${name} ${code}`).toBe(status);
+      expect(await r.json()).toMatchObject({ error: { code } });
+    }
+    expect(
+      (await get(id)).sign_ins[0]!.copies.map((c) => c.folder_store_id),
+    ).toEqual([copy]);
+    expect((await withdraw(id, copy)).status).toBe(200);
+    const again = await withdraw(id, copy);
+    expect(again.status).toBe(404);
+    expect(await again.json()).toMatchObject({
+      error: { code: "folder_copy_not_found" },
+    });
+  });
+  it("leaves a withdrawn copy out of the folder's totals and out of attention, where another copy's report keeps nothing", async () => {
+    const id = await folder();
+    const copy = `paused-${randomUUID()}`;
+    const quiet = {
+      ...report,
+      folder_store_id: `quiet-${randomUUID()}`,
+      pending_uploads: 0,
+      pending_downloads: 0,
+      paused_removals: 0,
+      first_sync_waiting: false,
+      problems: [],
+    };
+    await put(id, quiet);
+    await put(id, {
+      ...quiet,
+      folder_store_id: copy,
+      problems: [{ code: "paused", count: 1 }],
+    });
+    const concernsOf = async () => {
+      const answer = await controlRequest(server.controlSocket, "/attention");
+      expect(answer.status).toBe(200);
+      return (
+        answer.body as { data: { kind: string; reference: string }[] }
+      ).data.filter(
+        (concern) => concern.kind === "folder" && concern.reference === id,
+      );
+    };
+    // The witness: the paused copy puts the folder in attention and in its totals.
+    expect(await concernsOf()).toHaveLength(1);
+    expect((await get(id)).totals.problems).toEqual([
+      { code: "paused", count: 1 },
+    ]);
+    expect((await withdraw(id, copy)).status).toBe(200);
+    expect((await get(id)).totals.problems).toEqual([]);
+    expect(await concernsOf()).toEqual([]);
   });
   it(
     "retains reports through restart and restoring a physical database backup",

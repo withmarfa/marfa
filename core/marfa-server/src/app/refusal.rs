@@ -81,6 +81,7 @@ codes! {
     EdgeNotFound = "edge_not_found", 404;
     EdgeTypeNotFound = "edge_type_not_found", 404;
     EndpointNotFound = "endpoint_not_found", 404;
+    FolderCopyNotFound = "folder_copy_not_found", 404;
     GrantNotFound = "grant_not_found", 404;
     HousekeepingJobNotFound = "housekeeping_job_not_found", 404;
     ItemNotFound = "item_not_found", 404;
