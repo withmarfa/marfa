@@ -202,7 +202,7 @@ pub(super) fn readable_now(
     crate::reach::Readable::asked(http, catalog, &types, &edge_types)
 }
 
-/// `device/hydrate-log-checked`: compares the cursor the copy holds, whole or part-filled, before a fresh start replaces it or a walk goes on from it. `restart` is why an earlier read or attempt already starts afresh.
+/// `device/hydrate-log-checked`, for the cursor the copy holds.
 pub(super) fn start_compared(
     core: &Core,
     http: &Http,

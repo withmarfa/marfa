@@ -1440,10 +1440,9 @@ fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
 }
 
 /// Sets aside what the copy holds as the server last answered it, before the copy is cleared.
-///
-/// What a fill set aside comes first: a part-filled copy can hold the restored server's row (`device/shown-set-aside`).
 pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
+    // Before the copy's own rows, which a restored server's page can have brought (`device/shown-set-aside`).
     super::fill_aside::promote(conn)?;
     let mut ids = Vec::new();
     for row in conn
@@ -1516,7 +1515,7 @@ pub(crate) fn hold_unseen(
     super::meta_set(conn, META_CHECKING, "true")
 }
 
-/// Records what judges the rows set aside, while the copy still holds it: the states a trash reads, the rows holding a write that keeps the version, and where the log is read for a purge.
+// What judges the rows set aside, taken before the fill replaces it.
 pub(super) fn before_fill(conn: &Connection, unseen: &[Receipt]) -> Result<(), CoreError> {
     hold_states(conn)?;
     hold_version_keeping(conn, unseen)?;
@@ -1667,7 +1666,6 @@ fn hold_edges(conn: &Connection, edges: Vec<(String, String, String)>) -> Result
     })
 }
 
-/// Each item as the server last answered it, beneath its waiting writes; one whose create still waits is passed over.
 pub(super) fn beneath_items(
     conn: &Connection,
     ids: &[String],
@@ -1687,7 +1685,6 @@ pub(super) fn beneath_items(
     Ok(())
 }
 
-/// [`beneath_items`] for edges, each named with its ends.
 pub(super) fn beneath_edges(
     conn: &Connection,
     edges: Vec<(String, String, String)>,
@@ -1778,7 +1775,6 @@ pub(crate) fn follow_nothing(conn: &Connection, id: &str) -> Result<(), CoreErro
     Ok(())
 }
 
-/// Lets go of what the next fill would compare, and keeps what a fill set aside with what judges it.
 pub(crate) fn release_compared(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
     super::meta_delete(conn, META_CHECKING)

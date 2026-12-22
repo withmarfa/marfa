@@ -1,4 +1,4 @@
-//! `device/shown-set-aside`: what this device's kept answers name, set aside while a fill replaces the copy. Nothing compares it until a restore is found.
+//! `device/shown-set-aside`. Compared with no restore found, another client's edge move or purge would read as a loss.
 
 use std::collections::BTreeSet;
 
@@ -18,8 +18,8 @@ use crate::model::{Edge, Item, Subject};
 use crate::reach::Readable;
 use crate::wire::{EventPayload, WireEdge, WireItem};
 
-/// Before a fill replaces the copy. Under another reach, only what that reach reads. A folder stops at a restore and puts nothing back.
 pub(crate) fn hold(conn: &Connection, other_reach: Option<&Readable>) -> Result<(), CoreError> {
+    // `folder-setup/restored-stops`: a folder puts nothing back.
     if in_folder(conn)? {
         return Ok(());
     }
@@ -45,7 +45,7 @@ pub(crate) fn hold(conn: &Connection, other_reach: Option<&Readable>) -> Result<
     let reads = |item_type: Option<&str>, edge_type: Option<&str>| {
         other_reach.is_none_or(|reach| read_by(reach, item_type, edge_type))
     };
-    // A row whose stored properties do not read is left out: refused, it would stop the fill that replaces it.
+    // A row that does not read must not stop the fill that replaces it.
     let mut unreadable = Unreadable::Keep(Default::default());
     let items = named("items", Subject::Item, "held.type NOT LIKE 'system.%'")?;
     beneath_items(conn, &items, &mut unreadable, |item| {
@@ -72,7 +72,6 @@ fn read_by(reach: &Readable, item_type: Option<&str>, edge_type: Option<&str>) -
         && edge_type.is_none_or(|held| reach.reads_edge_type(held))
 }
 
-/// Moves what is set aside to what the next fill compares, now that a restore is found.
 pub(crate) fn promote(conn: &Connection) -> Result<(), CoreError> {
     take_later(conn)?;
     for (subject, id, row) in rows(conn)? {
@@ -96,7 +95,7 @@ pub(crate) fn promote(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-// What the copy holds now is taken where it is this device's later write, or the same content changed later in its state or tags. Any other row a part-filled copy holds may come from a restored server.
+// Any other row a part-filled copy holds may come from a restored server.
 fn take_later(conn: &Connection) -> Result<(), CoreError> {
     for (subject, id, row) in rows(conn)? {
         match subject {
@@ -176,7 +175,7 @@ fn copy_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreError> {
     Ok(held.filter(|_| unreadable.why(id).is_none()))
 }
 
-/// Keeps what is set aside at this device's latest write where the answer comes while the copy is not whole: the fill may never bring it, or bring another writer's version over it.
+// The fill may never bring the row as answered, or may bring another writer's version over it.
 pub(super) fn take_answer(
     conn: &Connection,
     subject: Subject,
@@ -219,7 +218,6 @@ pub(super) fn take_answer(
     }
 }
 
-/// An `item.purged` or `edge.deleted` a fill's replay takes.
 pub(crate) fn let_go_removed(conn: &Connection, payload: &EventPayload) -> Result<(), CoreError> {
     match (&payload.item, &payload.edge) {
         (Some(item), _) => let_go(conn, Subject::Item, &item.id),
@@ -228,7 +226,6 @@ pub(crate) fn let_go_removed(conn: &Connection, payload: &EventPayload) -> Resul
     }
 }
 
-/// The item types and edge types of what is set aside.
 pub(super) fn types(conn: &Connection) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
     let mut types = (BTreeSet::new(), BTreeSet::new());
     for (item_type, edge_type) in type_pairs(conn)? {
@@ -238,7 +235,9 @@ pub(super) fn types(conn: &Connection) -> Result<(BTreeSet<String>, BTreeSet<Str
     Ok(types)
 }
 
-fn type_pairs(conn: &Connection) -> Result<Vec<(Option<String>, Option<String>)>, CoreError> {
+type ItemAndEdgeType = (Option<String>, Option<String>);
+
+fn type_pairs(conn: &Connection) -> Result<Vec<ItemAndEdgeType>, CoreError> {
     Ok(conn
         .prepare("SELECT DISTINCT item_type, edge_type FROM fill_aside")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
