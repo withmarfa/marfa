@@ -215,6 +215,9 @@ impl PullReport {
     }
 }
 
+const NO_FREE_NAME: &str =
+    "another item has its path, and the folder has no free numbered name beside it";
+
 pub(super) const NOT_INSIDE: &str = "it is not inside the folder: a directory on its path is a symbolic link or no longer a directory";
 
 fn beyond_a_link(error: &std::io::Error) -> bool {
@@ -353,7 +356,7 @@ impl Folder {
                         .is_some_and(|edges| edges.iter().any(|edge| edge.from_id != item_id)))
         };
         let renamed = if taken(&renamed) {
-            beside(&renamed, taken)
+            beside(&renamed, taken)?
         } else {
             renamed
         };
@@ -789,6 +792,7 @@ impl Folder {
         let mut beside_held: HashSet<&str> = HashSet::new();
         let mut claiming: Vec<usize> = (0..placing.len()).collect();
         claiming.sort_by(|&a, &b| placing[a].claim.cmp(&placing[b].claim));
+        let mut nameless: HashSet<usize> = HashSet::new();
         for index in claiming {
             let entry = &mut placing[index];
             let asked = marfa_rules::names::folded(&entry.want);
@@ -809,11 +813,28 @@ impl Folder {
                         && (own == Some(candidate)
                             || !wanted.contains(&name) && !self.exists(self.root.join(candidate)))
                 };
-                entry.want = beside(&entry.want, |candidate| !free(candidate));
+                // folder-files/placement-collision-none-free
+                let Some(numbered) = beside(&entry.want, |candidate| !free(candidate)) else {
+                    report.not_written(
+                        NotWritten::Unwritten,
+                        &entry.item.id,
+                        &entry.want,
+                        NO_FREE_NAME,
+                    );
+                    nameless.insert(index);
+                    continue;
+                };
+                entry.want = numbered;
                 report.beside += 1;
             }
             taken.insert(marfa_rules::names::folded(&entry.want));
         }
+        let mut placing: Vec<_> = placing
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| !nameless.contains(index))
+            .map(|(_, entry)| entry)
+            .collect();
         placing.sort_by(|a, b| a.rank.cmp(&b.rank));
         if let Some(plan) = planning {
             let bound: Vec<String> = state::bound_paths(&*self.core.conn()?)?
