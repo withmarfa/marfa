@@ -56,6 +56,7 @@ struct Standing {
     state: State,
     // Set with the state's lock held, so a stop comes before a swap begins or after it.
     stopping: bool,
+    settling: bool,
 }
 
 impl Standing {
@@ -147,7 +148,9 @@ impl Updates {
 
     pub async fn settle(&self, budget: Duration) {
         let mut standing = self.standing.subscribe();
-        let ended = standing.wait_for(|standing| !matches!(standing.state, State::Fetching { .. }));
+        let ended = standing.wait_for(|standing| {
+            !standing.settling && !matches!(standing.state, State::Fetching { .. })
+        });
         if tokio::time::timeout(budget, ended).await.is_err() {
             tracing::warn!("An update was still swapping its programs when the stop's wait ended");
         }
@@ -187,7 +190,16 @@ impl Updates {
         self.set(State::Idle);
     }
 
+    fn begin_settling(&self) -> bool {
+        self.standing.send_if_modified(|standing| {
+            standing.settling = !standing.stopping;
+            standing.settling
+        })
+    }
+
     fn after_settle(&self, settled: Settled) {
+        self.standing
+            .send_modify(|standing| standing.settling = false);
         if let Settled::PutBack(old) = settled {
             tracing::warn!(
                 "The new release's programs were not all in place, and the server ends to start the old ones"
@@ -265,6 +277,9 @@ pub fn settle_when_up(app: &Arc<App>) {
             }
             wait = SETTLE_LOOKS_AGAIN;
         }
+        if !app.updates.begin_settling() {
+            return;
+        }
         let at = app.clock.stamp();
         let settled = tokio::task::spawn_blocking(move || {
             // The old server gets this server's own environment, as `marfa server run` gave it.
@@ -282,9 +297,8 @@ pub fn settle_when_up(app: &Arc<App>) {
             )
         })
         .await;
-        if let Ok(settled) = settled {
-            app.updates.after_settle(settled);
-        }
+        app.updates
+            .after_settle(settled.unwrap_or(Settled::Nothing));
     });
 }
 

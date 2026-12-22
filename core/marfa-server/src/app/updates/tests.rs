@@ -1108,6 +1108,23 @@ async fn a_stop_waits_for_a_swap_that_has_begun() {
     assert!(updates.reach(apply::SWAPPING, "0.0.75").is_err());
 }
 
+#[tokio::test]
+async fn a_stop_waits_for_a_release_that_has_begun_to_settle_and_none_begins_after_it() {
+    let updates = Updates::new(&DatabasePath::Memory);
+    assert!(updates.begin_settling());
+    updates.stop();
+    let waiting = tokio::time::timeout(
+        Duration::from_millis(50),
+        updates.settle(Duration::from_secs(5)),
+    );
+    assert!(waiting.await.is_err(), "the stop left it part way");
+
+    updates.after_settle(Settled::Succeeded);
+    updates.settle(Duration::from_secs(5)).await;
+    assert_eq!(updates.state(), State::Idle);
+    assert!(!updates.begin_settling());
+}
+
 struct Starting {
     db: crate::db::Db,
     updates: Updates,
