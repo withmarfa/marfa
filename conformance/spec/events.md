@@ -2618,9 +2618,9 @@ When the server records an audit entry for a sign-in, an OAuth client, grant or 
 
 ### `events/audit-records-write`
 
-When a credential's write commits, other than a connector's heartbeat, run report, hold, hold release, state write or agreement write, a folder-copy status report (`PUT /folders/{id}/status`), or an inbound delivery's receipt or handled mark, the server MUST record an entry at `GET /audit` naming the credential as `key_id` (`owner:<session ID>` for an owner browser session, `local:process` for the private local process), the `action`, the `resource_type`, the `resource_id` and the `details`.
+When a credential's write commits, other than a connector's heartbeat, run report, hold, hold release, state write or agreement write, a folder-copy status report (`PUT /folders/{id}/status`), or an inbound delivery's receipt or handled mark, the server MUST record an entry at `GET /audit` naming the credential as `key_id` (the sign-in ID `GET /grants` lists for an app, `owner:<session ID>` for an owner browser session, `local:process` for the private local process), the `action`, the `resource_type`, the `resource_id` and the `details`.
 
-**Tests:** `compliance/audit.test.ts › records a write with the acting key, the resource and the action`, `compliance/edge-events.test.ts › audit log records edge mutations with edge_id in resource_id`.
+**Tests:** `compliance/audit.test.ts › records a write with the acting key, the resource and the action`, `compliance/edge-events.test.ts › audit log records edge mutations with edge_id in resource_id`, `compliance/audit-app-id.test.ts › records an app's writes under its sign-in ID across a refresh`.
 
 ### `events/audit-server-writes`
 
