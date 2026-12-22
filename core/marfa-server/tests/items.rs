@@ -1934,18 +1934,17 @@ fn urlencoding(text: &str) -> String {
 // Holds the writer while `request` queues its job write, drops `request`, then lets the writer go.
 async fn dropped_while_its_write_waits(instance: &Instance, request: impl Future) {
     let (release, held) = std::sync::mpsc::channel::<()>();
+    let (taken, running) = tokio::sync::oneshot::channel::<()>();
     let app = instance.app.clone();
     let blocker = tokio::spawn(async move {
         let busy = move |_: &rusqlite::Transaction<'_>| {
+            let _ = taken.send(());
             let _ = held.recv();
             Ok(())
         };
         app.db.write(marfa_server::db::Write::own(), busy).await
     });
-    until("the writer never took the blocking write", async || {
-        instance.app.faults.queued_writes().is_empty()
-    })
-    .await;
+    running.await.unwrap();
     let mut request = Box::pin(request);
     std::future::poll_fn(|cx| {
         assert!(request.as_mut().poll(cx).is_pending());
