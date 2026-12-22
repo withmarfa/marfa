@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use marfa_rules::catalog::{EdgeType, End, Lineage, lineage_of};
 use marfa_rules::edges::{self, OnDelete, Proposed, Refused};
 use marfa_rules::error::Code as RuleCode;
+use marfa_rules::lifecycle::{self, Write as BinWrite};
 use marfa_rules::{number, validation};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -382,15 +383,15 @@ impl<'c> Writing<'_, '_, 'c> {
         self.note(Need::Reach);
         self.caller().require_reach()?;
         self.readable_item(id)?
-            .filter(|row| row.state != "trashed")
+            .filter(|row| !lifecycle::bin_refuses(&row.state, BinWrite::EdgeFrom))
             .ok_or_else(|| from_missing(id))
     }
 
     /// A row in the bin takes only a part arriving late, or a copy's link to it as its original.
     fn row_as_to(&self, kind: &EdgeType, id: &str, by: By) -> Result<Item> {
         let row = self.readable_item(id)?.ok_or_else(|| to_missing(id))?;
-        let parts = OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::WithHosts;
-        if row.state == "trashed" && !parts && by != By::Link {
+        let to = BinWrite::EdgeTo(OnDelete::of(Some(&kind.cascade_on_delete)));
+        if lifecycle::bin_refuses(&row.state, to) && by != By::Link {
             return Err(to_missing(id));
         }
         self.note(Need::Item {
@@ -854,7 +855,7 @@ impl<'c> Writing<'_, '_, 'c> {
         }
         let to_id = new_to.as_deref().unwrap_or(&edge.to_id).to_string();
         if let (true, Some(kind)) = (moved, kind) {
-            if stands.state == "trashed" {
+            if lifecycle::bin_refuses(&stands.state, BinWrite::EdgeFrom) {
                 return Err(from_missing(&stands.id));
             }
             self.row_as_to(kind, &to_id, By::Caller)?;

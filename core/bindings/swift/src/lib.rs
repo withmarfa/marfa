@@ -2073,6 +2073,7 @@ guarded! {
 
         /// Moves an item to another lifecycle state.
         /// With `from`, the state the person saw it in, throws `state_conflict` and queues nothing where the copy shows another.
+        /// A move the server's graph does not hold, such as from the bin to archived, throws `invalid_transition` and queues nothing.
         #[uniffi::method(default(from = None))]
         pub fn transition_item(
             &self,

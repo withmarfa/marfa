@@ -690,6 +690,22 @@ When the server answers a transition `409 state_conflict`, other than a write `d
 
 **Tests:** `device/transition-from-live.test.ts › refuses a queued unarchive once another device has trashed the item, and leaves it and what its trash took in the bin`, `› refuses a queued undo to active once another device has restored and archived the item, which stays archived`, `device/verdicts.test.ts › refused: keeps the copy's state after a transition refused state_conflict until a read-back succeeds`.
 
+### `queue-and-verdicts/write-in-bin-refused`
+
+If a caller writes the tags or an extension namespace of an item the copy holds in the bin, or moves such an item to the bin, then a device MUST refuse it in the `not_found` class carrying the server's code `item_not_found`, queueing nothing.
+
+**Reason:** the server refuses each such write `404 item_not_found` (`items/write-in-bin`), so queued it could only be refused. A copy that still shows the item in the bin after another writer restored it refuses too, as it refuses any write it judges from its copy; the write can be made again once the copy hears of the restore.
+
+**Tests:** `device/edge-checks-live.test.ts › refuses a tag, an extension and a move to the bin of an item the copy holds in the bin, queueing nothing, as the server does`.
+
+### `queue-and-verdicts/transition-invalid-refused`
+
+If a caller queues a transition of an item the copy holds to a state the server's graph does not move it to from the state the copy shows it in, that state included, then a device MUST refuse it in the `validation` class carrying the server's code `invalid_transition`, queueing nothing.
+
+**Reason:** the server moves an item only along its graph (`items/transition`) and answers any other move `400 invalid_transition` (`items/transition-invalid`). The state the copy shows takes in this device's own earlier writes to the item, which reach the server first. A `from` other than that state is refused first (`queue-and-verdicts/transition-from-held`), as the server judges `from` before the graph.
+
+**Tests:** `device/edge-checks-live.test.ts › refuses a move the server's graph does not hold, out of the bin to archived and to the state an item is in, queueing nothing`.
+
 ### `queue-and-verdicts/transition-from-held`
 
 If a caller queues a transition naming a `from` other than the state the copy shows the item in, then a device MUST refuse it `state_conflict`, queueing nothing.
@@ -3414,11 +3430,19 @@ If an edge write would leave an edge of a type the held catalog marks `flat` run
 
 ### `queue-and-verdicts/edge-end-in-bin-refused`
 
-If an edge write would leave an end at an item the copy holds in the bin, then a device MUST refuse it in the `not_found` class carrying the server's code `item_not_found`, queueing nothing.
+If an edge write would leave its from end at an item the copy holds in the bin, or its to end at such an item where the held catalog gives the edge type a `cascade_on_delete` other than `with-hosts`, then a device MUST refuse it in the `not_found` class carrying the server's code `item_not_found`, queueing nothing.
 
-**Reason:** the server answers an end in the bin as it answers one no item holds (`edges/create-end-in-bin` and `edges/move-end-in-bin`).
+**Reason:** the server answers such an end as it answers one no item holds (`edges/create-end-in-bin` and `edges/move-end-in-bin`). A copy that still shows an item in the bin after another writer restored it refuses too, as it refuses any write it judges from its copy; the write can be made again once the copy hears of the restore.
 
 **Tests:** `device/edge-checks-live.test.ts › refuses locally each edge the server refuses for its ends, with the server's code`.
+
+### `queue-and-verdicts/edge-part-late-queued`
+
+When an edge write would leave an edge of a type the held catalog gives `cascade_on_delete` `with-hosts` from an item out of the bin to an item the copy holds in the bin, a device MUST queue it.
+
+**Reason:** the server writes such an edge, a part that arrives late, and moves the part into the bin with its host (`edges/parts-late-accepted` and `edges/parts-late-binned`), so a comment or a file written offline is not lost to its host's trash.
+
+**Tests:** `device/edge-checks-live.test.ts › queues a comment on a host the copy holds in the bin, which the server takes into the bin with its host`.
 
 ### `queue-and-verdicts/edge-duplicate-refused`
 

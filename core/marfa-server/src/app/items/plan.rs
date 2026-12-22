@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use marfa_rules::edges::{self as graph, Closure, Graph, Link, OnDelete};
+use marfa_rules::lifecycle::{self, Write as BinWrite};
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -246,7 +247,7 @@ impl<'c> Gate<'_, 'c> {
 
     pub fn writable_row_moving(&self, id: &str, to: Option<&str>) -> Result<Item> {
         let row = self.readable_row(id)?;
-        if row.state == "trashed" {
+        if lifecycle::bin_refuses(&row.state, BinWrite::Item) {
             self.note(Need::Item {
                 id: row.id.clone(),
                 type_id: row.type_id.clone(),

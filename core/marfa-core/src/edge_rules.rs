@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 
 use crate::catalog;
 use crate::error::CoreError;
-use crate::model::{Draft, Subject, Verdict, WriteKind};
+use crate::model::{Draft, ItemState, Subject, Verdict, WriteKind};
 use crate::store;
 use marfa_rules::catalog::{EdgeType, End, Lineage};
 use marfa_rules::edges::{self, Graph, Link, OnDelete};
+use marfa_rules::lifecycle::{self, Write as BinWrite};
 
 type Result<T> = std::result::Result<T, CoreError>;
 
@@ -47,15 +48,10 @@ pub(crate) struct Proposed<'a> {
     pub replacing: Option<&'a str>,
 }
 
-fn held_row(conn: &Connection, id: &str) -> Result<Option<(String, bool)>> {
+fn held_row(conn: &Connection, id: &str) -> Result<Option<(String, String)>> {
     let mut statement = conn.prepare_cached("SELECT type, state FROM items WHERE id = ?1")?;
     Ok(statement
-        .query_row([id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)? == "trashed",
-            ))
-        })
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
 }
 
@@ -344,7 +340,7 @@ impl Graph for HeldEdges<'_> {
     }
 
     fn in_bin(&self, id: &str) -> Result<bool> {
-        Ok(held_row(self.conn, id)?.is_some_and(|(_, binned)| binned))
+        Ok(held_row(self.conn, id)?.is_some_and(|(_, state)| state == ItemState::Trashed.as_str()))
     }
 
     fn holds(&self, id: &str) -> Result<bool> {
@@ -369,15 +365,18 @@ fn refuse_unfitting_ends(
     let from_type = match edge.from {
         FromEnd::Made { r#type, .. } => Some(r#type.to_string()),
         FromEnd::Held(id) => match held_row(conn, id)? {
-            Some((_, true)) => return Err(end_not_found("from", id)),
-            Some((r#type, false)) => Some(r#type),
-            None => None,
+            Some((_, state)) if lifecycle::bin_refuses(&state, BinWrite::EdgeFrom) => {
+                return Err(end_not_found("from", id));
+            }
+            held => held.map(|(r#type, _)| r#type),
         },
     };
+    let to = BinWrite::EdgeTo(OnDelete::of(Some(&edge_type.cascade_on_delete)));
     let to_type = match held_row(conn, edge.to_id)? {
-        Some((_, true)) => return Err(end_not_found("to", edge.to_id)),
-        Some((r#type, false)) => Some(r#type),
-        None => None,
+        Some((_, state)) if lifecycle::bin_refuses(&state, to) => {
+            return Err(end_not_found("to", edge.to_id));
+        }
+        held => held.map(|(r#type, _)| r#type),
     };
     if let Some(r#type) = &from_type
         && let Some(lineage) = lineages.of(conn, r#type)?
@@ -933,6 +932,22 @@ mod tests {
             &edge(BINNED, NOTE_A, "mock.notes"),
             "item_not_found",
             "a source in the bin",
+        );
+        assert_create_refused(
+            &core,
+            &edge(BINNED, NOTE_A, "mock.part"),
+            "item_not_found",
+            "a part in the bin",
+        );
+    }
+
+    #[test]
+    fn a_part_arriving_late_at_a_host_in_the_bin_is_queued() {
+        let core = copy();
+        assert_create_queued(
+            &core,
+            &edge(NOTE_A, BINNED, "mock.part"),
+            "a part of a host in the bin",
         );
     }
 

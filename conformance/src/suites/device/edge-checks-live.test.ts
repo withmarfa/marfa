@@ -366,6 +366,182 @@ it("refuses locally each edge the server refuses for its ends, with the server's
   ).toEqual(["accepted", "accepted"]);
 });
 
+const NOT_FOUND: [string, string] = ["not_found", "item_not_found"];
+
+async function refusedUnqueued(
+  device: CliDevice,
+  write: () => Promise<Outcome<unknown>>,
+  refusal: [string, string],
+  what: string,
+): Promise<void> {
+  const before = value(await device.queue()).length;
+  refusedAs(await write(), refusal, what);
+  expect(
+    value(await device.queue()).length,
+    `${what} was queued all the same`,
+  ).toBe(before);
+}
+
+async function queuedOnce(
+  device: CliDevice,
+  write: () => Promise<Outcome<unknown>>,
+  what: string,
+): Promise<void> {
+  const before = value(await device.queue()).length;
+  value(await write());
+  expect(value(await device.queue()).length, `${what} was not queued`).toBe(
+    before + 1,
+  );
+}
+
+it("refuses a tag, an extension and a move to the bin of an item the copy holds in the bin, queueing nothing, as the server does", async () => {
+  const binned = await note("binned");
+  const live = await note("live");
+  const trashed = await note("trashed");
+  const trashedAlone = await note("trashed alone");
+  expect((await client.deleteItem(binned)).status).toBe(200);
+  const device = await hydrated("bin-writes", ["core.note"]);
+  const namespace = "app.bin";
+
+  const writes: [string, (id: string) => Promise<Outcome<unknown>>][] = [
+    ["a tag added", (id) => device.addTag(id, "kept")],
+    ["a tag removed", (id) => device.removeTag(id, "kept")],
+    ["the tags replaced", (id) => device.replaceTags(id, ["kept"])],
+    [
+      "an extension written",
+      (id) => device.writeExtension(id, namespace, { v: 1 }),
+    ],
+    ["an extension deleted", (id) => device.deleteExtension(id, namespace)],
+  ];
+  // The witnesses: each write is queued for an item out of the bin.
+  for (const [what, write] of writes)
+    await queuedOnce(device, () => write(live), what);
+  await queuedOnce(device, () => device.deleteItem(trashed), "a trash");
+  await queuedOnce(
+    device,
+    () => device.trashNamedItem(trashedAlone),
+    "a trash of the item alone",
+  );
+
+  for (const [what, write] of writes)
+    await refusedUnqueued(
+      device,
+      () => write(binned),
+      NOT_FOUND,
+      `${what} to an item in the bin`,
+    );
+  await refusedUnqueued(
+    device,
+    () => device.deleteItem(binned),
+    NOT_FOUND,
+    "a trash of an item in the bin",
+  );
+  await refusedUnqueued(
+    device,
+    () => device.trashNamedItem(binned),
+    NOT_FOUND,
+    "a trash of an item in the bin alone",
+  );
+
+  const served = [
+    await client.addTags(binned, ["kept"]),
+    await client.setItemExtension(binned, namespace, { v: 1 }),
+    await client.deleteItem(binned),
+  ];
+  expect(
+    served.map((answer) => [answer.status, answer.error?.error.code]),
+    "the server refused these writes otherwise",
+  ).toEqual(Array(3).fill([404, "item_not_found"]));
+
+  const drained = value(await device.drain());
+  expect(
+    drained.verdicts.map((row) => row.verdict),
+    "the server refused a write to an item out of the bin",
+  ).toEqual(Array(writes.length + 2).fill("accepted"));
+});
+
+it("refuses a move the server's graph does not hold, out of the bin to archived and to the state an item is in, queueing nothing", async () => {
+  const binned = await note("binned");
+  const restored = await note("restored");
+  const live = await note("live");
+  const archived = await note("archived");
+  const shelved = await note("shelved");
+  for (const id of [binned, restored])
+    expect((await client.deleteItem(id)).status).toBe(200);
+  expect((await client.transitionItem(shelved, "archived")).status).toBe(200);
+  const device = await hydrated("graph", ["core.note"]);
+  const INVALID: [string, string] = ["validation", "invalid_transition"];
+
+  // The witnesses: a move the graph holds, out of the bin and into the archive.
+  await queuedOnce(
+    device,
+    () => device.transitionItem(restored, "active"),
+    "a move out of the bin",
+  );
+  await queuedOnce(
+    device,
+    () => device.transitionItem(archived, "archived"),
+    "a move to the archive",
+  );
+
+  const refused: [string, string, string][] = [
+    [binned, "archived", "a move from the bin to the archive"],
+    [binned, "trashed", "a move from the bin to the bin"],
+    [live, "active", "a move of an active item to active"],
+    [shelved, "archived", "a move of an archived item to archived"],
+    [archived, "archived", "a move to archived queued after another"],
+  ];
+  for (const [id, state, what] of refused)
+    await refusedUnqueued(
+      device,
+      () => device.transitionItem(id, state),
+      INVALID,
+      what,
+    );
+  for (const [id, state, what] of refused.slice(0, 4)) {
+    const served = await client.transitionItem(id, state);
+    expect(
+      [served.status, served.error?.error.code],
+      `the server refused ${what} otherwise`,
+    ).toEqual([400, "invalid_transition"]);
+  }
+
+  const drained = value(await device.drain());
+  expect(
+    drained.verdicts.map((row) => row.verdict),
+    "the server refused a move its graph holds",
+  ).toEqual(["accepted", "accepted"]);
+});
+
+it("queues a comment on a host the copy holds in the bin, which the server takes into the bin with its host", async () => {
+  const host = await note("host");
+  const comment = await note("comment");
+  expect((await client.deleteItem(host)).status).toBe(200);
+  const device = await hydrated("late-part", ["core.note"]);
+
+  // The witness: an edge of a type that is not a part's is refused.
+  await refusedAlike(
+    device,
+    { source: comment, target: host, type: "about" },
+    NOT_FOUND,
+    "an edge to a note in the bin",
+  );
+  await queuedAfterCheck(
+    device,
+    { source: comment, target: host, type: "comments-on" },
+    "a comment on a note in the bin",
+  );
+
+  const drained = value(await device.drain());
+  expect(
+    drained.verdicts.map((row) => row.verdict),
+    "the server refused the comment",
+  ).toEqual(["accepted"]);
+  const served = await client.getItem(comment, "trashed");
+  expect(served.status, "the comment is not in the bin").toBe(200);
+  expect(served.data.item.state).toBe("trashed");
+});
+
 it("refuses locally an edge that closes a cycle through edges the copy holds, with the server's code", async () => {
   const top = await note("top");
   const middle = await note("middle");
