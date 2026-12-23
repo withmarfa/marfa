@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
 import {
+  batchOf,
   copySteps,
   expired,
   keptBlocked,
@@ -106,6 +107,75 @@ describe("a server restored behind table rows the stream had shown this device, 
       value(await w.device.hydrate([lost.type], "library"));
       value(await w.device.fillTables());
       await keptAndPutBack(w, lost);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the rows this device wrote since the backup where a catch-up after a hydration did not fill the table and the server was then restored",
+    async () => {
+      const w = await world("restored-rows-unfilled");
+      const lost = await written(w, "restored-rows-unfilled");
+      value(await w.device.hydrate([lost.type], "library"));
+      w.answerInstead((method, path) =>
+        method === "GET" && path === `/items/${lost.item}/tables`
+          ? {
+              status: 503,
+              body: { error: { code: "unavailable", message: "try later" } },
+            }
+          : undefined,
+      );
+      value(await w.device.catchUp());
+      expect(w.sent).toContain(`GET /items/${lost.item}/tables`);
+      w.answerInstead(() => undefined);
+
+      await w.restore(lost.image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([lost.type], "library"));
+      value(await w.device.fillTables());
+      await keptAndPutBack(w, lost);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps a row as this device's undos, newest first, left it where the copy had dropped the table and the server was restored to before them",
+    async () => {
+      const w = await world("restored-rows-undone");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "restored-rows-undone", [
+        [put(row, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const wrote = async (count: number): Promise<string> => {
+        const { id } = value(
+          await w.device.writeRows(item, "steps", [put(row, count)]),
+        );
+        expect(value(await w.device.drain()).answered).toBe(1);
+        return batchOf(w.device, id);
+      };
+      const first = await wrote(20);
+      value(await w.device.catchUp());
+      const image = await w.image();
+
+      value(await w.device.hydrate([type], "library"));
+      const second = await wrote(300);
+      for (const batch of [second, first]) {
+        value(await w.device.undoRows(item, "steps", batch));
+        expect((await sent(w.device)).answered).toBe(1);
+      }
+      expect(await serverSteps(w.client(), item)).toEqual({ [row]: 1 });
+
+      await w.restore(image);
+      expect(await serverSteps(w.client(), item)).toEqual({ [row]: 20 });
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      expect(await copySteps(w.device, item)).toEqual({ [row]: 1 });
     },
     TIMEOUT,
   );
