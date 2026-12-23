@@ -170,6 +170,10 @@ impl Scripted {
             .collect()
     }
 
+    pub fn requests(&self) -> Vec<Seen> {
+        self.script.lock().unwrap().seen.clone()
+    }
+
     pub fn asked(&self) -> usize {
         self.script.lock().unwrap().seen.len()
     }

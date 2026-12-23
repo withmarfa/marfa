@@ -76,11 +76,48 @@ fn log_length(conn: &Connection) -> Option<u64> {
     length_of(conn, rusqlite::ffi::SQLITE_FCNTL_JOURNAL_POINTER)
 }
 
+/// Every commit this connection can read is then on the drive itself: SQLite's `fsync` leaves it in the drive's cache on Apple platforms, and this asks the drive to empty that cache. A drive that cannot is given `fsync`. The descriptor is SQLite's own, because closing another on the same file drops its locks.
+pub(crate) fn flush_log(conn: &Connection) -> Result<(), CoreError> {
+    let synced = with_file(
+        conn,
+        rusqlite::ffi::SQLITE_FCNTL_JOURNAL_POINTER,
+        |file, methods| {
+            let sync = methods.xSync?;
+            // SAFETY: `with_file` gives a live file and its own methods.
+            Some(unsafe { sync(file, rusqlite::ffi::SQLITE_SYNC_FULL) })
+        },
+    );
+    match synced {
+        None | Some(rusqlite::ffi::SQLITE_OK) => Ok(()),
+        Some(code) => {
+            Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into())
+        }
+    }
+}
+
 fn length_of(conn: &Connection, op: std::ffi::c_int) -> Option<u64> {
+    with_file(conn, op, |file, methods| {
+        let size_of = methods.xFileSize?;
+        let mut size: i64 = 0;
+        // SAFETY: `with_file` gives a live file and its own methods.
+        let code = unsafe { size_of(file, &mut size) };
+        if code != rusqlite::ffi::SQLITE_OK {
+            return None;
+        }
+        u64::try_from(size).ok()
+    })
+}
+
+/// `None` where the store has no such file, as one held in memory has none.
+fn with_file<T>(
+    conn: &Connection,
+    op: std::ffi::c_int,
+    act: impl FnOnce(*mut rusqlite::ffi::sqlite3_file, &rusqlite::ffi::sqlite3_io_methods) -> Option<T>,
+) -> Option<T> {
     let mut file: *mut rusqlite::ffi::sqlite3_file = std::ptr::null_mut();
-    // SAFETY: `conn.handle()` is live for the borrow. SQLite stores the main
-    // file's handle, which it keeps open as long as the connection, in `file`;
-    // it is read before the borrow ends, and `xFileSize` is its own method.
+    // SAFETY: `conn.handle()` is live for the borrow. SQLite stores the handle
+    // of a file it keeps open as long as the connection in `file`, and `act`
+    // is done with it and its methods before the borrow ends.
     unsafe {
         let rc = rusqlite::ffi::sqlite3_file_control(
             conn.handle(),
@@ -91,14 +128,7 @@ fn length_of(conn: &Connection, op: std::ffi::c_int) -> Option<u64> {
         if rc != rusqlite::ffi::SQLITE_OK {
             return None;
         }
-        let file = std::ptr::NonNull::new(file)?;
-        let methods = file.as_ref().pMethods.as_ref()?;
-        let size_of = methods.xFileSize?;
-        let mut size: i64 = 0;
-        if size_of(file.as_ptr(), &mut size) != rusqlite::ffi::SQLITE_OK {
-            return None;
-        }
-        u64::try_from(size).ok()
+        act(file, file.as_ref()?.pMethods.as_ref()?)
     }
 }
 
@@ -130,6 +160,8 @@ fn log_large(conn: &Connection) -> Result<bool, CoreError> {
 
 const WAL_FRAME_HEADER: i64 = 24;
 
+const WAL_HEADER: u64 = 32;
+
 const CONNECTION_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) fn without_waiting<T>(
@@ -157,6 +189,19 @@ pub(crate) fn checkpointed(conn: &Connection) -> Result<bool, CoreError> {
         Err(error) if busy(&error) => Ok(false),
         Err(error) => Err(error.into()),
     }
+}
+
+pub(crate) fn empty_log_past(conn: &Connection, pages: i64) -> Result<(), CoreError> {
+    let size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+    let most = u64::try_from(pages * (size + WAL_FRAME_HEADER)).unwrap_or(0) + WAL_HEADER;
+    if log_length(conn).is_none_or(|length| length <= most) {
+        return Ok(());
+    }
+    without_waiting(conn, || {
+        // The truncating checkpoint shuts other writers out for as long as it runs, so the copying and its flushes go before it.
+        conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+        checkpointed(conn).map(drop)
+    })
 }
 
 fn busy(error: &rusqlite::Error) -> bool {

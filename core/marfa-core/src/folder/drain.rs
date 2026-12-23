@@ -263,6 +263,7 @@ impl Folder {
 
     pub(super) fn drain_in(&self, watched: bool) -> Result<Drained> {
         self.refuse_if_restored()?;
+        let _log = self.core.long_log()?;
         self.drain_keeping(watched).map_err(|cut| cut.error)
     }
 

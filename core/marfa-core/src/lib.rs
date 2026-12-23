@@ -164,7 +164,7 @@ mod wire;
 mod write;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -345,6 +345,10 @@ pub struct Core {
     watch: Arc<watch::Watch>,
     renewals: Arc<Mutex<Vec<(String, String)>>>,
     reclaim_held_until: Mutex<Option<std::time::Instant>>,
+    // Changed only while `conn` is held.
+    long_logs: AtomicUsize,
+    // Taken while `conn` is held.
+    flushed: Mutex<drain::Flushed>,
     tables_owed: AtomicBool,
     send_check: send_check::SendCheck,
     damage_seen: u64,
@@ -456,6 +460,16 @@ impl Core {
         }
     }
 
+    // Lets the log grow for as long as any answer to this is held. The drop takes `conn`, so the caller must not hold it then.
+    pub(crate) fn long_log(&self) -> Result<LongLog<'_>> {
+        let conn = self.conn()?;
+        if self.long_logs.load(Ordering::SeqCst) == 0 {
+            store::lengthen_log_interval(&conn)?;
+        }
+        self.long_logs.fetch_add(1, Ordering::SeqCst);
+        Ok(LongLog(self))
+    }
+
     pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
         let mut conn = self.conn.lock().map_err(|_| CoreError::poisoned())?;
         if self.handle() == Handle::Writer && store::lapsed(&conn)? {
@@ -464,6 +478,19 @@ impl Core {
             tx.commit()?;
         }
         Ok(conn)
+    }
+}
+
+#[must_use]
+pub(crate) struct LongLog<'a>(&'a Core);
+
+impl Drop for LongLog<'_> {
+    fn drop(&mut self) {
+        if let Ok(conn) = self.0.conn.lock()
+            && self.0.long_logs.fetch_sub(1, Ordering::SeqCst) == 1
+        {
+            store::restore_log_interval(&conn);
+        }
     }
 }
 

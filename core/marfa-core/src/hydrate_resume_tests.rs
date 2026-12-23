@@ -1058,7 +1058,7 @@ fn a_hydration_whose_final_checkpoint_fails_still_reports_every_row_it_wrote() {
     server.on("/events", vec![head("10"), replay(vec![], "10")]);
 
     let report = {
-        let _full = crate::fault::fail_on_this_thread("hydration-checkpoint");
+        let _full = crate::fault::fail_on_this_thread("log-checkpoint");
         hydrate(&core, SliceTier::Library)
     }
     .unwrap();

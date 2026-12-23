@@ -127,6 +127,13 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
     queued_write(conn, &id)?.ok_or_else(|| CoreError::Store("the queued write vanished".into()))
 }
 
+pub(crate) fn queue_seq(conn: &Connection) -> Result<i64, CoreError> {
+    let given = conn.query_row(&format!("SELECT ifnull({QUEUE_SEQ_GIVEN}, 0)"), [], |row| {
+        row.get(0)
+    })?;
+    Ok(given)
+}
+
 pub(crate) fn raise_queue_seq(conn: &Connection, given: Option<i64>) -> Result<(), CoreError> {
     conn.execute(
         &format!(

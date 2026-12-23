@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -323,6 +323,8 @@ impl Core {
             watch: watch::Watch::new(),
             renewals: Arc::default(),
             reclaim_held_until: Mutex::default(),
+            long_logs: AtomicUsize::default(),
+            flushed: Mutex::default(),
             tables_owed: AtomicBool::new(false),
             send_check: Default::default(),
             damage_seen: damage::seen(),
@@ -445,6 +447,8 @@ impl Core {
             watch: watch::Watch::new(),
             renewals,
             reclaim_held_until: Mutex::default(),
+            long_logs: AtomicUsize::default(),
+            flushed: Mutex::default(),
             tables_owed: AtomicBool::new(false),
             send_check: Default::default(),
             damage_seen,

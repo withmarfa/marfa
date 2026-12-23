@@ -538,3 +538,20 @@ pub(super) fn keeps_case_apart(dir: &std::path::Path) -> bool {
     std::fs::remove_file(dir.join("case.probe")).unwrap();
     apart
 }
+
+pub(super) fn commits_during(folder: &Folder, work: impl FnOnce()) -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COMMITS: AtomicUsize = AtomicUsize::new(0);
+    COMMITS.store(0, Ordering::SeqCst);
+    let _ = folder.core.conn().unwrap().commit_hook(Some(|| {
+        COMMITS.fetch_add(1, Ordering::SeqCst);
+        false
+    }));
+    work();
+    let _ = folder
+        .core
+        .conn()
+        .unwrap()
+        .commit_hook(None::<fn() -> bool>);
+    COMMITS.load(Ordering::SeqCst)
+}

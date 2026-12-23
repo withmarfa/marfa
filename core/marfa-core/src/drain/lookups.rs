@@ -111,6 +111,7 @@ pub(super) fn payload_to_send(
     let decided = body.to_string();
     if decided != payload {
         store::set_unsent_payload(&*core.conn()?, &row.id, &decided)?;
+        crate::row_writes::note_changed_in_place();
     }
     Ok(Ok(decided))
 }

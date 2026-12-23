@@ -333,6 +333,7 @@ impl Folder {
         reading: Reading<'_>,
         journal: Journal,
     ) -> Result<ScanReport> {
+        let _log = self.core.long_log()?;
         self.read_limit_if_holding();
         let start = match self.scan_root(mode)? {
             ControlFlow::Break(report) => return Ok(report),
@@ -1539,7 +1540,9 @@ impl Folder {
                     Some(_) => None,
                     None => self.form_for(item_id, &file.document(), edge_types)?,
                 };
-                self.place_created(item_id, &file.key, form, &withheld, &mut bound.writes)?;
+                self.core.queueing(|tx| {
+                    self.place_created(tx, item_id, &file.key, form, &withheld, &mut bound.writes)
+                })?;
                 // Kept by item: the path the claim names is the one the file left, which another item's file can have now.
                 let conn = self.core.conn()?;
                 for mut record in state::records_of(&conn, item_id)? {

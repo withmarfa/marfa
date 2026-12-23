@@ -3,6 +3,7 @@ use super::{
     removal_holds, state,
 };
 use marfa_rules::catalog::End;
+use rusqlite::Connection;
 
 #[derive(Default)]
 pub(super) struct Defaulted {
@@ -102,7 +103,7 @@ pub(super) fn default_edges_of(
 
 impl Folder {
     pub(super) fn queue_default_edges(
-        &self,
+        conn: &Connection,
         path: &str,
         item_id: &str,
         settings: &Settings,
@@ -114,7 +115,7 @@ impl Folder {
             ..Defaulted::default()
         };
         for line in default_lines(settings, front) {
-            match self.make_default_edge(item_id, &line)? {
+            match Self::make_default_edge(conn, item_id, &line)? {
                 Ok(id) => defaulted.queued.push(id),
                 Err(reason) => {
                     flagged.push(Flagged::default_edge_refused(
@@ -129,7 +130,7 @@ impl Folder {
     }
 
     fn make_default_edge(
-        &self,
+        conn: &Connection,
         item_id: &str,
         line: &state::Line,
     ) -> Result<std::result::Result<String, String>> {
@@ -137,12 +138,17 @@ impl Folder {
             End::To => (line.other.clone(), item_id.to_string()),
             End::From => (item_id.to_string(), line.other.clone()),
         };
-        match self.core.create_edge(&crate::model::EdgeDraft {
+        crate::store::refuse_unless_whole(conn)?;
+        let draft = crate::model::EdgeDraft {
             from_id,
             to_id,
             edge_type: line.edge_type.clone(),
             ..Default::default()
-        }) {
+        };
+        let made = crate::store::catalog_scope(conn, |conn| {
+            crate::edge_writes::queue_edge(conn, &draft, &[])
+        });
+        match made {
             // A removal's hold is kept as the copy's refusal, which a later scan sends again.
             Err(error) if local_admission_refusal(&error) || removal_holds(&error) => {
                 Ok(Err(local_refusal_reason(&error)))
@@ -221,7 +227,10 @@ impl Folder {
                     bound.writes.refused.push(refused);
                     continue;
                 }
-                match self.make_default_edge(&bound.item_id, line)? {
+                match self
+                    .core
+                    .queueing(|tx| Self::make_default_edge(tx, &bound.item_id, line))?
+                {
                     Ok(id) => {
                         let save = bound.writes.save;
                         bound.writes.queued.push(state::Queued {

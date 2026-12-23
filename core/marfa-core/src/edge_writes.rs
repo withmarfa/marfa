@@ -153,7 +153,11 @@ pub(crate) fn queue_edge(
     )
 }
 
-fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<QueuedWrite>> {
+pub(crate) fn update_edge_in(
+    tx: &Connection,
+    id: &str,
+    edit: &EdgeEdit,
+) -> Result<Option<QueuedWrite>> {
     let held = held_edge(tx, id)?;
     let Some(base) = edit.base_version else {
         return Err(CoreError::Invalid(format!(
