@@ -27,7 +27,6 @@ pub enum Found {
     Unknown,
 }
 
-/// A folder as a sentence names it, with what the server or the watch found there.
 pub type Look = Vec<(String, Found)>;
 
 pub fn backup_folder(remote: &Remote) -> Look {
@@ -74,7 +73,7 @@ pub fn watched_folders(file: &RecordFile, pid: u32, now: SystemTime) -> Option<L
     Some(look.collect())
 }
 
-/// Says what macOS keeps from the server or the watch and, at a terminal, waits for the answer. It never fails the command, whose own work is done.
+// Returns no error, so it never fails a command whose own work is done.
 pub fn tell(json: bool, settles: Duration, mut look: impl FnMut() -> Look) {
     let settles = Instant::now() + settles;
     let mut found = look();
@@ -130,7 +129,6 @@ pub fn tell(json: bool, settles: Duration, mut look: impl FnMut() -> Look) {
     }
 }
 
-/// A folder of this machine that macOS keeps from the watch running here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Kept {
     pub dir: String,
