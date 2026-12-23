@@ -145,6 +145,35 @@ pub(crate) fn kept(conn: &Connection, write: &str) -> Result<bool> {
         .is_some())
 }
 
+/// Lets go of the bases of each of `writes` that lacks one for an operation, and names those writes. A write blocked `server_restored` was compared, so one with no base lacks them all.
+pub(crate) fn let_go_unread<'a>(
+    conn: &Connection,
+    writes: impl Iterator<Item = &'a String>,
+) -> Result<Vec<String>> {
+    let mut unread = Vec::new();
+    for id in writes {
+        let Ok(Some(write)) = store::queued_write(conn, id) else {
+            continue;
+        };
+        if write.kind != WriteKind::WriteRows
+            || !(kept(conn, id)?
+                || write.blocked_reason() == Some(crate::model::BlockedReason::ServerRestored))
+        {
+            continue;
+        }
+        let Ok(ops) = row_writes::queued_ops(&write.body) else {
+            continue;
+        };
+        if bases(conn, id).is_ok_and(|bases| ops.iter().all(|op| bases.contains_key(op.id()))) {
+            continue;
+        }
+        conn.prepare_cached("DELETE FROM row_bases WHERE write_id = ?1")?
+            .execute([id])?;
+        unread.push(id.clone());
+    }
+    Ok(unread)
+}
+
 /// The operation a base sends: a patch of an absent row as a put of the whole row the copy held (`device/restored-rows-release-absent`), and a put of a row holding a withheld value as a patch of the columns the key may read (`device/restored-rows-release-withheld`). `None` where nothing is left to send: a delete of a row already gone.
 pub(crate) fn reshaped(op: Op, base: &Base) -> Option<Op> {
     match op {

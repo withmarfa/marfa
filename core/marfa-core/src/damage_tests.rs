@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use crate::damage::{BY_WRITE, TABLES_BY_WRITE};
 use crate::stop_tests::note;
 use crate::{Core, CoreError, QueuedWrite, Result, SetAside, blob, store};
 
@@ -2183,5 +2184,234 @@ fn a_set_aside_of_a_store_from_before_last_activity_gives_each_read_its_last_cha
             "schema {version}"
         );
         assert_eq!(read(&queued[1].id), (None, instance), "schema {version}");
+    }
+}
+
+const KEPT_ROWS: [&str; 2] = [
+    "01890000-0000-7000-8000-000000000001",
+    "01890000-0000-7000-8000-000000000002",
+];
+
+fn store_with_a_kept_row_write() -> (tempfile::TempDir, PathBuf) {
+    let (dir, path, _) = store_with(0);
+    let conn = Connection::open(&path).unwrap();
+    let ops = KEPT_ROWS
+        .map(|id| serde_json::json!({ "op": "put", "id": id, "values": { "a": 1 } }))
+        .to_vec();
+    conn.execute(
+        "INSERT INTO queue (id, kind, item_id, row_table, idempotency_key, payload, queued_at, verdict, reason)
+         VALUES ('rows', 'write_rows', 'n1', 'lines', 'k-rows', ?1, '2026-01-01T00:00:00Z', 'blocked', 'server_restored')",
+        [serde_json::json!({ "operations": ops }).to_string()],
+    )
+    .unwrap();
+    for id in KEPT_ROWS {
+        conn.execute(
+            "INSERT INTO row_bases (write_id, id, version, fingerprint) VALUES ('rows', ?1, 7, 'print')",
+            [id],
+        )
+        .unwrap();
+    }
+    (dir, path)
+}
+
+fn kept_rows_sent(path: &Path) -> Option<String> {
+    let core = Core::open(path, None).unwrap();
+    let conn = core.conn().unwrap();
+    let write = store::queued_write(&conn, "rows").unwrap().unwrap();
+    match crate::kept_rows::prepare(&conn, &write).unwrap() {
+        Some(crate::kept_rows::Prepared::Send(body)) => Some(body),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_kept_row_write_is_carried_with_the_rows_it_was_compared_with() {
+    let (_dir, path) = store_with_a_kept_row_write();
+    let before = kept_rows_sent(&path).unwrap();
+    assert!(before.contains("\"version\":7") && before.contains("\"fingerprint\":\"print\""));
+    damage_table(&path, "items");
+    let done = set_aside(&path);
+    assert_eq!((done.whole, done.record_unread, done.carried), (true, 0, 1));
+    assert_eq!(
+        verdict_of(&path, "rows").1.as_deref(),
+        Some("server_restored")
+    );
+    assert_eq!(kept_rows_sent(&path), Some(before));
+}
+
+#[test]
+fn a_kept_row_write_missing_the_row_of_any_operation_is_held() {
+    let one = format!("DELETE FROM row_bases WHERE id = '{}'", KEPT_ROWS[1]);
+    for (lost, sql, damaged) in [
+        ("the table", "", "row_bases"),
+        ("every base", "DELETE FROM row_bases", "items"),
+        ("one base", one.as_str(), "items"),
+    ] {
+        let (_dir, path) = store_with_a_kept_row_write();
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        damage_table(&path, damaged);
+        let done = set_aside(&path);
+        assert_eq!((done.whole, done.record_unread), (false, 1), "{lost}");
+        assert_eq!(
+            verdict_of(&path, "rows").1.as_deref(),
+            Some("record_unread"),
+            "{lost}"
+        );
+        let left: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM row_bases", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "{lost}");
+    }
+}
+
+fn store_with_a_kept_edit() -> (tempfile::TempDir, PathBuf, String) {
+    let (dir, path, queued) = store_built_with(1);
+    let id = queued[0].id.clone();
+    let core = Core::open(&path, None).unwrap();
+    let conn = core.conn().unwrap();
+    conn.execute(
+        "UPDATE queue SET kind = 'update_item', base_version = 1, verdict = 'blocked',
+                reason = 'server_restored' WHERE id = ?1",
+        [&id],
+    )
+    .unwrap();
+    let item = queued[0].item_id.clone().unwrap();
+    let held = store::items_by_ids(&conn, std::slice::from_ref(&item))
+        .unwrap()
+        .pop()
+        .unwrap();
+    store::restored::keep_recovery(&conn, &id, &item, Some(&held)).unwrap();
+    drop(conn);
+    drop(core);
+    (dir, path, id)
+}
+
+#[test]
+fn a_kept_edit_is_carried_with_its_record_and_held_where_that_does_not_read() {
+    let (_dir, path, id) = store_with_a_kept_edit();
+    let record = |path: &Path| {
+        let core = Core::open(path, None).unwrap();
+        let conn = core.conn().unwrap();
+        store::restored::recovery(&conn, &id)
+            .unwrap()
+            .map(|kept| (kept.copy, kept.copy_id, kept.phase))
+    };
+    let before = record(&path);
+    assert!(before.is_some());
+    damage_table(&path, "items");
+    let done = set_aside(&path);
+    assert_eq!((done.whole, done.record_unread), (true, 0));
+    assert_eq!(record(&path), before);
+    assert_eq!(verdict_of(&path, &id).1.as_deref(), Some("server_restored"));
+
+    let (_dir, path, id) = store_with_a_kept_edit();
+    damage_table(&path, "recoveries");
+    let done = set_aside(&path);
+    assert_eq!((done.whole, done.record_unread), (false, 1));
+    assert_eq!(verdict_of(&path, &id).1.as_deref(), Some("record_unread"));
+}
+
+#[test]
+fn an_extension_write_is_carried_with_the_revision_it_read() {
+    let made = || {
+        let (dir, path, queued) = store_with(1);
+        let id = queued[0].id.clone();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "UPDATE queue SET kind = 'write_extension', namespace = 'app' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+        store::record_read_revision(&conn, &id, "r1").unwrap();
+        (dir, path, id)
+    };
+    let (_dir, path, id) = made();
+    damage_table(&path, "items");
+    let done = set_aside(&path);
+    assert_eq!((done.whole, done.record_unread), (true, 0));
+    assert_eq!(
+        store::read_revision(&Connection::open(&path).unwrap(), &id)
+            .unwrap()
+            .as_deref(),
+        Some("r1")
+    );
+
+    let (_dir, path, id) = made();
+    damage_table(&path, "meta");
+    assert_eq!(set_aside(&path).record_unread, 1);
+    assert_eq!(verdict_of(&path, &id).1.as_deref(), Some("record_unread"));
+}
+
+#[test]
+fn a_set_aside_of_an_older_store_reads_the_records_that_store_kept() {
+    // From before the records: the store proves it kept none.
+    let (_dir, path, queued) = store_built_with(1);
+    store::testing::as_schema_18(&path);
+    damage_table(&path, "items");
+    let done = set_aside(&path);
+    assert_eq!((done.whole, done.record_unread), (true, 0));
+    assert_eq!(verdict_of(&path, &queued[0].id), (None, None));
+
+    // From before an item held its last activity.
+    let (_dir, path, id) = store_with_a_kept_edit();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE recoveries SET copy = json_remove(copy, '$.last_activity_at')",
+            [],
+        )
+        .unwrap();
+    store::testing::as_schema_20(&path);
+    damage_table(&path, "items");
+    assert!(set_aside(&path).whole);
+    let core = Core::open(&path, None).unwrap();
+    let kept = store::restored::recovery(&core.conn().unwrap(), &id)
+        .unwrap()
+        .unwrap();
+    let copy = kept.copy.unwrap();
+    assert_eq!(copy.last_activity_at, copy.updated_at);
+}
+
+#[test]
+fn every_record_kept_by_write_is_carried_or_named_here() {
+    const NOT_CARRIED: [(&str, &str); 4] = [
+        (
+            "answer_receipts",
+            "of writes the server answered; without them a kept edit goes as a conflicted copy",
+        ),
+        ("row_receipts", "of writes the server answered"),
+        ("rows_laid", "laid again from each carried write"),
+        (
+            "body_names",
+            "read again from the bodies a hydration brings",
+        ),
+    ];
+    let (_dir, path, _) = store_with(0);
+    let conn = Connection::open(&path).unwrap();
+    let mut query = conn
+        .prepare(
+            "SELECT t.name FROM pragma_table_list t, pragma_table_info(t.name) c
+              WHERE t.schema = 'main' AND t.type = 'table' AND c.name = 'write_id'
+              ORDER BY t.name",
+        )
+        .unwrap();
+    let by_write: Vec<String> = query
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut known: Vec<&str> = TABLES_BY_WRITE
+        .iter()
+        .map(|(table, ..)| *table)
+        .chain(NOT_CARRIED.iter().map(|(table, _)| *table))
+        .collect();
+    known.sort_unstable();
+    assert_eq!(by_write, known);
+    for prefix in store::WRITE_STATE {
+        assert!(
+            BY_WRITE.iter().any(|(carried, _)| *carried == prefix),
+            "{prefix}"
+        );
     }
 }

@@ -5620,6 +5620,14 @@ When a device sets aside a store, a device MUST give the new store each write th
 
 **Tests:** `device/damaged-store.test.ts › sets a damaged store aside under the next free name, keeping its bytes, and carries each write under its id and key`, `› carries a write only the log a crash left holds, and moves the log with the store`, `› refuses every open of a store whose file is empty while its log holds committed writes, keeping the log, and a set-aside carries them`, `› carries each write's instance when the damaged store does not say which instance it was built from, and sends it once hydrated from that instance`, `› holds a carried write from a store that did not say which instance it was built from when the new store is hydrated from another instance`.
 
+### `device/set-aside-carries-records`
+
+When a device sets aside a store, a device MUST give the new store every record the old store kept that decides how a carried write is sent and that it can read.
+
+**Reason:** such a record can be what stops a write from replacing another writer's newer change, as for a write kept after a restore, which is sent only against what it was compared with (`device/restored-rows-release`, `device/restored-release-exact`). A record that does not read holds its write instead (`device/set-aside-record-unread`).
+
+**Tests:** `device/server-restored-set-aside-live.test.ts › sends a carried row write on the row it was compared with, and leaves the row another writer changed since`, `› leaves a field another writer changed since where a carried edit is released, keeping the person's value on a copy`.
+
 ### `device/set-aside-answer`
 
 When a device sets aside a store, a device MUST answer the name it set the store aside under and how many writes the new store holds that the server has not taken.
@@ -5656,7 +5664,7 @@ If a device sets aside a store and cannot read a record the old store kept that 
 
 **Reason:** such a record can be what stops a write from changing what a person did not mean it to, as for an edge a body made after the server kept another body on the item. Without it the device cannot know the write is safe to send, so it waits for a person to release or withdraw it. A write blocked for another reason, or dead, is a release away from being sent, and a write refused unsent because a write it depends on died is sent when that write is released, so each is held the same way. Released, it keeps its idempotency key (`queue-and-verdicts/key-kept-on-retry`), so a drain judges it again: a key the server spent is refused again.
 
-**Tests:** `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`, `› holds a carried write whose record does not read whatever its verdict, and a released one goes under its key and is judged again`, `› holds a carried write refused unsent whose record does not read, so releasing the write it waits for leaves it held`.
+**Tests:** `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`, `› holds a carried write whose record does not read whatever its verdict, and a released one goes under its key and is judged again`, `› holds a carried write refused unsent whose record does not read, so releasing the write it waits for leaves it held`, `device/server-restored-set-aside-live.test.ts › holds a carried edit whose record of what it was compared with does not read`.
 
 ### `device/set-aside-keeps-bytes`
 

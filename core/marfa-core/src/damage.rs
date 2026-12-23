@@ -45,7 +45,7 @@ const META_SET_ASIDE_MAKING: &str = "set_aside_making";
 const META_KEEPS: &str = "set_aside_keeps/";
 
 // Unread records block only the write kinds whose sending they govern.
-const BY_WRITE: [(&str, &[WriteKind]); 9] = [
+pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 10] = [
     ("chosen_tier/", &[WriteKind::CreateItem]),
     ("cleared_time/", &[WriteKind::CreateItem]),
     ("dead_effect/", &[]),
@@ -54,6 +54,10 @@ const BY_WRITE: [(&str, &[WriteKind]); 9] = [
     ("sent_source/", &[WriteKind::CreateItem]),
     ("sent_at_version/", VERSION_NAMED),
     ("resent_at_version/", VERSION_NAMED),
+    (
+        "read_revision/",
+        &[WriteKind::WriteExtension, WriteKind::DeleteExtension],
+    ),
     ("refused_when_moved/", &[]),
 ];
 
@@ -65,15 +69,35 @@ const VERSION_NAMED: &[WriteKind] = &[
     WriteKind::RestoreItem,
 ];
 
-const TABLES_BY_WRITE: [(&str, &[WriteKind]); 2] = [
+const FINGERPRINTS_SINCE: i64 = 19;
+
+// The schema version each table came in with follows the kinds it guards.
+pub(crate) const TABLES_BY_WRITE: [(&str, &[WriteKind], i64); 4] = [
     (
         "body_edges",
         &[WriteKind::CreateEdge, WriteKind::DeleteEdge],
+        store::OLDEST_UPGRADED,
     ),
     (
         "body_checks",
         &[WriteKind::CreateItem, WriteKind::UpdateItem],
+        store::OLDEST_UPGRADED,
     ),
+    (
+        "recoveries",
+        &[
+            WriteKind::CreateItem,
+            WriteKind::UpdateItem,
+            WriteKind::DeleteItem,
+            WriteKind::TrashNamedItem,
+            WriteKind::RestoreItem,
+            WriteKind::TransitionItem,
+            WriteKind::UpdateEdge,
+            WriteKind::DeleteEdge,
+        ],
+        FINGERPRINTS_SINCE,
+    ),
+    ("row_bases", &[WriteKind::WriteRows], FINGERPRINTS_SINCE),
 ];
 
 static MET: AtomicU64 = AtomicU64::new(0);
@@ -521,7 +545,8 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         _ => None,
     };
     store::raise_queue_seq(&tx, recorded.max(found_top))?;
-    if old.is_some_and(|old| store::version(old).is_ok_and(|found| found < 19)) {
+    let found = old.and_then(|old| store::version(old).ok());
+    if found.is_some_and(|found| found < FINGERPRINTS_SINCE) {
         store::prove_queued(&tx)?;
     }
     let carried = kinds(&tx)?;
@@ -558,7 +583,10 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
             unchecked.push(id.clone());
         }
     }
-    for (table, guards) in TABLES_BY_WRITE {
+    for (table, guards, since) in TABLES_BY_WRITE {
+        if found.is_some_and(|found| found < since) {
+            continue;
+        }
         let (copied, read_whole) = old.map_or((BTreeSet::new(), false), |old| {
             copy_by_write(old, &tx, table, &carried)
         });
@@ -573,6 +601,12 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
                 }
             }
         }
+    }
+    store::fill_recovery_activity(&tx)?;
+    let unread_bases = crate::kept_rows::let_go_unread(&tx, carried.keys())?;
+    if !unread_bases.is_empty() {
+        whole = false;
+        unchecked.extend(unread_bases);
     }
     if let Some(old) = old {
         let _ = copy_rows(old, &tx, "declared_types");
@@ -1074,6 +1108,7 @@ fn copy_by_write(
     let Ok(mut insert) = new.prepare(&insert_into(table, &columns)) else {
         return (copied, false);
     };
+    let mut taken = true;
     let whole = scan(
         old,
         &format!("SELECT {} FROM \"{table}\" NOT INDEXED", list(&columns)),
@@ -1085,13 +1120,16 @@ fn copy_by_write(
                 && carried.contains_key(write)
             {
                 let write = write.clone();
-                insert.execute(rusqlite::params_from_iter(values))?;
-                copied.insert(write);
+                if insert.execute(rusqlite::params_from_iter(values))? == 0 {
+                    taken = false;
+                } else {
+                    copied.insert(write);
+                }
             }
             Ok(())
         },
     );
-    (copied, whole)
+    (copied, whole && taken)
 }
 
 fn copy_rows(old: &Connection, new: &Connection, table: &str) -> rusqlite::Result<()> {

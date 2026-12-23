@@ -503,7 +503,8 @@ stays because that thing is what it checks.
   blocked reason a set-aside gives, and `device/binding-remove-store.test.ts`
   damages a store's first page or its rows, for the same reason, as does
   `device/queue-number.test.ts` to show a set-aside carries how far the queue
-  has numbered. `binding-remove-store.test.ts` also
+  has numbered, and `device/server-restored-set-aside-live.test.ts` to show it
+  carries what a kept write is sent against. `binding-remove-store.test.ts` also
   changes the body or the verdict of a queued write under the same id: no
   door changes one write's stored content and leaves the rest of the queue as
   it was.

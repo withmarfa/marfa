@@ -4,12 +4,15 @@ use crate::error::CoreError;
 use crate::model::{Tier, WriteKind};
 use rusqlite::{Connection, OptionalExtension, params};
 
+const CHOSEN_TIER: &str = "chosen_tier/";
+const CLEARED_TIME: &str = "cleared_time/";
+
 pub(super) fn chosen_tier_key(id: &str) -> String {
-    format!("chosen_tier/{id}")
+    format!("{CHOSEN_TIER}{id}")
 }
 
 pub(crate) fn cleared_time_key(create: &str) -> String {
-    format!("cleared_time/{create}")
+    format!("{CLEARED_TIME}{create}")
 }
 
 pub(super) const MADE: &str = "made/";
@@ -218,18 +221,21 @@ fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
         .transpose()
 }
 
+/// The `meta` prefixes of what a write keeps beside its queue row, each ending in the write's id.
+pub(crate) const WRITE_STATE: [&str; 8] = [
+    CHOSEN_TIER,
+    CLEARED_TIME,
+    SENT_AS,
+    SENT_SOURCE,
+    SENT_AT_VERSION,
+    RESENT_AT_VERSION,
+    READ_REVISION,
+    REFUSED_WHEN_MOVED,
+];
+
 pub(super) fn forget_write_state(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    for key in [
-        chosen_tier_key(id),
-        cleared_time_key(id),
-        format!("{SENT_AS}{id}"),
-        format!("{SENT_SOURCE}{id}"),
-        format!("{SENT_AT_VERSION}{id}"),
-        format!("{RESENT_AT_VERSION}{id}"),
-        format!("{READ_REVISION}{id}"),
-        format!("{REFUSED_WHEN_MOVED}{id}"),
-    ] {
-        super::meta::meta_delete(conn, &key)?;
+    for prefix in WRITE_STATE {
+        super::meta::meta_delete(conn, &format!("{prefix}{id}"))?;
     }
     Ok(())
 }
