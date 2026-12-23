@@ -185,6 +185,7 @@ describe("a starting definition for a type", () => {
       "restored_at",
       "trashed_by_cascade",
       "trashed_with",
+      "trashed_by_server",
     ]) {
       const message = await refused(
         ["user.recipe", "--field", `${name}:string`],
