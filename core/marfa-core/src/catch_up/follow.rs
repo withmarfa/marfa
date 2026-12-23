@@ -20,7 +20,7 @@ use crate::http::Http;
 use crate::priority::inheriting;
 use crate::reach::{self, Context};
 use crate::read_only;
-use crate::restored::Heard;
+use crate::restored::{Heard, LogRead};
 use crate::sse::Frame;
 use crate::store;
 use crate::telemetry::Carried;
@@ -643,7 +643,13 @@ pub(super) fn read_stream(
                     return Err(reach::invalid());
                 }
                 match core.http().and_then(|http| {
-                    crate::restored::went_back(core, &context.http(http), stop, opening)
+                    crate::restored::went_back(
+                        core,
+                        &context.http(http),
+                        stop,
+                        opening,
+                        &LogRead::Taken,
+                    )
                 }) {
                     Err(error) if error.is_environmental() => {
                         report.failed_opens += 1;

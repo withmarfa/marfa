@@ -987,15 +987,18 @@ impl Folder {
 
     /// `folder-setup/restored-disproven-stops`: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
     pub(super) fn disproven(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
-        // A row at version 0 is this device's own create, whose answer may have come and its read not yet.
-        if bound.unproven() || item.version == 0 {
+        if bound.unproven() {
             return Ok(false);
         }
         let Some(known) = bound.bases.last_known() else {
             return Ok(false);
         };
         if known.version > item.version {
-            return Ok(true);
+            // Until that read, the copy stands behind this device's own answered write.
+            return Ok(!crate::store::owes_read_of_item(
+                &*self.core.conn()?,
+                &item.id,
+            )?);
         }
         // Only content the folder wrote from the copy is compared: an answer's fingerprint is the server's word, not the copy's.
         if known.version < item.version

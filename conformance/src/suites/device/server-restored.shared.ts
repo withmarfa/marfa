@@ -99,6 +99,7 @@ export type Instead = (
 interface Answered {
   status: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 export function asJson(body: Buffer): Record<string, unknown> {
@@ -151,6 +152,7 @@ export async function world(
       if (given !== undefined) {
         response.writeHead(given.status, {
           "content-type": "application/json",
+          ...given.headers,
           ...(contract === null ? {} : { "x-marfa-contract": contract }),
         });
         response.end(JSON.stringify(given.body));

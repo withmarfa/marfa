@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
   cpSync,
@@ -568,6 +568,160 @@ describe("a folder whose server was put back from a copy taken before a reach ch
         [],
       );
       expect(files(a.dir)).toEqual(on_disk);
+    },
+    TIMEOUT,
+  );
+});
+
+/** What the server would answer a write while it is out of reach, so the write waits unanswered. */
+const OUT_OF_REACH = {
+  status: 503,
+  body: { error: { code: "service_unavailable", message: "try again" } },
+};
+
+const isWrite = (method: string, path: string): boolean =>
+  method === "PATCH" ||
+  (method === "POST" && (path === "/items" || path === "/items/bulk"));
+
+const notesNamed = (count: number): string[] =>
+  Array.from({ length: count }, (_, at) => `Note ${String(at)}.md`);
+
+/** Has a folder send an edit of `count` notes that an image taken before does not hold, with no catch-up after, and leaves one more edit waiting. */
+async function editedPastImage(
+  w: World,
+  a: CliFolder,
+  count: number,
+): Promise<string> {
+  const names = notesNamed(count);
+  for (const name of names) {
+    writeFileSync(join(a.dir, name), note(name.slice(0, -3), "as first sent"));
+  }
+  value(await a.push());
+  const image = await w.original.image();
+  for (const name of names) {
+    const path = join(a.dir, name);
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace("as first sent", "after the image"),
+    );
+  }
+  expect(value(await a.pushSendOnly()).drain.answered).toBe(count);
+  edit(a, "before the image", "waiting here");
+  return image;
+}
+
+describe("a folder whose server is put back after a restore check passed and nothing was answered", () => {
+  // Few answered writes are read a row at a time, and many from the log.
+  it.each([3, 15])(
+    "stops at the next push with %s edits the server lost, and sends nothing",
+    async (count) => {
+      const w = await world(`checked-then-restored-${String(count)}`);
+      const { a } = await followed(w, `checked-then-restored-${String(count)}`);
+      const image = await editedPastImage(w, a, count);
+      const asked = w.sent.length;
+      w.answerInstead((method, path) =>
+        isWrite(method, path) ? OUT_OF_REACH : undefined,
+      );
+      const unanswered = value(await a.pushSendOnly());
+      expect(unanswered.drain).toMatchObject({ answered: 0, undelivered: 1 });
+      // The witness: the run made its check, which passed, before the write it sent.
+      const made = w.sent.slice(asked);
+      const check = made.findIndex((line) => line.startsWith("GET /events"));
+      expect(check).toBeGreaterThan(-1);
+      expect(
+        made.findIndex((line) => /^(PATCH|POST) \/items/.test(line)),
+      ).toBeGreaterThan(check);
+
+      await w.restore(image);
+      w.answerInstead(() => undefined);
+      const since = w.writes.length;
+      stopped(await a.pushSendOnly());
+      expect(sentSince(w, since)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops after the wait of one push, where the server was put back while it waited, and sends nothing",
+    async (context) => {
+      const w = await world("restored-during-wait");
+      const { a } = await followed(w, "restored-during-wait");
+      const image = await editedPastImage(w, a, 3);
+      const LIMITED = {
+        status: 429,
+        body: { error: { code: "rate_limited", message: "Too many requests" } },
+        headers: { "retry-after": "1" },
+      };
+      w.answerInstead((method, path) =>
+        isWrite(method, path) ? LIMITED : undefined,
+      );
+      const push = a.hold(["folders", "push", a.dir, "--send-only"]);
+      context.onTestFinished(() => push.stop());
+      await vi.waitFor(
+        () => expect(push.stderr).toContain("limiting requests; waiting"),
+        { timeout: 60_000, interval: 20 },
+      );
+      const since = w.writes.length;
+      // Every request of the turns after the wait stands until the server is back.
+      const restored = w.restore(image);
+      w.answerInstead(async () => {
+        await restored;
+        return undefined;
+      });
+      await restored;
+      await push.exited();
+      expect(push.exitCode(), push.stderr).toBe(4);
+      expect(push.stderr + push.stdout).toContain("server_restored");
+      expect(sentSince(w, since)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a folder that still owes the read of an edit the server answered", () => {
+  it(
+    "goes on while the server holds the edit, and stops where the server was put back to before it",
+    async () => {
+      const w = await world("owed-read");
+      const { a } = await followed(w, "owed-read");
+      const id = idOf(a);
+      const unread = () =>
+        w.answerInstead((method, path) =>
+          method === "GET" && (path === `/items/${id}` || path === "/events")
+            ? OUT_OF_REACH
+            : undefined,
+        );
+      const owing = async (from: string, to: string) => {
+        edit(a, from, to);
+        // The check before the send passes, and what follows the write's answer is refused.
+        w.answerInstead((method, path) => {
+          if (isWrite(method, path)) unread();
+          return undefined;
+        });
+        const pushed = value(await a.push());
+        expect(pushed.drain.undelivered + pushed.drain.answered).toBe(1);
+        expect(pushed.exit).toBe(3);
+        expect(files(a.dir)["Note.md"]).toContain(to);
+        // A pull from the copy alone writes nothing over the edit either.
+        value(await a.pull());
+        expect(files(a.dir)["Note.md"]).toContain(to);
+      };
+
+      await owing("before the image", "sent and not read");
+      w.answerInstead(() => undefined);
+      value(await a.push());
+      expect(
+        (await w.client().getItem(id)).data?.item.properties,
+      ).toMatchObject({ body: "sent and not read\n" });
+
+      const image = await w.original.image();
+      await owing("sent and not read", "lost with the restore");
+      await w.restore(image);
+      w.answerInstead(() => undefined);
+      const since = w.writes.length;
+      stopped(await a.push());
+      expect(sentSince(w, since)).toEqual([]);
+      expect(files(a.dir)["Note.md"]).toContain("lost with the restore");
     },
     TIMEOUT,
   );

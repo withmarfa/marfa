@@ -3922,6 +3922,46 @@ describe("files and items", () => {
     expect(sentTitles(harness)).toEqual(["One"]);
   });
 
+  const inBody = (text: string) => text.replace("\nOne\n", "\nOne more\n");
+  const inTitle = (text: string) => text.replace("title: One", "title: Uno");
+  const inTags = (text: string) =>
+    text.replace("title: One", "title: One\ntags:\n  - red");
+  const EDITS = [
+    ["body", inBody],
+    ["title", inTitle],
+    ["body and tags", (text: string) => inTags(inBody(text))],
+  ] as const;
+  it.each(EDITS)(
+    "does not take a server for a restored one when a rate limit refuses the read of an item whose %s it just edited",
+    async (_edited, edited) => {
+      harness = await folderHarness("push-edit-read-limited");
+      let limiting = false;
+      let limited = 0;
+      scriptFolderWrites(harness, {
+        reading: (answer) => {
+          if (!limiting) return answer;
+          limited += 1;
+          return limited === 1 ? answers.rateLimited(1) : answer;
+        },
+      });
+      put(harness, "One.md", "---\ntitle: One\n---\nOne\n");
+      expect((await harness.folder.push()).ok).toBe(true);
+      limiting = true;
+      const before = read(harness, "One.md");
+      put(harness, "One.md", edited(before));
+      expect(read(harness, "One.md")).not.toBe(before);
+
+      const pushed = await harness.folder.push();
+
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      if (!pushed.ok) return;
+      expect(limited, "no read of the item was limited").toBeGreaterThan(1);
+      expect([pushed.value.exit, pushed.value.drain.undelivered]).toEqual([
+        0, 0,
+      ]);
+    },
+  );
+
   it("ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting", async () => {
     harness = await folderHarness("push-rate-limit-undelivered");
     scriptFolderWrites(harness, { creating: () => answers.rateLimited() });

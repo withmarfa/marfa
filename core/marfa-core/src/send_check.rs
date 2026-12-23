@@ -138,8 +138,8 @@ mod tests {
         assert!(server.paths().contains(&"/items".to_string()));
     }
 
-    /// The rows a check reads alone, on a copy with `written` answered writes, where the log shows an event of each but the first.
-    fn read_alone(written: usize) -> Vec<String> {
+    /// The rows each of two checks reads alone, on a copy with `written` answered writes, where the log shows an event of each but the first.
+    fn read_alone(written: usize) -> [Vec<String>; 2] {
         use crate::hydrate_refill_tests::{put, receipt, row};
         use crate::scripted::{Then, certified, copy_marker, event, item_payload, json, stream};
         let server = Scripted::start();
@@ -172,24 +172,35 @@ mod tests {
             )
         }));
         frames.push(copy_marker("stream_live", "60"));
-        server.on("/events", vec![stream(frames, Then::End)]);
-        let held = core.hold_sends(false);
-        core.cleared_to_send(&NEVER_STOPPED).unwrap();
-        drop(held);
-        assert_eq!(server.seen("/events").len(), 1);
-        let mut read: Vec<String> = server
-            .paths()
-            .into_iter()
-            .filter(|path| path.starts_with("/items/"))
-            .collect();
-        read.sort();
-        read
+        server.on(
+            "/events",
+            vec![stream(frames.clone(), Then::End), stream(frames, Then::End)],
+        );
+        let mut asked = 0;
+        [1, 2].map(|streams| {
+            let held = core.hold_sends(false);
+            core.cleared_to_send(&NEVER_STOPPED).unwrap();
+            drop(held);
+            assert_eq!(server.seen("/events").len(), streams);
+            let paths = server.paths();
+            let mut read: Vec<String> = paths[std::mem::replace(&mut asked, paths.len())..]
+                .iter()
+                .filter(|path| path.starts_with("/items/"))
+                .cloned()
+                .collect();
+            read.sort();
+            read
+        })
     }
 
     #[test]
-    fn a_check_of_many_answered_writes_reads_alone_only_the_row_no_event_shows() {
-        assert_eq!(read_alone(12), ["/items/n00"]);
-        // The witness: a few are read alone, each in a request of its own.
-        assert_eq!(read_alone(3), ["/items/n00", "/items/n01", "/items/n02"]);
+    fn a_check_of_many_answered_writes_reads_alone_only_the_row_no_event_shows_and_only_once() {
+        assert_eq!(read_alone(12), [vec!["/items/n00"], vec![]]);
+    }
+
+    #[test]
+    fn a_check_of_a_few_answered_writes_reads_each_row_alone_every_time() {
+        let each = vec!["/items/n00", "/items/n01", "/items/n02"];
+        assert_eq!(read_alone(3), [each.clone(), each]);
     }
 }

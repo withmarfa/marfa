@@ -46,7 +46,7 @@ use crate::model::{CatchUpReport, SliceTier};
 use crate::priority::inheriting;
 use crate::reach::{self, Context};
 use crate::read_only;
-use crate::restored::Heard;
+use crate::restored::{Heard, LogRead};
 use crate::slice::SliceQuery;
 use crate::sse::{Frame, Frames};
 use crate::store;
@@ -436,12 +436,11 @@ pub(crate) fn restore_checked(core: &Core, http: &Http, stop: &AtomicBool) -> Re
 
 /// Past this many answered writes no event has shown, the check reads the events themselves in place of each written row.
 const ROWS_READ_ALONE: usize = 10;
-const SHOWN_PER_COMMIT: usize = 500;
 
 fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()> {
     let mut opening = crate::restored::Opening::read(&*core.conn()?, cursor, true)?;
     let reads_events = store::restored::unseen_count(&*core.conn()?)? > ROWS_READ_ALONE;
-    let mut shown: Vec<(String, crate::wire::EventPayload)> = Vec::new();
+    let (mut shown, mut whole) = (HashSet::new(), false);
     let frames = open(
         http,
         &opening.from(),
@@ -477,12 +476,15 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
             Heard::Went(reason) => return Err(CoreError::expired(reason)),
             Heard::Unchecked => return Err(resume_unchecked()),
             // The log no longer holds the anchor, which the catch-up's fill compares instead.
-            Heard::AgedOut => break,
+            Heard::AgedOut => {
+                whole = reads_events;
+                break;
+            }
             Heard::Take if reads_events && id.is_some() => {
-                shown.push((kind.to_string(), payload));
-                if shown.len() == SHOWN_PER_COMMIT {
-                    keep_shown(core, &mut shown, stop)?;
-                }
+                let conn = core.conn()?;
+                let life = store::restored::life_before(&conn, kind, &payload)?;
+                let receipts = store::restored::shown_by(&conn, kind, &payload, life.as_deref())?;
+                shown.extend(receipts.into_iter().map(|receipt| receipt.write_id));
                 continue;
             }
             Heard::Take | Heard::Again => {}
@@ -491,33 +493,18 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
             if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
                 return Err(CoreError::expired(reason));
             }
+            whole = reads_events;
             break;
         }
         head |= kind == "stream_cursor";
         if kind == "stream_live" || (head && opening.settled() && !reads_events) {
+            whole = reads_events;
             break;
         }
     }
     drop(frames);
-    keep_shown(core, &mut shown, stop)?;
-    crate::restored::went_back(core, http, stop, &mut opening)
-}
-
-fn keep_shown(
-    core: &Core,
-    shown: &mut Vec<(String, crate::wire::EventPayload)>,
-    stop: &AtomicBool,
-) -> Result<()> {
-    crate::busy::retrying(&core.conn, stop, || {
-        let mut conn = core.conn()?;
-        let tx = conn.transaction()?;
-        for (kind, payload) in shown.iter() {
-            store::restored::receipts_seen(&tx, kind, payload)?;
-        }
-        Ok(tx.commit()?)
-    })?;
-    shown.clear();
-    Ok(())
+    let read = LogRead::Looked { shown, whole };
+    crate::restored::went_back(core, http, stop, &mut opening, &read)
 }
 
 /// A copy replaced while the pull ran was not the one it brought up to date,
@@ -800,7 +787,7 @@ fn replay(
     // A fill compares what it set aside instead, and clears what any other
     // receipt names.
     if !context.building() {
-        crate::restored::went_back(core, http, stop, &mut opening)?;
+        crate::restored::went_back(core, http, stop, &mut opening, &LogRead::Taken)?;
     }
     report.catalog_changed = *catalog_changed;
     Ok(report)

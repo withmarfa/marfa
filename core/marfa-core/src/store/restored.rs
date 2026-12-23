@@ -611,94 +611,119 @@ pub(crate) fn receipts_seen_in(
     if let Some(rows) = &payload.rows {
         return crate::restored_rows::seen_by(conn, rows);
     }
-    let (subject, carried, fingerprint) = match (&payload.item, &payload.edge) {
-        (Some(item), _) => (
-            Subject::Item,
-            (
-                item.id.as_str(),
-                item.version,
-                item.updated_at.as_str(),
-                item.created_at.as_str(),
-            ),
-            item.fingerprint(),
-        ),
-        (None, Some(edge)) => (
-            Subject::Edge,
-            (
-                edge.id.as_str(),
-                edge.version,
-                edge.updated_at.as_str(),
-                edge.created_at.as_str(),
-            ),
-            Some(edge.fingerprint()),
-        ),
-        (None, None) => return Ok(()),
-    };
-    let (id, version, updated_at, created_at) = carried;
-    let event = Stamp {
-        version,
-        updated_at: updated_at.to_string(),
+    let Some(row) = CarriedRow::of(payload) else {
+        return Ok(());
     };
     let gone = removes_row(kind);
-    if gone || fingerprint.is_some() {
+    if gone || row.fingerprint.is_some() {
         take_event(
             conn,
             &Taken {
-                subject,
-                id,
-                created_at: Some(created_at),
-                version,
-                fingerprint: fingerprint.as_deref().filter(|_| !gone),
+                subject: row.subject,
+                id: row.id,
+                created_at: Some(row.created_at),
+                version: row.version,
+                fingerprint: row.fingerprint.as_deref().filter(|_| !gone),
             },
         )?;
     }
-    let removed = gone || kind == "item.trashed";
-    for receipt in receipts_where(
-        conn,
-        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
-        params![subject_name(subject), id],
-    )? {
+    for receipt in shown_by(conn, kind, payload, life)? {
         if receipt.removal {
-            // A move to the bin keeps the version, so another client's at the
-            // same version is told from this device's own by its time: the
-            // read after the removal, where one found the row in the bin.
-            let own = receipt.version.is_none_or(|over| version >= over)
-                && receipt
-                    .stamp()
-                    .is_none_or(|removed| !removed.later_than(&event));
-            if removed && own {
-                conn.prepare_cached(
-                    "UPDATE answer_receipts SET seen = 1, updated_at = ?2
-                      WHERE write_id = ?1 AND seen = 0",
-                )?
-                .execute(params![receipt.write_id, updated_at])?;
-            }
-            continue;
-        }
-        // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
-        let at_or_after = receipt
-            .stamp()
-            .is_none_or(|taken| !taken.later_than(&event));
-        // A purge shows the receipts of the life it ended, never of one made under the ID after it.
-        // With no row of the ID held, nothing is kept on what it shows.
-        let shown = if gone {
-            life.is_none_or(|held| held == created_at)
+            conn.prepare_cached(
+                "UPDATE answer_receipts SET seen = 1, updated_at = ?2
+                  WHERE write_id = ?1 AND seen = 0",
+            )?
+            .execute(params![receipt.write_id, row.updated_at])?;
         } else {
-            match receipt.answered() {
-                Some((at, print)) if !receipt.moves_state() => {
-                    at == version && fingerprint.as_deref() == Some(print)
-                }
-                Some((at, print)) => {
-                    at == version && fingerprint.as_deref() == Some(print) && at_or_after
-                }
-                None => at_or_after,
-            }
-        };
-        if shown {
             mark_seen(conn, &receipt.write_id)?;
         }
     }
     Ok(())
+}
+
+struct CarriedRow<'a> {
+    subject: Subject,
+    id: &'a str,
+    version: i64,
+    updated_at: &'a str,
+    created_at: &'a str,
+    fingerprint: Option<String>,
+}
+
+impl<'a> CarriedRow<'a> {
+    fn of(payload: &'a EventPayload) -> Option<Self> {
+        match (&payload.item, &payload.edge) {
+            (Some(item), _) => Some(CarriedRow {
+                subject: Subject::Item,
+                id: &item.id,
+                version: item.version,
+                updated_at: &item.updated_at,
+                created_at: &item.created_at,
+                fingerprint: item.fingerprint(),
+            }),
+            (None, Some(edge)) => Some(CarriedRow {
+                subject: Subject::Edge,
+                id: &edge.id,
+                version: edge.version,
+                updated_at: &edge.updated_at,
+                created_at: &edge.created_at,
+                fingerprint: Some(edge.fingerprint()),
+            }),
+            (None, None) => None,
+        }
+    }
+}
+
+/// The unseen receipts of an item or an edge that an event shows the server holds, recording nothing.
+pub(crate) fn shown_by(
+    conn: &Connection,
+    kind: &str,
+    payload: &EventPayload,
+    life: Option<&str>,
+) -> Result<Vec<Receipt>, CoreError> {
+    let Some(row) = CarriedRow::of(payload) else {
+        return Ok(Vec::new());
+    };
+    let event = Stamp {
+        version: row.version,
+        updated_at: row.updated_at.to_string(),
+    };
+    let gone = removes_row(kind);
+    let removed = gone || kind == "item.trashed";
+    let shows = |receipt: &Receipt| {
+        // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
+        let at_or_after = receipt
+            .stamp()
+            .is_none_or(|taken| !taken.later_than(&event));
+        if receipt.removal {
+            // A move to the bin keeps the version, so another client's at the
+            // same version is told from this device's own by its time: the
+            // read after the removal, where one found the row in the bin.
+            return removed
+                && at_or_after
+                && receipt.version.is_none_or(|over| row.version >= over);
+        }
+        // A purge shows the receipts of the life it ended, never of one made under the ID after it.
+        // With no row of the ID held, nothing is kept on what it shows.
+        if gone {
+            return life.is_none_or(|held| held == row.created_at);
+        }
+        match receipt.answered() {
+            Some((at, print)) => {
+                at == row.version
+                    && row.fingerprint.as_deref() == Some(print)
+                    && (at_or_after || !receipt.moves_state())
+            }
+            None => at_or_after,
+        }
+    };
+    let mut receipts = receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
+        params![subject_name(row.subject), row.id],
+    )?;
+    receipts.retain(shows);
+    Ok(receipts)
 }
 
 fn held_row<T: serde::de::DeserializeOwned>(
@@ -858,7 +883,7 @@ pub(crate) fn release_purged(
     Ok(released)
 }
 
-fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+pub(crate) fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
     conn.prepare_cached("UPDATE answer_receipts SET seen = 1 WHERE write_id = ?1")?
         .execute([write_id])?;
     Ok(())
@@ -869,7 +894,7 @@ pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Resul
     if receipt.subject != Subject::Edge {
         return Ok(false);
     }
-    let followed = conn
+    Ok(conn
         .prepare_cached(
             "SELECT 1 FROM answer_receipts
               WHERE subject = 'edge' AND id = ?1 AND write_id <> ?2
@@ -881,11 +906,7 @@ pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Resul
             |_| Ok(()),
         )
         .optional()?
-        .is_some();
-    if followed {
-        mark_seen(conn, &receipt.write_id)?;
-    }
-    Ok(followed)
+        .is_some())
 }
 
 pub(crate) fn removal_read(
