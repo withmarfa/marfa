@@ -6664,7 +6664,7 @@ export interface components {
              * @example 2026-10-05T14:12:08.000Z
              */
             last_finished_at: string | null;
-            /** @description How the last run ended, or `null` if none has finished. */
+            /** @description How the last run ended, or `null` if none has finished. For `backup`, a failure is also `null` once the server takes another backup folder or object store. */
             last_outcome: components["schemas"]["HousekeepingOutcome"] | null;
             /** @description The error the last run hit, or `null` if it had none. */
             last_error: string | null;

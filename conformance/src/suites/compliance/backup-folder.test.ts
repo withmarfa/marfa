@@ -1193,8 +1193,18 @@ describe("a backup folder that lacks a file or its disk", () => {
       });
       expect(opening.backups).not.toHaveProperty("store_error");
       expect(await backupConcerns(server)).toEqual([]);
+      expect(await attentionOf(server)).toEqual([]);
 
+      await server.setFault("hold:backup:put");
       await server.clearFault("hold:stores-record");
+      // Held in the folder named now, so no run has ended since it was taken.
+      await server.waitForHold("hold:backup:put", signal);
+      const jobs = await clientsFor(server).operator.listHousekeeping();
+      expect(jobs.data.data.find((job) => job.name === "backup")).toMatchObject(
+        { last_outcome: null, last_error: null },
+      );
+      expect(await attentionOf(server)).toEqual([]);
+      await server.clearFault("hold:backup:put");
       const taken = await pollUntil(
         "a backup in the folder named now",
         async () => {
@@ -1358,6 +1368,86 @@ describe("a backup folder that lacks a file or its disk", () => {
     } finally {
       await server.stop();
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** Sets a second folder once a backup run by hand has failed with the first one gone. */
+  async function setAnotherAfterAFailure(server: FreshServer, root: string) {
+    renameSync(root, `${root}-gone`);
+    const run = await ownerOf(server).runBackup();
+    expect(run.status, JSON.stringify(run.data)).toBe(503);
+    // The witness: the failure is told while its folder is the one set.
+    expect((await healthDetail(server)).backups).toMatchObject({
+      status: "failing",
+      failures: 1,
+    });
+    const next = tempFolder("marfa-backup-folder-next-");
+    const set = await clientsFor(server).local.patchConfig({
+      backup_path: next,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    return next;
+  }
+
+  it("stops telling of a backup run by hand that failed once another folder is taken, and runs the scheduled backup there at once", async ({
+    signal,
+  }) => {
+    await withFolder(
+      "backup-folder-next",
+      async (server, root) => {
+        await server.setFault("hold:backup:put");
+        const next = await setAnotherAfterAFailure(server, root);
+        // Held in the next folder, so no run has ended since it was taken.
+        await server.waitForHold("hold:backup:put", signal);
+        expect((await healthDetail(server)).backups).toMatchObject({
+          failures: 0,
+          last_error: null,
+        });
+        expect(await attentionOf(server)).toEqual([]);
+        await server.clearFault("hold:backup:put");
+        await pollUntil(
+          "a backup in the next folder",
+          async () =>
+            existsSync(join(next, "backups", await instanceIdOf(server))) ||
+            undefined,
+          signal,
+        );
+      },
+      signal,
+    );
+  });
+
+  it("says scheduled backups are off, and nothing of a backup run by hand that failed, once another folder is taken while they are turned off", async ({
+    signal,
+  }) => {
+    const root = tempFolder("marfa-backup-folder-next-off-");
+    const server = await bootFreshServer("backup-folder-next-off", {
+      ...FOLDER_ONLY,
+      MARFA_BACKUP_PATH: root,
+    });
+    try {
+      await setAnotherAfterAFailure(server, root);
+      const backups = await pollUntil(
+        "the next folder to be taken",
+        async () => {
+          const detail = await healthDetail(server);
+          return detail.backups.reason === "turned_off"
+            ? detail.backups
+            : undefined;
+        },
+        signal,
+      );
+      expect(backups).toMatchObject({
+        status: "off",
+        failures: 0,
+        last_error: null,
+        last_backup: null,
+      });
+      expect(
+        (await attentionOf(server)).map((concern) => concern.reference),
+      ).toEqual(["turned_off"]);
+    } finally {
+      await server.stop();
     }
   });
 

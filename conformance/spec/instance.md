@@ -1124,11 +1124,27 @@ When macOS allows the server's access to the folder `backup_path` names after it
 
 ### `instance/backup-folder-taken-backs-up`
 
-When the server takes into use a backup folder or an object store it did not have in use before, because the folder or the store could not be used or the settings now name another, and the last run of the `backup` job failed, the server MUST run the `backup` job again without waiting for `backup_interval_seconds`.
+Where `backup_interval_seconds` is above 0, when the server takes into use a backup folder or an object store it did not have in use before, because the folder or the store could not be used or the settings now name another, and the last backup run, taken on the schedule or by hand, failed, the server MUST run the `backup` job without waiting for that interval.
 
-**Reason:** a failed run is listed in attention until the job runs well, so the owner would otherwise read about a folder that was since allowed, or is no longer set, for up to an interval.
+**Reason:** a failed run is told until a backup is put, so the owner would otherwise read about a folder that was since allowed, or wait for a first backup in the one now set, for up to an interval.
 
-**Tests:** `compliance/backup-folder.test.ts › runs the scheduled backup that failed again once macOS allows the folder, without waiting for its interval`, `› says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`.
+**Tests:** `compliance/backup-folder.test.ts › runs the scheduled backup that failed again once macOS allows the folder, without waiting for its interval`, `› says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`, `› stops telling of a backup run by hand that failed once another folder is taken, and runs the scheduled backup there at once`.
+
+### `instance/backup-store-replaced`
+
+When the server takes into use a backup folder or an object store other than the last one it had in use, and the last backup run failed because that one did not take the backup, the server MUST no longer count that run as the last backup run, and MUST answer `GET /health` with `backups.failures` 0.
+
+**Reason:** the fault was the earlier store's, and beside the new one it reads as a fault of a destination that works. While `backup_interval_seconds` is 0 no backup runs by itself, so health and attention say of the new store what they say of any with no backup yet: scheduled backups are turned off. A folder or a store that went away and is taken again keeps its failure until a backup is put.
+
+**Tests:** `compliance/backup-folder.test.ts › stops telling of a backup run by hand that failed once another folder is taken, and runs the scheduled backup there at once`, `› says scheduled backups are off, and nothing of a backup run by hand that failed, once another folder is taken while they are turned off`.
+
+### `instance/backup-store-taken-job`
+
+When the server takes into use a backup folder or an object store it did not have in use before, and the last run of the `backup` job failed, the server MUST answer that job's `last_outcome` and `last_error` as `null` until a run of it finishes.
+
+**Reason:** the run failed with the settings of that time, and may name a folder the settings no longer do. What an earlier run did to the store itself stays in `backups.failures`.
+
+**Tests:** `compliance/backup-folder.test.ts › says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`.
 
 ### `instance/backup-folder-access-refusal`
 
@@ -4253,7 +4269,7 @@ While the settings name a backup folder or an object store that the server has n
 
 ### `instance/attention-backup-opening`
 
-While `backups.reason` of `GET /health` is `destination_opening`, when `GET /attention` completes its checks, the server MUST NOT include an entry of kind `backup` for a fault of the backup folder or the object store the settings named before.
+While `backups.reason` of `GET /health` is `destination_opening`, when `GET /attention` completes its checks, the server MUST NOT include an entry of kind `backup`, or of kind `job` for the `backup` job, for a fault of the backup folder or the object store the settings named before.
 
 **Tests:** `compliance/backup-folder.test.ts › says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`.
 

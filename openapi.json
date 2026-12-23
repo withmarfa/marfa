@@ -7495,7 +7495,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the last run ended, or `null` if none has finished."
+            "description": "How the last run ended, or `null` if none has finished. For `backup`, a failure is also `null` once the server takes another backup folder or object store."
           },
           "last_error": {
             "type": [
