@@ -21,11 +21,11 @@ mod sending;
 #[cfg(test)]
 mod tests;
 
-use choosing::{Found, candidates, hold_back, led, pages};
+use choosing::{Candidate, Found, candidates, hold_back, led, pages, sent_in_order};
 pub(super) use reading::{owed_by_a_page, settle_owed};
-use sending::send_page;
+use sending::{Sent, send_page};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::address::Shape;
 use super::send::Pass;
@@ -41,6 +41,12 @@ const FLOOR: usize = 50;
 /// (`items/bulk-entry-cap`, `items/bulk-body-cap`).
 const ENTRIES: usize = 1000;
 const BYTES: usize = 4 * 1024 * 1024;
+
+/// The refusals of one page a pass meets, beyond one for each part of it the
+/// server takes. A part costs no more, with its read and one refusal, than its
+/// creates alone, so dividing a page costs at most this many requests over
+/// sending it all alone. Three bad entries anywhere in it are found within it.
+const REFUSALS: usize = 10;
 
 /// The keys a create takes on its own door that a bulk entry takes the same
 /// way. A create carrying any other is sent on its own door.
@@ -141,11 +147,20 @@ pub(super) struct Standing<'a, 'b> {
     pub landing: &'a HashMap<String, String>,
 }
 
+impl Standing<'_, '_> {
+    fn unanswered(&self, row: &QueuedWrite) -> bool {
+        self.answers
+            .get(&row.id)
+            .is_some_and(|verdict| verdict.is_none())
+    }
+}
+
 /// Sends the creates of items, then of edges, that wait in pages, where at
 /// least `FLOOR` of a kind do. Edges go after every item page is settled, so
 /// an edge goes in a page only once both its ends are answered.
 ///
-/// With `defer`, the ids of the edge creates left for a later pass are returned (see `hold_back`).
+/// With `defer`, the ids of the creates left for a later pass are returned:
+/// items that wait on their uploads, and edges (see `hold_back`).
 pub(super) fn send(
     pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
@@ -156,11 +171,14 @@ pub(super) fn send(
         if pass.report.unavailable.is_some() || pass.reach.changed() {
             return Ok(deferred);
         }
-        let led = (defer && lane == Lane::Edges).then(|| led(standing));
+        let in_order = defer.then(|| match lane {
+            Lane::Items => sent_in_order(standing),
+            Lane::Edges => led(standing),
+        });
         let Found {
             ready: mut waiting,
             deferrable,
-        } = candidates(pass.core, lane, standing, led.as_ref())?;
+        } = candidates(pass.core, lane, standing, in_order.as_ref())?;
         if waiting.len() + deferrable.len() < FLOOR || !pass.confirm()? {
             continue;
         }
@@ -177,22 +195,59 @@ pub(super) fn send(
                 }
             }
         }
-        if let Some(led) = &led {
-            deferred.extend(hold_back(&mut waiting, &deferrable, led));
+        if let Some(in_order) = &in_order {
+            deferred.extend(hold_back(lane, &mut waiting, &deferrable, in_order));
         }
         if waiting.len() >= FLOOR {
             for page in pages(&waiting) {
-                crate::catch_up::refuse_if_stopped(pass.stop)?;
-                if pass.report.unavailable.is_some() {
-                    return Ok(deferred);
-                }
-                if !send_page(pass, standing, lane, &page)? {
-                    // The server would not take the page whole: what is left
-                    // goes on its own doors.
+                if !send_divided(pass, standing, lane, page)? {
                     return Ok(deferred);
                 }
             }
         }
     }
     Ok(deferred)
+}
+
+/// Sends a page, and where the server refuses it whole, the parts of it
+/// without the entry it is refused for. What is not sent in a part is left
+/// to the walk. `false` where no page goes after this one.
+fn send_divided<'a>(
+    pass: &mut Pass<'_>,
+    standing: &mut Standing<'a, '_>,
+    lane: Lane,
+    page: Vec<&Candidate<'a>>,
+) -> Result<bool> {
+    let mut refusals = REFUSALS;
+    let mut parts = VecDeque::from([page]);
+    while let Some(part) = parts.pop_front() {
+        crate::catch_up::refuse_if_stopped(pass.stop)?;
+        match send_page(pass, standing, lane, &part)? {
+            Sent::Taken => refusals += 1,
+            Sent::Refused { named } => {
+                refusals -= 1;
+                if refusals == 0 {
+                    break;
+                }
+                parts.extend(divided(part, &named));
+            }
+            Sent::Ended => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// A refused page without the entries the refusal names, or its halves where
+/// it names none. A create left alone goes on its own door.
+fn divided<'a, 'b>(
+    mut page: Vec<&'b Candidate<'a>>,
+    named: &HashSet<String>,
+) -> impl Iterator<Item = Vec<&'b Candidate<'a>>> {
+    let half = if named.is_empty() {
+        page.split_off(page.len() / 2)
+    } else {
+        page.retain(|candidate| !named.contains(&candidate.row.id));
+        Vec::new()
+    };
+    [page, half].into_iter().filter(|part| part.len() > 1)
 }

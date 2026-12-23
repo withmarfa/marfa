@@ -65,12 +65,12 @@ impl DrainReport {
         }
     }
 
+    pub(super) fn server_takes_writes(&self) -> bool {
+        self.unavailable.is_none() && self.stopped.is_none() && self.retry_after_seconds.is_none()
+    }
+
     pub(super) fn has_nothing_left(&self) -> bool {
-        self.unavailable.is_none()
-            && self.stopped.is_none()
-            && self.retry_after_seconds.is_none()
-            && self.undelivered == 0
-            && self.unmade == 0
+        self.server_takes_writes() && self.undelivered == 0 && self.unmade == 0
     }
 
     pub(crate) fn absorb(&mut self, later: DrainReport) {

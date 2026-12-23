@@ -187,6 +187,9 @@ impl Walk<'_> {
         }
         report.waited(settled.retry_after_seconds);
         self.answers.insert(row.id.clone(), settled.verdict);
+        if row.kind == WriteKind::UploadBlob && settled.verdict == Some(Verdict::Accepted) {
+            self.uploads += 1;
+        }
         if row.kind == WriteKind::CreateItem
             && let Some(target) = store::meta_get(&*pass.core.conn()?, &receipt_key(&row.id))?
                 .and_then(|receipt| receipt.strip_prefix("land:").map(str::to_string))
