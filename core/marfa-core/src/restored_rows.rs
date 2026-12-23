@@ -264,12 +264,14 @@ fn compose(
 /// A receipt's row, removal, patch, fingerprint and time.
 type StoredReceipt = (String, bool, Option<String>, Option<String>, String);
 
-/// Sets aside the final outcome of this device's kept writes to each row named, or to every row of the table; one already set aside stays as it was (`device/restored-rows-final`).
-fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>) -> Result<()> {
+/// Sets aside the final outcome of this device's kept writes to every row of the table, or to each a write no event has shown names; one already set aside stays as it was (`device/restored-rows-final`).
+fn hold_outcomes(conn: &Connection, item: &str, table: &str, only_unseen: bool) -> Result<()> {
     let receipts: Vec<StoredReceipt> = conn
         .prepare_cached(&format!(
             "SELECT id, removal, patch, fingerprint, at FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND {} AND (?4 IS NULL OR id = ?4)
+              WHERE item_id = ?1 AND name = ?2 AND {}
+                AND (NOT ?4 OR id IN (SELECT id FROM row_receipts
+                                       WHERE item_id = ?1 AND name = ?2 AND seen = 0))
                 AND NOT EXISTS (SELECT 1 FROM held_outcomes h
                                  WHERE h.item_id = row_receipts.item_id
                                    AND h.name = row_receipts.name AND h.id = row_receipts.id)
@@ -277,7 +279,7 @@ fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>)
             kept("row_receipts", 3)
         ))?
         .query_map(
-            params![item, table, shown_floor(store::now_millis()), only],
+            params![item, table, shown_floor(store::now_millis()), only_unseen],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -675,7 +677,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
             continue;
         };
         mark(conn, &item, &table, true)?;
-        hold_outcomes(conn, &item, &table, None)?;
+        hold_outcomes(conn, &item, &table, false)?;
         if !rows {
             continue;
         }
@@ -703,24 +705,27 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
 
 /// Keeps what the server may have lost of the rows a clear of the copy would take (`device/restored-checked-before-clear`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
-    let named: Vec<(String, String, String, bool)> = conn
-        .prepare_cached(
-            "SELECT DISTINCT item_id, name, id, removal FROM row_receipts
-              WHERE seen = 0 AND (?1 IS NULL OR (item_id = ?1 AND name = ?2))",
-        )?
-        .query_map(
-            params![only.map(|only| only.0), only.map(|only| only.1)],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    for (item, table, id, removal) in named {
+    let mut named: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let mut query = conn.prepare_cached(
+        "SELECT DISTINCT item_id, name, CASE removal WHEN 0 THEN id END FROM row_receipts
+          WHERE seen = 0 AND (?1 IS NULL OR (item_id = ?1 AND name = ?2))",
+    )?;
+    let rows = query.query_map(
+        params![only.map(|only| only.0), only.map(|only| only.1)],
+        |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)),
+    )?;
+    for row in rows {
+        let (table, put): (_, Option<String>) = row?;
+        named.entry(table).or_default().extend(put);
+    }
+    for ((item, table), put) in named {
         let Some(rows) = holdable(conn, &item, &table)? else {
             continue;
         };
         mark(conn, &item, &table, false)?;
-        hold_outcomes(conn, &item, &table, Some(&id))?;
-        if rows && !removal {
-            hold_row(conn, &item, &table, &id)?;
+        hold_outcomes(conn, &item, &table, true)?;
+        for id in put.iter().filter(|_| rows) {
+            hold_row(conn, &item, &table, id)?;
         }
     }
     Ok(())
