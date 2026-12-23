@@ -227,14 +227,17 @@ fn take_item(conn: &Connection, write: &QueuedWrite, wire: WireItem) -> Result<(
     let Ok(mut item) = Item::from_wire(wire, Vec::new()) else {
         return Ok(());
     };
-    match aside::<Item>(conn, Subject::Item, &item.id)? {
-        // A move of state answers with the content the server holds, which can be another writer's or from before a restore.
-        Some(mut aside)
-            if matches!(
-                write.kind,
-                WriteKind::RestoreItem | WriteKind::TransitionItem
-            ) =>
-        {
+    // A move of state answers with the content the server holds, which can be another writer's or from before a restore.
+    let moves_state = matches!(
+        write.kind,
+        WriteKind::RestoreItem | WriteKind::TransitionItem
+    );
+    let held = match aside::<Item>(conn, Subject::Item, &item.id)? {
+        None if moves_state => copy_item(conn, &item.id)?,
+        aside => aside,
+    };
+    match held {
+        Some(mut aside) if moves_state => {
             let at = |updated_at: &str| Stamp {
                 version: 0,
                 updated_at: updated_at.into(),

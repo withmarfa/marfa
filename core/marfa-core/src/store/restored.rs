@@ -1520,10 +1520,9 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     let edges: Vec<(String, String, String)> = conn
         .prepare(
             "SELECT id, from_id, to_id FROM edges
-              WHERE version > 0 OR NOT EXISTS
-                (SELECT 1 FROM held_back h
-                  WHERE h.subject = 'edge' AND h.row ->> 'from_id' = edges.from_id
-                    AND h.row ->> 'to_id' = edges.to_id AND h.row ->> 'edge_type' = edges.edge_type)",
+              WHERE version > 0 OR (from_id, to_id, edge_type) NOT IN
+                (SELECT row ->> 'from_id', row ->> 'to_id', row ->> 'edge_type'
+                   FROM held_back WHERE subject = 'edge')",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
