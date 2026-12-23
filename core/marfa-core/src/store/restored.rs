@@ -1012,7 +1012,7 @@ pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
     Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
 }
 
-/// The item types and edge types of the items and edges the kept receipts name, of what a fill set aside, and of the items whose rows an unseen receipt names.
+/// The item types and edge types of the items, rows and edges the kept receipts name, and of what is set aside.
 pub(crate) fn receipt_types(
     conn: &Connection,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
@@ -1020,7 +1020,7 @@ pub(crate) fn receipt_types(
     let named: Vec<(Option<String>, Option<String>)> = conn
         .prepare_cached(&format!(
             "SELECT items.type, NULL FROM row_receipts r
-               JOIN items ON items.id = r.item_id WHERE r.seen = 0
+               JOIN items ON items.id = r.item_id WHERE {0}
              UNION SELECT items.type, NULL FROM answer_receipts r
                JOIN items ON items.id = r.id WHERE r.subject = 'item' AND {0}
              UNION SELECT items.type, edges.edge_type FROM answer_receipts r

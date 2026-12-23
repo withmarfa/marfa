@@ -675,6 +675,64 @@ fn a_fill_under_another_reach_sets_aside_only_what_the_new_key_reads() {
 }
 
 #[test]
+fn a_fill_under_another_reach_sets_aside_only_the_rows_the_new_key_reads() {
+    for expired in [false, true] {
+        for reads_note in [true, false] {
+            let server = Scripted::start();
+            let core = written(&server);
+            {
+                let conn = core.conn().unwrap();
+                // Only the row's own answer names the type.
+                conn.execute_batch(
+                    "DELETE FROM answer_receipts;
+                     INSERT INTO item_tables (item_id, name, state) VALUES ('kept', 'steps', 'whole');
+                     INSERT INTO table_rows (item_id, name, id, body, updated_at, version)
+                       VALUES ('kept', 'steps', 'r1', '{}', '2026-01-01T00:00:00Z', 1);",
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
+                     VALUES ('w', 'kept', 'steps', 'r1', 'b', '2026-01-01T00:00:00Z', 0, ?1, 1)",
+                    [store::now_millis()],
+                )
+                .unwrap();
+                if expired {
+                    crate::reach::expire(&conn).unwrap();
+                }
+            }
+            under_other_reach(&server, reads_note);
+            server.on(
+                "/events",
+                vec![
+                    head_under("60", OTHER),
+                    scripted::stream(
+                        vec![
+                            scripted::copy_marker_under("stream_cursor", "60", OTHER),
+                            anchor(),
+                            scripted::copy_marker_under("stream_live", "60", OTHER),
+                        ],
+                        Then::End,
+                    ),
+                    scripted::refusal(503, "unavailable"),
+                ],
+            );
+            core.hydrate_until(
+                &["core.task".into()],
+                SliceTier::Library,
+                &[],
+                &AtomicBool::new(false),
+            )
+            .unwrap_err();
+            assert_eq!(
+                store::count(&core.conn().unwrap(), "aside_rows").unwrap(),
+                u64::from(reads_note),
+                "expired: {expired}"
+            );
+        }
+    }
+}
+
+#[test]
 fn another_client_s_changes_during_a_fill_keep_nothing_without_a_restore() {
     // The witness: the same changes, with a restore behind them before the fill ends.
     for (case, change, still_lost) in [

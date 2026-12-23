@@ -39,7 +39,7 @@ const REREAD_PAGE: i64 = 1000;
 const OWED: &str = "owed";
 pub(crate) const FILLING: &str = "filling";
 pub(crate) const WHOLE: &str = "whole";
-const ONLINE: &str = "online";
+pub(crate) const ONLINE: &str = "online";
 
 /// What one pass over the tables not yet whole did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -1339,7 +1339,7 @@ pub(crate) fn take_again(
             return Ok(());
         }
         // Set aside before a taken write is dropped, so a server restore can still find it.
-        crate::restored_rows::hold_named(tx, Some((item, table)))?;
+        crate::restored_rows::hold_replaced(tx, item, table, ids)?;
         for (id, before) in ids.iter().zip(&before) {
             // An event applied while the read was out may be later than it.
             if crate::row_writes::answered_version(tx, item, table, id)? != *before {

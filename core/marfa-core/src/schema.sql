@@ -284,6 +284,28 @@ CREATE TABLE IF NOT EXISTS held_tables (
   PRIMARY KEY (item_id, name)
 ) WITHOUT ROWID;
 
+-- The rows this device's kept answers name, set aside where the copy drops them
+-- and compared only once a restore is found.
+CREATE TABLE IF NOT EXISTS aside_rows (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  withheld TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+
+-- Each table of `aside_rows`, with its item's type where the copy held it and a
+-- `stamp` that changes each time the copy drops the table's rows.
+CREATE TABLE IF NOT EXISTS aside_tables (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  item_type TEXT,
+  stamp INTEGER NOT NULL,
+  PRIMARY KEY (item_id, name)
+) WITHOUT ROWID;
+
 -- Not a child of `items`: a hydration clears the copy and keeps the pins.
 CREATE TABLE IF NOT EXISTS pins (
   item_id TEXT PRIMARY KEY

@@ -14,6 +14,8 @@ use crate::store::{self, Cached};
 use crate::wire::RowsEvent;
 use crate::{Core, CoreError, Result};
 
+pub(crate) mod aside;
+
 pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
     Ok(conn
         .query_row_cached("SELECT 1 FROM rows_seen WHERE batch = ?1", [batch], |_| {
@@ -174,6 +176,7 @@ pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
         .execute([batch])?;
     if receipts == 0 {
         row_writes::seen_first(conn, item, table, batch)?;
+        aside::let_go_changed(conn, event)?;
     }
     for row in event.rows.iter().filter(|row| row.deleted) {
         conn.prepare_cached("DELETE FROM held_rows WHERE item_id = ?1 AND name = ?2 AND id = ?3")?
@@ -339,7 +342,11 @@ pub(crate) fn fold(
     let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
         return Ok(());
     };
-    if marked(conn, item, table)?.is_none() {
+    let marked = marked(conn, item, table)?;
+    if marked != Some(true) {
+        aside::take_answer(conn, write, (item, table), at, results)?;
+    }
+    if marked.is_none() {
         return Ok(());
     }
     let held = |id: &str| -> Result<Option<row_writes::RowText>> {
@@ -600,6 +607,7 @@ pub(crate) fn forget_changes(conn: &Connection) -> Result<()> {
 
 pub(crate) fn forget(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM row_receipts", [])?;
+    aside::forget(conn)?;
     release(conn)
 }
 
@@ -607,6 +615,22 @@ pub(crate) fn release(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DELETE FROM held_rows; DELETE FROM held_outcomes; DELETE FROM held_tables;",
     )?;
+    Ok(())
+}
+
+/// Lets go of what no restore found set aside to compare; a table a restore set aside still waits for its fill.
+pub(crate) fn release_unproven(conn: &Connection) -> Result<()> {
+    for from in ["held_rows", "held_outcomes"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {from} WHERE EXISTS (
+                   SELECT 1 FROM held_tables h
+                    WHERE h.item_id = {from}.item_id AND h.name = {from}.name AND h.restored = 0)"
+            ),
+            [],
+        )?;
+    }
+    conn.execute("DELETE FROM held_tables WHERE restored = 0", [])?;
     Ok(())
 }
 
@@ -703,8 +727,24 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Keeps what the server may have lost of the rows a clear of the copy would take (`device/restored-checked-before-clear`).
+/// Keeps what the server may have lost of the rows a clear of the copy, or of the table `only` names, would take (`device/restored-checked-before-clear`, `device/shown-rows-set-aside`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
+    aside::hold(conn, only)?;
+    hold_compared(conn, only)
+}
+
+/// [`hold_named`], before a read replaces only `ids`.
+pub(crate) fn hold_replaced(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    ids: &[String],
+) -> Result<()> {
+    aside::hold_replaced(conn, item, table, ids)?;
+    hold_compared(conn, Some((item, table)))
+}
+
+fn hold_compared(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
     let mut named: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut query = conn.prepare_cached(
         "SELECT DISTINCT item_id, name, CASE removal WHEN 0 THEN id END FROM row_receipts
@@ -812,6 +852,7 @@ pub(crate) fn let_go_seen(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
+    aside::let_go_unheld(conn)?;
     for table in ["held_rows", "held_outcomes", "held_tables"] {
         conn.execute(
             &format!(
@@ -1000,6 +1041,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
             None => continue,
         };
         if let Some(kept) = planned(&id, effect, copy.get(&id), server.as_ref())? {
+            aside::let_go(conn, item, table, &id)?;
             plan.insert(id, kept);
         }
     }

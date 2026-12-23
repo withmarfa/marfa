@@ -316,6 +316,72 @@ fn rows_event() -> String {
     scripted::event("50", "rows.changed", &payload.to_string())
 }
 
+fn kept_rows(core: &Core) -> Vec<serde_json::Value> {
+    core.conn()
+        .unwrap()
+        .prepare(
+            "SELECT payload FROM queue WHERE kind = 'write_rows' AND reason = 'server_restored'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|payload| serde_json::from_str(&payload.unwrap()).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_row_the_replay_showed_is_kept_where_the_server_is_restored_before_the_fill_ends() {
+    for older in [true, false] {
+        let server = Scripted::start();
+        let core = with_row(&server);
+        under_other_reach(&server);
+        server.on(
+            "/events",
+            vec![
+                head_under("60", OTHER),
+                stream(vec![
+                    marker("stream_cursor", "60"),
+                    scripted::event("40", "item.updated", &anchor_event()),
+                    rows_event(),
+                    marker("stream_live", "60"),
+                ]),
+                stream(vec![marker("stream_cursor", "45")]),
+            ],
+        );
+        hydrate(&core).unwrap_err();
+        assert_eq!(held_rows(&core), 1, "the restore found is compared");
+        server.on(
+            "/events",
+            vec![
+                head_under("45", OTHER),
+                stream(vec![
+                    marker("stream_cursor", "45"),
+                    marker("stream_live", "45"),
+                ]),
+            ],
+        );
+        hydrate(&core).unwrap();
+        let conn = core.conn().unwrap();
+        if older {
+            conn.execute(
+                "INSERT INTO table_rows (item_id, name, id, body, updated_at, version)
+                 VALUES ('kept', 'steps', 'r1', '{\"count\":0}', '2026-11-19T09:00:00.000Z', 1)",
+                [],
+            )
+            .unwrap();
+        }
+        crate::restored_rows::keep_lost(&conn, "kept", "steps").unwrap();
+        drop(conn);
+        assert_eq!(
+            kept_rows(&core),
+            [serde_json::json!({
+                "operations": [{ "op": "put", "id": "r1", "values": { "count": 1 } }]
+            })],
+            "the server holds an older row: {older}"
+        );
+    }
+}
+
 #[test]
 fn a_row_the_replay_showed_is_let_go_when_the_hydration_commits() {
     let server = Scripted::start();
@@ -384,17 +450,7 @@ fn a_row_write_a_failed_hydration_replayed_is_kept_when_the_next_finds_a_restore
     hydrate(&core).unwrap();
     // The table fills whole from a server that lacks the row.
     crate::restored_rows::keep_lost(&core.conn().unwrap(), "kept", "steps").unwrap();
-    let rows: Vec<serde_json::Value> = core
-        .conn()
-        .unwrap()
-        .prepare(
-            "SELECT payload FROM queue WHERE kind = 'write_rows' AND reason = 'server_restored'",
-        )
-        .unwrap()
-        .query_map([], |row| row.get::<_, String>(0))
-        .unwrap()
-        .map(|payload| serde_json::from_str(&payload.unwrap()).unwrap())
-        .collect();
+    let rows = kept_rows(&core);
     assert_eq!(
         rows,
         [serde_json::json!({

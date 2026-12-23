@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 29] = [
+const SHAPES: [&str; 30] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -885,6 +885,7 @@ const SHAPES: [&str; 29] = [
     "855c9e23c705550d",
     "2a9b3318c6ec6bf4",
     "74a8a538eefbfa74",
+    "7dea08907295c18c",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2086,20 +2087,30 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
 }
 
 #[test]
-fn a_store_given_schema_28_has_its_shape_and_sets_nothing_aside_once_upgraded() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("core.sqlite");
-    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
-    built_copy(&path);
-    crate::store::testing::as_schema_28(&path);
-    assert_eq!(
-        crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
-        SHAPES[27]
-    );
-    let conn = open(&path).unwrap();
-    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
-    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
-    assert_eq!(crate::store::count(&conn, "fill_aside").unwrap(), 0);
+fn a_store_given_schema_28_or_29_has_its_shape_and_sets_nothing_aside_once_upgraded() {
+    for (given, version_given) in [
+        (
+            crate::store::testing::as_schema_28 as fn(&std::path::Path),
+            28,
+        ),
+        (crate::store::testing::as_schema_29, 29),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sqlite");
+        let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+        built_copy(&path);
+        given(&path);
+        assert_eq!(
+            crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
+            SHAPES[version_given - 1]
+        );
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+        for aside in ["fill_aside", "aside_rows", "aside_tables"] {
+            assert_eq!(crate::store::count(&conn, aside).unwrap(), 0);
+        }
+    }
 }
 
 #[test]
