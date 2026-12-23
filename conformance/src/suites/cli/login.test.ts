@@ -128,6 +128,9 @@ describe("the owner", () => {
     expect(first.user_code).toMatch(/^[A-Z0-9]{8}$/);
     expect(first.verification_uri_complete).toContain(first.user_code);
     expect(first.scope).toContain("*:read");
+    expect(first.scope.split(" ")).toEqual(
+      expect.arrayContaining(["app.*:read", "app.*:write"]),
+    );
 
     const origin = new URL(first.verification_uri_complete).origin;
     const signIn = await postSignInForm(origin, origin, TEST_OWNER);

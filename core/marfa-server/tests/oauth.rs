@@ -4,13 +4,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use marfa_rules::sign_in::OWNER_SCOPES;
 use marfa_server::app::access::{Caller, Holder, standing_transfer_holder};
 use marfa_server::app::auth::Visit;
 use marfa_server::app::auth::sign_ins;
 use marfa_server::app::keys;
 use marfa_server::app::oauth::authorize::sign_in_then;
 use marfa_server::app::oauth::grants::{self, Ending, Narrowing};
-use marfa_server::app::oauth::scope::ScopeSet;
+use marfa_server::app::oauth::scope::{ScopeSet, covers};
 use marfa_server::app::oauth::signed_link;
 use marfa_server::app::refusal::Code;
 use marfa_server::app::{App, housekeeping};
@@ -2338,6 +2339,33 @@ async fn a_shipped_edge_type_can_be_asked_for_and_is_published() {
         sent.query().unwrap().contains("error=invalid_scope"),
         "{sent}"
     );
+}
+
+#[tokio::test]
+async fn the_command_lines_default_sign_in_reaches_every_scope_the_server_offers() {
+    let instance = Instance::signed_in().await;
+    let discovery = instance
+        .send(get("/.well-known/oauth-authorization-server", None))
+        .await
+        .json();
+    let offered: Vec<&str> = discovery["scopes_supported"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|scope| scope.as_str().unwrap())
+        .collect();
+    let unknown: Vec<&str> = OWNER_SCOPES
+        .into_iter()
+        .filter(|scope| !offered.contains(scope))
+        .collect();
+    assert_eq!(unknown, Vec::<&str>::new());
+
+    let asked: ScopeSet = OWNER_SCOPES.into_iter().collect();
+    let missed: Vec<&str> = offered
+        .into_iter()
+        .filter(|scope| !covers(&asked, scope))
+        .collect();
+    assert_eq!(missed, Vec::<&str>::new());
 }
 
 #[tokio::test]
