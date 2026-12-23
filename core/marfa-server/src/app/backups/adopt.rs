@@ -137,7 +137,7 @@ fn forgets(tx: &Transaction<'_>, store: &str, fingerprint: &str) -> Result<Forge
 const ANSWERING: &str = "Check that its disk is mounted and answering, then try again.";
 
 async fn advised(folder: &Folder, advice: &str) -> String {
-    match backup_folder::withheld(folder.root()).await {
+    match backup_folder::refused(folder.root()).await {
         Some(held) => held.message,
         None => advice.to_string(),
     }
@@ -446,7 +446,7 @@ impl App {
                 ));
             }
             Ok(Err(error)) => {
-                return Err(match backup_folder::withheld(folder.root()).await {
+                return Err(match backup_folder::refused(folder.root()).await {
                     Some(held) => folder_withheld(held),
                     None => not_claimed(&root, &error),
                 });

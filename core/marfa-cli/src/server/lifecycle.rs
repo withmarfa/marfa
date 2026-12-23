@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::Duration;
 
 use marfa_rules::server_log::{
     DatabaseUpgrade, RefusedUpgrade, UpgradeRefusal, last_upgrade, refused_upgrade,
@@ -641,9 +640,7 @@ pub(super) fn tell_macos_access(folder: &Folder, out: &Printer) {
         .require_state()
         .is_ok_and(|(state, _)| state.runtime == Runtime::Native);
     if is_native && let Ok(server) = Remote::local(&native::Layout::new(&folder.dir).socket()) {
-        macos_access::tell(out.json, Duration::ZERO, || {
-            macos_access::backup_folder(&server)
-        });
+        macos_access::tell(out.json, || macos_access::backup_folder(&server));
     }
 }
 

@@ -15,7 +15,7 @@ use crate::output;
 use crate::remote::Named;
 use crate::server::{launchd, process};
 
-pub const LABEL: &str = "so.marfa.folder-watch";
+pub const LABEL: &str = marfa_rules::folder_access::WATCH_JOB;
 
 pub const UNIT: &str = "marfa-folder-watch.service";
 
@@ -1086,7 +1086,7 @@ fn tell_macos_access(place: &Place, registry: &Path, json: bool) {
         return;
     }
     let record = WatchRecord::beside(&registry);
-    macos_access::tell(json, macos_access::SETTLES, || {
+    macos_access::tell(json, || {
         let pid = place.state().ok().and_then(|state| state.pid);
         pid.zip(RecordFile::read(record.path()))
             .and_then(|(pid, file)| macos_access::watched_folders(&file, pid, SystemTime::now()))
@@ -1275,6 +1275,8 @@ pub(crate) struct RecordProcess {
     pub(crate) pid: u32,
     #[serde(default)]
     pub(crate) build_version: Option<String>,
+    #[serde(default)]
+    pub(crate) macos_lists_marfa: bool,
     heartbeat_at: String,
     heartbeat_interval_seconds: u64,
     ended_at: Option<String>,
@@ -1611,7 +1613,7 @@ fn describe_status(place: &Place, report: &Status) -> String {
                     let said = folder
                         .reason
                         .as_deref()
-                        .and_then(|reason| access_said(reason, Path::new(&folder.dir)))
+                        .and_then(|reason| access_said(reason, Path::new(&folder.dir), true))
                         .map(|said| format!(": {}", output::printable(&said)))
                         .unwrap_or_default();
                     format!("{}: not watched ({reason}){said}", output::printable(&folder.dir))
@@ -2191,6 +2193,7 @@ mod tests {
         let entry = |beat: &str, ended: Option<&str>| RecordProcess {
             pid: 1,
             build_version: None,
+            macos_lists_marfa: false,
             heartbeat_at: beat.into(),
             heartbeat_interval_seconds: 5,
             ended_at: ended.map(str::to_string),

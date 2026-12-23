@@ -148,7 +148,8 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
                 .to_string(),
         ));
     }
-    let mut folded = false;
+    // What a run said of the store before is not told of the one being opened.
+    let mut folded = health.run_in_store && text("reason") == Some("destination_opening");
     if let (Some(error), Some(fault)) = (text("store_error"), health.fault) {
         let place = match text("destination") {
             Some("folder") => "backup folder",
@@ -164,7 +165,7 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             }
             StoreFault::FolderSilent => "The backup folder is not answering".to_string(),
             StoreFault::FolderAsking => {
-                "macOS is asking about access to the backup folder".to_string()
+                "macOS may be asking about access to the backup folder".to_string()
             }
             StoreFault::FolderRefused => {
                 "macOS does not let Marfa use the backup folder".to_string()

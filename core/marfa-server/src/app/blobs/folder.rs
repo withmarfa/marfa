@@ -94,9 +94,10 @@ pub fn withheld_as(root: &Path, withheld: &Withheld) -> Failure {
     Failure::withheld(&format!("the backup folder {}", root.display()), withheld)
 }
 
-pub async fn withheld(root: &Path) -> Option<Failure> {
+pub async fn refused(root: &Path) -> Option<Failure> {
     let looked = root.to_path_buf();
-    let found = tokio::task::spawn_blocking(move || folder_access::withheld(&looked, HELD_AFTER));
+    let found =
+        tokio::task::spawn_blocking(move || folder_access::refused_within(&looked, HELD_AFTER));
     Some(withheld_as(root, &found.await.ok()??))
 }
 

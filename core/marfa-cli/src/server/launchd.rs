@@ -5,6 +5,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use marfa_rules::environment::SERVICE;
+use marfa_rules::folder_access::SERVER_JOBS;
 
 use crate::autostart::{ROOT_ENV, text, xml};
 use crate::error::CliError;
@@ -32,7 +33,7 @@ const SERVER_END_WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(100);
 
 pub fn label(name: &str) -> String {
-    format!("so.marfa.server.{name}")
+    format!("{SERVER_JOBS}{name}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

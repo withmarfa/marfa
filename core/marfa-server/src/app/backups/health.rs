@@ -22,7 +22,7 @@ enum Look {
     Gone,
     Held(String),
     Waits(String),
-    Withheld(StoreFault, String),
+    Refused(String),
 }
 
 /// What a look at the folder finds. A refusal that is `ResourceBusy` is another server's lock,
@@ -102,7 +102,7 @@ fn store_trouble(
             }
             Some(Some(Look::Held(error))) => return Some((StoreFault::FolderHeld, error)),
             Some(Some(Look::Waits(error))) => return Some((StoreFault::FolderWaits, error)),
-            Some(Some(Look::Withheld(fault, error))) => return Some((fault, error)),
+            Some(Some(Look::Refused(error))) => return Some((StoreFault::FolderRefused, error)),
             Some(None) => {
                 let error = format!(
                     "The backup folder {} did not answer in time.",
@@ -121,10 +121,9 @@ impl App {
         let root = folder.root().to_path_buf();
         let answered = self.folder_looked_at(folder).await;
         if matches!(answered, None | Some(Look::Gone))
-            && let Some(held) = backup_folder::withheld(&root).await
-            && let Some(access) = held.folder_access
+            && let Some(refused) = backup_folder::refused(&root).await
         {
-            return Some(Look::Withheld(StoreFault::of(access), held.message));
+            return Some(Look::Refused(refused.message));
         }
         answered
     }
@@ -150,7 +149,6 @@ impl App {
 
     pub async fn backup_health(&self) -> BackupHealth {
         let mut health = serde_json::Map::new();
-        // While a follow is still running, the store in use is reported until it ends.
         let named = self.named_destination().ok();
         let kind = named.as_ref().and_then(Wanted::destination_kind);
         let named_destination = kind.is_some();
@@ -161,21 +159,14 @@ impl App {
             .as_ref()
             .map(|wanted| match self.blobs.stores_in_use(wanted) {
                 Ok(attached) => Ok(attached),
-                Err(unsettled) if !self.blobs.settled() => Err(unsettled.message),
-                Err(_) => Ok(self.blobs.attachment()),
+                Err(_) if self.blobs.settled() => Err(None),
+                Err(unsettled) => Err(Some(unsettled.message.to_string())),
             });
+        let opening = matches!(attachment, Some(Err(None)));
         let destination = match &attachment {
             Some(Ok(attached)) => Destination::of(attached),
             _ => None,
         };
-        // The open of a folder just named may still be waiting for an answer from macOS.
-        let awaited = match &named {
-            Some(wanted @ Wanted::Folder(root)) if self.blobs.stores_in_use(wanted).is_err() => {
-                backup_folder::withheld(root).await
-            }
-            _ => None,
-        }
-        .and_then(|held| Some((StoreFault::of(held.folder_access?), held.message)));
         let look = async {
             match &destination {
                 Some(Destination::Folder(folder)) => Some(self.folder_there(folder).await),
@@ -244,18 +235,15 @@ impl App {
             store_trouble(destination, looked, refused)
         });
         let unusable = match (&destination, &attachment) {
-            (None, Some(Ok(attached))) => attached.trouble().map(|trouble| {
-                let access = attached.folder_access();
-                let fault = access.map_or(StoreFault::Unusable, StoreFault::of);
-                (fault, trouble.to_string())
+            (None, Some(Ok(attached))) => attached.trouble().map(|(access, trouble)| {
+                (access.map_or(StoreFault::Unusable, StoreFault::of), trouble)
             }),
-            (None, Some(Err(unsettled))) => Some((StoreFault::Unusable, unsettled.to_string())),
+            (None, Some(Err(Some(unsettled)))) => Some((StoreFault::Unusable, unsettled.clone())),
             _ => None,
         };
         let refused = refusal.is_some();
         let trouble = refusal
             .map(|error| (StoreFault::Unusable, error))
-            .or(awaited)
             .or(unusable)
             .or(trouble);
         let fault = trouble.as_ref().map(|(fault, _)| *fault);
@@ -280,7 +268,12 @@ impl App {
                 "failing"
             }
             (None, ..) => {
-                health.insert("reason".into(), "no_backup_destination".into());
+                let reason = if opening {
+                    "destination_opening"
+                } else {
+                    "no_backup_destination"
+                };
+                health.insert("reason".into(), reason.into());
                 "off"
             }
             (Some(_), _, _, Some(_)) => "failing",

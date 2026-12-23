@@ -2,7 +2,8 @@
 //! volume, Desktop, Documents, Downloads and cloud storage. While it asks, every open there waits.
 //! Once refused, every open fails with `EPERM`. In both states `stat` still answers.
 
-use std::io::{self, IsTerminal};
+use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -60,7 +61,7 @@ impl Place {
             Place::Documents => "Documents",
             Place::Downloads => "Downloads",
             Place::ICloudDrive => "iCloud Drive",
-            Place::CloudStorage => "the service that syncs this folder",
+            Place::CloudStorage => "the switch for the cloud service, such as Dropbox,",
             Place::Elsewhere => return None,
         })
     }
@@ -73,13 +74,18 @@ impl Place {
             Place::Documents => "files in your Documents folder",
             Place::Downloads => "files in your Downloads folder",
             Place::ICloudDrive => "files managed by iCloud Drive",
-            Place::CloudStorage | Place::Elsewhere => "these files",
+            Place::CloudStorage => "files managed by the cloud service",
+            Place::Elsewhere => "these files",
         }
     }
 }
 
-/// The name macOS asks about and lists: the program launchd started, or the app a command or a
-/// library runs in.
+/// The job of the folder watch that `marfa folders autostart on` starts.
+pub const WATCH_JOB: &str = "so.marfa.folder-watch";
+/// What the name of every native install's job begins with.
+pub const SERVER_JOBS: &str = "so.marfa.server.";
+
+/// The program macOS asks about and lists: the one launchd started, or the app this runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Program {
     Marfa,
@@ -87,14 +93,27 @@ pub enum Program {
 }
 
 impl Program {
-    /// What macOS names for a server or a watch: the terminal app where a person runs it in one.
     pub fn running() -> Program {
-        if io::stdin().is_terminal() {
-            Program::App
-        } else {
+        // launchd gives a job's name to everything the job starts. It gives an app a name that
+        // begins with `application.`, and a terminal's shell reads `0`.
+        std::env::var("XPC_SERVICE_NAME").map_or(Program::App, |job| Program::of_job(&job))
+    }
+
+    fn of_job(job: &str) -> Program {
+        if job == WATCH_JOB || job.starts_with(SERVER_JOBS) {
             Program::Marfa
+        } else {
+            Program::App
         }
     }
+}
+
+/// Who opens the folder, which decides the Mac the person goes to and what happens next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opener {
+    Server(Program),
+    Watch(Program),
+    Command,
 }
 
 /// A folder macOS holds or refuses.
@@ -106,38 +125,95 @@ pub struct Withheld {
 
 impl Withheld {
     /// `folder` names the folder within a sentence, such as "the backup folder /Volumes/Disk/M".
-    pub fn said(&self, folder: &str, program: Program) -> String {
-        let (name, mac, listed, then) = match program {
-            Program::Marfa => (
+    pub fn said(&self, folder: &str, opener: Opener) -> String {
+        let (name, mac, then) = match opener {
+            Opener::Server(_) => (
                 "Marfa",
-                "On the Mac that runs Marfa",
-                "marfa",
+                "on the Mac that runs Marfa",
                 "Marfa then uses the folder by itself.",
             ),
-            Program::App => (
-                "this app",
-                "On this Mac",
-                "the app (for a command, the terminal app)",
-                "Then try again.",
+            Opener::Watch(_) => (
+                "Marfa",
+                "on this Mac",
+                "Marfa then uses the folder by itself.",
             ),
+            Opener::Command => ("this app", "on this Mac", "Then try again."),
         };
-        let switched = match self.place.switch() {
-            Some(switch) => format!("Files & Folders, and turn on {switch} under {listed}"),
-            None => format!("Full Disk Access, and turn on {listed}"),
+        let listed = match opener {
+            Opener::Server(Program::Marfa) | Opener::Watch(Program::Marfa) => "marfa",
+            _ => "the app that asked for access",
         };
         match self.access {
             Access::Asking => format!(
-                "macOS is asking whether {name} can use {folder}. {mac}, choose Allow in the \
-                 question about access to {}. {then} If there is no question, check that the \
-                 disk responds.",
+                "{} has not opened. macOS may be asking whether {name} can use it: {mac}, choose \
+                 Allow in the question about access to {}. {then} If there is no question, check \
+                 that the disk responds.",
+                capitalized(folder),
                 self.place.asked()
             ),
-            Access::Refused => format!(
-                "macOS does not let {name} use {folder}. {mac}, open System Settings > Privacy & \
-                 Security > {switched}. {then}"
-            ),
+            Access::Refused => {
+                let switched = match self.place.switch() {
+                    Some(switch) => format!("Files & Folders, and turn on {switch} under {listed}"),
+                    None => format!("Full Disk Access, and turn on {listed}"),
+                };
+                format!(
+                    "macOS does not let {name} use {folder}. {}, open System Settings > Privacy \
+                     & Security > {switched}. {then}",
+                    capitalized(mac)
+                )
+            }
         }
     }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+struct Listings {
+    // The folder asked for, and the one listed for it.
+    under_way: Vec<(PathBuf, PathBuf)>,
+    returned: BTreeSet<PathBuf>,
+}
+
+static LISTINGS: Mutex<Listings> = Mutex::new(Listings {
+    under_way: Vec::new(),
+    returned: BTreeSet::new(),
+});
+
+fn listings() -> MutexGuard<'static, Listings> {
+    LISTINGS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Listing<'a>(&'a Path);
+
+impl<'a> Listing<'a> {
+    fn begin(folder: &Path, listed: &'a Path) -> Listing<'a> {
+        let mut listings = listings();
+        if !listings.returned.contains(listed) {
+            listings
+                .under_way
+                .push((folder.to_path_buf(), listed.to_path_buf()));
+        }
+        Listing(listed)
+    }
+}
+
+impl Drop for Listing<'_> {
+    fn drop(&mut self) {
+        let mut listings = listings();
+        listings.under_way.retain(|(_, listed)| listed != self.0);
+        listings.returned.insert(self.0.to_path_buf());
+    }
+}
+
+/// Whether this process waits for the first listing it asked of `folder`. macOS answers for the
+/// whole process, so a listing after one that returned waits only for the disk.
+pub fn first_listing_waits(folder: &Path) -> bool {
+    listings().under_way.iter().any(|(at, _)| at == folder)
 }
 
 /// Whether macOS refuses `folder`. It waits for as long as macOS is asking, so call it only where
@@ -146,17 +222,21 @@ pub fn refused(folder: &Path) -> Option<Withheld> {
     if !judged() {
         return None;
     }
-    let error = opened(&standing(folder)?).err()?;
+    let listed = standing(folder)?;
+    let listing = Listing::begin(folder, &listed);
+    let answer = opened(&listed);
+    drop(listing);
+    let error = answer.err()?;
     (error.raw_os_error() == Some(EPERM)).then(|| Withheld {
         access: Access::Refused,
         place: place_of(folder),
     })
 }
 
-/// Whether macOS is asking about `folder`, for one whose open has not answered. Where `stat` does
-/// not answer either, the disk does not respond and macOS is not asking.
+/// Whether macOS may be asking about `folder`: this process waits for its first listing of it, in
+/// a place macOS asks about. Where `stat` does not answer either, the disk does not respond.
 pub fn asking(folder: &Path) -> Option<Withheld> {
-    if !judged() {
+    if !judged() || !first_listing_waits(folder) {
         return None;
     }
     let place = placed(folder)?;
@@ -166,13 +246,31 @@ pub fn asking(folder: &Path) -> Option<Withheld> {
     })
 }
 
-/// Whether macOS holds or refuses `folder` now. An open there has `wait` to answer.
+/// Whether macOS asks before a program may use `folder`.
+pub fn asks_about(folder: &Path) -> bool {
+    judged() && placed(folder).is_some_and(|place| place != Place::Elsewhere)
+}
+
+fn looked_at(folder: &Path, wait: Duration) -> Option<Option<Withheld>> {
+    let looked = folder.to_path_buf();
+    answered("open", folder, wait, move || refused(&looked))
+}
+
+/// Whether macOS refuses `folder` now, for one already in use. An open there has `wait` to answer.
+pub fn refused_within(folder: &Path, wait: Duration) -> Option<Withheld> {
+    if !judged() {
+        return None;
+    }
+    looked_at(folder, wait).flatten()
+}
+
+/// Whether macOS refuses `folder` now or may be asking about it. An open there has `wait` to
+/// answer.
 pub fn withheld(folder: &Path, wait: Duration) -> Option<Withheld> {
     if !judged() {
         return None;
     }
-    let looked = folder.to_path_buf();
-    answered("open", folder, wait, move || refused(&looked)).unwrap_or_else(|| asking(folder))
+    looked_at(folder, wait).unwrap_or_else(|| asking(folder))
 }
 
 type Looks = Vec<(&'static str, PathBuf)>;
@@ -305,12 +403,13 @@ fn on_volume(folder: &Path) -> Place {
     }
 }
 
-/// Stands in for macOS's answers where a test names a file. Each line of it is `asking <folder>`
-/// or `refused <folder>`, for that folder and everything in it, and it is read at every open.
+/// Stands in for macOS's answers where a test names a file. Each line of it is `asking <folder>`,
+/// `refused <folder>` or `allowed <folder>`, for that folder and everything in it, which is then
+/// where macOS asks. It is read at every open.
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 pub mod stated {
     use super::Duration;
-    use super::{Access, EPERM, Path, PathBuf, Place, io};
+    use super::{EPERM, Path, PathBuf, Place, io};
     use std::sync::OnceLock;
 
     static ANSWERS: OnceLock<PathBuf> = OnceLock::new();
@@ -323,30 +422,36 @@ pub mod stated {
         ANSWERS.get().is_some()
     }
 
-    fn answer(folder: &Path) -> Option<Access> {
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Asking,
+        Refused,
+        Allowed,
+    }
+
+    fn answer(folder: &Path) -> Option<Answer> {
         let folder = super::standing(folder)?.canonicalize().ok()?;
         let said = std::fs::read_to_string(ANSWERS.get()?).unwrap_or_default();
         said.lines().find_map(|line| {
-            let (access, named) = line.split_once(' ')?;
+            let (answer, named) = line.split_once(' ')?;
             let named = Path::new(named);
             let named = named.canonicalize().unwrap_or_else(|_| named.into());
-            folder
-                .starts_with(named)
-                .then_some(match access {
-                    "asking" => Some(Access::Asking),
-                    "refused" => Some(Access::Refused),
-                    _ => None,
-                })
-                .flatten()
+            let answer = match answer {
+                "asking" => Answer::Asking,
+                "refused" => Answer::Refused,
+                "allowed" => Answer::Allowed,
+                _ => return None,
+            };
+            folder.starts_with(named).then_some(answer)
         })
     }
 
     pub(super) fn opened(folder: &Path) -> io::Result<()> {
         loop {
             match answer(folder) {
-                Some(Access::Asking) => std::thread::sleep(Duration::from_millis(20)),
-                Some(Access::Refused) => return Err(io::Error::from_raw_os_error(EPERM)),
-                None => return Ok(()),
+                Some(Answer::Asking) => std::thread::sleep(Duration::from_millis(20)),
+                Some(Answer::Refused) => return Err(io::Error::from_raw_os_error(EPERM)),
+                Some(Answer::Allowed) | None => return Ok(()),
             }
         }
     }
@@ -364,69 +469,114 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_folder_with_no_answer_is_asked_about_or_refused_or_neither() {
+    fn only_a_first_listing_that_waits_is_said_to_be_one_macos_asks_about() {
         let dir = tempfile::tempdir().unwrap();
         let (held, plain) = (dir.path().join("held"), dir.path().join("plain"));
         for folder in [&held, &plain] {
             std::fs::create_dir(folder).unwrap();
         }
         let answers = dir.path().join("answers");
-        std::fs::write(&answers, format!("refused {}\n", held.display())).unwrap();
+        std::fs::write(&answers, format!("asking {}\n", held.display())).unwrap();
         stated::set(&answers);
 
-        let refusal = refused(&held).unwrap();
-        assert_eq!(refusal.access.code(), REFUSED);
-        assert_eq!(refused(&held.join("not made yet")), Some(refusal));
-        assert_eq!(refused(&plain), None);
-        assert_eq!(asking(&plain), None);
-
-        std::fs::write(&answers, format!("asking {}\n", held.display())).unwrap();
         let short = Duration::from_millis(200);
+        assert_eq!(asking(&held), None, "nothing has listed it");
         for _ in 0..3 {
             let found = withheld(&held, short).unwrap();
             assert_eq!(found.access.code(), ASKING);
         }
         assert_eq!(looks().len(), 1, "one look waits on the folder");
+        assert_eq!(refused_within(&held, short), None);
         assert_eq!(withheld(&plain, short), None);
-        std::fs::write(&answers, "").unwrap();
+
+        std::fs::write(&answers, format!("allowed {}\n", held.display())).unwrap();
         // The look that waited ends, and the next one lists the folder.
         assert_eq!(withheld(&held, short * 50), None);
         assert_eq!(looks().len(), 0);
+        assert!(asks_about(&held) && !asks_about(&plain));
+
+        // The first listing returned, so this wait is the disk's.
+        std::fs::write(&answers, format!("asking {}\n", held.display())).unwrap();
+        assert_eq!(withheld(&held, short), None);
+
+        std::fs::write(&answers, format!("refused {}\n", held.display())).unwrap();
+        let refusal = refused(&held).unwrap();
+        assert_eq!(refusal.access.code(), REFUSED);
+        assert_eq!(refused(&held.join("not made yet")), Some(refusal.clone()));
+        assert_eq!(refused_within(&held, short), Some(refusal));
+        assert_eq!(refused(&plain), None);
     }
 
     #[test]
-    fn what_is_said_names_the_folder_and_the_switch() {
-        let refusal = Withheld {
+    fn what_is_said_names_the_folder_the_mac_and_the_switch() {
+        let refusal = |place| Withheld {
             access: Access::Refused,
-            place: Place::RemovableVolume,
+            place,
         };
-        assert_eq!(
-            refusal.said("the backup folder /Volumes/Disk/M", Program::Marfa),
-            "macOS does not let Marfa use the backup folder /Volumes/Disk/M. On the Mac that runs \
-             Marfa, open System Settings > Privacy & Security > Files & Folders, and turn on \
-             Removable Volumes under marfa. Marfa then uses the folder by itself."
-        );
-        let asking = Withheld {
+        let asking = |place| Withheld {
             access: Access::Asking,
-            place: Place::Documents,
+            place,
         };
-        assert_eq!(
-            asking.said("the folder /Users/me/Documents/M", Program::Marfa),
-            "macOS is asking whether Marfa can use the folder /Users/me/Documents/M. On the Mac \
-             that runs Marfa, choose Allow in the question about access to files in your \
-             Documents folder. Marfa then uses the folder by itself. If there is no question, \
-             check that the disk responds."
+        let (backups, notes) = (
+            "the backup folder /Volumes/Disk/M",
+            "the folder /Users/me/Documents/M",
         );
-        let elsewhere = Withheld {
-            place: Place::Elsewhere,
-            ..refusal
-        };
-        assert_eq!(
-            elsewhere.said("the folder /Users/me/Library/Mail", Program::App),
-            "macOS does not let this app use the folder /Users/me/Library/Mail. On this Mac, open \
-             System Settings > Privacy & Security > Full Disk Access, and turn on the app (for a \
-             command, the terminal app). Then try again."
-        );
+        for (said, expected) in [
+            (
+                asking(Place::RemovableVolume).said(backups, Opener::Server(Program::Marfa)),
+                "The backup folder /Volumes/Disk/M has not opened. macOS may be asking whether \
+                 Marfa can use it: on the Mac that runs Marfa, choose Allow in the question about \
+                 access to files on a removable volume. Marfa then uses the folder by itself. If \
+                 there is no question, check that the disk responds.",
+            ),
+            (
+                refusal(Place::RemovableVolume).said(backups, Opener::Server(Program::Marfa)),
+                "macOS does not let Marfa use the backup folder /Volumes/Disk/M. On the Mac that \
+                 runs Marfa, open System Settings > Privacy & Security > Files & Folders, and \
+                 turn on Removable Volumes under marfa. Marfa then uses the folder by itself.",
+            ),
+            (
+                asking(Place::Documents).said(notes, Opener::Watch(Program::App)),
+                "The folder /Users/me/Documents/M has not opened. macOS may be asking whether \
+                 Marfa can use it: on this Mac, choose Allow in the question about access to \
+                 files in your Documents folder. Marfa then uses the folder by itself. If there \
+                 is no question, check that the disk responds.",
+            ),
+            (
+                refusal(Place::Documents).said(notes, Opener::Watch(Program::App)),
+                "macOS does not let Marfa use the folder /Users/me/Documents/M. On this Mac, open \
+                 System Settings > Privacy & Security > Files & Folders, and turn on Documents \
+                 under the app that asked for access. Marfa then uses the folder by itself.",
+            ),
+            (
+                refusal(Place::CloudStorage).said(notes, Opener::Watch(Program::Marfa)),
+                "macOS does not let Marfa use the folder /Users/me/Documents/M. On this Mac, open \
+                 System Settings > Privacy & Security > Files & Folders, and turn on the switch \
+                 for the cloud service, such as Dropbox, under marfa. Marfa then uses the folder \
+                 by itself.",
+            ),
+            (
+                refusal(Place::Elsewhere).said(notes, Opener::Command),
+                "macOS does not let this app use the folder /Users/me/Documents/M. On this Mac, \
+                 open System Settings > Privacy & Security > Full Disk Access, and turn on the \
+                 app that asked for access. Then try again.",
+            ),
+        ] {
+            assert_eq!(said, expected);
+        }
+    }
+
+    #[test]
+    fn only_a_job_the_launcher_starts_is_listed_as_marfa() {
+        for (job, program) in [
+            ("so.marfa.folder-watch", Program::Marfa),
+            ("so.marfa.server.marfa", Program::Marfa),
+            ("so.marfa.connector-host", Program::App),
+            ("application.so.marfa.server.app.1.2", Program::App),
+            ("0", Program::App),
+        ] {
+            assert_eq!(Program::of_job(job), program, "{job}");
+        }
     }
 
     #[cfg(target_os = "macos")]

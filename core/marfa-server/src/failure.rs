@@ -1,4 +1,4 @@
-use marfa_rules::folder_access::{Access, Program, Withheld};
+use marfa_rules::folder_access::{Access, Opener, Program, Withheld};
 use marfa_rules::server_log::UpgradeRefusal;
 
 /// Exit status: 78 for a database this build will not run on, 1 otherwise.
@@ -24,7 +24,7 @@ impl Failure {
     pub fn withheld(folder: &str, withheld: &Withheld) -> Failure {
         Failure {
             folder_access: Some(withheld.access),
-            ..Failure::start(withheld.said(folder, Program::running()))
+            ..Failure::start(withheld.said(folder, Opener::Server(Program::running())))
         }
     }
 

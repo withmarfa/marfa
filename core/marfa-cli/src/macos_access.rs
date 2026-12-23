@@ -14,8 +14,9 @@ use crate::{interrupt, test_hooks};
 
 const WAIT: Duration = Duration::from_secs(120);
 
-// The watch looks at each folder for two seconds, and launchd can take some to start it.
-pub const SETTLES: Duration = Duration::from_secs(10);
+// The server and the watch each look at a folder for two seconds before they say why it has not
+// opened, and launchd can take some to start the watch.
+const SETTLES: Duration = Duration::from_secs(10);
 
 const POLL: Duration = Duration::from_millis(500);
 
@@ -43,8 +44,7 @@ fn backup_folder_in(backups: &Value) -> Option<(String, Found)> {
         (Some("asking"), Some(said)) => Found::Withheld(Access::Asking, said.into()),
         (Some("refused"), Some(said)) => Found::Withheld(Access::Refused, said.into()),
         (_, Some(said)) => Found::Other(said.into()),
-        // The server has not taken the folder yet, so it answers for the store it still uses.
-        _ if backups["reason"] == "no_backup_destination" => Found::Unknown,
+        _ if backups["reason"] == "destination_opening" => Found::Unknown,
         _ => Found::Usable,
     };
     Some(("the backup folder".into(), found))
@@ -59,9 +59,10 @@ pub fn watched_folders(file: &RecordFile, pid: u32, now: SystemTime) -> Option<L
         .filter(|process| !process.folders.is_empty())?;
     let look = process.folders.iter().map(|folder| {
         let dir = Path::new(&folder.dir);
+        let said = |reason| access_said(reason, dir, process.macos_lists_marfa);
         let found = match folder.reason.as_deref() {
             _ if folder.watching => Found::Usable,
-            Some(reason) => match (Access::of_code(reason), access_said(reason, dir)) {
+            Some(reason) => match (Access::of_code(reason), said(reason)) {
                 (Some(access), Some(said)) => Found::Withheld(access, said),
                 _ => Found::Other(reason.into()),
             },
@@ -74,19 +75,20 @@ pub fn watched_folders(file: &RecordFile, pid: u32, now: SystemTime) -> Option<L
 }
 
 // Returns no error, so it never fails a command whose own work is done.
-pub fn tell(json: bool, settles: Duration, mut look: impl FnMut() -> Look) {
-    let settles = Instant::now() + settles;
+pub fn tell(json: bool, mut look: impl FnMut() -> Look) {
+    let settles = Instant::now() + SETTLES;
     let mut found = look();
     while found.iter().any(|(_, found)| *found == Found::Unknown) && Instant::now() < settles {
         std::thread::sleep(POLL);
         found = look();
     }
-    let mut asking = Vec::new();
+    // Each folder waited for, and since when something other than macOS keeps Marfa from it.
+    let mut asking: Vec<(String, Option<Instant>)> = Vec::new();
     for (folder, found) in found {
         if let Found::Withheld(access, said) = found {
             crate::errln!("{}", crate::output::printable(&said));
             if access == Access::Asking {
-                asking.push(folder);
+                asking.push((folder, None));
             }
         }
     }
@@ -96,7 +98,9 @@ pub fn tell(json: bool, settles: Duration, mut look: impl FnMut() -> Look) {
     }
     let wait = test_hooks::macos_answer_wait(WAIT);
     interrupt::stop_on_interrupt();
-    crate::errln!("Waiting up to two minutes for the answer. To stop waiting, press Control-C.");
+    crate::errln!(
+        "Waiting up to two minutes for the folder to open. To stop waiting, press Control-C."
+    );
     let until = Instant::now() + wait;
     while !asking.is_empty() && Instant::now() < until {
         std::thread::sleep(POLL);
@@ -104,26 +108,31 @@ pub fn tell(json: bool, settles: Duration, mut look: impl FnMut() -> Look) {
             break;
         }
         for (folder, found) in look() {
-            if !asking.contains(&folder) {
+            let Some(at) = asking.iter().position(|(asked, _)| *asked == folder) else {
                 continue;
-            }
+            };
             let ended = match found {
-                Found::Withheld(Access::Asking, _) | Found::Unknown => continue,
+                Found::Withheld(Access::Asking, _) | Found::Unknown => {
+                    asking[at].1 = None;
+                    continue;
+                }
                 Found::Withheld(Access::Refused, said) => said,
-                Found::Usable => format!("macOS allowed it: Marfa now uses {folder}."),
+                Found::Usable => format!("Marfa now uses {folder}."),
+                // A folder just allowed has this until the rest of it is read.
                 Found::Other(why) => {
-                    format!(
-                        "macOS is no longer asking about {folder}, but Marfa cannot use it: {why}"
-                    )
+                    if asking[at].1.get_or_insert_with(Instant::now).elapsed() < SETTLES {
+                        continue;
+                    }
+                    format!("Marfa cannot use {folder}: {why}")
                 }
             };
             crate::errln!("{}", crate::output::printable(&ended));
-            asking.retain(|asked| *asked != folder);
+            asking.remove(at);
         }
     }
-    for folder in asking {
+    for (folder, _) in asking {
         crate::errln!(
-            "macOS is still asking about {}. Marfa uses it by itself once you choose Allow.",
+            "macOS may still be asking about {}. Marfa uses it by itself once you choose Allow.",
             crate::output::printable(&folder)
         );
     }
@@ -150,15 +159,15 @@ fn kept_in(file: &RecordFile, now: SystemTime) -> Vec<Kept> {
         .processes
         .iter()
         .filter(|process| process.current(now))
-        .flat_map(|process| &process.folders)
-        .filter(|folder| !folder.watching);
-    for folder in folders {
+        .flat_map(|process| process.folders.iter().map(move |folder| (process, folder)))
+        .filter(|(_, folder)| !folder.watching);
+    for (process, folder) in folders {
         let Some(reason) = folder.reason.as_deref() else {
             continue;
         };
         if let (Some(title), Some(description)) = (
             access_title(reason),
-            access_said(reason, Path::new(&folder.dir)),
+            access_said(reason, Path::new(&folder.dir), process.macos_lists_marfa),
         ) && !kept.iter().any(|kept| kept.dir == folder.dir)
         {
             kept.push(Kept {
@@ -214,8 +223,11 @@ mod tests {
     fn a_health_answer_says_whether_macos_keeps_the_backup_folder_from_the_server() {
         let found = |backups: Value| backup_folder_in(&backups).map(|(_, found)| found);
         assert_eq!(
-            found(json!({ "folder_access": "asking", "store_error": "macOS is asking." })),
-            Some(Found::Withheld(Access::Asking, "macOS is asking.".into()))
+            found(json!({ "folder_access": "asking", "store_error": "macOS may be asking." })),
+            Some(Found::Withheld(
+                Access::Asking,
+                "macOS may be asking.".into()
+            ))
         );
         assert_eq!(
             found(json!({ "folder_access": "refused", "store_error": "macOS does not." })),
@@ -230,7 +242,7 @@ mod tests {
             Some(Found::Other("The disk is full.".into()))
         );
         assert_eq!(
-            found(json!({ "folder_access": null, "reason": "no_backup_destination" })),
+            found(json!({ "folder_access": null, "reason": "destination_opening" })),
             Some(Found::Unknown)
         );
         // A key that may not read it is given no such field.
@@ -260,6 +272,16 @@ mod tests {
         let dirs: Vec<_> = kept.iter().map(|kept| kept.dir.as_str()).collect();
         assert_eq!(dirs, ["/asked", "/refused"]);
         assert!(kept[0].description.contains("/asked"), "{kept:?}");
+
+        // macOS lists a watch run by hand as the app it runs in.
+        let refused = |lists_marfa| {
+            let mut file = record("2026-01-01T00:00:00.000Z");
+            file.processes[0].macos_lists_marfa = lists_marfa;
+            kept_in(&file, now()).remove(1).description
+        };
+        let (by_launchd, by_hand) = (refused(true), refused(false));
+        assert!(by_launchd.contains("turn on marfa."), "{by_launchd}");
+        assert!(by_hand.contains("turn on the app that asked"), "{by_hand}");
     }
 
     #[test]

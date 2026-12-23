@@ -88,7 +88,7 @@ impl Destination {
 
     pub(super) fn required(attached: &Attached) -> Result<Destination> {
         Destination::of(attached).ok_or_else(|| match attached.trouble() {
-            Some(trouble) => Refusal::new(Code::BlobStoreUnavailable, trouble.to_string()),
+            Some((_, trouble)) => Refusal::new(Code::BlobStoreUnavailable, trouble),
             None => unsettled(),
         })
     }
@@ -120,7 +120,7 @@ impl Destination {
         match self {
             Destination::Bucket(_) => self.failed_while(what, object_store_said(error)).await,
             Destination::Folder(folder) if error.kind() == std::io::ErrorKind::TimedOut => {
-                match backup_folder::withheld(folder.root()).await {
+                match backup_folder::refused(folder.root()).await {
                     Some(held) => folder_withheld(held),
                     None => folder_failed(folder, what, &error.to_string()),
                 }
@@ -137,7 +137,7 @@ impl Destination {
             }
             Destination::Folder(folder) => folder,
         };
-        if let Some(held) = backup_folder::withheld(folder.root()).await {
+        if let Some(held) = backup_folder::refused(folder.root()).await {
             return folder_withheld(held);
         }
         let look = folder.run(|folder| Ok(folder.files().reach()));

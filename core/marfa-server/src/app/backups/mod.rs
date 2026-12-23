@@ -253,8 +253,14 @@ impl Outcome {
 }
 
 pub async fn job(app: Arc<App>, _run: Run) -> Result<Report> {
-    let outcome = back_up(&app, false, None).await?;
-    Ok(Report::done(outcome.report()))
+    let began = app.blobs.attachment();
+    let mut outcome = back_up(&app, false, None).await;
+    let now = app.blobs.attachment();
+    // A run that failed in the store it began with says nothing of one taken meanwhile.
+    if outcome.is_err() && now.trouble().is_none() && !Arc::ptr_eq(&began, &now) {
+        outcome = back_up(&app, false, None).await;
+    }
+    Ok(Report::done(outcome?.report()))
 }
 
 /// Past one part, so a multipart upload has begun before `backup:put` holds.

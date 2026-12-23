@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use futures_util::StreamExt;
-use marfa_rules::folder_access::Access;
+use marfa_rules::folder_access::{self, Access};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -155,6 +155,19 @@ impl Wanted {
         }
     }
 
+    fn unusable(&self, why: &str) -> String {
+        let place = match self {
+            Wanted::Folder(_) => "backup folder",
+            Wanted::Unreadable(keys) if keys.contains(&BACKUP_PATH.entry.key) => "backup folder",
+            _ => "object store",
+        };
+        format!(
+            "{}. Until the {place} can be used, no file is copied there, no backup is taken and no \
+             file is purged.",
+            why.trim_end_matches('.')
+        )
+    }
+
     pub(crate) fn destination_kind(&self) -> Option<&'static str> {
         match self {
             Wanted::Disk => None,
@@ -181,12 +194,17 @@ pub struct Attached {
 }
 
 impl Attached {
-    pub fn trouble(&self) -> Option<&str> {
-        self.trouble.as_deref()
-    }
-
-    pub fn folder_access(&self) -> Option<Access> {
-        self.folder_access
+    pub fn trouble(&self) -> Option<(Option<Access>, String)> {
+        // The listing macOS held can return while the rest of the opening waits for the disk.
+        if self.folder_access == Some(Access::Asking)
+            && let Some(root) = self.wanted.folder()
+            && !folder_access::first_listing_waits(root)
+        {
+            return Some((None, self.wanted.unusable(&silent(root).message)));
+        }
+        self.trouble
+            .clone()
+            .map(|trouble| (self.folder_access, trouble))
     }
 
     pub fn kept(&self) -> Option<Kept> {
@@ -227,22 +245,13 @@ impl Attached {
     }
 
     fn troubled(wanted: Wanted, failure: Failure) -> Attached {
-        let place = match &wanted {
-            Wanted::Folder(_) => "backup folder",
-            Wanted::Unreadable(keys) if keys.contains(&BACKUP_PATH.entry.key) => "backup folder",
-            _ => "object store",
-        };
-        let message = failure.message.trim_end_matches('.').to_string();
         Attached {
+            trouble: Some(wanted.unusable(&failure.message)),
             wanted,
             s3: None,
             folder: None,
             asks: 0,
             folder_access: failure.folder_access,
-            trouble: Some(format!(
-                "{message}. Until the {place} can be used, no file is copied there, no backup is \
-                 taken and no file is purged."
-            )),
         }
     }
 }
@@ -407,6 +416,13 @@ fn unaddressable(why: Unaddressable) -> Failure {
     ))
 }
 
+fn silent(root: &Path) -> Failure {
+    Failure::start(format!(
+        "The backup folder {} did not answer in time",
+        root.display()
+    ))
+}
+
 fn client_failed() -> Failure {
     Failure::start("The store's client failed while the store was being opened")
 }
@@ -461,10 +477,7 @@ async fn taking(db: &Db, wanted: Wanted, folders: &Folders, folder_wait: Duratio
             },
             Some(Err(failure)) => Attached::troubled(wanted, failure),
             None => {
-                let late = Failure::start(format!(
-                    "The backup folder {} did not answer in time",
-                    root.display()
-                ));
+                let late = silent(root);
                 Attached::troubled(wanted, late)
             }
         },
@@ -665,7 +678,7 @@ impl Blobs {
     }
 
     pub fn trouble(&self) -> Option<String> {
-        self.attachment().trouble().map(str::to_string)
+        self.attachment().trouble().map(|(_, trouble)| trouble)
     }
 
     pub fn check(&self) -> Duration {
@@ -1309,7 +1322,7 @@ impl App {
                     match refused {
                         Some(root) => {
                             tokio::time::sleep(REFUSED_LOOK_EVERY).await;
-                            folder::withheld(&root).await.is_none()
+                            folder::refused(&root).await.is_none()
                         }
                         None => std::future::pending().await,
                     }
@@ -1326,14 +1339,8 @@ impl App {
                 if !taken {
                     continue;
                 }
-                match app.follow_stores(Retry::Trouble).await {
-                    Ok(()) if app.blobs.trouble().is_none() => {
-                        backups::run_a_failed_job_again(&app).await;
-                    }
-                    Ok(()) => {}
-                    Err(refused) => {
-                        tracing::error!(%refused, "A backup folder that answered late was not taken");
-                    }
+                if let Err(refused) = app.follow_stores(Retry::Trouble).await {
+                    tracing::error!(%refused, "A backup folder that answered late was not taken");
                 }
                 late.drop_answered();
             }
@@ -1405,7 +1412,7 @@ impl App {
     pub(crate) async fn settle_folder(&self, folder: &Arc<Folder>) -> Result<()> {
         let deadline = self.blobs.check();
         let late = || async {
-            if let Some(held) = folder::withheld(folder.root()).await {
+            if let Some(held) = folder::refused(folder.root()).await {
                 return Refusal::new(Code::BlobStoreUnavailable, held.message);
             }
             Refusal::new(
@@ -1435,7 +1442,7 @@ impl App {
             // The record stays in doubt, so the next follow tries again.
             Ok(Err(error)) => {
                 tracing::warn!(%error, "The backup folder's claim by an adopt could not be settled");
-                if let Some(held) = folder::withheld(folder.root()).await {
+                if let Some(held) = folder::refused(folder.root()).await {
                     return Err(Refusal::new(Code::BlobStoreUnavailable, held.message));
                 }
                 Err(Refusal::new(
@@ -1538,7 +1545,10 @@ impl App {
             }
             match &next.trouble {
                 Some(trouble) => tracing::error!("{trouble}"),
-                None => tracing::info!("The store beside the disk follows the settings"),
+                None => {
+                    tracing::info!("The store beside the disk follows the settings");
+                    backups::run_a_failed_job_again(self).await;
+                }
             }
             blobs.let_go_of(old).await;
         }
@@ -2159,6 +2169,47 @@ mod tests {
         let attached = attach(&db, silent.wanted(), &folders, FOLDER_DEADLINE).await;
         assert!(attached.trouble.is_none(), "{:?}", attached.trouble);
         assert!(silent.marker.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_macos_allowed_that_is_slow_is_never_said_to_be_one_it_asks_about() {
+        let (silent, db) = (Silent::new(), database());
+        let answers = tempfile::NamedTempFile::new().unwrap();
+        let answer = |said: &str| {
+            let line = format!("{said} {}\n", silent.dir.path().display());
+            fs::write(answers.path(), line).unwrap();
+        };
+        answer("asking");
+        folder_access::stated::set(answers.path());
+        let folders = Folders::new("instance", Vec::new());
+        let attached = attach(&db, silent.wanted(), &folders, SOON).await;
+        // The witness: the same folder, before its first listing returns.
+        let (asked, said) = attached.trouble().unwrap();
+        assert_eq!(asked, Some(Access::Asking));
+        assert!(said.contains("macOS may be asking"), "{said}");
+
+        answer("allowed");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while attached.trouble().unwrap().0.is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a folder whose listing returned was still said to be asked about");
+        for found in [attached, attach(&db, silent.wanted(), &folders, SOON).await] {
+            let (asked, said) = found.trouble().unwrap();
+            assert_eq!(asked, None);
+            assert!(said.contains("did not answer in time"), "{said}");
+        }
+
+        // Past the time after which the server says why a folder has not opened.
+        let answers_late = async {
+            tokio::time::sleep(Duration::from_millis(2_500)).await;
+            silent.answer();
+        };
+        let taking = attach(&db, silent.wanted(), &folders, FOLDER_DEADLINE);
+        let (attached, ()) = tokio::join!(taking, answers_late);
+        assert_eq!(attached.trouble(), None);
     }
 
     async fn held_by_a_backup(db: &Db, folders: &Folders, root: &Path) -> (Attached, folder::Lock) {

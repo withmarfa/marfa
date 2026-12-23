@@ -9,9 +9,10 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use marfa_server::app::App;
+use marfa_server::app::access::Caller;
 use marfa_server::app::backups;
 use marfa_server::app::blobs::Retry;
+use marfa_server::app::{App, housekeeping};
 use marfa_server::http::control;
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
@@ -694,6 +695,59 @@ async fn health_reports_a_named_store_not_in_use_as_unusable_and_never_as_anothe
     assert_eq!(backups["reason"], "destination_unusable", "{}", health.body);
     assert!(backups["store_error"].is_string(), "{}", health.body);
     assert_eq!(backups["destination"], "bucket", "{}", health.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_just_named_is_not_said_to_have_the_fault_of_the_one_before_it() {
+    let instance = Instance::start_with("86400").await;
+    let parent = TempDir::new().unwrap();
+    let (gone, next) = (parent.path().join("gone"), folder_in(&parent, "next"));
+    instance.name(json!({ "backup_path": gone })).await;
+    instance.settle().await;
+    // The witness: while the settings name it, health says why it cannot be used.
+    let health = instance.send(Method::GET, "/health", None).await;
+    let error = &health.body["backups"]["store_error"];
+    assert!(error.as_str().unwrap().contains("gone"), "{}", health.body);
+    housekeeping::start(&instance.app);
+    let run = || housekeeping::run_now(&instance.app, &Caller::Server, "backup");
+    // The first pass of the scheduler enters the job, which nothing can run before.
+    let failed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match run().await {
+                Ok(ended) => break ended,
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    });
+    assert_eq!(failed.await.unwrap().outcome, "failed");
+
+    instance.app.faults.set("hold:stores-record", None).unwrap();
+    instance.name(json!({ "backup_path": next })).await;
+    instance.reached("hold:stores-record").await;
+    let health = instance.send(Method::GET, "/health", None).await;
+    let attention = instance.send(Method::GET, "/attention", None).await;
+    let backups = &health.body["backups"];
+    assert_eq!(backups["status"], "off", "{}", health.body);
+    assert_eq!(backups["reason"], "destination_opening", "{}", health.body);
+    for silent in ["store_error", "folder_access"] {
+        assert!(backups[silent].is_null(), "{silent}: {}", health.body);
+    }
+    let listed = attention.body["data"].as_array().unwrap();
+    assert!(
+        listed.iter().all(|entry| entry["kind"] != "backup"),
+        "{}",
+        attention.body
+    );
+
+    instance.app.faults.clear(Some("hold:stores-record"));
+    instance.settle().await;
+    for _ in 0..500 {
+        if backups_of(&next, &instance.app.instance_id) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(backups_of(&next, &instance.app.instance_id), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

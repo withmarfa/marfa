@@ -1,5 +1,4 @@
 use std::io::{IsTerminal, Read};
-use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
@@ -253,9 +252,7 @@ pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(),
         ConfigCommand::Set(args) => {
             out.report(&answer, |_| format!("set {}", args.name))?;
             if args.name == "backup_path" {
-                macos_access::tell(out.json, Duration::ZERO, || {
-                    macos_access::backup_folder(remote)
-                });
+                macos_access::tell(out.json, || macos_access::backup_folder(remote));
             }
             Ok(())
         }
