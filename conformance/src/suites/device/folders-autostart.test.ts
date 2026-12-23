@@ -962,6 +962,60 @@ describe("folder syncing from login", () => {
     },
   );
 
+  it(
+    "starts the watch again when it still runs from a copy of marfa that was replaced",
+    ON_MACOS,
+    () => {
+      const root = standIn("launcher-left");
+      const registry = registryOf(root);
+      parsed<Switched>(autostart(root, "on", { registry }));
+      const watch = watchPid(root);
+      rmSync(join(root, LAUNCHER));
+      writeFileSync(join(root, "fail-once"), "bootout");
+      const failed = autostart(root, "on", { registry });
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain("bootout failed, as the fixture asked");
+      expect(existsSync(join(root, LAUNCHER))).toBe(true);
+      expect(watchPid(root)).toBe(watch);
+
+      const on = parsed<Switched>(autostart(root, "on", { registry }));
+      expect(on.changed).toBe(true);
+      expect(alive(watch)).toBe(false);
+      const again = watchPid(root);
+      expect(
+        parsed<Switched>(autostart(root, "on", { registry })).changed,
+      ).toBe(false);
+      expect(watchPid(root)).toBe(again);
+    },
+  );
+
+  it(
+    "refuses to turn the watch on where the copy of marfa cannot run, and says why",
+    ON_MACOS,
+    () => {
+      const root = standIn("launcher-blocked");
+      const registry = registryOf(root);
+      const blocked = join(root, "blocked");
+      writeFileSync(
+        blocked,
+        `#!/bin/sh
+exec /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny process-exec (regex #"/Application Support/Marfa/marfa$"))' '${requireBinary()}' "$@"
+`,
+        { mode: 0o755 },
+      );
+      const refused = autostart(root, "on", { registry, binary: blocked });
+      expect(refused.status, refused.stdout).toBe(3);
+      expect(refused.stderr).toContain(join(root, LAUNCHER));
+      expect(refused.stderr).toContain("Operation not permitted");
+      expect(managerState(root).loaded).toBe(false);
+      expect(existsSync(agentFile(root))).toBe(false);
+      expect(existsSync(join(root, LAUNCHER))).toBe(false);
+
+      const on = parsed<Switched>(autostart(root, "on", { registry }));
+      expect(on.running).toBe(true);
+    },
+  );
+
   it("records the binary by the path it was run as, through a link", () => {
     const root = standIn("link");
     const registry = registryOf(root);

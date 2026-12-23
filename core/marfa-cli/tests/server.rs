@@ -6609,6 +6609,41 @@ mod launcher {
     }
 
     #[test]
+    fn a_launcher_that_cannot_run_fails_the_start_and_says_why() {
+        let rig = Rig::new("h-blocked");
+        rig.native_installed(&["--access", "local"]);
+        let pid = rig.service_pid("marfa");
+        fs::remove_file(rig.launcher()).unwrap();
+        let mut command = quiet::quiet(Command::new("/usr/bin/sandbox-exec"));
+        command
+            .args([
+                "-p",
+                "(version 1) (allow default) (deny process-exec (regex #\"/Application Support/Marfa/marfa$\"))",
+            ])
+            .arg(rig.command().get_program())
+            .args(["server", "start", "--wait-seconds", "5", "--dir"])
+            .arg(&rig.dir)
+            .env("FAKE_DOCKER_STATE", &rig.state)
+            .env("MARFA_AUTOSTART_ROOT", rig.home())
+            .env("PATH", rig.path());
+        let ran = {
+            let _held = SOCKETS.lock().unwrap();
+            command.output().unwrap()
+        };
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(&rig.launcher().display().to_string())
+                && stderr.contains("Operation not permitted"),
+            "{stderr}"
+        );
+        assert!(!rig.launcher().exists());
+        assert_eq!(rig.service_pid("marfa"), pid);
+        rig.start();
+        assert!(rig.launches());
+    }
+
+    #[test]
     fn a_launcher_that_cannot_be_written_leaves_the_running_server_alone() {
         let rig = Rig::new("h-unwritable");
         rig.native_installed(&["--access", "local"]);

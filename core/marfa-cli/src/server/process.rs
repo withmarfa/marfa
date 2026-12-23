@@ -1,3 +1,4 @@
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
 /// A server that `marfa server run` started, known by its start as well as its ID, which the system gives to another program once it has ended.
@@ -35,6 +36,17 @@ pub fn server_of(dir: &Path) -> Option<Server> {
         .into_iter()
         .filter(|id| system::is_server_of(*id, dir))
         .find_map(Server::with_id)
+}
+
+/// Whether a process began before the file now at `path` was put there.
+pub fn began_before(id: u32, path: &Path) -> bool {
+    let (Some((seconds, micros)), Ok(file)) =
+        (system::began(id as libc::pid_t), std::fs::metadata(path))
+    else {
+        return false;
+    };
+    // A rename sets the change time. The time of the last write may be the copied file's own.
+    (seconds as i64, micros as i64) < (file.ctime(), file.ctime_nsec() / 1000)
 }
 
 /// The process a launcher started.

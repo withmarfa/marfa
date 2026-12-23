@@ -1,6 +1,6 @@
 //! macOS keeps a permission for a program that is not an app by the path of the one launchd
-//! started, and asks again for another path. So every agent starts a copy of `marfa` at one path,
-//! which starts the real one as its child.
+//! started, and asks again for another path. So the agent of a native install or of the folder
+//! watch starts a copy of `marfa` at one path, which starts the real one as its child.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -159,9 +159,16 @@ pub fn ready(path: &Path, own: &str) -> Result<Ready, CliError> {
         .create(folder)
         .map_err(failed)?;
     let held = lock(folder).map_err(failed)?;
-    let replaced = !answers(path);
+    let replaced = asked(path).is_err();
     if replaced {
         copy_to(path).map_err(failed)?;
+        if let Err(reason) = asked(path) {
+            let _ = std::fs::remove_file(path);
+            return Err(CliError::Install(format!(
+                "cannot run {}, the copy of marfa that launchd starts: {reason}",
+                path.display()
+            )));
+        }
         restart_all_but(own, path);
     }
     Ok(Ready {
@@ -177,12 +184,14 @@ fn lock(folder: &Path) -> std::io::Result<File> {
 }
 
 // A launcher that is only slow is kept, since what runs from it would have to restart.
-fn answers(launcher: &Path) -> bool {
+fn asked(launcher: &Path) -> Result<(), String> {
     let mut ask = Command::new(launcher);
     ask.args(["/bin/sh", "-c", &format!("exit {ANSWER}")]);
     match run_within(ask, ASK_LIMIT) {
-        Ok(ran) => ran.status.code() == Some(ANSWER),
-        Err(error) => error.kind() == std::io::ErrorKind::TimedOut,
+        Ok(ran) if ran.status.code() == Some(ANSWER) => Ok(()),
+        Ok(ran) => Err(format!("{} {}", ran.status, ran.stderr.trim())),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 

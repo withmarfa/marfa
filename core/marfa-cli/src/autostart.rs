@@ -960,7 +960,9 @@ fn on(place: &Place, key_file: Option<&Path>, json: bool) -> Result<(), CliError
             let loaded = state.loaded;
             agent.make_launchd_log()?;
             let ready = launcher::ready(&place.launcher, LABEL)?;
-            let changed = changed || ready.replaced;
+            // Also where the launcher was replaced and the watch could not be let go of.
+            let left_behind = |pid| process::began_before(pid, &place.launcher);
+            let changed = changed || ready.replaced || state.pid.is_some_and(left_behind);
             // Let go of the old agent before the file changes, so a failure
             // leaves the file differing and the next `on` tries again.
             if changed {

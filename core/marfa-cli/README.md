@@ -67,10 +67,10 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 
 ## The launcher, on a Mac
 
-launchd starts every agent of the account by one copy of `marfa`, at `~/Library/Application Support/Marfa/marfa`, as `cli.md` states under "The program launchd starts". That is the `marfa` macOS names when it asks about a disk or a folder, and in System Settings, whichever release runs.
+launchd starts every native install of the account, and the folder watch, by one copy of `marfa`, at `~/Library/Application Support/Marfa/marfa`, as `cli.md` states under "The program launchd starts". That is the `marfa` macOS names when it asks about a disk or a folder, and in System Settings, whichever release runs.
 
 - **A copy, never a link:** macOS names a running program by the newest of its hard links, so a second link to the file would change what it asks about.
-- **When it is made again:** each command that starts an agent asks the launcher to run a program and end with that program's status. A launcher that gives another answer, or cannot run, is replaced. One that only takes long to answer is kept.
+- **When it is made again:** each command that starts an agent asks the launcher to run a program and end with that program's status. A launcher that gives another answer, or cannot run, is replaced. One that only takes long to answer is kept. A new copy is asked too, and where it cannot run, the command removes it and fails with the reason.
 - **A launcher that is killed:** the program it started stays in its process group, and launchd sends `SIGTERM` to what is left of that group.
 - **An agent from an earlier build** starts by the launcher from the next command that writes it: `marfa server install`, `start` or `upgrade`, or `marfa folders autostart on`.
 
@@ -79,7 +79,7 @@ launchd starts every agent of the account by one copy of `marfa`, at `~/Library/
 `marfa folders autostart on`, `off` and `status` manage the agent that runs `folders watch` at login, as `folder-setup.md` states. These details are the binary's own:
 
 - **Restart:** the launchd agent sets `KeepAlive` with `SuccessfulExit` false and `ThrottleInterval` 30; the systemd unit sets `Restart=on-failure` and `RestartSec=30`.
-- **A failed `on`:** an `on` that failed before the service manager took the new agent is taken up by the next `on`. launchd's old agent is unloaded before the file changes, and systemd's `NeedDaemonReload` shows a unit whose file changed since it was read.
+- **A failed `on`:** an `on` that failed before the service manager took the new agent is taken up by the next `on`. launchd's old agent is unloaded before the file changes, and systemd's `NeedDaemonReload` shows a unit whose file changed since it was read. A watch that began before the launcher was last replaced is started again.
 - **A busy watch:** a watch that starts more than 60 passes within a minute writes one line to its log saying how many, at most once a minute. A folder at rest starts almost none.
 - **A stopped watch:** when Ctrl-C or `SIGTERM` stops the watch, the last line it writes to its log names the signal and the time in UTC, and the process that sent the signal where the system reports one, as `2026-10-29T12:00:00Z folders watch stopped by SIGTERM, sent by process 4821`. A stop at the `--for` limit writes none.
 - **An agent from an earlier build:** `status` says when the installed agent differs from what `on` writes now, and that running `on` again with the same options replaces it. `--json` reports it as `outdated`.

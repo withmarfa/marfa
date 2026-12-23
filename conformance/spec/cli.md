@@ -2768,7 +2768,7 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 ## The program launchd starts
 
-On macOS, launchd starts a copy of `marfa` named `marfa` in `Library/Application Support/Marfa` under the home directory. Every launchd agent of the account starts by this one copy, and the copy starts the `marfa` of a native install or of `folders autostart` as its child. macOS keeps the owner's answer about a disk, a network volume or a private folder by the path of the program that launchd started.
+On macOS, launchd starts a copy of `marfa` named `marfa` in `Library/Application Support/Marfa` under the home directory. The launchd agents of every native install of the account and of `folders autostart` start by this one copy, and the copy starts the `marfa` that the agent names as its child. macOS keeps the owner's answer about a disk, a network volume or a private folder by the path of the program that launchd started.
 
 ### `cli/launchd-one-program`
 
@@ -2791,6 +2791,22 @@ While the copy starts the program it is given, the CLI MUST NOT replace it.
 If the copy is missing or does not start the program it is given when the CLI starts a launchd agent, then the CLI MUST make the copy again and start by it that agent and every running agent that names it.
 
 **Tests:** `device/folders-autostart.test.ts › makes the copy of marfa that starts the watch again when it is gone or broken, and starts the watch by it`.
+
+### `cli/launchd-program-asked`
+
+If the copy that the CLI made does not start the program it is given, then the CLI MUST exit 3 without loading the agent, and name the copy and the reason.
+
+**Reason:** a home folder can be on a volume that runs no programs, and launchd would accept the agent and never start it.
+
+**Tests:** `device/folders-autostart.test.ts › refuses to turn the watch on where the copy of marfa cannot run, and says why`.
+
+### `cli/launchd-watch-leaves-old-copy`
+
+If the watch of `folders autostart` still runs from a copy that was replaced when a person runs `marfa folders autostart on`, then the CLI MUST start the watch again by the copy in its place.
+
+**Reason:** macOS refuses access to a running program whose file is gone, and an earlier `on` can have replaced the copy and then failed to stop the watch.
+
+**Tests:** `device/folders-autostart.test.ts › starts the watch again when it still runs from a copy of marfa that was replaced`.
 
 ### `cli/launchd-program-removed`
 
