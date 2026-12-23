@@ -358,13 +358,18 @@ function startedProgram(root: string): string | undefined {
 }
 
 /** The watch's own process, which on macOS is the child of the one launchd started. */
-function watchPid(root: string): number {
+async function watchPid(root: string): Promise<number> {
   const pid = managerState(root).pid!;
   if (!macOS) return pid;
-  const children = spawnSync("pgrep", ["-P", String(pid)], {
-    encoding: "utf8",
-  });
-  return Number(children.stdout.trim());
+  // The launcher counts as running before it has started the watch.
+  return vi.waitFor(() => {
+    const children = spawnSync("pgrep", ["-P", String(pid)], {
+      encoding: "utf8",
+    });
+    const watch = Number(children.stdout.trim());
+    expect(watch).toBeGreaterThan(0);
+    return watch;
+  }, WAIT);
 }
 
 function agentRuns(root: string): {
@@ -928,7 +933,7 @@ describe("folder syncing from login", () => {
       expect(statSync(launcher).ino).toBe(made.ino);
       expect(statSync(launcher).mtimeMs).toBe(made.mtimeMs);
 
-      const watch = watchPid(root);
+      const watch = await watchPid(root);
       expect(alive(watch)).toBe(true);
       parsed<Switched>(autostart(root, "off", { registry }));
       expect(alive(watch)).toBe(false);
@@ -965,27 +970,27 @@ describe("folder syncing from login", () => {
   it(
     "starts the watch again when it still runs from a copy of marfa that was replaced",
     ON_MACOS,
-    () => {
+    async () => {
       const root = standIn("launcher-left");
       const registry = registryOf(root);
       parsed<Switched>(autostart(root, "on", { registry }));
-      const watch = watchPid(root);
+      const watch = await watchPid(root);
       rmSync(join(root, LAUNCHER));
       writeFileSync(join(root, "fail-once"), "bootout");
       const failed = autostart(root, "on", { registry });
       expect(failed.status).not.toBe(0);
       expect(failed.stderr).toContain("bootout failed, as the fixture asked");
       expect(existsSync(join(root, LAUNCHER))).toBe(true);
-      expect(watchPid(root)).toBe(watch);
+      expect(await watchPid(root)).toBe(watch);
 
       const on = parsed<Switched>(autostart(root, "on", { registry }));
       expect(on.changed).toBe(true);
       expect(alive(watch)).toBe(false);
-      const again = watchPid(root);
+      const again = await watchPid(root);
       expect(
         parsed<Switched>(autostart(root, "on", { registry })).changed,
       ).toBe(false);
-      expect(watchPid(root)).toBe(again);
+      expect(await watchPid(root)).toBe(again);
     },
   );
 
@@ -1084,7 +1089,7 @@ exec /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny process-exec (r
           ?.reason,
       );
     }, WAIT);
-    const pid = watchPid(root);
+    const pid = await watchPid(root);
     expect(status).toMatchObject({
       installed: true,
       file: agentFile(root),
