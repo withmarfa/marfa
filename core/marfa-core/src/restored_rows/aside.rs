@@ -152,7 +152,7 @@ pub(super) fn take_answer(
         return Ok(());
     }
     // A table a hydration has yet to owe again has no state.
-    let unshown = at.is_some()
+    let not_whole = at.is_some()
         && !matches!(
             tables::state(conn, item, table)?.as_deref(),
             Some(tables::WHOLE | tables::ONLINE)
@@ -165,7 +165,7 @@ pub(super) fn take_answer(
             };
             let takes = match aside(conn, item, table, id)? {
                 Some(_) => undoes_last(conn, write, item, table, id)?,
-                None => unshown,
+                None => not_whole,
             };
             if !takes {
                 continue;
@@ -185,7 +185,7 @@ pub(super) fn take_answer(
     let ops = row_writes::queued_ops(&write.body)?;
     for id in ops.iter().map(Op::id).collect::<BTreeSet<_>>() {
         let held = aside(conn, item, table, id)?;
-        if held.is_some() || unshown {
+        if held.is_some() || not_whole {
             lay(id, row_writes::laid_on(held, &ops, id, at)?)?;
         }
     }
