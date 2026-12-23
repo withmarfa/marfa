@@ -1724,7 +1724,7 @@ When a device hydrates a copy it expired under `device/expire-log-behind`, `devi
 
 When a device finds the server restored after a hydration began to fill the copy and before one completes, a device MUST keep under `device/restored-kept` each item and edge that an answer it keeps names (`device/receipt-shown-kept`, `device/receipt-unshown-kept`) and that the credential reads, as the copy held it when the first of those hydrations began, or as the server answered a later write from this device where there is one.
 
-**Reason:** the fill replaces the copy before its replay, or a later hydration, can find a restore, and the copy was the only record of what the server lost. A part-filled copy can hold the restored server's row, so the row from before the fill wins over it. What remains is limited: only this device's writes of the last 30 days are kept, not another client's work in the copy the fill replaced, and no table row; an item outside the new slice is kept only until the hydration completes; and where the log has aged past the cursor, nothing shows the restore. An edge has no history, so one another client changed before a real restore can be kept although nothing was lost, and the person can withdraw it.
+**Reason:** the fill replaces the copy before its replay, or a later hydration, can find a restore, and the copy was the only record of what the server lost. A part-filled copy can hold the restored server's row, so the row from before the fill wins over it. What remains is limited: only this device's writes of the last 30 days are kept, not another client's work in the copy the fill replaced; an item outside the new slice is kept only until the hydration completes; and where the log has aged past the cursor, nothing shows the restore. An edge has no history, so one another client changed before a real restore can be kept although nothing was lost, and the person can withdraw it.
 
 **Tests:** `device/server-restored-fill-live.test.ts › keeps an item, an edit and an edge made since the backup where the server is restored during the fill`, `› keeps an item, an edit and an edge made since the backup where a fill stopped part way, the server was restored and the copy is hydrated with another slice`.
 
@@ -1735,6 +1735,22 @@ When a hydration completes and finds no restore, a device MUST NOT queue a write
 **Reason:** the server holds, or held, this device's write, so nothing was lost. What `device/shown-set-aside` keeps is compared only once a restore is found and is let go when the hydration completes, and an `item.purged` or `edge.deleted` the hydration's replay takes lets its row go at once.
 
 **Tests:** `device/server-restored-fill-live.test.ts › keeps nothing of an item another client edited, an edge it moved or an item it purged during a fill of a server never restored`.
+
+### `device/shown-rows-set-aside`
+
+When a device finds the server restored after the copy dropped the rows of a table, and before it let go of what it set aside of them, a device MUST keep under `device/restored-rows-kept` each row of that table that an answer it keeps names (`device/receipt-shown-kept`, `device/receipt-unshown-kept`) and that the credential reads, as the copy held it when it first dropped it, or as a later write from this device left it.
+
+**Reason:** an expiry, a hydration, and a read that failed or was refused each drop a table's rows before the table fills again, and the copy was the only record of what the server lost. A table can fill whole from a server restored since, so the row set aside wins over the one the copy holds until a stream that opened with the table whole has compared the copy's cursor with the log (`device/fingerprint-missing-resumes-before-last`) and reached the head with nothing lost. The device then lets the row go, and does so earlier where the stream brings another client's later change of a row the copy holds, a delete of the row or a purge of its item, where the copy no longer holds the table or reads it online, and where it no longer keeps an answer that names the row. An answer changes a row set aside only as this device's own later write: a server restored since can answer an undo of an earlier batch with an older row. What remains is limited: a row has no history, so one another client changed before a real restore can be kept although nothing was lost, and the person can withdraw it.
+
+**Tests:** `device/server-restored-tables-live.test.ts › keeps the rows this device wrote since the backup where the copy expired and the server was restored before the table filled again`, `› keeps the rows this device wrote since the backup where the server was restored after a hydration ended and the table filled from it before a stream found the restore`.
+
+### `device/shown-rows-let-go`
+
+When a device fills again a table whose rows the copy dropped, and finds no restore, a device MUST NOT queue a write for a row that another client changed or deleted since, or whose item it purged, where an event had shown each write from this device to it.
+
+**Reason:** the server holds, or held, this device's write, so nothing was lost. What `device/shown-rows-set-aside` keeps is compared only once a restore is found.
+
+**Tests:** `device/server-restored-tables-live.test.ts › keeps nothing of a row another client changed or deleted, or whose item it purged, before the table filled again from a server never restored`.
 
 ### `device/restored-checked-before-clear`
 

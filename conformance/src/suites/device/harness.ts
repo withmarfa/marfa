@@ -74,6 +74,8 @@ export function asStoreBeforeCarriedRecords(store: string): void {
       "item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, writes, embeds, bases, hold, hold_detail";
     db.exec(
       [
+        "DROP TABLE aside_rows",
+        "DROP TABLE aside_tables",
         "DROP TABLE fill_aside",
         "CREATE TEMP TABLE carried AS SELECT * FROM folder_carried",
         "DROP TABLE folder_carried",
